@@ -1,4 +1,4 @@
-name: Build & Verify Swift Protocol
+name: Build & Verify Shion Apple
 
 on:
   push:
@@ -7,8 +7,8 @@ on:
     branches: [main]
 
 jobs:
-  verify-and-test:
-    name: Verify Schema Sync & Run Swift 6 Tests
+  verify-test-and-build:
+    name: Swift 6 Tests & Unsigned macOS/iOS Builds
     runs-on: macos-15
     steps:
       - name: Checkout repository
@@ -17,8 +17,46 @@ jobs:
       - name: Check Swift protocol codegen sync
         run: python3 scripts/codegen_swift.py --check
 
-      - name: Show Swift toolchain version
-        run: swift --version
+      - name: Show Swift & Xcode toolchain versions
+        run: |
+          swift --version
+          xcodebuild -version
 
-      - name: Build & test ShionProtocol and ShionKit
+      - name: Build Swift Package
+        run: swift build
+
+      - name: Run Swift Package tests
         run: swift test --parallel
+
+      - name: Generate Xcode project with XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+          xcodegen --version
+          xcodegen generate
+
+      - name: Unsigned macOS app build (ShionMac)
+        run: |
+          xcodebuild \
+            -project ShionApple.xcodeproj \
+            -scheme ShionMac \
+            -configuration Debug \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Unsigned iOS Simulator app & extensions build (ShionIOS)
+        run: |
+          xcodebuild \
+            -project ShionApple.xcodeproj \
+            -scheme ShionIOS \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build

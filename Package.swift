@@ -9,7 +9,8 @@ let package = Package(
     ],
     products: [
         .library(name: "ShionProtocol", targets: ["ShionProtocol"]),
-        .library(name: "ShionKit", targets: ["ShionKit"])
+        .library(name: "ShionKit", targets: ["ShionKit"]),
+        .library(name: "ShionUI", targets: ["ShionUI"])
     ],
     targets: [
         .target(
@@ -21,10 +22,20 @@ let package = Package(
             dependencies: ["ShionProtocol"],
             path: "Sources/ShionKit"
         ),
+        .target(
+            name: "ShionUI",
+            dependencies: ["ShionProtocol", "ShionKit"],
+            path: "Sources/ShionUI"
+        ),
         .testTarget(
             name: "ShionProtocolTests",
             dependencies: ["ShionProtocol", "ShionKit"],
             path: "Tests/ShionProtocolTests"
+        ),
+        .testTarget(
+            name: "ShionUITests",
+            dependencies: ["ShionProtocol", "ShionKit", "ShionUI"],
+            path: "Tests/ShionUITests"
         )
     ]
 )
