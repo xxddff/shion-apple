@@ -19,16 +19,20 @@ private final class MockHTTPExecutor: ShionHTTPExecuting, @unchecked Sendable {
     }
 
     func execute(_ request: URLRequest, bodyData: Data?) async throws -> (Data, HTTPURLResponse) {
-        lock.lock()
-        recorded.append(RecordedRequest(request: request, bodyData: bodyData))
-        lock.unlock()
+        appendRecord(request, bodyData: bodyData)
         return try handler(request, bodyData)
     }
 
+    private func appendRecord(_ request: URLRequest, bodyData: Data?) {
+        lock.withLock {
+            recorded.append(RecordedRequest(request: request, bodyData: bodyData))
+        }
+    }
+
     func requests() -> [RecordedRequest] {
-        lock.lock()
-        defer { lock.unlock() }
-        return recorded
+        lock.withLock {
+            recorded
+        }
     }
 }
 

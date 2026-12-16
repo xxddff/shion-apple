@@ -338,7 +338,7 @@ public actor ShionWebSocketClient {
                     do {
                         try await connection.sendText(text)
                     } catch {
-                        await self.failPendingReply(id: requestId, error: error)
+                        self.failPendingReply(id: requestId, error: error)
                     }
                 }
 
@@ -346,7 +346,7 @@ public actor ShionWebSocketClient {
                     Task {
                         let nanos = UInt64(timeoutSeconds * 1_000_000_000)
                         try? await Task.sleep(nanoseconds: nanos)
-                        await self.failPendingReply(
+                        self.failPendingReply(
                             id: requestId,
                             error: ShionWebSocketError.timeout(requestId: requestId)
                         )
