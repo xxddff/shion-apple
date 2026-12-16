@@ -1,0 +1,24 @@
+name: Build & Verify Swift Protocol
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify-and-test:
+    name: Verify Schema Sync & Run Swift 6 Tests
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Swift protocol codegen sync
+        run: python3 scripts/codegen_swift.py --check
+
+      - name: Show Swift toolchain version
+        run: swift --version
+
+      - name: Build & test ShionProtocol and ShionKit
+        run: swift test --parallel

@@ -1,0 +1,27 @@
+# Swift Package Manager & Xcode
+.build/
+.swiftpm/
+Packages/*/xcuserdata/
+DerivedData/
+build/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+*.xcworkspace/xcuserdata/
+xcuserdata/
+*.moved-aside
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.dmg
+*.app
+
+# Code signing & secrets (never commit)
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+AuthKey_*.p8
+Secrets.xcconfig
+.env
+
+# OS clutter
+.DS_Store
