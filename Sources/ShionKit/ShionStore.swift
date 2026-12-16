@@ -1211,6 +1211,26 @@ public final class ShionStore {
     }
 
     private func applyThreadStream(_ payload: ThreadStreamPayload, timestamp: String) {
+        if payload.eventKind == .compactionUpdated {
+            if let summaryText = payload.delta,
+               let threadIdx = allThreads.firstIndex(where: { $0.threadId == payload.threadId }) {
+                let current = allThreads[threadIdx]
+                allThreads[threadIdx] = ThreadSummary(
+                    threadId: current.threadId,
+                    mode: current.mode,
+                    title: current.title,
+                    domain: current.domain,
+                    pinnedConsensusSummary: summaryText,
+                    originCardId: current.originCardId,
+                    activeBranchId: current.activeBranchId,
+                    branches: current.branches,
+                    autoArchiveAt: current.autoArchiveAt,
+                    updatedAt: timestamp
+                )
+            }
+            return
+        }
+
         let key = ShionBranchKey(threadId: payload.threadId, branchId: payload.branchId)
         var branchTurns = turnsByBranch[key] ?? []
 
@@ -1295,22 +1315,7 @@ public final class ShionStore {
             modelResponse.recalledFactsCount = payload.recalledFactsCount
 
         case .compactionUpdated:
-            if let summaryText = payload.delta,
-               let threadIdx = allThreads.firstIndex(where: { $0.threadId == payload.threadId }) {
-                let current = allThreads[threadIdx]
-                allThreads[threadIdx] = ThreadSummary(
-                    threadId: current.threadId,
-                    mode: current.mode,
-                    title: current.title,
-                    domain: current.domain,
-                    pinnedConsensusSummary: summaryText,
-                    originCardId: current.originCardId,
-                    activeBranchId: current.activeBranchId,
-                    branches: current.branches,
-                    autoArchiveAt: current.autoArchiveAt,
-                    updatedAt: timestamp
-                )
-            }
+            return
 
         case .turnComplete:
             modelResponse.isStreaming = false
