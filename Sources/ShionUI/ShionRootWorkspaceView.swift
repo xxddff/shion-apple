@@ -15,6 +15,7 @@ public struct ShionRootWorkspaceView: View {
     #endif
 
     @State private var selectedSection: ShionWorkspaceSection = .inboxCards
+    @State private var selectedSidebarSection: ShionWorkspaceSection? = .inboxCards
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var selectedCardId: String?
     @State private var selectedWatchOrShelfItem: WatchesAndShelfListColumnView.SelectionItem? = .uploadDrawer
@@ -33,6 +34,16 @@ public struct ShionRootWorkspaceView: View {
             }
 
             adaptiveMainContainer
+        }
+        .onChange(of: selectedSidebarSection) { _, newValue in
+            if let newValue, newValue != selectedSection {
+                selectedSection = newValue
+            }
+        }
+        .onChange(of: selectedSection) { _, newValue in
+            if selectedSidebarSection != newValue {
+                selectedSidebarSection = newValue
+            }
         }
         .sheet(isPresented: $showSettingsSheet) {
             NavigationStack {
@@ -74,7 +85,7 @@ public struct ShionRootWorkspaceView: View {
 
     private var threeColumnSplitWorkspace: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            List(selection: $selectedSection) {
+            List(selection: $selectedSidebarSection) {
                 Section("Shion Workspace") {
                     ForEach(ShionWorkspaceSection.allCases) { section in
                         HStack {
@@ -89,7 +100,7 @@ public struct ShionRootWorkspaceView: View {
                                     .foregroundStyle(Color.accentColor)
                             }
                         }
-                        .tag(section)
+                        .tag(Optional(section))
                     }
                 }
 
