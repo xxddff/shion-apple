@@ -30,7 +30,7 @@ python3 scripts/codegen_swift.py
 
 ## GitHub Actions CI & Signing Secrets
 
-A ready-to-use GitHub Actions workflow template is provided at [`ci/github-actions-ci.yml`](ci/github-actions-ci.yml) (move to `.github/workflows/ci.yml` with a `workflow`-scoped token to activate automatic `macos-15` verification and `swift test`).
+Standard `push` and `pull_request` workflows ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) verify schema synchronization and run `swift test` on `macos-15`.
 For automated **iOS TestFlight** uploads and **macOS Notarized Release** builds, configure the following repository secrets:
 
 - `BUILD_CERTIFICATE_BASE64` & `P12_PASSWORD`
