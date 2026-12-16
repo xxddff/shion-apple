@@ -99,9 +99,11 @@ public struct ShionRootWorkspaceView: View {
             }
             .listStyle(.sidebar)
             .navigationTitle("Shion")
-            .toolbar {
-                workspaceToolbarItems
-            }
+            .modifier(WorkspaceToolbarModifier(
+                connectionPill: connectionToolbarPill,
+                onOpenQuickAsk: { showQuickAskSheet = true },
+                onOpenSettings: { showSettingsSheet = true }
+            ))
         } content: {
             switch selectedSection {
             case .inboxCards:
@@ -204,9 +206,11 @@ public struct ShionRootWorkspaceView: View {
                 InboxCardsView(store: store) {
                     selectedSection = .threads
                 }
-                .toolbar {
-                    workspaceToolbarItems
-                }
+                .modifier(WorkspaceToolbarModifier(
+                    connectionPill: connectionToolbarPill,
+                    onOpenQuickAsk: { showQuickAskSheet = true },
+                    onOpenSettings: { showSettingsSheet = true }
+                ))
             }
             .tabItem {
                 Label(ShionWorkspaceSection.inboxCards.title, systemImage: ShionWorkspaceSection.inboxCards.symbolName)
@@ -216,9 +220,11 @@ public struct ShionRootWorkspaceView: View {
 
             NavigationStack {
                 ThreadsWorkspaceView(store: store)
-                    .toolbar {
-                        workspaceToolbarItems
-                    }
+                    .modifier(WorkspaceToolbarModifier(
+                        connectionPill: connectionToolbarPill,
+                        onOpenQuickAsk: { showQuickAskSheet = true },
+                        onOpenSettings: { showSettingsSheet = true }
+                    ))
             }
             .tabItem {
                 Label(ShionWorkspaceSection.threads.title, systemImage: ShionWorkspaceSection.threads.symbolName)
@@ -227,9 +233,11 @@ public struct ShionRootWorkspaceView: View {
 
             NavigationStack {
                 WatchesAndShelfView(store: store)
-                    .toolbar {
-                        workspaceToolbarItems
-                    }
+                    .modifier(WorkspaceToolbarModifier(
+                        connectionPill: connectionToolbarPill,
+                        onOpenQuickAsk: { showQuickAskSheet = true },
+                        onOpenSettings: { showSettingsSheet = true }
+                    ))
             }
             .tabItem {
                 Label(ShionWorkspaceSection.watchesAndShelf.title, systemImage: ShionWorkspaceSection.watchesAndShelf.symbolName)
@@ -239,27 +247,6 @@ public struct ShionRootWorkspaceView: View {
     }
 
     // MARK: - Connection Status Indicator & Toolbar Controls
-
-    @ToolbarContentBuilder
-    private var workspaceToolbarItems: some ToolbarContent {
-        ToolbarItem(placement: .automatic) {
-            connectionToolbarPill
-        }
-        ToolbarItem(placement: .automatic) {
-            Button {
-                showQuickAskSheet = true
-            } label: {
-                Label("Quick Ask", systemImage: "bolt.horizontal.circle")
-            }
-        }
-        ToolbarItem(placement: .primaryAction) {
-            Button {
-                showSettingsSheet = true
-            } label: {
-                Label("Settings", systemImage: "gearshape")
-            }
-        }
-    }
 
     private var connectionToolbarPill: some View {
         Button {
@@ -350,6 +337,34 @@ public struct ShionRootWorkspaceView: View {
         case .connecting: return "Connecting"
         case .reconnecting: return "Reconnecting"
         case .disconnected: return store.isConfigured ? "Offline" : "Setup Needed"
+        }
+    }
+}
+
+private struct WorkspaceToolbarModifier<Pill: View>: ViewModifier {
+    let connectionPill: Pill
+    let onOpenQuickAsk: @MainActor @Sendable () -> Void
+    let onOpenSettings: @MainActor @Sendable () -> Void
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            ToolbarItem(placement: .automatic) {
+                connectionPill
+            }
+            ToolbarItem(placement: .automatic) {
+                Button {
+                    onOpenQuickAsk()
+                } label: {
+                    Label("Quick Ask", systemImage: "bolt.horizontal.circle")
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    onOpenSettings()
+                } label: {
+                    Label("Settings", systemImage: "gearshape")
+                }
+            }
         }
     }
 }
