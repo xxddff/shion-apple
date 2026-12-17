@@ -152,17 +152,17 @@ public struct QuickAskFloatingView: View {
     @ViewBuilder
     private var connectionOrErrorStrip: some View {
         let needsLiveTransportWarning = store.requiresLiveConnection && store.connectionState != .connected
-        if let localErrorMessage {
+        if let errorMessage = localErrorMessage {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
-                Text(localErrorMessage)
+                Text(errorMessage)
                     .font(.caption)
                     .lineLimit(2)
                 Spacer(minLength: 6)
                 if store.isConfigured && store.connectionState == .disconnected {
                     Button(tr("workspace.reconnect")) {
-                        localErrorMessage = nil
+                        self.localErrorMessage = nil
                         Task {
                             await store.connect()
                         }
