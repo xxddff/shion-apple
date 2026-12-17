@@ -39,26 +39,17 @@ final class ShionUISnapshotRendererTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(store.referenceShelf.count, 3, "Missing shelf docs for \(lang.rawValue)")
         }
 
-        let configuredDir = ProcessInfo.processInfo.environment["SHION_RENDER_SNAPSHOTS_DIR"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let outputDirectoryURL: URL
-        let cleanupAfterTest: Bool
-        if let configuredDir, !configuredDir.isEmpty {
-            outputDirectoryURL = URL(fileURLWithPath: configuredDir, isDirectory: true)
-            cleanupAfterTest = false
-        } else {
-            outputDirectoryURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("shion-ui-snapshots-\(UUID().uuidString)", isDirectory: true)
-            cleanupAfterTest = true
+        guard let configuredDir = ProcessInfo.processInfo.environment["SHION_RENDER_SNAPSHOTS_DIR"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !configuredDir.isEmpty
+        else {
+            // Skip heavy @2x PNG rendering on Release builds and fast unit test runs
+            // when SHION_RENDER_SNAPSHOTS_DIR is unset or empty.
+            return
         }
 
+        let outputDirectoryURL = URL(fileURLWithPath: configuredDir, isDirectory: true)
         try FileManager.default.createDirectory(at: outputDirectoryURL, withIntermediateDirectories: true)
-        defer {
-            if cleanupAfterTest {
-                try? FileManager.default.removeItem(at: outputDirectoryURL)
-            }
-        }
 
         let specs: [SnapshotSpec] =
             makeLanguageSuite(prefixStart: 1, suffix: "", language: .en)

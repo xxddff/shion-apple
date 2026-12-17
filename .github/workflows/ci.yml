@@ -8,17 +8,116 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      capture_screenshots:
+        description: "Render @2x SwiftUI snapshots and capture live iOS Simulator screenshots"
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 permissions:
   contents: write
 
 jobs:
   verify-test-and-build:
-    name: Swift 6 Tests, Release macOS Packaging & iOS Simulator Verification
+    name: ${{ startsWith(github.ref, 'refs/tags/v') && 'Fast Release Packaging (Swift 6 Tests & Universal macOS DMG/ZIP)' || 'Swift 6 Tests, Release macOS Packaging & iOS Simulator Verification' }}
     runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine CI execution mode
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_VALUE: ${{ github.ref }}
+          DISPATCH_CAPTURE_SCREENSHOTS: ${{ inputs.capture_screenshots }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+
+          IS_RELEASE="false"
+          DOCS_ONLY="false"
+          RUN_IOS_BUILD="true"
+          RUN_SCREENSHOTS="true"
+
+          if [[ "$GITHUB_REF_VALUE" == refs/tags/v* ]]; then
+            IS_RELEASE="true"
+            RUN_IOS_BUILD="false"
+            RUN_SCREENSHOTS="false"
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$DISPATCH_CAPTURE_SCREENSHOTS" == "false" ]]; then
+              RUN_SCREENSHOTS="false"
+            fi
+          elif [[ "$EVENT_NAME" == "push" || "$EVENT_NAME" == "pull_request" ]]; then
+            CHANGED_FILES=""
+            if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" && -n "$PR_HEAD_SHA" ]] \
+              && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null \
+              && git cat-file -e "${PR_HEAD_SHA}^{commit}" 2>/dev/null; then
+              CHANGED_FILES="$(git diff --name-only "$PR_BASE_SHA" "$PR_HEAD_SHA" || true)"
+            elif [[ "$EVENT_NAME" == "push" && -n "$PUSH_BEFORE_SHA" && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] \
+              && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+              CHANGED_FILES="$(git diff --name-only "$PUSH_BEFORE_SHA" HEAD || true)"
+            elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              CHANGED_FILES="$(git diff --name-only HEAD~1 HEAD || true)"
+            fi
+
+            if [[ -n "$CHANGED_FILES" ]]; then
+              ALL_DOCS="true"
+              while IFS= read -r file; do
+                [[ -z "$file" ]] && continue
+                case "$file" in
+                  *.md|docs/*|LICENSE|LICENSE.*)
+                    ;;
+                  *)
+                    ALL_DOCS="false"
+                    break
+                    ;;
+                esac
+              done <<< "$CHANGED_FILES"
+
+              if [[ "$ALL_DOCS" == "true" ]]; then
+                DOCS_ONLY="true"
+                RUN_IOS_BUILD="false"
+                RUN_SCREENSHOTS="false"
+              fi
+            fi
+          fi
+
+          SNAPSHOT_DIR=""
+          if [[ "$RUN_SCREENSHOTS" == "true" ]]; then
+            SNAPSHOT_DIR="${RUNNER_TEMP_DIR}/shion-ui-screenshots"
+          fi
+
+          {
+            echo "is_release=${IS_RELEASE}"
+            echo "docs_only=${DOCS_ONLY}"
+            echo "run_ios_build=${RUN_IOS_BUILD}"
+            echo "run_screenshots=${RUN_SCREENSHOTS}"
+            echo "snapshot_dir=${SNAPSHOT_DIR}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "CI Mode -> event=${EVENT_NAME} ref=${GITHUB_REF_VALUE} is_release=${IS_RELEASE} docs_only=${DOCS_ONLY} run_ios_build=${RUN_IOS_BUILD} run_screenshots=${RUN_SCREENSHOTS}"
+
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              echo "### CI Execution Mode"
+              echo "- **Event / Ref**: ${EVENT_NAME} (${GITHUB_REF_VALUE})"
+              echo "- **Fast Release Tag Mode (v*)**: ${IS_RELEASE}"
+              echo "- **Docs-Only Change**: ${DOCS_ONLY}"
+              echo "- **iOS Simulator Build**: ${RUN_IOS_BUILD}"
+              echo "- **UI Snapshot & Simulator Screenshots**: ${RUN_SCREENSHOTS}"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Check Swift protocol codegen sync
         run: python3 scripts/codegen_swift.py --check
@@ -28,16 +127,21 @@ jobs:
           swift --version
           xcodebuild -version
 
-      - name: Build Swift Package
-        run: swift build
-
-      - name: Run Swift Package tests & render high-DPI UI snapshots
+      - name: Run Swift Package tests
         env:
-          SHION_RENDER_SNAPSHOTS_DIR: ${{ runner.temp }}/shion-ui-screenshots
+          SHION_RENDER_SNAPSHOTS_DIR: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.mode.outputs.run_screenshots == 'true' && steps.mode.outputs.snapshot_dir || '' }}
         run: |
-          mkdir -p "$SHION_RENDER_SNAPSHOTS_DIR"
-          swift test --parallel
-          ls -lh "$SHION_RENDER_SNAPSHOTS_DIR"
+          set -euo pipefail
+          if [ -n "${SHION_RENDER_SNAPSHOTS_DIR:-}" ]; then
+            mkdir -p "$SHION_RENDER_SNAPSHOTS_DIR"
+            echo "Running Swift 6 tests with @2x UI snapshot rendering -> $SHION_RENDER_SNAPSHOTS_DIR"
+            swift test --parallel
+            ls -lh "$SHION_RENDER_SNAPSHOTS_DIR"
+          else
+            echo "Running fast Swift 6 unit & localization tests (skipping @2x UI snapshot rendering)"
+            unset SHION_RENDER_SNAPSHOTS_DIR
+            swift test --parallel
+          fi
 
       - name: Generate Xcode project with XcodeGen
         run: |
@@ -164,6 +268,7 @@ jobs:
           if-no-files-found: error
 
       - name: Unsigned iOS Simulator app & extensions build (ShionIOS)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.mode.outputs.run_ios_build == 'true' }}
         run: |
           xcodebuild \
             -project ShionApple.xcodeproj \
@@ -180,6 +285,7 @@ jobs:
             build
 
       - name: Capture live iOS Simulator screenshots (en, zh-Hans, ja)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.mode.outputs.run_screenshots == 'true' }}
         env:
           SHION_RENDER_SNAPSHOTS_DIR: ${{ runner.temp }}/shion-ui-screenshots
           SHION_IOS_APP_PATH: ${{ runner.temp }}/shion-ios-derived/Build/Products/Debug-iphonesimulator/ShionIOS.app
@@ -251,6 +357,7 @@ jobs:
           fi
 
       - name: Upload high-DPI UI screenshots
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.mode.outputs.run_screenshots == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: shion-ui-screenshots
@@ -258,7 +365,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release on v* tags
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && steps.mode.outputs.is_release == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
           name: Shion for Apple ${{ github.ref_name }} (macOS)

@@ -147,9 +147,9 @@ xcrun simctl launch booted org.shion.ios --shion-demo-preview --shion-lang ja
 
 每一次 `push`、`pull_request` 以及 `v*` 版本标签推送均会在 GitHub Actions `macos-15` 环境中自动执行 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：
 
-1. **契约同步与多语言单元测试门禁**：校验协议代码生成一致性、`swift build`、`swift test --parallel`（含 `en` / `zh-Hans` / `ja` 三语词条 100% 完整性校验，并导出 18 张 `@2x` 高分屏工作区快照）。
-2. **macOS `Release` 构建、Ad-hoc 签名与安装包归档**：编译 `ShionMac.app`（`arm64` + `x86_64` 通用二进制），校验内嵌 `ShionApple_ShionKit.bundle` 三语资源包完整性，执行 `codesign --force --deep --sign -` 及严格签名验证（确保 Apple Silicon 设备零 `SIGKILL` 直接运行），自动打包 **`ShionMac.dmg`**（含 `/Applications` 拖拽软链接）、**`ShionMac-macOS.zip`**（基于 `ditto` 保留 Bundle 符号链接与元数据）及 **`SHA256SUMS.txt`**，上传为 `ShionMac-macOS-Release` 构建产物（Artifact），并在推送 `v*` 标签时通过 `softprops/action-gh-release@v2` 自动发布至 GitHub Releases。
-3. **iOS 模拟器构建与实机三语截图验证**：完成 `ShionIOS`（含内嵌 App Extensions）无签名构建，并启动 iPhone 16 Pro 模拟器分别抓取 `en`、`zh-Hans`、`ja` 实机运行截图（汇总共 21 张 PNG 上传为 `shion-ui-screenshots` 构建产物）。
+1. **契约同步与多语言单元测试门禁**：校验协议代码生成一致性与 `swift test --parallel`（单次并行编译并执行全部协议编解码、状态归约及 `en` / `zh-Hans` / `ja` 三语词条 100% 完整性校验；仅在常规代码变更或手动开启截图时导出 18 张 `@2x` 高分屏工作区快照）。
+2. **macOS `Release` 构建、Ad-hoc 签名与极速发版通道（`v*` 标签）**：编译 `ShionMac.app`（`arm64` + `x86_64` 通用二进制），校验内嵌 `ShionApple_ShionKit.bundle` 三语资源包完整性，执行 `codesign --force --deep --sign -` 及严格签名验证（确保 Apple Silicon 设备零 `SIGKILL` 直接运行），自动打包 **`ShionMac.dmg`**（含 `/Applications` 拖拽软链接）、**`ShionMac-macOS.zip`**（基于 `ditto` 保留 Bundle 符号链接与元数据）及 **`SHA256SUMS.txt`**，上传为 `ShionMac-macOS-Release` 构建产物。推送 `v*` 版本标签时自动启用**极速发布流水线**（跳过无头 UI 快照渲染与 iOS 模拟器构建截图，且并发策略确保发版任务绝不被中途取消），直接通过 `softprops/action-gh-release@v2` 将 `ShionMac.dmg`、`ShionMac-macOS.zip` 与 `SHA256SUMS.txt` 发布至 GitHub Releases。
+3. **按需 iOS 模拟器构建与实机三语截图验证**：在非 `v*` 发版且非纯文档变更的分支/PR 构建中（或通过 `workflow_dispatch` 的 `capture_screenshots` 参数按需控制），完成 `ShionIOS`（含内嵌 App Extensions）无签名构建，并启动 iPhone 16 Pro 模拟器分别抓取 `en`、`zh-Hans`、`ja` 实机运行截图（汇总共 21 张 PNG 上传为 `shion-ui-screenshots` 构建产物）。
 
 若后续需要启用自动化 **iOS TestFlight 真机分发** 与 **macOS 公证版（Notarized Release）** 构建，可在 GitHub 仓库的 **Settings -> Secrets and variables -> Actions** 中配置以下可选签名密钥：
 
