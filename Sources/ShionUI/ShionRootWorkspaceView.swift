@@ -22,11 +22,11 @@ public struct ShionRootWorkspaceView: View {
     @State private var selectedSection: ShionWorkspaceSection
     @State private var selectedSidebarSection: ShionWorkspaceSection?
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var selectedCardId: String?
     @State private var selectedWatchOrShelfItem: WatchesAndShelfListColumnView.SelectionItem? = .uploadDrawer
 
     @State private var showSettingsSheet: Bool = false
     @State private var showQuickAskSheet: Bool = false
+    @State private var showNewTopicSheet: Bool = false
 
     public init(store: ShionStore, initialSection: ShionWorkspaceSection = .inboxCards) {
         self.store = store
@@ -61,15 +61,58 @@ public struct ShionRootWorkspaceView: View {
         }
         .environment(\.shionLanguage, activeLang)
         .environment(\.locale, activeLang.locale)
+        .onAppear {
+            guard !isSnapshotRendering else { return }
+            let target = store.activeWorkspaceSection
+            if selectedSection != target {
+                selectedSection = target
+            }
+            if selectedSidebarSection != target {
+                selectedSidebarSection = target
+            }
+            if store.selectedCardId == nil {
+                store.selectedCardId = store.pendingCards.first?.cardId
+            }
+            if store.consumePendingSettingsRequest() {
+                showQuickAskSheet = false
+                showSettingsSheet = true
+            }
+        }
         .onChange(of: selectedSidebarSection) { _, newValue in
-            if let newValue, newValue != selectedSection {
-                selectedSection = newValue
+            if let newValue {
+                if selectedSection != newValue {
+                    selectedSection = newValue
+                }
+                if !isSnapshotRendering && store.activeWorkspaceSection != newValue {
+                    store.activeWorkspaceSection = newValue
+                }
+            } else {
+                selectedSidebarSection = selectedSection
             }
         }
         .onChange(of: selectedSection) { _, newValue in
             if selectedSidebarSection != newValue {
                 selectedSidebarSection = newValue
             }
+            if !isSnapshotRendering && store.activeWorkspaceSection != newValue {
+                store.activeWorkspaceSection = newValue
+            }
+        }
+        .onChange(of: store.activeWorkspaceSectionId) { _, _ in
+            guard !isSnapshotRendering else { return }
+            let target = store.activeWorkspaceSection
+            if selectedSection != target {
+                selectedSection = target
+            }
+            if selectedSidebarSection != target {
+                selectedSidebarSection = target
+            }
+        }
+        .onChange(of: store.settingsOpenTrigger) { _, _ in
+            guard !isSnapshotRendering else { return }
+            _ = store.consumePendingSettingsRequest()
+            showQuickAskSheet = false
+            showSettingsSheet = true
         }
         .sheet(isPresented: $showSettingsSheet) {
             NavigationStack {
@@ -85,14 +128,25 @@ public struct ShionRootWorkspaceView: View {
             QuickAskFloatingView(
                 store: store,
                 onPinnedToWorkspace: { threadId in
-                    store.selectedThreadId = threadId
+                    store.focusThread(threadId)
                     selectedSection = .threads
                     showQuickAskSheet = false
                 },
                 onClosePanel: {
                     showQuickAskSheet = false
+                },
+                onOpenSettings: {
+                    showQuickAskSheet = false
+                    showSettingsSheet = true
                 }
             )
+            .environment(\.shionLanguage, activeLang)
+            .environment(\.locale, activeLang.locale)
+        }
+        .sheet(isPresented: $showNewTopicSheet) {
+            NewTopicComposerSheet(store: store) {
+                showNewTopicSheet = false
+            }
             .environment(\.shionLanguage, activeLang)
             .environment(\.locale, activeLang.locale)
         }
@@ -127,10 +181,12 @@ public struct ShionRootWorkspaceView: View {
     // MARK: - 1. macOS & iPadOS 3-Column `NavigationSplitView`
 
     private var threeColumnSplitWorkspace: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
+        @Bindable var bindableStore = store
+
+        return NavigationSplitView(columnVisibility: $columnVisibility) {
             List(selection: $selectedSidebarSection) {
                 Section(tr("workspace.sidebar_header")) {
-                    ForEach(ShionWorkspaceSection.allCases) { section in
+                    ForEach(ShionWorkspaceSection.allCases, id: \.self) { section in
                         HStack {
                             Label(section.title(in: lang), systemImage: section.symbolName)
                             Spacer()
@@ -143,12 +199,14 @@ public struct ShionRootWorkspaceView: View {
                                     .foregroundStyle(Color.accentColor)
                             }
                         }
-                        .tag(Optional(section))
+                        .contentShape(Rectangle())
+                        .tag(section)
                     }
                 }
 
                 Section(tr("workspace.status_header")) {
                     connectionStatusRow
+                        .selectionDisabled()
                 }
             }
             .listStyle(.sidebar)
@@ -156,13 +214,16 @@ public struct ShionRootWorkspaceView: View {
             .modifier(WorkspaceToolbarModifier(
                 language: lang,
                 connectionPill: connectionToolbarPill,
-                onOpenQuickAsk: { showQuickAskSheet = true },
+                onOpenQuickAsk: {
+                    store.requestQuickAskFocus()
+                    showQuickAskSheet = true
+                },
                 onOpenSettings: { showSettingsSheet = true }
             ))
         } content: {
             switch selectedSection {
             case .inboxCards:
-                InboxCardsListColumnView(store: store, selectedCardId: $selectedCardId)
+                InboxCardsListColumnView(store: store, selectedCardId: $bindableStore.selectedCardId)
             case .threads:
                 ThreadsSidebarColumnView(store: store)
             case .watchesAndShelf:
@@ -183,7 +244,7 @@ public struct ShionRootWorkspaceView: View {
     @ViewBuilder
     private var splitInboxDetailColumn: some View {
         let activeCard: ShionCard? = {
-            if let selectedCardId,
+            if let selectedCardId = store.selectedCardId,
                let match = store.pendingCards.first(where: { $0.cardId == selectedCardId }) {
                 return match
             }
@@ -194,6 +255,7 @@ public struct ShionRootWorkspaceView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     ShionCardRendererView(card: card, store: store) {
+                        store.focusThread()
                         selectedSection = .threads
                     }
                 }
@@ -201,8 +263,36 @@ public struct ShionRootWorkspaceView: View {
             }
             .navigationTitle(card.kind.displayTitle(in: lang))
         } else {
-            InboxCardsView(store: store) {
-                selectedSection = .threads
+            ContentUnavailableView {
+                Label(tr("inbox.empty.clear_title"), systemImage: "checkmark.seal")
+            } description: {
+                Text(tr("inbox.empty.description"))
+            } actions: {
+                if store.requiresLiveConnection && !store.isConfigured {
+                    Button {
+                        showSettingsSheet = true
+                    } label: {
+                        Label(tr("workspace.toolbar.settings"), systemImage: "gearshape")
+                    }
+                    .buttonStyle(.borderedProminent)
+                } else {
+                    HStack(spacing: 10) {
+                        Button {
+                            store.requestQuickAskFocus()
+                            showQuickAskSheet = true
+                        } label: {
+                            Label(tr("workspace.toolbar.quick_ask_shortcut"), systemImage: "bolt.horizontal.circle")
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button {
+                            showNewTopicSheet = true
+                        } label: {
+                            Label(tr("threads.new_topic"), systemImage: "plus")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
             }
         }
     }
@@ -216,6 +306,24 @@ public struct ShionRootWorkspaceView: View {
                 Label(tr("workspace.empty_topic.title"), systemImage: "bubble.left.and.bubble.right")
             } description: {
                 Text(tr("workspace.empty_topic.description"))
+            } actions: {
+                HStack(spacing: 10) {
+                    Button {
+                        showNewTopicSheet = true
+                    } label: {
+                        Label(tr("threads.new_topic"), systemImage: "plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    if store.requiresLiveConnection && !store.isConfigured {
+                        Button {
+                            showSettingsSheet = true
+                        } label: {
+                            Label(tr("workspace.toolbar.settings"), systemImage: "gearshape")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
             }
         }
     }
@@ -259,12 +367,16 @@ public struct ShionRootWorkspaceView: View {
         TabView(selection: $selectedSection) {
             NavigationStack {
                 InboxCardsView(store: store) {
+                    store.focusThread()
                     selectedSection = .threads
                 }
                 .modifier(WorkspaceToolbarModifier(
                     language: lang,
                     connectionPill: connectionToolbarPill,
-                    onOpenQuickAsk: { showQuickAskSheet = true },
+                    onOpenQuickAsk: {
+                        store.requestQuickAskFocus()
+                        showQuickAskSheet = true
+                    },
                     onOpenSettings: { showSettingsSheet = true }
                 ))
             }
@@ -282,7 +394,10 @@ public struct ShionRootWorkspaceView: View {
                     .modifier(WorkspaceToolbarModifier(
                         language: lang,
                         connectionPill: connectionToolbarPill,
-                        onOpenQuickAsk: { showQuickAskSheet = true },
+                        onOpenQuickAsk: {
+                            store.requestQuickAskFocus()
+                            showQuickAskSheet = true
+                        },
                         onOpenSettings: { showSettingsSheet = true }
                     ))
             }
@@ -299,7 +414,10 @@ public struct ShionRootWorkspaceView: View {
                     .modifier(WorkspaceToolbarModifier(
                         language: lang,
                         connectionPill: connectionToolbarPill,
-                        onOpenQuickAsk: { showQuickAskSheet = true },
+                        onOpenQuickAsk: {
+                            store.requestQuickAskFocus()
+                            showQuickAskSheet = true
+                        },
                         onOpenSettings: { showSettingsSheet = true }
                     ))
             }
@@ -587,7 +705,7 @@ public struct ShionRootWorkspaceView: View {
                     symbol: nil,
                     isSelected: true
                 )
-                ForEach(ShionCardKind.allCases, id: \.rawValue) { kind in
+                ForEach(ShionCardKind.allCases, id: \.self) { kind in
                     let count = cards.filter { $0.kind == kind }.count
                     snapshotFilterCapsule(
                         title: trf("inbox.filter_kind", kind.displayTitle(in: lang), count),

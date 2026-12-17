@@ -4,12 +4,12 @@ import ShionProtocol
 import ShionKit
 
 /// Primary top-level workspace sections shared between macOS/iPadOS NavigationSplitView and iOS TabView.
-public enum ShionWorkspaceSection: String, CaseIterable, Identifiable, Sendable {
+public enum ShionWorkspaceSection: String, CaseIterable, Identifiable, Hashable, Sendable {
     case inboxCards = "inbox_cards"
     case threads = "threads"
     case watchesAndShelf = "watches_and_shelf"
 
-    public var id: String { rawValue }
+    public var id: Self { self }
 
     public var title: String {
         title(in: ShionL10n.currentLanguage)
@@ -43,6 +43,14 @@ public enum ShionWorkspaceSection: String, CaseIterable, Identifiable, Sendable 
         case .threads: return "bubble.left.and.bubble.right"
         case .watchesAndShelf: return "binoculars"
         }
+    }
+}
+
+extension ShionStore {
+    /// Typed SwiftUI wrapper over `activeWorkspaceSectionId` for reactive cross-surface section switching.
+    public var activeWorkspaceSection: ShionWorkspaceSection {
+        get { ShionWorkspaceSection(rawValue: activeWorkspaceSectionId) ?? .inboxCards }
+        set { activeWorkspaceSectionId = newValue.rawValue }
     }
 }
 

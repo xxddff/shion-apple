@@ -231,15 +231,35 @@ public struct WatchesAndShelfListColumnView: View {
         return output
     }
 
+    private struct WatchSelectionRow: Identifiable {
+        var id: SelectionItem { .watch(watch.watchId) }
+        let watch: LongHorizonWatch
+    }
+
+    private struct DocumentSelectionRow: Identifiable {
+        var id: SelectionItem { .document(document.docId) }
+        let document: ReferenceDocument
+    }
+
+    private var watchRows: [WatchSelectionRow] {
+        store.watches.map(WatchSelectionRow.init)
+    }
+
+    private var documentRows: [DocumentSelectionRow] {
+        store.referenceShelf.map(DocumentSelectionRow.init)
+    }
+
     public var body: some View {
         List(selection: $selection) {
             Section(trf("watches.section_title_count", store.watches.count)) {
-                if store.watches.isEmpty {
+                if watchRows.isEmpty {
                     Text(tr("watches.empty_short"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .selectionDisabled()
                 } else {
-                    ForEach(store.watches, id: \.watchId) { watch in
+                    ForEach(watchRows, id: \.id) { row in
+                        let watch = row.watch
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 Text(watch.title)
@@ -263,18 +283,25 @@ public struct WatchesAndShelfListColumnView: View {
                             .foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 3)
-                        .tag(SelectionItem.watch(watch.watchId))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .tag(row.id)
                     }
                 }
             }
 
             Section(trf("shelf.section_title_count", store.referenceShelf.count)) {
-                Label(tr("shelf.upload_reference_row"), systemImage: "square.and.arrow.up")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Color.accentColor)
-                    .tag(SelectionItem.uploadDrawer)
+                HStack {
+                    Label(tr("shelf.upload_reference_row"), systemImage: "square.and.arrow.up")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+                .tag(SelectionItem.uploadDrawer)
 
-                ForEach(store.referenceShelf, id: \.docId) { doc in
+                ForEach(documentRows, id: \.id) { row in
+                    let doc = row.document
                     VStack(alignment: .leading, spacing: 3) {
                         Label(doc.title, systemImage: doc.category.symbolName)
                             .font(.subheadline.weight(.medium))
@@ -284,7 +311,9 @@ public struct WatchesAndShelfListColumnView: View {
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 3)
-                    .tag(SelectionItem.document(doc.docId))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .tag(row.id)
                 }
             }
         }
@@ -538,11 +567,15 @@ public struct LongHorizonWatchCardView: View {
         isControlling = true
         Task {
             defer { isControlling = false }
-            try? await store.controlWatch(
-                watchId: watch.watchId,
-                operation: operation,
-                targetStageId: targetStageId
-            )
+            do {
+                try await store.controlWatch(
+                    watchId: watch.watchId,
+                    operation: operation,
+                    targetStageId: targetStageId
+                )
+            } catch {
+                store.recordClientError(error)
+            }
         }
     }
 }
@@ -644,7 +677,7 @@ public struct ReferenceShelfUploadDrawerView: View {
                         .foregroundStyle(.secondary)
 
                     Picker(tr("shelf.category"), selection: $category) {
-                        ForEach(ShelfRegisterPayloadCategory.allCases, id: \.rawValue) { cat in
+                        ForEach(ShelfRegisterPayloadCategory.allCases, id: \.self) { cat in
                             Text(cat.displayTitle(in: lang)).tag(cat)
                         }
                     }

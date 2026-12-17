@@ -19,7 +19,7 @@ final class ShareExtensionViewModel {
 
     private var pendingProviderCount: Int = 0
     private let uploadQueue = ShionShareUploadQueue()
-    private let keychainStore = ShionKeychainStore()
+    private let keychainStore = ShionKeychainStore(accessGroup: ShionEndpointConfig.defaultAppGroupIdentifier)
 
     func beginExtraction(providerCount: Int) {
         pendingProviderCount = providerCount

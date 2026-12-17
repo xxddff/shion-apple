@@ -177,6 +177,9 @@ public struct ConnectionSettingsView: View {
         .onAppear {
             populateFieldsFromStore()
         }
+        .onChange(of: store.endpointConfig) { _, _ in
+            populateFieldsFromStore()
+        }
     }
 
     @ViewBuilder

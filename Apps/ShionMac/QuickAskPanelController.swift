@@ -5,14 +5,37 @@ import ShionProtocol
 import ShionKit
 import ShionUI
 
-/// Borderless floating vibrancy `NSPanel` allowing key focus for Spotlight-style quick-ask input without stealing main app activation.
+/// Titled full-size vibrancy `NSPanel` with hidden window chrome so macOS Chinese/Japanese IME candidate popups,
+/// `@FocusState` auto-focus, and standard `Cmd+V` / `Cmd+A` Responder Chain editing work reliably.
 @MainActor
 final class QuickAskVibrancyPanel: NSPanel {
+    var onRequestHide: (@MainActor () -> Void)?
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
     override func cancelOperation(_ sender: Any?) {
-        orderOut(nil)
+        if let onRequestHide {
+            onRequestHide()
+        } else {
+            orderOut(nil)
+        }
+    }
+
+    override func performClose(_ sender: Any?) {
+        if let onRequestHide {
+            onRequestHide()
+        } else {
+            orderOut(nil)
+        }
+    }
+
+    override func close() {
+        if let onRequestHide {
+            onRequestHide()
+        } else {
+            orderOut(nil)
+        }
     }
 }
 
@@ -21,8 +44,10 @@ final class QuickAskVibrancyPanel: NSPanel {
 public final class QuickAskPanelController {
     private let store: ShionStore
     private let onNavigateToPinnedThread: @MainActor @Sendable (String) -> Void
+    private var openWorkspaceWindowHandler: (@MainActor () -> Void)?
     private var panel: QuickAskVibrancyPanel?
-    private var localKeyMonitor: Any?
+    nonisolated(unsafe) private var localKeyMonitor: Any?
+    private var lastShortcutToggleUptime: TimeInterval = -10.0
 
     public private(set) var isVisible: Bool = false
 
@@ -35,6 +60,17 @@ public final class QuickAskPanelController {
         installLocalShortcutMonitor()
     }
 
+    deinit {
+        if let monitor = localKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+
+    /// Registers the SwiftUI `OpenWindowAction` bridge so Quick Ask can reopen the main workspace window even after `Cmd+W`.
+    public func setOpenWorkspaceHandler(_ handler: @escaping @MainActor () -> Void) {
+        self.openWorkspaceWindowHandler = handler
+    }
+
     public func togglePanel() {
         if let panel, panel.isVisible {
             hidePanel()
@@ -43,13 +79,23 @@ public final class QuickAskPanelController {
         }
     }
 
+    private func togglePanelFromShortcut() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastShortcutToggleUptime >= 0.12 else { return }
+        lastShortcutToggleUptime = now
+        togglePanel()
+    }
+
     public func showPanel() {
         let targetPanel = ensurePanel()
         refreshPanelLocalization()
-        centerInUpperScreen(targetPanel)
-        targetPanel.makeKeyAndOrderFront(nil)
+        if !targetPanel.isVisible {
+            centerInUpperScreen(targetPanel)
+        }
         NSApp.activate(ignoringOtherApps: true)
+        targetPanel.makeKeyAndOrderFront(nil)
         isVisible = true
+        store.requestQuickAskFocus()
     }
 
     public func hidePanel() {
@@ -70,14 +116,20 @@ public final class QuickAskPanelController {
         let contentRect = NSRect(x: 0, y: 0, width: 660, height: 440)
         let created = QuickAskVibrancyPanel(
             contentRect: contentRect,
-            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView, .resizable],
+            styleMask: [.titled, .closable, .fullSizeContentView, .resizable],
             backing: .buffered,
             defer: false
         )
+        created.isReleasedWhenClosed = false
         created.title = ShionL10n.string(
             "mac.quickask.panel_title",
             language: ShionLocaleManager.shared.resolvedLanguage
         )
+        created.titleVisibility = .hidden
+        created.titlebarAppearsTransparent = true
+        created.standardWindowButton(.closeButton)?.isHidden = true
+        created.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        created.standardWindowButton(.zoomButton)?.isHidden = true
         created.level = .floating
         created.isFloatingPanel = true
         created.hidesOnDeactivate = false
@@ -86,6 +138,9 @@ public final class QuickAskPanelController {
         created.hasShadow = true
         created.isMovableByWindowBackground = true
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        created.onRequestHide = { [weak self] in
+            self?.hidePanel()
+        }
 
         let visualEffect = NSVisualEffectView(frame: contentRect)
         visualEffect.autoresizingMask = [.width, .height]
@@ -101,12 +156,23 @@ public final class QuickAskPanelController {
             onPinnedToWorkspace: { [weak self] threadId in
                 guard let self else { return }
                 self.hidePanel()
+                self.store.focusThread(threadId)
+                self.openWorkspaceWindowHandler?()
                 self.onNavigateToPinnedThread(threadId)
+                NSApp.activate(ignoringOtherApps: true)
             },
             onClosePanel: { [weak self] in
                 self?.hidePanel()
+            },
+            onOpenSettings: { [weak self] in
+                guard let self else { return }
+                self.hidePanel()
+                self.store.requestOpenSettings()
+                self.openWorkspaceWindowHandler?()
+                NSApp.activate(ignoringOtherApps: true)
             }
         )
+        .shionLocaleScope()
 
         let hostingView = NSHostingView(rootView: quickAskView)
         hostingView.frame = visualEffect.bounds
@@ -130,11 +196,19 @@ public final class QuickAskPanelController {
     private func installLocalShortcutMonitor() {
         guard localKeyMonitor == nil else { return }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            // Option + Space (virtual keyCode 49 = Space)
-            if event.keyCode == 49 && flags == [.option] {
-                Task { @MainActor [weak self] in
-                    self?.togglePanel()
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            // Option + Space (virtual keyCode 49 = Space), ignoring Caps Lock / Function / NumPad flags.
+            if event.keyCode == 49 && modifiers == [.option] {
+                if !event.isARepeat {
+                    if Thread.isMainThread {
+                        MainActor.assumeIsolated {
+                            self?.togglePanelFromShortcut()
+                        }
+                    } else {
+                        Task { @MainActor [weak self] in
+                            self?.togglePanelFromShortcut()
+                        }
+                    }
                 }
                 return nil
             }

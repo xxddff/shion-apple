@@ -8,26 +8,31 @@ public struct QuickAskFloatingView: View {
     public let store: ShionStore
     public var onPinnedToWorkspace: (@MainActor @Sendable (String) -> Void)?
     public var onClosePanel: (@MainActor @Sendable () -> Void)?
+    public var onOpenSettings: (@MainActor @Sendable () -> Void)?
 
     @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.colorScheme) private var colorScheme
 
+    @FocusState private var isPromptFieldFocused: Bool
     @State private var promptText: String = ""
     @State private var primaryModel: ModelSlotId = .auto
     @State private var compareModels: [ModelSlotId] = []
     @State private var showCompareSelector: Bool = false
     @State private var pinDomain: DomainTag = .general
     @State private var isSubmitting: Bool = false
+    @State private var localErrorMessage: String?
 
     public init(
         store: ShionStore,
         onPinnedToWorkspace: (@MainActor @Sendable (String) -> Void)? = nil,
-        onClosePanel: (@MainActor @Sendable () -> Void)? = nil
+        onClosePanel: (@MainActor @Sendable () -> Void)? = nil,
+        onOpenSettings: (@MainActor @Sendable () -> Void)? = nil
     ) {
         self.store = store
         self.onPinnedToWorkspace = onPinnedToWorkspace
         self.onClosePanel = onClosePanel
+        self.onOpenSettings = onOpenSettings
     }
 
     private var lang: ShionLanguage {
@@ -96,10 +101,34 @@ public struct QuickAskFloatingView: View {
         }
         .environment(\.shionLanguage, activeLang)
         .environment(\.locale, activeLang.locale)
+        .onAppear {
+            guard !isSnapshotRendering else { return }
+            focusPromptField()
+        }
+        .onChange(of: store.quickAskFocusTrigger) { _, _ in
+            guard !isSnapshotRendering else { return }
+            focusPromptField()
+        }
+        .onChange(of: store.connectionState) { _, newState in
+            if newState == .connected {
+                localErrorMessage = nil
+            }
+        }
+    }
+
+    private func focusPromptField() {
+        isPromptFieldFocused = true
+        Task { @MainActor in
+            isPromptFieldFocused = true
+        }
     }
 
     private var panelCoreBody: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if !isSnapshotRendering {
+                connectionOrErrorStrip
+            }
+
             urgentMicroAskStrip
 
             promptBarSection
@@ -115,6 +144,89 @@ public struct QuickAskFloatingView: View {
             Divider()
 
             footerToolbar
+        }
+    }
+
+    // MARK: - Inline Connection / Error Feedback Strip
+
+    @ViewBuilder
+    private var connectionOrErrorStrip: some View {
+        let needsLiveTransportWarning = store.requiresLiveConnection && store.connectionState != .connected
+        if let localErrorMessage {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text(localErrorMessage)
+                    .font(.caption)
+                    .lineLimit(2)
+                Spacer(minLength: 6)
+                if store.isConfigured && store.connectionState == .disconnected {
+                    Button(tr("workspace.reconnect")) {
+                        localErrorMessage = nil
+                        Task {
+                            await store.connect()
+                        }
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .shionActionButton(size: .mini)
+                }
+                Button(tr("workspace.toolbar.settings")) {
+                    triggerOpenSettings()
+                }
+                .font(.caption2.weight(.semibold))
+                .shionActionButton(prominent: !store.isConfigured, size: .mini)
+
+                Button {
+                    self.localErrorMessage = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color.red.opacity(0.12))
+
+            Divider()
+        } else if needsLiveTransportWarning {
+            HStack(spacing: 8) {
+                Image(systemName: store.isConfigured ? "wifi.exclamationmark" : "gear.badge.questionmark")
+                    .foregroundStyle(.orange)
+                Text(tr(store.isConfigured ? "threads.offline_banner" : "threads.unconfigured_banner"))
+                    .font(.caption)
+                    .lineLimit(2)
+                Spacer(minLength: 6)
+                if store.isConfigured && store.connectionState == .disconnected {
+                    Button(tr("workspace.reconnect")) {
+                        Task {
+                            await store.connect()
+                        }
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .shionActionButton(prominent: true, size: .mini)
+                }
+                Button(tr("workspace.toolbar.settings")) {
+                    triggerOpenSettings()
+                }
+                .font(.caption2.weight(.semibold))
+                .shionActionButton(prominent: !store.isConfigured, size: .mini)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color.orange.opacity(0.12))
+
+            Divider()
+        }
+    }
+
+    private func triggerOpenSettings() {
+        if let onOpenSettings {
+            onOpenSettings()
+        } else {
+            onClosePanel?()
+            store.requestOpenSettings()
         }
     }
 
@@ -135,7 +247,12 @@ public struct QuickAskFloatingView: View {
                         ForEach(Array(options.prefix(3)), id: \.optionId) { option in
                             Button {
                                 Task {
-                                    try? await store.selectCardOption(card: urgentCard, optionId: option.optionId)
+                                    do {
+                                        try await store.selectCardOption(card: urgentCard, optionId: option.optionId)
+                                        localErrorMessage = nil
+                                    } catch {
+                                        localErrorMessage = store.recordClientError(error)
+                                    }
                                 }
                             } label: {
                                 Text(option.label)
@@ -202,12 +319,14 @@ public struct QuickAskFloatingView: View {
                 TextField(tr("quickask.placeholder"), text: $promptText)
                     .textFieldStyle(.plain)
                     .font(.body)
+                    .focused($isPromptFieldFocused)
+                    .submitLabel(.send)
                     .onSubmit {
                         submitQuickAsk()
                     }
 
                 Menu {
-                    ForEach(ModelSlotId.interactiveCases, id: \.rawValue) { slot in
+                    ForEach(ModelSlotId.interactiveCases, id: \.self) { slot in
                         Button {
                             primaryModel = slot
                         } label: {
@@ -259,7 +378,11 @@ public struct QuickAskFloatingView: View {
             if isScratchStreaming, let scratch = activeScratch {
                 Button {
                     Task {
-                        try? await store.abortThread(threadId: scratch.threadId)
+                        do {
+                            try await store.abortThread(threadId: scratch.threadId)
+                        } catch {
+                            localErrorMessage = store.recordClientError(error)
+                        }
                     }
                 } label: {
                     Image(systemName: "stop.circle.fill")
@@ -290,7 +413,7 @@ public struct QuickAskFloatingView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
 
-            ForEach(ModelSlotId.comparableCases, id: \.rawValue) { slot in
+            ForEach(ModelSlotId.comparableCases, id: \.self) { slot in
                 let isSelected = compareModels.contains(slot)
                 Button {
                     compareModels = ShionCompareModelSelection.toggle(slot, in: compareModels)
@@ -421,7 +544,7 @@ public struct QuickAskFloatingView: View {
                     .fixedSize(horizontal: true, vertical: false)
                 } else {
                     Picker(tr("quickask.domain"), selection: $pinDomain) {
-                        ForEach(DomainTag.allCases, id: \.rawValue) { domain in
+                        ForEach(DomainTag.allCases, id: \.self) { domain in
                             Text(domain.displayTitle(in: lang)).tag(domain)
                         }
                     }
@@ -463,16 +586,24 @@ public struct QuickAskFloatingView: View {
     private func submitQuickAsk() {
         let trimmed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isSubmitting else { return }
+        localErrorMessage = nil
         promptText = ""
         isSubmitting = true
         let compare = compareModels.count > 1 ? compareModels : nil
         Task {
             defer { isSubmitting = false }
-            try? await store.sendQuickAsk(
-                prompt: trimmed,
-                primaryModel: primaryModel,
-                compareModels: compare
-            )
+            do {
+                try await store.sendQuickAsk(
+                    prompt: trimmed,
+                    primaryModel: primaryModel,
+                    compareModels: compare
+                )
+            } catch {
+                if promptText.isEmpty {
+                    promptText = trimmed
+                }
+                localErrorMessage = store.recordClientError(error)
+            }
         }
     }
 
@@ -487,15 +618,20 @@ public struct QuickAskFloatingView: View {
             return tr("quickask.default_pinned_title")
         }()
 
+        localErrorMessage = nil
         Task {
-            try? await store.pinThread(
-                threadId: scratch.threadId,
-                pinned: true,
-                title: derivedTitle,
-                domain: pinDomain
-            )
-            store.resetScratchThread()
-            onPinnedToWorkspace?(scratch.threadId)
+            do {
+                try await store.pinThread(
+                    threadId: scratch.threadId,
+                    pinned: true,
+                    title: derivedTitle,
+                    domain: pinDomain
+                )
+                store.resetScratchThread()
+                onPinnedToWorkspace?(scratch.threadId)
+            } catch {
+                localErrorMessage = store.recordClientError(error)
+            }
         }
     }
 }

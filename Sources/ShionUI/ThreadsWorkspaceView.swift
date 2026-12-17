@@ -1,6 +1,9 @@
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
 import ShionProtocol
 import ShionKit
 
@@ -29,46 +32,49 @@ public struct ThreadsSidebarColumnView: View {
     public var body: some View {
         @Bindable var bindableStore = store
 
-        Group {
+        List(selection: $bindableStore.selectedThreadId) {
             if domainGroups.isEmpty {
-                ContentUnavailableView {
-                    Label(tr("threads.empty.title"), systemImage: "bubble.left.and.bubble.right")
-                } description: {
-                    Text(tr("threads.empty.sidebar_desc"))
-                } actions: {
-                    Button {
-                        showNewTopicSheet = true
-                    } label: {
-                        Label(tr("threads.new_topic"), systemImage: "plus")
-                    }
-                    .buttonStyle(.borderedProminent)
+                Section {
+                    Label(tr("threads.empty.title"), systemImage: "pin.slash")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .selectionDisabled()
                 }
             } else {
-                List(selection: $bindableStore.selectedThreadId) {
-                    ForEach(domainGroups) { group in
-                        Section {
-                            ForEach(group.threads, id: \.threadId) { thread in
-                                ThreadSidebarRowView(thread: thread)
-                                    .tag(thread.threadId)
-                                    .swipeActions(edge: .trailing) {
-                                        Button(role: .destructive) {
-                                            Task {
-                                                try? await store.archiveThread(threadId: thread.threadId)
+                ForEach(domainGroups) { group in
+                    Section {
+                        ForEach(group.threads, id: \.threadId) { thread in
+                            ThreadSidebarRowView(thread: thread)
+                                .contentShape(Rectangle())
+                                .tag(thread.threadId)
+                                .swipeActions(edge: .trailing) {
+                                    Button(role: .destructive) {
+                                        Task {
+                                            do {
+                                                try await store.archiveThread(threadId: thread.threadId)
+                                            } catch {
+                                                store.recordClientError(error)
                                             }
-                                        } label: {
-                                            Label(tr("threads.archive"), systemImage: "archivebox")
                                         }
+                                    } label: {
+                                        Label(tr("threads.archive"), systemImage: "archivebox")
                                     }
-                            }
-                        } header: {
-                            Label(group.domain.displayTitle(in: lang), systemImage: group.domain.symbolName)
-                                .foregroundStyle(group.domain.tintColor)
+                                }
                         }
+                    } header: {
+                        Label(group.domain.displayTitle(in: lang), systemImage: group.domain.symbolName)
+                            .foregroundStyle(group.domain.tintColor)
                     }
                 }
             }
         }
         .navigationTitle(ShionWorkspaceSection.threads.title(in: lang))
+        .onAppear {
+            syncSelectedThreadIfNeeded()
+        }
+        .onChange(of: store.sidebarThreads.map(\.threadId)) { _, _ in
+            syncSelectedThreadIfNeeded()
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -85,6 +91,16 @@ public struct ThreadsSidebarColumnView: View {
             .environment(\.shionLanguage, lang)
             .environment(\.locale, lang.locale)
         }
+    }
+
+    private func syncSelectedThreadIfNeeded() {
+        let eligible = store.sidebarThreads
+        guard !eligible.isEmpty else { return }
+        if let current = store.selectedThreadId,
+           store.allThreads.contains(where: { $0.threadId == current }) {
+            return
+        }
+        store.selectedThreadId = eligible.first?.threadId
     }
 }
 
@@ -138,7 +154,11 @@ public struct ThreadsWorkspaceView: View {
                                 .swipeActions(edge: .trailing) {
                                     Button(role: .destructive) {
                                         Task {
-                                            try? await store.archiveThread(threadId: thread.threadId)
+                                            do {
+                                                try await store.archiveThread(threadId: thread.threadId)
+                                            } catch {
+                                                store.recordClientError(error)
+                                            }
                                         }
                                     } label: {
                                         Label(tr("threads.archive"), systemImage: "archivebox")
@@ -210,6 +230,8 @@ private struct ThreadSidebarRowView: View {
             }
         }
         .padding(.vertical, 3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
@@ -231,6 +253,7 @@ public struct ThreadConversationDetailView: View {
     @State private var forkEntryIdTarget: String = "head"
     @State private var forkBranchLabel: String = ""
 
+    @FocusState private var isComposerFocused: Bool
     @State private var composerText: String = ""
     @State private var selectedModel: ModelSlotId = .auto
     @State private var compareModels: [ModelSlotId] = []
@@ -565,7 +588,11 @@ public struct ThreadConversationDetailView: View {
 
                     Button(role: .destructive) {
                         Task {
-                            try? await store.abortThread(threadId: liveThread.threadId)
+                            do {
+                                try await store.abortThread(threadId: liveThread.threadId)
+                            } catch {
+                                store.recordClientError(error)
+                            }
                         }
                     } label: {
                         Label(tr("threads.abort"), systemImage: "stop.circle.fill")
@@ -619,7 +646,7 @@ public struct ThreadConversationDetailView: View {
                     )
                 } else {
                     Picker(tr("threads.primary_model_picker"), selection: $selectedModel) {
-                        ForEach(ModelSlotId.interactiveCases, id: \.rawValue) { slot in
+                        ForEach(ModelSlotId.interactiveCases, id: \.self) { slot in
                             Text(slot.shortLabel(in: lang)).tag(slot)
                         }
                     }
@@ -672,7 +699,7 @@ public struct ThreadConversationDetailView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
 
-                    ForEach(ModelSlotId.comparableCases, id: \.rawValue) { slot in
+                    ForEach(ModelSlotId.comparableCases, id: \.self) { slot in
                         let selected = activeCompareList.contains(slot)
                         Button {
                             compareModels = ShionCompareModelSelection.toggle(slot, in: compareModels)
@@ -717,6 +744,35 @@ public struct ThreadConversationDetailView: View {
                 }
             }
 
+            if !isSnapshotRendering && store.requiresLiveConnection && store.connectionState != .connected {
+                HStack(spacing: 8) {
+                    Image(systemName: store.isConfigured ? "wifi.exclamationmark" : "gear.badge.questionmark")
+                        .foregroundStyle(.orange)
+                    Text(tr(store.isConfigured ? "threads.offline_banner" : "threads.unconfigured_banner"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Spacer(minLength: 6)
+                    if store.isConfigured && store.connectionState == .disconnected {
+                        Button(tr("workspace.reconnect")) {
+                            Task {
+                                await store.connect()
+                            }
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .shionActionButton(prominent: true, size: .mini)
+                    }
+                    Button(tr("workspace.toolbar.settings")) {
+                        store.requestOpenSettings()
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .shionActionButton(prominent: !store.isConfigured, size: .mini)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
             HStack(alignment: .center, spacing: 10) {
                 if isSnapshotRendering {
                     Text(composerText.isEmpty ? tr("threads.composer_placeholder") : composerText)
@@ -734,13 +790,7 @@ public struct ThreadConversationDetailView: View {
                                 .strokeBorder(ShionTheme.elevatedCardBorder(for: colorScheme), lineWidth: 1)
                         )
                 } else {
-                    TextField(
-                        tr("threads.composer_placeholder"),
-                        text: $composerText,
-                        axis: .vertical
-                    )
-                    .lineLimit(1...6)
-                    .textFieldStyle(.roundedBorder)
+                    composerInputTextField
                 }
 
                 Button {
@@ -757,6 +807,41 @@ public struct ThreadConversationDetailView: View {
         }
         .padding(12)
         .shionBarChrome()
+    }
+
+    private var composerInputTextField: some View {
+        let baseField = TextField(
+            tr("threads.composer_placeholder"),
+            text: $composerText,
+            axis: .vertical
+        )
+        .lineLimit(1...6)
+        .textFieldStyle(.roundedBorder)
+        .focused($isComposerFocused)
+        .submitLabel(.send)
+        .onSubmit {
+            if canSendPrompt {
+                submitPrompt()
+            }
+        }
+
+        #if os(macOS)
+        return baseField.onKeyPress(.return, phases: .down) { keyPress in
+            if let client = NSApp.keyWindow?.firstResponder as? NSTextInputClient,
+               client.hasMarkedText() {
+                return .ignored
+            }
+            if keyPress.modifiers.contains(.shift) || keyPress.modifiers.contains(.option) {
+                return .ignored
+            }
+            if canSendPrompt {
+                submitPrompt()
+            }
+            return .handled
+        }
+        #else
+        return baseField
+        #endif
     }
 
     private var attachmentStagingBar: some View {
@@ -825,11 +910,15 @@ public struct ThreadConversationDetailView: View {
                         let entryId = forkEntryIdTarget
                         showForkSheet = false
                         Task {
-                            try? await store.forkThread(
-                                threadId: liveThread.threadId,
-                                fromEntryId: entryId,
-                                branchLabel: label.isEmpty ? nil : label
-                            )
+                            do {
+                                try await store.forkThread(
+                                    threadId: liveThread.threadId,
+                                    fromEntryId: entryId,
+                                    branchLabel: label.isEmpty ? nil : label
+                                )
+                            } catch {
+                                store.recordClientError(error)
+                            }
                         }
                     }
                 }
@@ -849,7 +938,11 @@ public struct ThreadConversationDetailView: View {
         let updated = draftConsensusText.trimmingCharacters(in: .whitespacesAndNewlines)
         isEditingConsensus = false
         Task {
-            try? await store.updateConsensusSummary(threadId: liveThread.threadId, summary: updated)
+            do {
+                try await store.updateConsensusSummary(threadId: liveThread.threadId, summary: updated)
+            } catch {
+                store.recordClientError(error)
+            }
         }
     }
 
@@ -859,28 +952,47 @@ public struct ThreadConversationDetailView: View {
         steerInstruction = ""
         showSteerField = false
         Task {
-            try? await store.steerThread(threadId: liveThread.threadId, instruction: instruction)
+            do {
+                try await store.steerThread(threadId: liveThread.threadId, instruction: instruction)
+            } catch {
+                if steerInstruction.isEmpty {
+                    steerInstruction = instruction
+                    showSteerField = true
+                }
+                store.recordClientError(error)
+            }
         }
     }
 
     private func submitPrompt() {
         let text = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !stagedAttachments.isEmpty else { return }
-        let attachments = stagedAttachments.isEmpty ? nil : stagedAttachments
+        let attachmentsSnapshot = stagedAttachments
+        let attachments = attachmentsSnapshot.isEmpty ? nil : attachmentsSnapshot
         let compare = compareModels.count > 1 ? compareModels : nil
 
         composerText = ""
         stagedAttachments = []
 
         Task {
-            try? await store.sendPrompt(
-                threadId: liveThread.threadId,
-                content: text,
-                branchId: liveThread.activeBranchId,
-                modelOverride: selectedModel,
-                compareModels: compare,
-                attachments: attachments
-            )
+            do {
+                try await store.sendPrompt(
+                    threadId: liveThread.threadId,
+                    content: text,
+                    branchId: liveThread.activeBranchId,
+                    modelOverride: selectedModel,
+                    compareModels: compare,
+                    attachments: attachments
+                )
+            } catch {
+                if composerText.isEmpty {
+                    composerText = text
+                }
+                if stagedAttachments.isEmpty && !attachmentsSnapshot.isEmpty {
+                    stagedAttachments = attachmentsSnapshot
+                }
+                store.recordClientError(error)
+            }
         }
     }
 
@@ -1117,9 +1229,9 @@ private struct ThreadModelResponseColumn: View {
     }
 }
 
-private struct NewTopicComposerSheet: View {
-    let store: ShionStore
-    let onFinish: @MainActor @Sendable () -> Void
+public struct NewTopicComposerSheet: View {
+    public let store: ShionStore
+    public let onFinish: @MainActor @Sendable () -> Void
 
     @Environment(\.shionLanguage) private var envLanguage
     @State private var title: String = ""
@@ -1127,6 +1239,12 @@ private struct NewTopicComposerSheet: View {
     @State private var primaryModel: ModelSlotId = .auto
     @State private var initialPrompt: String = ""
     @State private var isCreating: Bool = false
+    @State private var creationError: String?
+
+    public init(store: ShionStore, onFinish: @escaping @MainActor @Sendable () -> Void) {
+        self.store = store
+        self.onFinish = onFinish
+    }
 
     private var lang: ShionLanguage {
         envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
@@ -1136,18 +1254,18 @@ private struct NewTopicComposerSheet: View {
         ShionL10n.string(key, language: lang)
     }
 
-    var body: some View {
+    public var body: some View {
         NavigationStack {
             Form {
                 Section(tr("threads.new_sheet.identity_section")) {
                     TextField(tr("threads.new_sheet.title_placeholder"), text: $title)
                     Picker(tr("threads.new_sheet.domain"), selection: $domain) {
-                        ForEach(DomainTag.allCases, id: \.rawValue) { tag in
+                        ForEach(DomainTag.allCases, id: \.self) { tag in
                             Label(tag.displayTitle(in: lang), systemImage: tag.symbolName).tag(tag)
                         }
                     }
                     Picker(tr("threads.primary_model_picker"), selection: $primaryModel) {
-                        ForEach(ModelSlotId.interactiveCases, id: \.rawValue) { slot in
+                        ForEach(ModelSlotId.interactiveCases, id: \.self) { slot in
                             Text(slot.shortLabel(in: lang)).tag(slot)
                         }
                     }
@@ -1156,6 +1274,14 @@ private struct NewTopicComposerSheet: View {
                 Section(tr("threads.new_sheet.opening_section")) {
                     TextField(tr("threads.new_sheet.opening_placeholder"), text: $initialPrompt, axis: .vertical)
                         .lineLimit(3...7)
+                }
+
+                if let creationError {
+                    Section {
+                        Label(creationError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -1181,17 +1307,22 @@ private struct NewTopicComposerSheet: View {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty else { return }
         let trimmedPrompt = initialPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        creationError = nil
         isCreating = true
         Task {
             defer { isCreating = false }
-            _ = try? await store.createThread(
-                mode: .pinned,
-                title: trimmedTitle,
-                domain: domain,
-                primaryModel: primaryModel,
-                initialPrompt: trimmedPrompt.isEmpty ? nil : trimmedPrompt
-            )
-            onFinish()
+            do {
+                _ = try await store.createThread(
+                    mode: .pinned,
+                    title: trimmedTitle,
+                    domain: domain,
+                    primaryModel: primaryModel,
+                    initialPrompt: trimmedPrompt.isEmpty ? nil : trimmedPrompt
+                )
+                onFinish()
+            } catch {
+                creationError = store.recordClientError(error)
+            }
         }
     }
 }

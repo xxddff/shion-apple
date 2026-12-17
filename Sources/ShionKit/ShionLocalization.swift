@@ -2,13 +2,13 @@ import Foundation
 import Observation
 
 /// Supported UI language preferences for Shion across macOS, iOS, iPadOS, and App Extensions.
-public enum ShionLanguage: String, Codable, Sendable, Equatable, CaseIterable, Identifiable {
+public enum ShionLanguage: String, Codable, Sendable, Equatable, Hashable, CaseIterable, Identifiable {
     case system = "system"
     case zhHans = "zh-Hans"
     case ja = "ja"
     case en = "en"
 
-    public var id: String { rawValue }
+    public var id: Self { self }
 
     /// Concrete localization bundle codes (excluding `.system`).
     public static let concreteCases: [ShionLanguage] = [.en, .zhHans, .ja]

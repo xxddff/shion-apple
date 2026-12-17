@@ -121,7 +121,11 @@ public struct SilentUndoBanner: View {
         pendingUndoIds.insert(entry.auditId)
         Task {
             defer { pendingUndoIds.remove(entry.auditId) }
-            try? await store.undoAudit(entry)
+            do {
+                try await store.undoAudit(entry)
+            } catch {
+                store.recordClientError(error)
+            }
         }
     }
 }
@@ -234,7 +238,7 @@ public struct InboxCardsView: View {
                 ) {
                     selectedKindFilter = nil
                 }
-                ForEach(ShionCardKind.allCases, id: \.rawValue) { kind in
+                ForEach(ShionCardKind.allCases, id: \.self) { kind in
                     let count = store.pendingCards.filter { $0.kind == kind }.count
                     filterPill(
                         title: trf("inbox.filter_kind", kind.displayTitle(in: lang), count),
@@ -311,15 +315,14 @@ public struct InboxCardsListColumnView: View {
                     .padding(10)
             }
 
-            if store.pendingCards.isEmpty {
-                ContentUnavailableView {
-                    Label(tr("inbox.empty.clear_title"), systemImage: "checkmark.seal")
-                } description: {
-                    Text(tr("inbox.empty.no_pending_short"))
-                }
-            } else {
-                List(selection: $selectedCardId) {
-                    Section(trf("inbox.pending_decisions", store.pendingCards.count)) {
+            List(selection: $selectedCardId) {
+                Section(trf("inbox.pending_decisions", store.pendingCards.count)) {
+                    if store.pendingCards.isEmpty {
+                        Label(tr("inbox.empty.no_pending_short"), systemImage: "checkmark.circle")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .selectionDisabled()
+                    } else {
                         ForEach(store.pendingCards, id: \.cardId) { card in
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 6) {
@@ -342,13 +345,56 @@ public struct InboxCardsListColumnView: View {
                                     .lineLimit(2)
                             }
                             .padding(.vertical, 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                             .tag(card.cardId)
+                        }
+                    }
+                }
+
+                if !store.resolvedCards.isEmpty {
+                    Section(trf("inbox.recently_resolved", store.resolvedCards.count)) {
+                        ForEach(Array(store.resolvedCards.prefix(8)), id: \.cardId) { resolved in
+                            HStack(spacing: 8) {
+                                Image(systemName: resolved.kind.symbolName)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(resolved.title)
+                                        .font(.caption.weight(.medium))
+                                        .lineLimit(1)
+                                    Text(resolved.status.displayTitle(in: lang))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+                            .padding(.vertical, 2)
+                            .selectionDisabled()
                         }
                     }
                 }
             }
         }
         .navigationTitle(ShionWorkspaceSection.inboxCards.title(in: lang))
+        .onAppear {
+            syncSelectedCardIfNeeded()
+        }
+        .onChange(of: store.pendingCards.map(\.cardId)) { _, _ in
+            syncSelectedCardIfNeeded()
+        }
+    }
+
+    private func syncSelectedCardIfNeeded() {
+        guard !store.pendingCards.isEmpty else {
+            selectedCardId = nil
+            return
+        }
+        if let current = selectedCardId,
+           store.pendingCards.contains(where: { $0.cardId == current }) {
+            return
+        }
+        selectedCardId = store.pendingCards.first?.cardId
     }
 }
 
@@ -951,7 +997,11 @@ public struct ShionCardRendererView: View {
         isExecutingAction = true
         Task {
             defer { isExecutingAction = false }
-            try? await operation()
+            do {
+                try await operation()
+            } catch {
+                store.recordClientError(error)
+            }
         }
     }
 }

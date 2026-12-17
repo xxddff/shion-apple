@@ -149,10 +149,29 @@ public final class ShionStore {
     /// Explicitly uploaded Reference Shelf anchor documents (`Set-Diff Reconciler` inputs).
     public private(set) var referenceShelf: [ReferenceDocument] = []
 
+    public nonisolated static let inboxCardsSectionId = "inbox_cards"
+    public nonisolated static let threadsSectionId = "threads"
+    public nonisolated static let watchesAndShelfSectionId = "watches_and_shelf"
+
+    /// Currently active top-level workspace section (`"inbox_cards"`, `"threads"`, or `"watches_and_shelf"`),
+    /// shared across `ShionRootWorkspaceView`, `MenuBarExtra`, `QuickAskPanelController`, and card/thread transitions.
+    public var activeWorkspaceSectionId: String = "inbox_cards"
+    /// Currently focused pending card in `InboxCardsListColumnView` / `ShionRootWorkspaceView`.
+    public var selectedCardId: String?
     /// Currently focused thread in `ThreadsWorkspaceView` (publicly mutable for SwiftUI `$store.selectedThreadId` bindings).
     public var selectedThreadId: String?
     /// Active `scratch` thread backing the `Option+Space` floating quick-ask panel.
     public var activeScratchThreadId: String?
+
+    /// Monotonic focus counter bumped whenever `QuickAskPanelController.showPanel()` requests text field focus.
+    public private(set) var quickAskFocusTrigger: Int = 0
+    /// Monotonic counter bumped when a disconnected/unconfigured surface requests opening `ConnectionSettingsView`.
+    public private(set) var settingsOpenTrigger: Int = 0
+    /// Latched request flag consumed by `ShionRootWorkspaceView` on mount so closed-window -> Settings handoffs open immediately.
+    public private(set) var hasPendingSettingsRequest: Bool = false
+    /// When `true` (live non-demo app instances), outbound commands require an active connected transport (or REST fallback)
+    /// rather than succeeding silently offline.
+    public var requiresLiveConnection: Bool = false
 
     /// Live streaming & completed turns indexed by `ShionBranchKey(threadId, branchId)`.
     public private(set) var turnsByBranch: [ShionBranchKey: [ShionConversationTurn]] = [:]
@@ -174,6 +193,7 @@ public final class ShionStore {
     @ObservationIgnored private var envelopeStreamTask: Task<Void, Never>?
     @ObservationIgnored private var stateStreamTask: Task<Void, Never>?
     @ObservationIgnored private var pendingScratchSeed: PendingScratchSeed?
+    @ObservationIgnored private var pendingPinnedThreadIds: [String] = []
 
     private struct PendingScratchSeed: Sendable {
         let prompt: String
@@ -518,6 +538,11 @@ public final class ShionStore {
             for await state in states {
                 guard let strongSelf = self else { return }
                 strongSelf.connectionState = state
+                if state == .connected,
+                   let code = strongSelf.lastError?.code,
+                   (code == "NOT_CONNECTED" || code == "NOT_CONFIGURED") {
+                    strongSelf.lastError = nil
+                }
             }
         }
 
@@ -560,9 +585,100 @@ public final class ShionStore {
         lastError = nil
     }
 
+    // MARK: - Cross-Surface Navigation & UI Coordination
+
+    /// Switches the workspace to `Inbox Cards` and optionally focuses a specific pending `cardId`.
+    public func focusInboxCard(_ cardId: String? = nil) {
+        activeWorkspaceSectionId = Self.inboxCardsSectionId
+        if let cardId {
+            selectedCardId = cardId
+        } else if selectedCardId == nil {
+            selectedCardId = pendingCards.first?.cardId
+        }
+    }
+
+    /// Switches the workspace to `Threads` and optionally selects `threadId`.
+    public func focusThread(_ threadId: String? = nil) {
+        activeWorkspaceSectionId = Self.threadsSectionId
+        if let threadId {
+            selectedThreadId = threadId
+        } else if selectedThreadId == nil {
+            selectedThreadId = sidebarThreads.first?.threadId
+        }
+    }
+
+    /// Switches the workspace to `Watches & Shelf`.
+    public func focusWatchesAndShelf() {
+        activeWorkspaceSectionId = Self.watchesAndShelfSectionId
+    }
+
+    /// Signals `QuickAskFloatingView` to focus its prompt `TextField`.
+    public func requestQuickAskFocus() {
+        quickAskFocusTrigger &+= 1
+    }
+
+    /// Signals the active workspace scene to present `ConnectionSettingsView`.
+    public func requestOpenSettings() {
+        hasPendingSettingsRequest = true
+        settingsOpenTrigger &+= 1
+    }
+
+    /// Consumes and clears any pending request to present `ConnectionSettingsView`.
+    public func consumePendingSettingsRequest() -> Bool {
+        guard hasPendingSettingsRequest else { return false }
+        hasPendingSettingsRequest = false
+        return true
+    }
+
+    /// Surfaces a client-side transport or action error in `lastError` with localized user feedback.
+    @discardableResult
+    public func recordClientError(
+        _ error: any Error,
+        code: String? = nil,
+        recoverable: Bool = true
+    ) -> String {
+        let resolvedCode: String
+        let message: String
+
+        if let wsError = error as? ShionWebSocketError {
+            switch wsError {
+            case .notConnected, .connectionClosed:
+                if !isConfigured {
+                    resolvedCode = code ?? "NOT_CONFIGURED"
+                    message = ShionL10n.string("error.client.not_configured")
+                } else {
+                    resolvedCode = code ?? "NOT_CONNECTED"
+                    message = ShionL10n.string("error.client.not_connected")
+                }
+            case .serverError(let payload):
+                lastError = payload
+                return payload.message
+            default:
+                resolvedCode = code ?? "TRANSPORT_ERROR"
+                message = wsError.localizedDescription
+            }
+        } else if let extError = error as? ShionExtensionError, extError == .missingEndpointConfig {
+            resolvedCode = code ?? "NOT_CONFIGURED"
+            message = ShionL10n.string("error.client.not_configured")
+        } else {
+            resolvedCode = code ?? "ACTION_ERROR"
+            message = error.localizedDescription
+        }
+
+        lastError = ServerErrorPayload(
+            code: resolvedCode,
+            message: message,
+            recoverable: recoverable
+        )
+        return message
+    }
+
     // MARK: - Outbound Card Resolution Actions
 
     public func resolveCard(_ payload: CardResolvePayload) async throws {
+        let previousPendingCard = pendingCards.first(where: { $0.cardId == payload.cardId })
+        let previousSelectedCardId = selectedCardId
+
         switch payload.resolution {
         case .upgradeToThread:
             transitionLocalCardStatus(cardId: payload.cardId, status: .upgradedToThread, spawnedThreadId: nil)
@@ -572,14 +688,30 @@ public final class ShionStore {
             transitionLocalCardStatus(cardId: payload.cardId, status: .resolved, spawnedThreadId: nil)
         }
 
+        if selectedCardId == payload.cardId {
+            selectedCardId = pendingCards.first?.cardId
+        }
+
         do {
             try await emit(type: .cardResolve, payload: payload)
         } catch {
             if let rest = makeRESTClient() {
-                if let updatedCard = try await rest.resolveCard(payload) {
-                    upsertCard(updatedCard)
+                do {
+                    if let updatedCard = try await rest.resolveCard(payload) {
+                        upsertCard(updatedCard)
+                    }
+                } catch let restError {
+                    if let previousPendingCard {
+                        upsertCard(previousPendingCard)
+                        selectedCardId = previousSelectedCardId
+                    }
+                    throw restError
                 }
             } else {
+                if let previousPendingCard {
+                    upsertCard(previousPendingCard)
+                    selectedCardId = previousSelectedCardId
+                }
                 throw error
             }
         }
@@ -651,13 +783,47 @@ public final class ShionStore {
         _ card: ShionCard,
         note: String? = nil
     ) async throws {
+        let previousSection = activeWorkspaceSectionId
+        let previousSelectedThread = selectedThreadId
+
+        let existingThread = allThreads.first(where: {
+            $0.originCardId == card.cardId || (card.spawnedThreadId != nil && $0.threadId == card.spawnedThreadId)
+        })
+        let placeholderId = existingThread?.threadId ?? card.spawnedThreadId ?? "pending-card-thread-\(card.cardId)"
+        let insertedPlaceholder = (existingThread == nil)
+
+        if insertedPlaceholder {
+            let nowStr = ShionTimestamp.string(from: clock())
+            let placeholder = ThreadSummary(
+                threadId: placeholderId,
+                mode: .pinned,
+                title: card.title,
+                domain: card.domain,
+                pinnedConsensusSummary: card.summary,
+                originCardId: card.cardId,
+                activeBranchId: "main",
+                updatedAt: nowStr
+            )
+            allThreads.insert(placeholder, at: 0)
+        }
+        focusThread(placeholderId)
+
         let payload = CardResolvePayload(
             cardId: card.cardId,
             piUiRequestId: card.piUiRequestId,
             resolution: .upgradeToThread,
             userNote: note
         )
-        try await resolveCard(payload)
+        do {
+            try await resolveCard(payload)
+        } catch {
+            if insertedPlaceholder {
+                allThreads.removeAll(where: { $0.threadId == placeholderId })
+            }
+            activeWorkspaceSectionId = previousSection
+            selectedThreadId = previousSelectedThread
+            throw error
+        }
     }
 
     // MARK: - Outbound Silent Audit Undo
@@ -667,6 +833,7 @@ public final class ShionStore {
     }
 
     public func undoAudit(auditId: String, reason: String? = nil) async throws {
+        let previousAudit = recentAudits.first(where: { $0.auditId == auditId })
         let payload = AuditUndoPayload(auditId: auditId, reason: reason)
         markLocalAuditUndone(auditId: auditId, undoneAt: ShionTimestamp.string(from: clock()))
 
@@ -674,10 +841,20 @@ public final class ShionStore {
             try await emit(type: .auditUndo, payload: payload)
         } catch {
             if let rest = makeRESTClient() {
-                if let updated = try await rest.undoSilentAction(payload) {
-                    upsertAudit(updated)
+                do {
+                    if let updated = try await rest.undoSilentAction(payload) {
+                        upsertAudit(updated)
+                    }
+                } catch let restError {
+                    if let previousAudit {
+                        upsertAudit(previousAudit)
+                    }
+                    throw restError
                 }
             } else {
+                if let previousAudit {
+                    upsertAudit(previousAudit)
+                }
                 throw error
             }
         }
@@ -702,7 +879,61 @@ public final class ShionStore {
             initialPrompt: initialPrompt,
             attachments: attachments
         )
-        return try await emit(type: .threadCreate, payload: payload)
+
+        var optimisticPinnedId: String?
+        let previousSection = activeWorkspaceSectionId
+        let previousSelectedThread = selectedThreadId
+
+        if mode == .pinned {
+            let localId = "pending-pinned-\(UUID().uuidString.lowercased())"
+            let nowStr = ShionTimestamp.string(from: clock())
+            let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let effectiveTitle = trimmedTitle.isEmpty ? ShionL10n.string("threads.new_topic") : trimmedTitle
+            let effectiveDomain = domain ?? .general
+
+            let optimisticSummary = ThreadSummary(
+                threadId: localId,
+                mode: .pinned,
+                title: effectiveTitle,
+                domain: effectiveDomain,
+                activeBranchId: "main",
+                updatedAt: nowStr
+            )
+            allThreads.insert(optimisticSummary, at: 0)
+            pendingPinnedThreadIds.append(localId)
+            optimisticPinnedId = localId
+
+            let trimmedPrompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !trimmedPrompt.isEmpty || (attachments?.isEmpty == false) {
+                let key = ShionBranchKey(threadId: localId, branchId: "main")
+                turnsByBranch[key] = [
+                    ShionConversationTurn(
+                        turnId: "local-turn-\(UUID().uuidString.lowercased())",
+                        threadId: localId,
+                        branchId: "main",
+                        userPrompt: trimmedPrompt.isEmpty ? nil : trimmedPrompt,
+                        attachments: attachments ?? [],
+                        isComplete: false,
+                        createdAt: nowStr
+                    )
+                ]
+            }
+
+            focusThread(localId)
+        }
+
+        do {
+            return try await emit(type: .threadCreate, payload: payload)
+        } catch {
+            if let optimisticPinnedId {
+                allThreads.removeAll(where: { $0.threadId == optimisticPinnedId })
+                pendingPinnedThreadIds.removeAll(where: { $0 == optimisticPinnedId })
+                turnsByBranch.removeValue(forKey: ShionBranchKey(threadId: optimisticPinnedId, branchId: "main"))
+                activeWorkspaceSectionId = previousSection
+                selectedThreadId = previousSelectedThread
+            }
+            throw error
+        }
     }
 
     /// Sends a prompt in the floating `Option+Space` quick-ask panel: reuses the active non-expired `scratch` thread
@@ -733,14 +964,19 @@ public final class ShionStore {
                 compareModels: compareList,
                 attachments: attachments ?? []
             )
-            _ = try await createThread(
-                mode: .scratch,
-                title: nil,
-                domain: .general,
-                primaryModel: primaryModel,
-                initialPrompt: compareList.count > 1 ? nil : trimmed,
-                attachments: compareList.count > 1 ? nil : attachments
-            )
+            do {
+                _ = try await createThread(
+                    mode: .scratch,
+                    title: nil,
+                    domain: .general,
+                    primaryModel: primaryModel,
+                    initialPrompt: compareList.count > 1 ? nil : trimmed,
+                    attachments: compareList.count > 1 ? nil : attachments
+                )
+            } catch {
+                pendingScratchSeed = nil
+                throw error
+            }
         }
     }
 
@@ -787,7 +1023,18 @@ public final class ShionStore {
             compareModels: cleanedCompare,
             attachments: attachments
         )
-        try await emit(type: .threadPrompt, payload: payload)
+        do {
+            try await emit(type: .threadPrompt, payload: payload)
+        } catch {
+            var remaining = turnsByBranch[key] ?? []
+            remaining.removeAll(where: { $0.turnId == optimisticTurn.turnId })
+            if remaining.isEmpty {
+                turnsByBranch.removeValue(forKey: key)
+            } else {
+                turnsByBranch[key] = remaining
+            }
+            throw error
+        }
     }
 
     public func steerThread(threadId: String, instruction: String) async throws {
@@ -839,8 +1086,12 @@ public final class ShionStore {
         title: String? = nil,
         domain: DomainTag? = nil
     ) async throws {
-        if let index = allThreads.firstIndex(where: { $0.threadId == threadId }) {
-            let current = allThreads[index]
+        let previousIndex = allThreads.firstIndex(where: { $0.threadId == threadId })
+        let previousSummary = previousIndex.map { allThreads[$0] }
+        let previousSelected = selectedThreadId
+        let previousSection = activeWorkspaceSectionId
+
+        if let index = previousIndex, let current = previousSummary {
             allThreads[index] = ThreadSummary(
                 threadId: current.threadId,
                 mode: pinned ? .pinned : .scratch,
@@ -854,7 +1105,7 @@ public final class ShionStore {
                 updatedAt: ShionTimestamp.string(from: clock())
             )
             if pinned {
-                selectedThreadId = threadId
+                focusThread(threadId)
             }
         }
 
@@ -864,10 +1115,23 @@ public final class ShionStore {
             title: title,
             domain: domain
         )
-        try await emit(type: .threadPin, payload: payload)
+        do {
+            try await emit(type: .threadPin, payload: payload)
+        } catch {
+            if let previousSummary, let idx = allThreads.firstIndex(where: { $0.threadId == threadId }) {
+                allThreads[idx] = previousSummary
+            }
+            selectedThreadId = previousSelected
+            activeWorkspaceSectionId = previousSection
+            throw error
+        }
     }
 
     public func archiveThread(threadId: String) async throws {
+        let removedThreads = allThreads.filter { $0.threadId == threadId }
+        let previousSelected = selectedThreadId
+        let previousScratch = activeScratchThreadId
+
         allThreads.removeAll(where: { $0.threadId == threadId })
         if selectedThreadId == threadId {
             selectedThreadId = sidebarThreads.first?.threadId
@@ -877,11 +1141,22 @@ public final class ShionStore {
         }
 
         let payload = ThreadArchivePayload(threadId: threadId)
-        try await emit(type: .threadArchive, payload: payload)
+        do {
+            try await emit(type: .threadArchive, payload: payload)
+        } catch {
+            for restored in removedThreads {
+                allThreads.append(restored)
+            }
+            allThreads.sort { $0.updatedAt > $1.updatedAt }
+            selectedThreadId = previousSelected
+            activeScratchThreadId = previousScratch
+            throw error
+        }
     }
 
     /// Updates a thread's rolling `pinnedConsensusSummary` inline and syncs the updated consensus directive to the server.
     public func updateConsensusSummary(threadId: String, summary: String) async throws {
+        let previousSummary = allThreads.first(where: { $0.threadId == threadId })
         if let index = allThreads.firstIndex(where: { $0.threadId == threadId }) {
             let current = allThreads[index]
             allThreads[index] = ThreadSummary(
@@ -902,7 +1177,14 @@ public final class ShionStore {
             threadId: threadId,
             instruction: "[consensus_summary_update] \(summary)"
         )
-        try await emit(type: .threadSteer, payload: payload)
+        do {
+            try await emit(type: .threadSteer, payload: payload)
+        } catch {
+            if let previousSummary, let idx = allThreads.firstIndex(where: { $0.threadId == threadId }) {
+                allThreads[idx] = previousSummary
+            }
+            throw error
+        }
     }
 
     // MARK: - Outbound Watches & Reference Shelf Actions
@@ -912,6 +1194,7 @@ public final class ShionStore {
         operation: WatchControlPayloadOperation,
         targetStageId: String? = nil
     ) async throws {
+        let previousWatch = watches.first(where: { $0.watchId == watchId })
         if let index = watches.firstIndex(where: { $0.watchId == watchId }) {
             let current = watches[index]
             let updatedStatus: LongHorizonWatchStatus = {
@@ -941,7 +1224,14 @@ public final class ShionStore {
             operation: operation,
             targetStageId: targetStageId
         )
-        try await emit(type: .watchControl, payload: payload)
+        do {
+            try await emit(type: .watchControl, payload: payload)
+        } catch {
+            if let previousWatch, let idx = watches.firstIndex(where: { $0.watchId == watchId }) {
+                watches[idx] = previousWatch
+            }
+            throw error
+        }
     }
 
     /// Uploads a local attachment (audio, PDF, image, document) in `16 MB` chunks with SHA-256 verification.
@@ -1027,6 +1317,11 @@ public final class ShionStore {
 
         if let client = webSocketClient {
             try await client.send(envelope)
+            return requestId
+        }
+
+        if requiresLiveConnection {
+            throw ShionWebSocketError.notConnected
         }
         return requestId
     }
@@ -1153,7 +1448,68 @@ public final class ShionStore {
         )
     }
 
+    private func migrateOptimisticTurns(
+        fromPlaceholderId placeholderId: String,
+        toCanonicalId canonicalId: String,
+        canonicalBranch: String
+    ) {
+        let placeholderKey = ShionBranchKey(threadId: placeholderId, branchId: "main")
+        guard let placeholderTurns = turnsByBranch.removeValue(forKey: placeholderKey),
+              !placeholderTurns.isEmpty else {
+            return
+        }
+        let targetKey = ShionBranchKey(threadId: canonicalId, branchId: canonicalBranch)
+        if (turnsByBranch[targetKey] ?? []).isEmpty {
+            turnsByBranch[targetKey] = placeholderTurns.map { turn in
+                ShionConversationTurn(
+                    turnId: turn.turnId,
+                    threadId: canonicalId,
+                    branchId: canonicalBranch,
+                    userPrompt: turn.userPrompt,
+                    attachments: turn.attachments,
+                    requestedCompareModels: turn.requestedCompareModels,
+                    modelOrder: turn.modelOrder,
+                    responsesByModel: turn.responsesByModel,
+                    isComplete: turn.isComplete,
+                    createdAt: turn.createdAt
+                )
+            }
+        }
+    }
+
     private func upsertThread(_ summary: ThreadSummary) {
+        let isBrandNewServerThread = !allThreads.contains(where: { $0.threadId == summary.threadId })
+        var replacedSelectedPlaceholder = false
+
+        if let originCardId = summary.originCardId {
+            let cardPlaceholderId = "pending-card-thread-\(originCardId)"
+            if summary.threadId != cardPlaceholderId,
+               allThreads.contains(where: { $0.threadId == cardPlaceholderId }) {
+                if selectedThreadId == cardPlaceholderId {
+                    replacedSelectedPlaceholder = true
+                }
+                allThreads.removeAll(where: { $0.threadId == cardPlaceholderId })
+                migrateOptimisticTurns(
+                    fromPlaceholderId: cardPlaceholderId,
+                    toCanonicalId: summary.threadId,
+                    canonicalBranch: summary.activeBranchId
+                )
+            }
+        } else if isBrandNewServerThread && summary.mode == .pinned && !pendingPinnedThreadIds.isEmpty {
+            let placeholderId = pendingPinnedThreadIds.removeFirst()
+            if placeholderId != summary.threadId {
+                if selectedThreadId == placeholderId {
+                    replacedSelectedPlaceholder = true
+                }
+                allThreads.removeAll(where: { $0.threadId == placeholderId })
+                migrateOptimisticTurns(
+                    fromPlaceholderId: placeholderId,
+                    toCanonicalId: summary.threadId,
+                    canonicalBranch: summary.activeBranchId
+                )
+            }
+        }
+
         if let idx = allThreads.firstIndex(where: { $0.threadId == summary.threadId }) {
             allThreads[idx] = summary
         } else {
@@ -1170,14 +1526,18 @@ public final class ShionStore {
                     if seed.compareModels.count > 1 {
                         Task { [weak self] in
                             guard let strongSelf = self else { return }
-                            try? await strongSelf.sendPrompt(
-                                threadId: summary.threadId,
-                                content: seed.prompt,
-                                branchId: summary.activeBranchId,
-                                modelOverride: seed.primaryModel,
-                                compareModels: seed.compareModels,
-                                attachments: seed.attachments.isEmpty ? nil : seed.attachments
-                            )
+                            do {
+                                try await strongSelf.sendPrompt(
+                                    threadId: summary.threadId,
+                                    content: seed.prompt,
+                                    branchId: summary.activeBranchId,
+                                    modelOverride: seed.primaryModel,
+                                    compareModels: seed.compareModels,
+                                    attachments: seed.attachments.isEmpty ? nil : seed.attachments
+                                )
+                            } catch {
+                                strongSelf.recordClientError(error)
+                            }
                         }
                     } else {
                         turnsByBranch[key] = [
@@ -1205,7 +1565,7 @@ public final class ShionStore {
                 spawnedThreadId: summary.threadId
             )
             selectedThreadId = summary.threadId
-        } else if selectedThreadId == nil && summary.mode == .pinned {
+        } else if replacedSelectedPlaceholder || (selectedThreadId == nil && summary.mode == .pinned) {
             selectedThreadId = summary.threadId
         }
     }

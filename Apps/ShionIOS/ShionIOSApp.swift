@@ -43,7 +43,7 @@ final class ShionIOSNotificationCenterDelegate: NSObject, UNUserNotificationCent
         }
 
         let completionBox = UncheckedCompletionBox(invoke: completionHandler)
-        let keychain = ShionKeychainStore()
+        let keychain = ShionKeychainStore(accessGroup: ShionEndpointConfig.defaultAppGroupIdentifier)
 
         Task {
             defer { completionBox.invoke() }
@@ -123,12 +123,19 @@ struct ShionIOSApp: App {
             || processInfo.environment["SHION_DEMO_PREVIEW"] == "1"
         self.isDemoPreviewMode = demoMode
         let activeLang = ShionLocaleManager.shared.resolvedLanguage
-        _store = State(initialValue: demoMode ? ShionStore.previewStore(language: activeLang) : ShionStore())
+        let keychain = ShionKeychainStore(accessGroup: ShionEndpointConfig.defaultAppGroupIdentifier)
+        let initialStore = demoMode
+            ? ShionStore.previewStore(language: activeLang)
+            : ShionStore(keychainStore: keychain)
+        if !demoMode {
+            initialStore.requiresLiveConnection = true
+        }
+        _store = State(initialValue: initialStore)
     }
 
     var body: some Scene {
         WindowGroup {
-            ShionRootWorkspaceView(store: store)
+            ShionRootWorkspaceView(store: store, initialSection: store.activeWorkspaceSection)
                 .onChange(of: ShionLocaleManager.shared.resolvedLanguage) { _, newLang in
                     UNUserNotificationCenter.current().setNotificationCategories(
                         ShionNotificationSupport.defaultNotificationCategories(language: newLang)

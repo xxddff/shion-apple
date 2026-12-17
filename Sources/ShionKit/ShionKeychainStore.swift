@@ -83,29 +83,71 @@ public final class InMemoryKeychainBackend: KeychainBackend, @unchecked Sendable
     }
 }
 
+#if canImport(Security)
+/// Pluggable low-level `SecItem*` function table enabling deterministic unit testing of `SecurityKeychainBackend`
+/// (including unsigned/ad-hoc `errSecMissingEntitlement (-34018)` fallback behavior) without mutating host keychains.
+public struct SecurityItemOperations: Sendable {
+    public var copyMatching: @Sendable ([String: Any]) -> (OSStatus, Data?, Bool)
+    public var add: @Sendable ([String: Any]) -> OSStatus
+    public var update: @Sendable ([String: Any], [String: Any]) -> OSStatus
+    public var delete: @Sendable ([String: Any]) -> OSStatus
+
+    public init(
+        copyMatching: @escaping @Sendable ([String: Any]) -> (OSStatus, Data?, Bool),
+        add: @escaping @Sendable ([String: Any]) -> OSStatus,
+        update: @escaping @Sendable ([String: Any], [String: Any]) -> OSStatus,
+        delete: @escaping @Sendable ([String: Any]) -> OSStatus
+    ) {
+        self.copyMatching = copyMatching
+        self.add = add
+        self.update = update
+        self.delete = delete
+    }
+
+    public static let system = SecurityItemOperations(
+        copyMatching: { query in
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &result)
+            return (status, result as? Data, result != nil)
+        },
+        add: { query in
+            SecItemAdd(query as CFDictionary, nil)
+        },
+        update: { query, attributes in
+            SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        },
+        delete: { query in
+            SecItemDelete(query as CFDictionary)
+        }
+    )
+}
+#endif
+
 /// Native Apple `Security` framework Keychain backend supporting shared App Group `kSecAttrAccessGroup`
 /// and `kSecAttrAccessibleAfterFirstUnlock` so background iOS Share & Notification Extensions can authenticate while locked.
+/// Automatically falls back to retrying without `kSecAttrAccessGroup` when unsigned/ad-hoc builds return `errSecMissingEntitlement (-34018)`.
 public struct SecurityKeychainBackend: KeychainBackend, Sendable {
+    /// Apple `errSecMissingEntitlement` status returned when an unsigned/ad-hoc binary queries `kSecAttrAccessGroup`.
+    public static let missingEntitlementStatus: Int32 = -34018
+
+    #if canImport(Security)
+    private let operations: SecurityItemOperations
+
+    public init(operations: SecurityItemOperations = .system) {
+        self.operations = operations
+    }
+    #else
     public init() {}
+    #endif
 
     public func readData(service: String, account: String, accessGroup: String?) throws -> Data? {
         #if canImport(Security)
-        var query = baseQuery(service: service, account: account, accessGroup: accessGroup)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound {
-            return nil
+        let normalizedGroup = Self.normalizedAccessGroup(accessGroup)
+        do {
+            return try performRead(service: service, account: account, accessGroup: normalizedGroup)
+        } catch ShionKeychainError.unexpectedStatus(Self.missingEntitlementStatus) where normalizedGroup != nil {
+            return try performRead(service: service, account: account, accessGroup: nil)
         }
-        guard status == errSecSuccess else {
-            throw ShionKeychainError.unexpectedStatus(status)
-        }
-        guard let data = result as? Data else {
-            throw ShionKeychainError.invalidData
-        }
-        return data
         #else
         throw ShionKeychainError.securityFrameworkUnavailable
         #endif
@@ -113,12 +155,59 @@ public struct SecurityKeychainBackend: KeychainBackend, Sendable {
 
     public func writeData(_ data: Data, service: String, account: String, accessGroup: String?) throws {
         #if canImport(Security)
+        let normalizedGroup = Self.normalizedAccessGroup(accessGroup)
+        do {
+            try performWrite(data, service: service, account: account, accessGroup: normalizedGroup)
+        } catch ShionKeychainError.unexpectedStatus(Self.missingEntitlementStatus) where normalizedGroup != nil {
+            try performWrite(data, service: service, account: account, accessGroup: nil)
+        }
+        #else
+        throw ShionKeychainError.securityFrameworkUnavailable
+        #endif
+    }
+
+    public func deleteData(service: String, account: String, accessGroup: String?) throws {
+        #if canImport(Security)
+        let normalizedGroup = Self.normalizedAccessGroup(accessGroup)
+        do {
+            try performDelete(service: service, account: account, accessGroup: normalizedGroup)
+        } catch ShionKeychainError.unexpectedStatus(Self.missingEntitlementStatus) where normalizedGroup != nil {
+            try performDelete(service: service, account: account, accessGroup: nil)
+        }
+        #else
+        throw ShionKeychainError.securityFrameworkUnavailable
+        #endif
+    }
+
+    #if canImport(Security)
+    private func performRead(service: String, account: String, accessGroup: String?) throws -> Data? {
+        var query = baseQuery(service: service, account: account, accessGroup: accessGroup)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+
+        let (status, data, hasResult) = operations.copyMatching(query)
+        if status == errSecItemNotFound {
+            return nil
+        }
+        guard status == errSecSuccess else {
+            throw ShionKeychainError.unexpectedStatus(status)
+        }
+        guard let data else {
+            if hasResult {
+                throw ShionKeychainError.invalidData
+            }
+            return nil
+        }
+        return data
+    }
+
+    private func performWrite(_ data: Data, service: String, account: String, accessGroup: String?) throws {
         let searchQuery = baseQuery(service: service, account: account, accessGroup: accessGroup)
         var addQuery = searchQuery
         addQuery[kSecValueData as String] = data
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
 
-        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+        let addStatus = operations.add(addQuery)
         if addStatus == errSecSuccess {
             return
         }
@@ -127,38 +216,37 @@ public struct SecurityKeychainBackend: KeychainBackend, Sendable {
                 kSecValueData as String: data,
                 kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
             ]
-            let updateStatus = SecItemUpdate(searchQuery as CFDictionary, attributesToUpdate as CFDictionary)
+            let updateStatus = operations.update(searchQuery, attributesToUpdate)
             guard updateStatus == errSecSuccess else {
                 throw ShionKeychainError.unexpectedStatus(updateStatus)
             }
             return
         }
         throw ShionKeychainError.unexpectedStatus(addStatus)
-        #else
-        throw ShionKeychainError.securityFrameworkUnavailable
-        #endif
     }
 
-    public func deleteData(service: String, account: String, accessGroup: String?) throws {
-        #if canImport(Security)
+    private func performDelete(service: String, account: String, accessGroup: String?) throws {
         let query = baseQuery(service: service, account: account, accessGroup: accessGroup)
-        let status = SecItemDelete(query as CFDictionary)
+        let status = operations.delete(query)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw ShionKeychainError.unexpectedStatus(status)
         }
-        #else
-        throw ShionKeychainError.securityFrameworkUnavailable
-        #endif
     }
 
-    #if canImport(Security)
+    private static func normalizedAccessGroup(_ accessGroup: String?) -> String? {
+        guard let trimmed = accessGroup?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
     private func baseQuery(service: String, account: String, accessGroup: String?) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        if let group = accessGroup?.trimmingCharacters(in: .whitespacesAndNewlines), !group.isEmpty {
+        if let group = Self.normalizedAccessGroup(accessGroup) {
             query[kSecAttrAccessGroup as String] = group
         }
         return query
@@ -259,11 +347,11 @@ public struct ShionKeychainStore: Sendable {
         } catch {
             throw ShionKeychainError.encodingFailed(error.localizedDescription)
         }
-        try backend.writeData(data, service: service, account: account, accessGroup: accessGroup)
+        try writeBackendData(data, account: account)
     }
 
     public func loadCodable<T: Decodable>(_ type: T.Type, account: String) throws -> T? {
-        guard let data = try backend.readData(service: service, account: account, accessGroup: accessGroup) else {
+        guard let data = try readBackendData(account: account) else {
             return nil
         }
         do {
@@ -277,11 +365,11 @@ public struct ShionKeychainStore: Sendable {
         guard let data = value.data(using: .utf8) else {
             throw ShionKeychainError.encodingFailed("Invalid UTF-8 string")
         }
-        try backend.writeData(data, service: service, account: account, accessGroup: accessGroup)
+        try writeBackendData(data, account: account)
     }
 
     public func loadString(account: String) throws -> String? {
-        guard let data = try backend.readData(service: service, account: account, accessGroup: accessGroup) else {
+        guard let data = try readBackendData(account: account) else {
             return nil
         }
         guard let string = String(data: data, encoding: .utf8) else {
@@ -291,6 +379,29 @@ public struct ShionKeychainStore: Sendable {
     }
 
     public func deleteValue(account: String) throws {
-        try backend.deleteData(service: service, account: account, accessGroup: accessGroup)
+        let hasGroup = !(accessGroup?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        do {
+            try backend.deleteData(service: service, account: account, accessGroup: accessGroup)
+        } catch ShionKeychainError.unexpectedStatus(SecurityKeychainBackend.missingEntitlementStatus) where hasGroup {
+            try backend.deleteData(service: service, account: account, accessGroup: nil)
+        }
+    }
+
+    private func readBackendData(account: String) throws -> Data? {
+        let hasGroup = !(accessGroup?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        do {
+            return try backend.readData(service: service, account: account, accessGroup: accessGroup)
+        } catch ShionKeychainError.unexpectedStatus(SecurityKeychainBackend.missingEntitlementStatus) where hasGroup {
+            return try backend.readData(service: service, account: account, accessGroup: nil)
+        }
+    }
+
+    private func writeBackendData(_ data: Data, account: String) throws {
+        let hasGroup = !(accessGroup?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        do {
+            try backend.writeData(data, service: service, account: account, accessGroup: accessGroup)
+        } catch ShionKeychainError.unexpectedStatus(SecurityKeychainBackend.missingEntitlementStatus) where hasGroup {
+            try backend.writeData(data, service: service, account: account, accessGroup: nil)
+        }
     }
 }

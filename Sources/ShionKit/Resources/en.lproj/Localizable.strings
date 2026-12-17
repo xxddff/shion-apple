@@ -316,3 +316,9 @@
 "error.ext.missing_config" = "No Shion server configuration found in shared App Group Keychain.";
 "error.ext.invalid_payload" = "Malformed Shion APNs notification payload: {0}";
 "error.ext.unsupported_share" = "Unsupported shared item content: {0}";
+"error.client.not_configured" = "Server not configured yet. Open Settings to enter your Shion Server URL and credentials.";
+"error.client.not_connected" = "Not connected to Shion Server. Check Connection Settings or reconnect.";
+"error.client.action_failed" = "Action Error";
+"workspace.reconnect" = "Reconnect";
+"threads.offline_banner" = "Offline — connect to Shion Server before sending prompts.";
+"threads.unconfigured_banner" = "Setup needed — configure your Shion Server endpoint to start reasoning.";

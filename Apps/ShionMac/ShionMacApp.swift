@@ -28,10 +28,13 @@ struct ShionMacApp: App {
         let sharedStore = demoMode
             ? ShionStore.previewStore(language: activeLang)
             : ShionStore(keychainStore: keychain)
+        if !demoMode {
+            sharedStore.requiresLiveConnection = true
+        }
         _store = State(initialValue: sharedStore)
         _quickAskController = State(
             initialValue: QuickAskPanelController(store: sharedStore) { threadId in
-                sharedStore.selectedThreadId = threadId
+                sharedStore.focusThread(threadId)
                 NSApp.activate(ignoringOtherApps: true)
             }
         )
@@ -51,25 +54,18 @@ struct ShionMacApp: App {
 
     var body: some Scene {
         WindowGroup(Text(tr("mac.window_title")), id: "workspace") {
-            ShionRootWorkspaceView(store: store)
-                .frame(minWidth: 920, minHeight: 600)
-                .onChange(of: ShionLocaleManager.shared.resolvedLanguage) { _, newLang in
-                    configureMacNotifications(language: newLang)
-                    quickAskController.refreshPanelLocalization()
-                }
-                .task {
-                    configureMacNotifications(language: lang)
-                    if store.isConfigured && store.connectionState == .disconnected {
-                        await store.connect()
-                    }
-                }
+            MacWorkspaceWindowRootView(
+                store: store,
+                quickAskController: quickAskController
+            )
         }
         .commands {
             CommandMenu(Text(tr("workspace.app_name"))) {
-                Button(tr("mac.cmd.toggle_quickask")) {
+                // Handled via single authoritative NSEvent local key monitor in QuickAskPanelController
+                // to prevent double-firing Option+Space when both NSMenu keyEquivalent and keyDown run.
+                Button("\(tr("mac.cmd.toggle_quickask")) (⌥Space)") {
                     quickAskController.togglePanel()
                 }
-                .keyboardShortcut(.space, modifiers: [.option])
             }
         }
 
@@ -85,7 +81,10 @@ struct ShionMacApp: App {
         }
 
         Settings {
+            let activeLang = lang.resolved()
             ConnectionSettingsView(store: store)
+                .environment(\.shionLanguage, activeLang)
+                .environment(\.locale, activeLang.locale)
                 .frame(minWidth: 520, minHeight: 500)
         }
     }
@@ -104,6 +103,10 @@ struct ShionMacApp: App {
         Divider()
 
         Button(tr("mac.menubar.quick_ask")) {
+            let opener = openWindow
+            quickAskController.setOpenWorkspaceHandler {
+                opener(id: "workspace")
+            }
             quickAskController.togglePanel()
         }
 
@@ -117,6 +120,7 @@ struct ShionMacApp: App {
             Text(trf("mac.menubar.pending_cards", store.pendingCardCount))
             ForEach(Array(store.pendingCards.prefix(4)), id: \.cardId) { card in
                 Button("\(card.kind.displayTitle(in: activeLang)): \(card.title)") {
+                    store.focusInboxCard(card.cardId)
                     openWindow(id: "workspace")
                     NSApp.activate(ignoringOtherApps: true)
                 }
@@ -129,7 +133,11 @@ struct ShionMacApp: App {
                 Button(trf("mac.menubar.undo_item", latestAudit.summary)) {
                     let targetStore = store
                     Task {
-                        try? await targetStore.undoAudit(latestAudit)
+                        do {
+                            try await targetStore.undoAudit(latestAudit)
+                        } catch {
+                            targetStore.recordClientError(error)
+                        }
                     }
                 }
             }
@@ -138,7 +146,7 @@ struct ShionMacApp: App {
         Divider()
 
         Menu(tr("language.section_title")) {
-            ForEach(ShionLanguage.allCases) { option in
+            ForEach(ShionLanguage.allCases, id: \.self) { option in
                 Button {
                     localeManager.selectedLanguage = option
                 } label: {
@@ -171,6 +179,36 @@ struct ShionMacApp: App {
             NSApplication.shared.terminate(nil)
         }
         .keyboardShortcut("q")
+    }
+}
+
+private struct MacWorkspaceWindowRootView: View {
+    let store: ShionStore
+    let quickAskController: QuickAskPanelController
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        let opener = openWindow
+        ShionRootWorkspaceView(store: store, initialSection: store.activeWorkspaceSection)
+            .frame(minWidth: 920, minHeight: 600)
+            .onAppear {
+                quickAskController.setOpenWorkspaceHandler {
+                    opener(id: "workspace")
+                }
+            }
+            .onChange(of: ShionLocaleManager.shared.resolvedLanguage) { _, newLang in
+                configureMacNotifications(language: newLang)
+                quickAskController.refreshPanelLocalization()
+            }
+            .task {
+                quickAskController.setOpenWorkspaceHandler {
+                    opener(id: "workspace")
+                }
+                configureMacNotifications(language: ShionLocaleManager.shared.resolvedLanguage)
+                if store.isConfigured && store.connectionState == .disconnected {
+                    await store.connect()
+                }
+            }
     }
 
     private func configureMacNotifications(language: ShionLanguage) {
