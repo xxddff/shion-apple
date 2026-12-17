@@ -33,10 +33,9 @@ targets:
           - Info.plist
           - .gitkeep
           - "**/.DS_Store"
-    info:
-      path: Apps/ShionMac/Info.plist
     settings:
       base:
+        INFOPLIST_FILE: Apps/ShionMac/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: org.shion.mac
         PRODUCT_NAME: ShionMac
         GENERATE_INFOPLIST_FILE: NO
@@ -59,10 +58,9 @@ targets:
           - Info.plist
           - .gitkeep
           - "**/.DS_Store"
-    info:
-      path: Apps/ShionIOS/Info.plist
     settings:
       base:
+        INFOPLIST_FILE: Apps/ShionIOS/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: org.shion.ios
         PRODUCT_NAME: ShionIOS
         GENERATE_INFOPLIST_FILE: NO
@@ -91,10 +89,9 @@ targets:
           - Info.plist
           - .gitkeep
           - "**/.DS_Store"
-    info:
-      path: Apps/ShionShareExtension/Info.plist
     settings:
       base:
+        INFOPLIST_FILE: Apps/ShionShareExtension/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: org.shion.ios.share
         PRODUCT_NAME: ShionShareExtension
         GENERATE_INFOPLIST_FILE: NO
@@ -117,10 +114,9 @@ targets:
           - Info.plist
           - .gitkeep
           - "**/.DS_Store"
-    info:
-      path: Apps/ShionNotificationExtension/Info.plist
     settings:
       base:
+        INFOPLIST_FILE: Apps/ShionNotificationExtension/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: org.shion.ios.notification-service
         PRODUCT_NAME: ShionNotificationExtension
         GENERATE_INFOPLIST_FILE: NO

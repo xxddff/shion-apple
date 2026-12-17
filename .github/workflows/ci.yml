@@ -62,6 +62,8 @@ jobs:
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "${{ runner.temp }}/shion-ios-derived" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -108,6 +110,10 @@ jobs:
               --cellularBars 4 \
               --batteryState charged \
               --batteryLevel 100 || true
+            for appex in "$SHION_IOS_APP_PATH"/PlugIns/*.appex; do
+              [ -d "$appex" ] && codesign --force --sign - --timestamp=none "$appex"
+            done
+            codesign --force --sign - --timestamp=none "$SHION_IOS_APP_PATH"
             xcrun simctl install "$SIM_UDID" "$SHION_IOS_APP_PATH"
             SIMCTL_CHILD_SHION_DEMO_PREVIEW=1 xcrun simctl launch "$SIM_UDID" org.shion.ios --shion-demo-preview
             sleep 5
