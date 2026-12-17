@@ -31,8 +31,8 @@ shion-apple/
 │   └── ShionNotificationExtension/       # iOS APNs 可交互通知服务扩展 (动态注入快捷审批按钮)
 ├── Tests/
 │   ├── ShionProtocolTests/               # 协议编解码往返、状态机归约、传输层与钥匙串单元测试
-│   └── ShionUITests/                     # 跨平台工作区视图状态与交互逻辑测试
-└── .github/workflows/ci.yml              # macos-15 契约同步校验、Swift 测试与无签名构建 CI
+│   └── ShionUITests/                     # 跨平台工作区视图逻辑与 @2x 无头高分屏快照渲染测试
+└── .github/workflows/ci.yml              # macos-15 契约同步校验、Swift 测试、高分屏快照导出与无签名构建 CI
 ```
 
 ---
@@ -62,6 +62,9 @@ python3 scripts/codegen_swift.py --check
 ```bash
 swift build
 swift test --parallel
+
+# 可选：通过 SwiftUI 原生 @MainActor ImageRenderer 导出全部 @2x 高分屏工作区 PNG 快照（无需屏幕录制 TCC 权限）
+SHION_RENDER_SNAPSHOTS_DIR=./screenshots swift test --parallel
 ```
 
 ### 2. 生成 Xcode 工程并执行无签名应用构建
@@ -101,7 +104,7 @@ xcodebuild \
 
 ## GitHub Actions CI 与可选真机签名配置
 
-每一次 `push` 与 `pull_request` 均会在 GitHub Actions `macos-15` 环境中自动执行 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)，依次校验协议代码生成一致性、`swift build`、`swift test --parallel` 以及 `ShionMac` / `ShionIOS`（含内嵌 App Extensions）的无签名完整构建。
+每一次 `push` 与 `pull_request` 均会在 GitHub Actions `macos-15` 环境中自动执行 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)，依次校验协议代码生成一致性、`swift build`、`swift test --parallel`（同步导出收件箱卡片深/浅色、多分支多模型并排对比、随手问浮窗、长周期盯梢与资料架及 iOS 紧凑视图 `@2x` PNG 快照）、`ShionMac` / `ShionIOS`（含内嵌 App Extensions）无签名完整构建，以及启动 iOS 模拟器抓取 `ShionIOS.app` 实机运行截图并上传为 `shion-ui-screenshots` 构建产物（Artifact）。
 
 若后续需要启用自动化 **iOS TestFlight 真机分发** 与 **macOS 公证版（Notarized Release）** 构建，可在 GitHub 仓库的 **Settings -> Secrets and variables -> Actions** 中配置以下可选签名密钥：
 

@@ -75,8 +75,7 @@ public struct SilentUndoBanner: View {
                                         Label("Undo", systemImage: "arrow.uturn.backward")
                                             .font(.caption.weight(.semibold))
                                     }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
+                                    .shionActionButton(size: .small)
                                     .disabled(pendingUndoIds.contains(entry.auditId))
                                 } else {
                                     Text("Undone")
@@ -93,11 +92,7 @@ public struct SilentUndoBanner: View {
                 }
             }
             .padding(12)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(ShionTheme.subtleBorder, lineWidth: 1)
-            )
+            .shionCardChrome(cornerRadius: 12)
         }
     }
 
@@ -300,6 +295,7 @@ public struct ShionCardRendererView: View {
     public let store: ShionStore
     public var onNavigateToThreads: (@MainActor @Sendable () -> Void)?
 
+    @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
     @State private var isDetailExpanded: Bool = false
     @State private var isExecutingAction: Bool = false
 
@@ -323,6 +319,7 @@ public struct ShionCardRendererView: View {
                 Text(card.summary)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             switch card.kind {
@@ -337,47 +334,78 @@ public struct ShionCardRendererView: View {
             }
         }
         .padding(16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(ShionTheme.subtleBorder, lineWidth: 1)
-        )
+        .shionCardChrome(cornerRadius: 14)
     }
 
     // MARK: - Shared Header & Evidence Chips
 
     private var headerBadges: some View {
-        HStack(spacing: 8) {
-            Label(card.kind.displayTitle, systemImage: card.kind.symbolName)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(card.kind.badgeColor.opacity(0.14), in: Capsule())
-                .foregroundStyle(card.kind.badgeColor)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                kindBadgePill
+                domainBadgePill
+                priorityBadgePill
+                Spacer(minLength: 4)
+                dueByLabel
+            }
 
-            Label(card.domain.displayTitle, systemImage: card.domain.symbolName)
-                .font(.caption)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    kindBadgePill
+                    domainBadgePill
+                    Spacer(minLength: 0)
+                }
+                if (card.priority != nil && card.priority != .normal) || card.dueBy != nil {
+                    HStack(spacing: 8) {
+                        priorityBadgePill
+                        Spacer(minLength: 0)
+                        dueByLabel
+                    }
+                }
+            }
+        }
+    }
+
+    private var kindBadgePill: some View {
+        Label(card.kind.displayTitle, systemImage: card.kind.symbolName)
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(card.kind.badgeColor.opacity(0.14), in: Capsule())
+            .foregroundStyle(card.kind.badgeColor)
+    }
+
+    private var domainBadgePill: some View {
+        Label(card.domain.displayTitle, systemImage: card.domain.symbolName)
+            .font(.caption)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(card.domain.tintColor.opacity(0.12), in: Capsule())
+            .foregroundStyle(card.domain.tintColor)
+    }
+
+    @ViewBuilder
+    private var priorityBadgePill: some View {
+        if let priority = card.priority, priority != .normal {
+            Text(priority.displayTitle)
+                .font(.caption2.weight(.bold))
+                .lineLimit(1)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(card.domain.tintColor.opacity(0.12), in: Capsule())
-                .foregroundStyle(card.domain.tintColor)
+                .background(priority.badgeColor.opacity(0.15), in: Capsule())
+                .foregroundStyle(priority.badgeColor)
+        }
+    }
 
-            if let priority = card.priority, priority != .normal {
-                Text(priority.displayTitle)
-                    .font(.caption2.weight(.bold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(priority.badgeColor.opacity(0.15), in: Capsule())
-                    .foregroundStyle(priority.badgeColor)
-            }
-
-            Spacer()
-
-            if let dueBy = card.dueBy {
-                Label(String(dueBy.prefix(10)), systemImage: "calendar.badge.clock")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
+    @ViewBuilder
+    private var dueByLabel: some View {
+        if let dueBy = card.dueBy {
+            Label(String(dueBy.prefix(10)), systemImage: "calendar.badge.clock")
+                .font(.caption2)
+                .lineLimit(1)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -485,8 +513,7 @@ public struct ShionCardRendererView: View {
                     Label("Snooze 1h", systemImage: "clock")
                         .font(.caption)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .shionActionButton(size: .small)
                 .disabled(isExecutingAction)
 
                 Button {
@@ -495,8 +522,7 @@ public struct ShionCardRendererView: View {
                     Label("Expand to Thread", systemImage: "bubble.left.and.bubble.right")
                         .font(.caption)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .shionActionButton(size: .small)
                 .disabled(isExecutingAction)
             }
         }
@@ -510,16 +536,26 @@ public struct ShionCardRendererView: View {
             evidenceChipsList
 
             if let markdownDetail = card.markdownDetail, !markdownDetail.isEmpty {
-                DisclosureGroup("Pre-Researched Detail & Breakdown", isExpanded: $isDetailExpanded) {
-                    Text(markdownDetail)
-                        .font(.caption.monospaced())
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(ShionTheme.codeBlockBackground, in: RoundedRectangle(cornerRadius: 8))
-                        .textSelection(.enabled)
-                        .padding(.top, 6)
+                if isSnapshotRendering {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                        Text("Pre-Researched Detail & Breakdown")
+                            .font(.caption.weight(.semibold))
+                    }
+                } else {
+                    DisclosureGroup("Pre-Researched Detail & Breakdown", isExpanded: $isDetailExpanded) {
+                        Text(markdownDetail)
+                            .font(.caption.monospaced())
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .background(ShionTheme.codeBlockBackground, in: RoundedRectangle(cornerRadius: 8))
+                            .textSelection(.enabled)
+                            .padding(.top, 6)
+                    }
+                    .font(.caption.weight(.semibold))
                 }
-                .font(.caption.weight(.semibold))
             }
 
             if let options = card.options, !options.isEmpty {
@@ -572,7 +608,7 @@ public struct ShionCardRendererView: View {
                 } label: {
                     Label("Approve Proposal", systemImage: "checkmark.circle.fill")
                 }
-                .buttonStyle(.borderedProminent)
+                .shionActionButton(prominent: true)
                 .disabled(isExecutingAction)
             }
 
@@ -581,18 +617,18 @@ public struct ShionCardRendererView: View {
                     expandToThread()
                 } label: {
                     Label("Expand to Thread", systemImage: "bubble.left.and.bubble.right")
+                        .font(.caption)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .shionActionButton(size: .small)
                 .disabled(isExecutingAction)
 
                 Button {
                     snoozeOneHour()
                 } label: {
                     Label("Snooze 1h", systemImage: "clock")
+                        .font(.caption)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .shionActionButton(size: .small)
                 .disabled(isExecutingAction)
 
                 Spacer()
@@ -603,9 +639,9 @@ public struct ShionCardRendererView: View {
                     }
                 } label: {
                     Text("Dismiss")
+                        .font(.caption)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .shionActionButton(destructive: true, size: .small)
                 .disabled(isExecutingAction)
             }
         }
@@ -625,15 +661,16 @@ public struct ShionCardRendererView: View {
                     Label("Discuss with Shion", systemImage: "bubble.left.and.bubble.right.fill")
                         .font(.subheadline.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent)
+                .shionActionButton(prominent: true)
                 .disabled(isExecutingAction)
 
                 Button {
                     snoozeOneHour()
                 } label: {
                     Label("Snooze 1h", systemImage: "clock")
+                        .font(.subheadline)
                 }
-                .buttonStyle(.bordered)
+                .shionActionButton()
                 .disabled(isExecutingAction)
             }
         }
@@ -668,19 +705,17 @@ public struct ShionCardRendererView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
 
-                    ScrollView(.horizontal, showsIndicators: true) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            ForEach(ShionUnifiedDiffLine.parse(diffText)) { line in
-                                Text(line.text.isEmpty ? " " : line.text)
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(line.foregroundColor)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 1)
-                                    .background(line.backgroundTint)
+                    Group {
+                        if isSnapshotRendering {
+                            diffLinesStack(diffText)
+                        } else {
+                            ViewThatFits(in: .horizontal) {
+                                diffLinesStack(diffText)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    diffLinesStack(diffText)
+                                }
                             }
                         }
-                        .padding(.vertical, 6)
                     }
                     .background(ShionTheme.codeBlockBackground, in: RoundedRectangle(cornerRadius: 8))
                     .overlay(
@@ -699,7 +734,7 @@ public struct ShionCardRendererView: View {
                     Label("Enable Extension", systemImage: "puzzlepiece.extension.fill")
                         .font(.subheadline.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent)
+                .shionActionButton(prominent: true)
                 .disabled(isExecutingAction || card.extensionTestPassed == false)
 
                 Button(role: .destructive) {
@@ -708,8 +743,9 @@ public struct ShionCardRendererView: View {
                     }
                 } label: {
                     Label("Reject", systemImage: "xmark.circle")
+                        .font(.subheadline)
                 }
-                .buttonStyle(.bordered)
+                .shionActionButton(destructive: true)
                 .disabled(isExecutingAction)
 
                 Spacer()
@@ -720,11 +756,26 @@ public struct ShionCardRendererView: View {
                     Label("Discuss Changes", systemImage: "bubble.left")
                         .font(.caption)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .shionActionButton(size: .small)
                 .disabled(isExecutingAction)
             }
         }
+    }
+
+    private func diffLinesStack(_ diffText: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(ShionUnifiedDiffLine.parse(diffText)) { line in
+                Text(line.text.isEmpty ? " " : line.text)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(line.foregroundColor)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 1)
+                    .background(line.backgroundTint)
+            }
+        }
+        .padding(.vertical, 6)
     }
 
     // MARK: - Action Dispatch
@@ -794,6 +845,7 @@ public struct EvidenceCiteChipView: View {
 /// Displays capability & sandbox isolation pills for `ExtensionPermissionManifest`.
 public struct ExtensionManifestPillsView: View {
     public let manifest: ExtensionPermissionManifest
+    @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
 
     public init(manifest: ExtensionPermissionManifest) {
         self.manifest = manifest
@@ -805,34 +857,45 @@ public struct ExtensionManifestPillsView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    capabilityPill(
-                        label: manifest.writesExternalState ? "Writes External State" : "Read-Only (No External Writes)",
-                        symbol: manifest.writesExternalState ? "exclamationmark.lock.fill" : "lock.shield.fill",
-                        tint: manifest.writesExternalState ? .orange : .green
-                    )
-
-                    if manifest.networkDomains.isEmpty {
-                        capabilityPill(label: "Zero Network Access", symbol: "network.slash", tint: .green)
-                    } else {
-                        ForEach(manifest.networkDomains, id: \.self) { domain in
-                            capabilityPill(label: "Net: \(domain)", symbol: "network", tint: .blue)
-                        }
-                    }
-
-                    if manifest.mcpTools.isEmpty {
-                        capabilityPill(label: "No MCP Tools", symbol: "wrench.adjustable", tint: .secondary)
-                    } else {
-                        ForEach(manifest.mcpTools, id: \.self) { tool in
-                            capabilityPill(label: "MCP: \(tool)", symbol: "wrench.and.screwdriver.fill", tint: .purple)
-                        }
-                    }
-
-                    ForEach(manifest.eventSubscriptions, id: \.self) { event in
-                        capabilityPill(label: "Event: \(event)", symbol: "bolt.horizontal", tint: .indigo)
+            if isSnapshotRendering {
+                pillsRow
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    pillsRow
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        pillsRow
                     }
                 }
+            }
+        }
+    }
+
+    private var pillsRow: some View {
+        HStack(spacing: 6) {
+            capabilityPill(
+                label: manifest.writesExternalState ? "Writes External State" : "Read-Only",
+                symbol: manifest.writesExternalState ? "exclamationmark.lock.fill" : "lock.shield.fill",
+                tint: manifest.writesExternalState ? .orange : .green
+            )
+
+            if manifest.networkDomains.isEmpty {
+                capabilityPill(label: "Zero Network", symbol: "network.slash", tint: .green)
+            } else {
+                ForEach(manifest.networkDomains, id: \.self) { domain in
+                    capabilityPill(label: "Net: \(domain)", symbol: "network", tint: .blue)
+                }
+            }
+
+            if manifest.mcpTools.isEmpty {
+                capabilityPill(label: "No MCP Tools", symbol: "wrench.adjustable", tint: .secondary)
+            } else {
+                ForEach(manifest.mcpTools, id: \.self) { tool in
+                    capabilityPill(label: "MCP: \(tool)", symbol: "wrench.and.screwdriver.fill", tint: .purple)
+                }
+            }
+
+            ForEach(manifest.eventSubscriptions, id: \.self) { event in
+                capabilityPill(label: "Event: \(event)", symbol: "bolt.horizontal", tint: .indigo)
             }
         }
     }

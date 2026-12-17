@@ -197,6 +197,9 @@ public struct ThreadConversationDetailView: View {
     public let thread: ThreadSummary
     public let store: ShionStore
 
+    @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
+    @Environment(\.colorScheme) private var colorScheme
+
     @State private var isConsensusExpanded: Bool = true
     @State private var isEditingConsensus: Bool = false
     @State private var draftConsensusText: String = ""
@@ -242,6 +245,20 @@ public struct ThreadConversationDetailView: View {
         store.isThreadStreaming(liveThread.threadId, branchId: liveThread.activeBranchId)
     }
 
+    private var effectiveCompareModels: [ModelSlotId] {
+        if !compareModels.isEmpty {
+            return compareModels
+        }
+        if isSnapshotRendering, let latestCompare = activeTurns.last?.requestedCompareModels, latestCompare.count > 1 {
+            return latestCompare
+        }
+        return []
+    }
+
+    private var shouldShowCompareBar: Bool {
+        showCompareBar || (isSnapshotRendering && !effectiveCompareModels.isEmpty)
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             topHeaderAndConsensusBar
@@ -280,43 +297,70 @@ public struct ThreadConversationDetailView: View {
                     .foregroundStyle(liveThread.domain.tintColor)
 
                 // `pi` Branch Switcher & Fork Menu
-                Menu {
-                    Section("Switch Pi Session Branch") {
-                        ForEach(branches, id: \.branchId) { branch in
-                            Button {
-                                store.selectBranch(threadId: liveThread.threadId, branchId: branch.branchId)
-                            } label: {
-                                if branch.branchId == liveThread.activeBranchId {
-                                    Label(branch.label, systemImage: "checkmark")
-                                } else {
-                                    Text(branch.label)
+                if isSnapshotRendering {
+                    HStack(spacing: 6) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.triangle.branch")
+                                .foregroundStyle(.indigo)
+                            Text(activeBranchInfo?.label ?? liveThread.activeBranchId)
+                            Image(systemName: "chevron.down")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(ShionTheme.cardSurface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(ShionTheme.subtleBorder, lineWidth: 1))
+
+                        if branches.count > 1 {
+                            Label("/fork · \(branches.count) branches", systemImage: "point.3.connected.trianglepath.dotted")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.indigo.opacity(0.14), in: Capsule())
+                                .foregroundStyle(.indigo)
+                        }
+                    }
+                } else {
+                    Menu {
+                        Section("Switch Pi Session Branch") {
+                            ForEach(branches, id: \.branchId) { branch in
+                                Button {
+                                    store.selectBranch(threadId: liveThread.threadId, branchId: branch.branchId)
+                                } label: {
+                                    if branch.branchId == liveThread.activeBranchId {
+                                        Label(branch.label, systemImage: "checkmark")
+                                    } else {
+                                        Text(branch.label)
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    Divider()
+                        Divider()
 
-                    Button {
-                        forkEntryIdTarget = activeBranchInfo?.headEntryId ?? "head"
-                        forkBranchLabel = ""
-                        showForkSheet = true
+                        Button {
+                            forkEntryIdTarget = activeBranchInfo?.headEntryId ?? "head"
+                            forkBranchLabel = ""
+                            showForkSheet = true
+                        } label: {
+                            Label("Fork Current Branch (/fork)…", systemImage: "arrow.triangle.branch")
+                        }
                     } label: {
-                        Label("Fork Current Branch (/fork)…", systemImage: "arrow.triangle.branch")
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.triangle.branch")
+                            Text(activeBranchInfo?.label ?? liveThread.activeBranchId)
+                            Image(systemName: "chevron.down")
+                                .font(.caption2)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(ShionTheme.cardSurface, in: Capsule())
                     }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.triangle.branch")
-                        Text(activeBranchInfo?.label ?? liveThread.activeBranchId)
-                        Image(systemName: "chevron.down")
-                            .font(.caption2)
-                    }
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(ShionTheme.cardSurface, in: Capsule())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
 
                 Spacer()
 
@@ -331,8 +375,7 @@ public struct ThreadConversationDetailView: View {
                     )
                     .font(.caption)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .shionActionButton(size: .small)
             }
 
             if isConsensusExpanded {
@@ -347,15 +390,13 @@ public struct ThreadConversationDetailView: View {
                                 isEditingConsensus = false
                             }
                             .font(.caption)
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .shionActionButton(size: .small)
 
                             Button("Save Consensus") {
                                 saveConsensusEdit()
                             }
                             .font(.caption.weight(.semibold))
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                            .shionActionButton(prominent: true, size: .small)
                         } else {
                             Button {
                                 draftConsensusText = liveThread.pinnedConsensusSummary ?? ""
@@ -364,12 +405,11 @@ public struct ThreadConversationDetailView: View {
                                 Label("Edit", systemImage: "pencil")
                                     .font(.caption)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .shionActionButton(size: .small)
                         }
                     }
 
-                    if isEditingConsensus {
+                    if isEditingConsensus && !isSnapshotRendering {
                         TextEditor(text: $draftConsensusText)
                             .font(.caption)
                             .frame(minHeight: 64, maxHeight: 110)
@@ -379,6 +419,7 @@ public struct ThreadConversationDetailView: View {
                         Text(summary)
                             .font(.caption)
                             .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     } else {
                         Text("No pinned consensus summary yet. Pi's compaction hook updates this automatically, or tap Edit to set explicit assumptions.")
@@ -387,35 +428,55 @@ public struct ThreadConversationDetailView: View {
                     }
                 }
                 .padding(10)
-                .background(Color.indigo.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Color.indigo.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.indigo.opacity(0.22), lineWidth: 1)
+                )
             }
         }
         .padding(12)
-        .background(.bar)
+        .shionBarChrome()
     }
 
     // MARK: - Conversation Turns Stream
 
+    @ViewBuilder
     private var conversationScrollBody: some View {
-        ScrollView {
-            if activeTurns.isEmpty {
-                ContentUnavailableView(
-                    "Ready for Deep Reasoning",
-                    systemImage: "sparkles.rectangle.stack",
-                    description: Text("Select a model or toggle up to 3 models side-by-side to explore hypotheses on branch '\(activeBranchInfo?.label ?? liveThread.activeBranchId)'.")
-                )
-                .padding(.vertical, 48)
-            } else {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(activeTurns) { turn in
-                        ThreadTurnCardView(turn: turn) { entryId in
-                            forkEntryIdTarget = entryId
-                            forkBranchLabel = ""
-                            showForkSheet = true
-                        }
+        if isSnapshotRendering {
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach(activeTurns) { turn in
+                    ThreadTurnCardView(turn: turn) { entryId in
+                        forkEntryIdTarget = entryId
+                        forkBranchLabel = ""
+                        showForkSheet = true
                     }
                 }
-                .padding(16)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
+        } else {
+            ScrollView {
+                if activeTurns.isEmpty {
+                    ContentUnavailableView(
+                        "Ready for Deep Reasoning",
+                        systemImage: "sparkles.rectangle.stack",
+                        description: Text("Select a model or toggle up to 3 models side-by-side to explore hypotheses on branch '\(activeBranchInfo?.label ?? liveThread.activeBranchId)'.")
+                    )
+                    .padding(.vertical, 48)
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 18) {
+                        ForEach(activeTurns) { turn in
+                            ThreadTurnCardView(turn: turn) { entryId in
+                                forkEntryIdTarget = entryId
+                                forkBranchLabel = ""
+                                showForkSheet = true
+                            }
+                        }
+                    }
+                    .padding(16)
+                }
             }
         }
     }
@@ -426,8 +487,14 @@ public struct ThreadConversationDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             if isStreaming {
                 HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
+                    if isSnapshotRendering {
+                        Image(systemName: "waveform")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color.accentColor)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
                     Text("Shion is generating on \(activeBranchInfo?.label ?? liveThread.activeBranchId)…")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
@@ -442,8 +509,7 @@ public struct ThreadConversationDetailView: View {
                         Label("Mid-Turn Steer", systemImage: "steeringwheel")
                             .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .shionActionButton(size: .small)
 
                     Button(role: .destructive) {
                         Task {
@@ -453,11 +519,10 @@ public struct ThreadConversationDetailView: View {
                         Label("Abort", systemImage: "stop.circle.fill")
                             .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .shionActionButton(destructive: true, size: .small)
                 }
 
-                if showSteerField {
+                if showSteerField && !isSnapshotRendering {
                     HStack(spacing: 8) {
                         TextField("Inject mid-turn steering guidance…", text: $steerInstruction)
                             .textFieldStyle(.roundedBorder)
@@ -468,8 +533,7 @@ public struct ThreadConversationDetailView: View {
                         Button("Inject") {
                             sendMidTurnSteer()
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
+                        .shionActionButton(prominent: true, size: .small)
                         .disabled(steerInstruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
@@ -479,15 +543,37 @@ public struct ThreadConversationDetailView: View {
                 attachmentStagingBar
             }
 
+            let activeCompareList = effectiveCompareModels
+
             HStack(spacing: 8) {
-                Picker("Primary Model", selection: $selectedModel) {
-                    ForEach(ModelSlotId.interactiveCases, id: \.rawValue) { slot in
-                        Text(slot.shortLabel).tag(slot)
+                if isSnapshotRendering {
+                    HStack(spacing: 6) {
+                        Image(systemName: "cpu")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text("Primary: \(selectedModel.shortLabel)")
+                            .font(.caption.weight(.semibold))
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(ShionTheme.cardSurface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(ShionTheme.subtleBorder, lineWidth: 1)
+                    )
+                } else {
+                    Picker("Primary Model", selection: $selectedModel) {
+                        ForEach(ModelSlotId.interactiveCases, id: \.rawValue) { slot in
+                            Text(slot.shortLabel).tag(slot)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(maxWidth: 165)
                 }
-                .labelsHidden()
-                .controlSize(.small)
-                .frame(maxWidth: 165)
 
                 Button {
                     withAnimation(.snappy) {
@@ -496,16 +582,16 @@ public struct ThreadConversationDetailView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "square.split.3x1")
-                        Text(compareModels.isEmpty ? "Compare Models" : "Comparing \(compareModels.count)/3")
+                        Text(activeCompareList.isEmpty ? "Compare Models" : "Comparing \(activeCompareList.count)/3")
                     }
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
                     .background(
-                        !compareModels.isEmpty ? Color.indigo.opacity(0.20) : ShionTheme.cardSurface,
+                        !activeCompareList.isEmpty ? Color.indigo.opacity(0.20) : ShionTheme.cardSurface,
                         in: Capsule()
                     )
-                    .foregroundStyle(!compareModels.isEmpty ? Color.indigo : Color.primary)
+                    .foregroundStyle(!activeCompareList.isEmpty ? Color.indigo : Color.primary)
                 }
                 .buttonStyle(.plain)
 
@@ -515,75 +601,98 @@ public struct ThreadConversationDetailView: View {
                     Label("Attach", systemImage: "paperclip")
                         .font(.caption.weight(.semibold))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .shionActionButton(size: .small)
 
                 Spacer()
             }
 
-            if showCompareBar {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        Text("Select up to 3 models:")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
+            if shouldShowCompareBar {
+                let pillsContent = HStack(spacing: 6) {
+                    Text("Select up to 3 models:")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
 
-                        ForEach(ModelSlotId.comparableCases, id: \.rawValue) { slot in
-                            let selected = compareModels.contains(slot)
-                            Button {
-                                compareModels = ShionCompareModelSelection.toggle(slot, in: compareModels)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    if selected {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.caption2)
-                                    }
-                                    Text(slot.shortLabel)
-                                        .font(.caption2.weight(.semibold))
+                    ForEach(ModelSlotId.comparableCases, id: \.rawValue) { slot in
+                        let selected = activeCompareList.contains(slot)
+                        Button {
+                            compareModels = ShionCompareModelSelection.toggle(slot, in: compareModels)
+                        } label: {
+                            HStack(spacing: 4) {
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.caption2)
                                 }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(
-                                    selected ? Color.indigo.opacity(0.22) : ShionTheme.cardSurface,
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(selected ? Color.indigo : Color.secondary)
+                                Text(slot.shortLabel)
+                                    .font(.caption2.weight(.semibold))
                             }
-                            .buttonStyle(.plain)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                selected ? Color.indigo.opacity(0.22) : ShionTheme.cardSurface,
+                                in: Capsule()
+                            )
+                            .foregroundStyle(selected ? Color.indigo : Color.secondary)
                         }
+                        .buttonStyle(.plain)
+                    }
 
-                        if !compareModels.isEmpty {
-                            Button("Reset") {
-                                compareModels.removeAll()
-                            }
-                            .font(.caption2)
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
+                    if !activeCompareList.isEmpty {
+                        Button("Reset") {
+                            compareModels.removeAll()
                         }
+                        .font(.caption2)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+
+                if isSnapshotRendering {
+                    pillsContent
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        pillsContent
                     }
                 }
             }
 
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField(
-                    "Ask Shion or test hypotheses across models…",
-                    text: $composerText,
-                    axis: .vertical
-                )
-                .lineLimit(1...6)
-                .textFieldStyle(.roundedBorder)
+            HStack(alignment: .center, spacing: 10) {
+                if isSnapshotRendering {
+                    Text(composerText.isEmpty ? "Ask Shion or test hypotheses across models…" : composerText)
+                        .font(.callout)
+                        .foregroundStyle(composerText.isEmpty ? .secondary : .primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(
+                            ShionTheme.elevatedCardFill(for: colorScheme),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(ShionTheme.elevatedCardBorder(for: colorScheme), lineWidth: 1)
+                        )
+                } else {
+                    TextField(
+                        "Ask Shion or test hypotheses across models…",
+                        text: $composerText,
+                        axis: .vertical
+                    )
+                    .lineLimit(1...6)
+                    .textFieldStyle(.roundedBorder)
+                }
 
                 Button {
                     submitPrompt()
                 } label: {
                     Label("Send", systemImage: "paperplane.fill")
+                        .font(.subheadline.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(!canSendPrompt)
+                .shionActionButton(prominent: true)
+                .disabled(!isSnapshotRendering && !canSendPrompt)
             }
         }
         .padding(12)
-        .background(.bar)
+        .shionBarChrome()
     }
 
     private var attachmentStagingBar: some View {
@@ -750,13 +859,31 @@ private struct ThreadTurnCardView: View {
     let turn: ShionConversationTurn
     let onForkFromEntry: @MainActor @Sendable (String) -> Void
 
+    @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
+    @Environment(\.shionSnapshotLayoutMode) private var snapshotLayoutMode
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+
+    private var shouldStackColumnsVertically: Bool {
+        if snapshotLayoutMode == .compactIOS {
+            return true
+        }
+        #if os(iOS)
+        return horizontalSizeClass == .compact
+        #else
+        return false
+        #endif
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
                     if let prompt = turn.userPrompt, !prompt.isEmpty {
                         Text(prompt)
-                            .font(.body.weight(.medium))
+                            .font(.callout.weight(.semibold))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if !turn.attachments.isEmpty {
                         HStack(spacing: 6) {
@@ -776,22 +903,26 @@ private struct ThreadTurnCardView: View {
                     onForkFromEntry(entryId)
                 } label: {
                     Label("Fork", systemImage: "arrow.triangle.branch")
-                        .font(.caption2)
+                        .font(.caption2.weight(.semibold))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .shionActionButton(size: .mini)
             }
             .padding(12)
-            .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Color.accentColor.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 1)
+            )
 
             if turn.isMultiModelComparison && turn.orderedResponses.count > 1 {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 12) {
+                if shouldStackColumnsVertically {
+                    VStack(alignment: .leading, spacing: 10) {
                         ForEach(turn.orderedResponses) { response in
                             ThreadModelResponseColumn(response: response)
                         }
                     }
-                    VStack(alignment: .leading, spacing: 10) {
+                } else {
+                    HStack(alignment: .top, spacing: 12) {
                         ForEach(turn.orderedResponses) { response in
                             ThreadModelResponseColumn(response: response)
                         }
@@ -801,8 +932,14 @@ private struct ThreadTurnCardView: View {
                 ThreadModelResponseColumn(response: response)
             } else if !turn.isComplete {
                 HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
+                    if isSnapshotRendering {
+                        Image(systemName: "ellipsis.bubble")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
                     Text("Awaiting model stream…")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -815,11 +952,12 @@ private struct ThreadTurnCardView: View {
 
 private struct ThreadModelResponseColumn: View {
     let response: ShionModelStreamResponse
+    @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
     @State private var showThinking: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Label(response.modelId.shortLabel, systemImage: "cpu")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.indigo)
@@ -833,25 +971,41 @@ private struct ThreadModelResponseColumn: View {
                         .foregroundStyle(.teal)
                 }
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 if response.isStreaming {
-                    ProgressView()
-                        .controlSize(.mini)
+                    if isSnapshotRendering {
+                        Text("LIVE")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.blue)
+                    } else {
+                        ProgressView()
+                            .controlSize(.mini)
+                    }
                 }
             }
 
             if !response.thinkingText.isEmpty {
-                DisclosureGroup("Reasoning Trace", isExpanded: $showThinking) {
-                    Text(response.thinkingText)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
-                        .background(ShionTheme.codeBlockBackground, in: RoundedRectangle(cornerRadius: 8))
+                if isSnapshotRendering {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                        Text("Reasoning Trace")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(.secondary)
+                } else {
+                    DisclosureGroup("Reasoning Trace", isExpanded: $showThinking) {
+                        Text(response.thinkingText)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                            .background(ShionTheme.codeBlockBackground, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
                 }
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
             }
 
             if !response.toolActivities.isEmpty {
@@ -864,23 +1018,21 @@ private struct ThreadModelResponseColumn: View {
                             Text(tool.summary ?? tool.toolName)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                     }
                 }
             }
 
-            Text(response.text.isEmpty && response.isStreaming ? "…" : response.text)
+            ShionTheme.inlineMarkdownText(response.text.isEmpty && response.isStreaming ? "…" : response.text)
                 .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(ShionTheme.subtleBorder, lineWidth: 1)
-        )
+        .shionCardChrome(cornerRadius: 12)
     }
 }
 

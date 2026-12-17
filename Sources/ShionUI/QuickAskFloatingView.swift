@@ -9,6 +9,9 @@ public struct QuickAskFloatingView: View {
     public var onPinnedToWorkspace: (@MainActor @Sendable (String) -> Void)?
     public var onClosePanel: (@MainActor @Sendable () -> Void)?
 
+    @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
+    @Environment(\.colorScheme) private var colorScheme
+
     @State private var promptText: String = ""
     @State private var primaryModel: ModelSlotId = .auto
     @State private var compareModels: [ModelSlotId] = []
@@ -36,12 +39,50 @@ public struct QuickAskFloatingView: View {
     }
 
     public var body: some View {
+        if isSnapshotRendering {
+            ZStack {
+                LinearGradient(
+                    colors: colorScheme == .dark
+                        ? [
+                            Color(.sRGB, red: 0.065, green: 0.072, blue: 0.110, opacity: 1.0),
+                            Color(.sRGB, red: 0.095, green: 0.088, blue: 0.145, opacity: 1.0)
+                        ]
+                        : [
+                            Color(.sRGB, red: 0.910, green: 0.925, blue: 0.960, opacity: 1.0),
+                            Color(.sRGB, red: 0.945, green: 0.950, blue: 0.975, opacity: 1.0)
+                        ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                panelCoreBody
+                    .background(
+                        ShionTheme.elevatedCardFill(for: colorScheme),
+                        in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(
+                                colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.12),
+                                lineWidth: 1.2
+                            )
+                    )
+                    .padding(18)
+            }
+        } else {
+            panelCoreBody
+                .frame(minWidth: 520, idealWidth: 640, minHeight: 300, idealHeight: 440)
+                .background(.ultraThinMaterial)
+        }
+    }
+
+    private var panelCoreBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             urgentMicroAskStrip
 
             promptBarSection
 
-            if showCompareSelector {
+            if showCompareSelector || isSnapshotRendering {
                 compareModelPillsBar
             }
 
@@ -53,8 +94,6 @@ public struct QuickAskFloatingView: View {
 
             footerToolbar
         }
-        .frame(minWidth: 520, idealWidth: 640, minHeight: 300, idealHeight: 440)
-        .background(.ultraThinMaterial)
     }
 
     // MARK: - Top Inline High-Priority Micro-Ask Quick-Resolve Strip
@@ -110,33 +149,57 @@ public struct QuickAskFloatingView: View {
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(Color.accentColor)
 
-            TextField("Quick Ask Shion (auto-archives after 12h unless pinned)…", text: $promptText)
-                .textFieldStyle(.plain)
-                .font(.body)
-                .onSubmit {
-                    submitQuickAsk()
-                }
+            if isSnapshotRendering {
+                Text(promptText.isEmpty ? "Quick Ask Shion (auto-archives after 12h unless pinned)…" : promptText)
+                    .font(.body)
+                    .foregroundStyle(promptText.isEmpty ? .secondary : .primary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-            Menu {
-                ForEach(ModelSlotId.interactiveCases, id: \.rawValue) { slot in
-                    Button {
-                        primaryModel = slot
-                    } label: {
-                        if primaryModel == slot {
-                            Label(slot.shortLabel, systemImage: "checkmark")
-                        } else {
-                            Text(slot.shortLabel)
+                Text("⌥Space")
+                    .font(.caption2.monospaced().weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(ShionTheme.cardSurface, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+
+                Label(
+                    (store.activeScratchTurns.last?.primaryResponse?.modelId ?? primaryModel).shortLabel,
+                    systemImage: "cpu"
+                )
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(ShionTheme.cardSurface, in: Capsule())
+            } else {
+                TextField("Quick Ask Shion (auto-archives after 12h unless pinned)…", text: $promptText)
+                    .textFieldStyle(.plain)
+                    .font(.body)
+                    .onSubmit {
+                        submitQuickAsk()
+                    }
+
+                Menu {
+                    ForEach(ModelSlotId.interactiveCases, id: \.rawValue) { slot in
+                        Button {
+                            primaryModel = slot
+                        } label: {
+                            if primaryModel == slot {
+                                Label(slot.shortLabel, systemImage: "checkmark")
+                            } else {
+                                Text(slot.shortLabel)
+                            }
                         }
                     }
+                } label: {
+                    Label(primaryModel.shortLabel, systemImage: "cpu")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(ShionTheme.cardSurface, in: Capsule())
                 }
-            } label: {
-                Label(primaryModel.shortLabel, systemImage: "cpu")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(ShionTheme.cardSurface, in: Capsule())
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
 
             Button {
                 withAnimation(.snappy) {
@@ -186,71 +249,91 @@ public struct QuickAskFloatingView: View {
     }
 
     private var compareModelPillsBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Text("Side-by-Side (up to 3):")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+        let pillsRow = HStack(spacing: 6) {
+            Text("Side-by-Side (up to 3):")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
 
-                ForEach(ModelSlotId.comparableCases, id: \.rawValue) { slot in
-                    let isSelected = compareModels.contains(slot)
-                    Button {
-                        compareModels = ShionCompareModelSelection.toggle(slot, in: compareModels)
-                    } label: {
-                        Text(slot.shortLabel)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(
-                                isSelected ? Color.indigo.opacity(0.22) : ShionTheme.cardSurface,
-                                in: Capsule()
-                            )
-                            .foregroundStyle(isSelected ? Color.indigo : Color.secondary)
-                    }
-                    .buttonStyle(.plain)
+            ForEach(ModelSlotId.comparableCases, id: \.rawValue) { slot in
+                let isSelected = compareModels.contains(slot)
+                Button {
+                    compareModels = ShionCompareModelSelection.toggle(slot, in: compareModels)
+                } label: {
+                    Text(slot.shortLabel)
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            isSelected ? Color.indigo.opacity(0.22) : ShionTheme.cardSurface,
+                            in: Capsule()
+                        )
+                        .foregroundStyle(isSelected ? Color.indigo : Color.secondary)
                 }
+                .buttonStyle(.plain)
+            }
 
-                if !compareModels.isEmpty {
-                    Button("Clear") {
-                        compareModels.removeAll()
-                    }
-                    .font(.caption2)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+            if !compareModels.isEmpty {
+                Button("Clear") {
+                    compareModels.removeAll()
+                }
+                .font(.caption2)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
+
+        return Group {
+            if isSnapshotRendering {
+                pillsRow
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    pillsRow
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 8)
         }
     }
 
     // MARK: - Streaming Scratch Answer View
 
+    @ViewBuilder
     private var streamingAnswerBody: some View {
-        ScrollView {
-            let turns = store.activeScratchTurns
-            if turns.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "bolt.horizontal.circle")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("Ephemeral Scratch Quick-Ask")
-                        .font(.subheadline.weight(.semibold))
-                    Text("Zero sidebar clutter — conclusions still distill to Hindsight after 12h of inactivity, or tap Pin as Topic to keep.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
+        let turns = store.activeScratchTurns
+        if isSnapshotRendering {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(turns) { turn in
+                    QuickAskTurnRowView(turn: turn)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 40)
-            } else {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    ForEach(turns) { turn in
-                        QuickAskTurnRowView(turn: turn)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
+        } else {
+            ScrollView {
+                if turns.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "bolt.horizontal.circle")
+                            .font(.largeTitle)
+                            .foregroundStyle(.secondary)
+                        Text("Ephemeral Scratch Quick-Ask")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Zero sidebar clutter — conclusions still distill to Hindsight after 12h of inactivity, or tap Pin as Topic to keep.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 420)
                     }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 40)
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(turns) { turn in
+                            QuickAskTurnRowView(turn: turn)
+                        }
+                    }
+                    .padding(14)
                 }
-                .padding(14)
             }
         }
     }
@@ -274,21 +357,36 @@ public struct QuickAskFloatingView: View {
                     promptText = ""
                 }
                 .font(.caption)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .shionActionButton(size: .small)
             }
 
             Spacer()
 
             if let scratch = activeScratch {
-                Picker("Domain", selection: $pinDomain) {
-                    ForEach(DomainTag.allCases, id: \.rawValue) { domain in
-                        Text(domain.displayTitle).tag(domain)
+                if isSnapshotRendering {
+                    HStack(spacing: 5) {
+                        Image(systemName: scratch.domain.symbolName)
+                            .font(.caption2)
+                            .foregroundStyle(scratch.domain.tintColor)
+                        Text(scratch.domain.displayTitle)
+                            .font(.caption.weight(.medium))
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(ShionTheme.cardSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                } else {
+                    Picker("Domain", selection: $pinDomain) {
+                        ForEach(DomainTag.allCases, id: \.rawValue) { domain in
+                            Text(domain.displayTitle).tag(domain)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(maxWidth: 150)
                 }
-                .labelsHidden()
-                .controlSize(.small)
-                .frame(maxWidth: 150)
 
                 Button {
                     pinCurrentScratch(scratch)
@@ -296,8 +394,7 @@ public struct QuickAskFloatingView: View {
                     Label("📌 Pin as Topic", systemImage: "pin.fill")
                         .font(.caption.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .shionActionButton(prominent: true, size: .small)
             }
 
             if let onClosePanel {
@@ -305,8 +402,7 @@ public struct QuickAskFloatingView: View {
                     onClosePanel()
                 }
                 .font(.caption)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .shionActionButton(size: .small)
             }
         }
         .padding(.horizontal, 14)
@@ -361,12 +457,14 @@ public struct QuickAskFloatingView: View {
 
 private struct QuickAskTurnRowView: View {
     let turn: ShionConversationTurn
+    @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let prompt = turn.userPrompt, !prompt.isEmpty {
                 Text(prompt)
                     .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
@@ -382,8 +480,14 @@ private struct QuickAskTurnRowView: View {
                 QuickAskResponseCard(response: response)
             } else if !turn.isComplete {
                 HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.small)
+                    if isSnapshotRendering {
+                        Image(systemName: "waveform")
+                            .font(.caption)
+                            .foregroundStyle(Color.accentColor)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
                     Text("Thinking…")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -395,28 +499,46 @@ private struct QuickAskTurnRowView: View {
 
 private struct QuickAskResponseCard: View {
     let response: ShionModelStreamResponse
+    @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(response.modelId.shortLabel)
-                    .font(.caption2.weight(.bold))
+                Label(response.modelId.shortLabel, systemImage: "cpu")
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(.indigo)
                 if let facts = response.recalledFactsCount, facts > 0 {
-                    Label("\(facts) facts", systemImage: "brain")
+                    Label("\(facts) Hindsight facts", systemImage: "brain")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.teal.opacity(0.14), in: Capsule())
+                        .foregroundStyle(.teal)
                 }
                 if response.isStreaming {
-                    ProgressView()
-                        .controlSize(.mini)
+                    if isSnapshotRendering {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(Color.blue)
+                                .frame(width: 6, height: 6)
+                            Text("Streaming")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.blue)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.blue.opacity(0.14), in: Capsule())
+                    } else {
+                        ProgressView()
+                            .controlSize(.mini)
+                    }
                 }
                 Spacer()
             }
 
             if !response.toolActivities.isEmpty {
                 ForEach(response.toolActivities) { tool in
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: tool.isRunning ? "gearshape.2.fill" : "checkmark.circle.fill")
                             .font(.caption2)
                             .foregroundStyle(tool.isRunning ? .blue : .green)
@@ -427,13 +549,18 @@ private struct QuickAskResponseCard: View {
                 }
             }
 
-            Text(response.text.isEmpty && response.isStreaming ? "…" : response.text)
+            ShionTheme.inlineMarkdownText(response.text.isEmpty && response.isStreaming ? "…" : response.text)
                 .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(10)
+        .padding(12)
         .background(ShionTheme.cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(ShionTheme.subtleBorder, lineWidth: 1)
+        )
     }
 }
 

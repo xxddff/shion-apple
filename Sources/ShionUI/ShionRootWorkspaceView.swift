@@ -10,12 +10,16 @@ import ShionKit
 public struct ShionRootWorkspaceView: View {
     public let store: ShionStore
 
+    @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
+    @Environment(\.shionSnapshotLayoutMode) private var snapshotLayoutMode
+    @Environment(\.colorScheme) private var colorScheme
+
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
 
-    @State private var selectedSection: ShionWorkspaceSection = .inboxCards
-    @State private var selectedSidebarSection: ShionWorkspaceSection? = .inboxCards
+    @State private var selectedSection: ShionWorkspaceSection
+    @State private var selectedSidebarSection: ShionWorkspaceSection?
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var selectedCardId: String?
     @State private var selectedWatchOrShelfItem: WatchesAndShelfListColumnView.SelectionItem? = .uploadDrawer
@@ -23,8 +27,10 @@ public struct ShionRootWorkspaceView: View {
     @State private var showSettingsSheet: Bool = false
     @State private var showQuickAskSheet: Bool = false
 
-    public init(store: ShionStore) {
+    public init(store: ShionStore, initialSection: ShionWorkspaceSection = .inboxCards) {
         self.store = store
+        self._selectedSection = State(initialValue: initialSection)
+        self._selectedSidebarSection = State(initialValue: initialSection)
     }
 
     public var body: some View {
@@ -70,6 +76,19 @@ public struct ShionRootWorkspaceView: View {
 
     @ViewBuilder
     private var adaptiveMainContainer: some View {
+        if isSnapshotRendering {
+            if snapshotLayoutMode == .compactIOS {
+                snapshotCompactIOSWorkspace
+            } else {
+                snapshotDesktopSplitWorkspace
+            }
+        } else {
+            liveAdaptiveMainContainer
+        }
+    }
+
+    @ViewBuilder
+    private var liveAdaptiveMainContainer: some View {
         #if os(macOS)
         threeColumnSplitWorkspace
         #else
@@ -349,6 +368,406 @@ public struct ShionRootWorkspaceView: View {
         case .reconnecting: return "Reconnecting"
         case .disconnected: return store.isConfigured ? "Offline" : "Setup Needed"
         }
+    }
+
+    // MARK: - 3. Deterministic Pure-SwiftUI Snapshot Workspace Layouts (`ImageRenderer`)
+
+    private var snapshotDesktopSplitWorkspace: some View {
+        HStack(spacing: 0) {
+            snapshotMacSidebar
+                .frame(width: 214)
+
+            Rectangle()
+                .fill(ShionTheme.subtleBorder)
+                .frame(width: 1)
+
+            VStack(spacing: 0) {
+                snapshotMacToolbar
+
+                Rectangle()
+                    .fill(ShionTheme.subtleBorder)
+                    .frame(height: 1)
+
+                Group {
+                    switch selectedSection {
+                    case .inboxCards:
+                        snapshotDesktopInboxCanvas
+                    case .threads:
+                        snapshotDesktopThreadsCanvas
+                    case .watchesAndShelf:
+                        WatchesAndShelfView(store: store)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(ShionTheme.windowBackground(for: colorScheme))
+        }
+        .background(ShionTheme.windowBackground(for: colorScheme))
+    }
+
+    private var snapshotMacSidebar: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Circle().fill(Color(.sRGB, red: 1.0, green: 0.373, blue: 0.341, opacity: 1.0)).frame(width: 11, height: 11)
+                Circle().fill(Color(.sRGB, red: 0.996, green: 0.737, blue: 0.180, opacity: 1.0)).frame(width: 11, height: 11)
+                Circle().fill(Color(.sRGB, red: 0.157, green: 0.784, blue: 0.251, opacity: 1.0)).frame(width: 11, height: 11)
+                Spacer()
+                Text("Shion v1.0")
+                    .font(.caption2.monospaced().weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.bottom, 4)
+
+            Text("SHION WORKSPACE")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(ShionWorkspaceSection.allCases) { section in
+                    let isSelected = section == selectedSection
+                    HStack(spacing: 8) {
+                        Image(systemName: section.symbolName)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(isSelected ? Color.white : Color.accentColor)
+                            .frame(width: 20)
+                        Text(section.title)
+                            .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        Spacer()
+                        if let count = badgeCount(for: section), count > 0 {
+                            Text("\(count)")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(
+                                    isSelected ? Color.white.opacity(0.24) : Color.accentColor.opacity(0.18),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(isSelected ? Color.white : Color.accentColor)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(
+                        isSelected ? Color.accentColor : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                }
+            }
+
+            Spacer()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("LIVE TRANSPORT")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+
+                connectionStatusRow
+
+                if let statusLine = store.presenceStatusLine, !statusLine.isEmpty {
+                    Text(statusLine)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .shionCardChrome(cornerRadius: 10)
+        }
+        .padding(14)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(ShionTheme.sidebarBackground(for: colorScheme))
+    }
+
+    private var snapshotMacToolbar: some View {
+        HStack(spacing: 12) {
+            Image(systemName: selectedSection.symbolName)
+                .font(.headline)
+                .foregroundStyle(Color.accentColor)
+
+            Text(selectedSection.title)
+                .font(.headline.weight(.semibold))
+
+            if selectedSection == .inboxCards {
+                Text("4-Tier Autonomy · Zero Chat Clutter")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if selectedSection == .threads {
+                Text("Pi Branch Tree & Parallel Model Synthesis")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Durable Sagas & Set-Diff Reconciliation")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            connectionToolbarPill
+
+            Button {
+            } label: {
+                Label("Quick Ask (⌥Space)", systemImage: "bolt.horizontal.circle")
+                    .font(.caption.weight(.semibold))
+            }
+            .shionActionButton(size: .small)
+
+            Button {
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+                    .font(.caption.weight(.semibold))
+            }
+            .shionActionButton(size: .small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .shionBarChrome()
+    }
+
+    private var snapshotDesktopInboxCanvas: some View {
+        let cards = store.pendingCards
+        let leftColumnCards = cards.enumerated().compactMap { idx, card in idx % 2 == 0 ? card : nil }
+        let rightColumnCards = cards.enumerated().compactMap { idx, card in idx % 2 == 1 ? card : nil }
+
+        return VStack(alignment: .leading, spacing: 12) {
+            SilentUndoBanner(store: store)
+
+            HStack(spacing: 8) {
+                snapshotFilterCapsule(title: "All (\(cards.count))", symbol: nil, isSelected: true)
+                ForEach(ShionCardKind.allCases, id: \.rawValue) { kind in
+                    let count = cards.filter { $0.kind == kind }.count
+                    snapshotFilterCapsule(
+                        title: "\(kind.displayTitle) (\(count))",
+                        symbol: kind.symbolName,
+                        isSelected: false
+                    )
+                }
+                Spacer()
+            }
+
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(leftColumnCards, id: \.cardId) { card in
+                        ShionCardRendererView(card: card, store: store)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(rightColumnCards, id: \.cardId) { card in
+                        ShionCardRendererView(card: card, store: store)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        }
+        .padding(14)
+    }
+
+    private var snapshotDesktopThreadsCanvas: some View {
+        let domainGroups = ShionThreadFilter.groupedByDomain(store.allThreads)
+        let activeThread = store.selectedThread ?? store.sidebarThreads.first
+
+        return HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Pinned & Card Topics")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                    } label: {
+                        Label("New", systemImage: "square.and.pencil")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .shionActionButton(size: .mini)
+                }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(domainGroups) { group in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Label(group.domain.displayTitle, systemImage: group.domain.symbolName)
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(group.domain.tintColor)
+
+                            ForEach(group.threads, id: \.threadId) { thread in
+                                let isSelected = thread.threadId == activeThread?.threadId
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: thread.originCardId != nil ? "rectangle.stack.badge.play" : "pin.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(isSelected ? .white : group.domain.tintColor)
+                                        Text(thread.title)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(isSelected ? .white : .primary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 0)
+                                        if let branches = thread.branches, branches.count > 1 {
+                                            Label("\(branches.count)", systemImage: "arrow.triangle.branch")
+                                                .font(.caption2)
+                                                .foregroundStyle(isSelected ? Color.white.opacity(0.88) : .secondary)
+                                        }
+                                    }
+                                    if let consensus = thread.pinnedConsensusSummary, !consensus.isEmpty {
+                                        Text(consensus)
+                                            .font(.caption2)
+                                            .foregroundStyle(isSelected ? Color.white.opacity(0.85) : .secondary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    isSelected ? Color.accentColor : ShionTheme.cardSurface,
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer()
+            }
+            .padding(12)
+            .frame(width: 248)
+            .frame(maxHeight: .infinity, alignment: .topLeading)
+            .background(ShionTheme.chromeBarBackground(for: colorScheme).opacity(0.65))
+
+            Rectangle()
+                .fill(ShionTheme.subtleBorder)
+                .frame(width: 1)
+
+            if let activeThread {
+                ThreadConversationDetailView(thread: activeThread, store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+    }
+
+    private var snapshotCompactIOSWorkspace: some View {
+        VStack(spacing: 0) {
+            // iOS Status Bar
+            HStack {
+                Text("9:41")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                HStack(spacing: 5) {
+                    Image(systemName: "cellularbars")
+                    Image(systemName: "wifi")
+                    Image(systemName: "battery.100")
+                }
+                .font(.caption2.weight(.semibold))
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+            .shionBarChrome()
+
+            // iOS Navigation Header
+            HStack(spacing: 10) {
+                Text(selectedSection.title)
+                    .font(.title3.weight(.bold))
+                Spacer()
+                connectionToolbarPill
+                Image(systemName: "bolt.horizontal.circle")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                Image(systemName: "gearshape")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .shionBarChrome()
+
+            Rectangle()
+                .fill(ShionTheme.subtleBorder)
+                .frame(height: 1)
+
+            // Compact Mobile Inbox Feed
+            VStack(alignment: .leading, spacing: 11) {
+                SilentUndoBanner(store: store)
+
+                HStack(spacing: 6) {
+                    snapshotFilterCapsule(title: "All (\(store.pendingCards.count))", symbol: nil, isSelected: true)
+                    snapshotFilterCapsule(title: "Proposal (1)", symbol: "lightbulb.max", isSelected: false)
+                    snapshotFilterCapsule(title: "Quick (1)", symbol: "hand.tap", isSelected: false)
+                    Spacer(minLength: 0)
+                }
+
+                ForEach(Array(store.pendingCards.prefix(2)), id: \.cardId) { card in
+                    ShionCardRendererView(card: card, store: store)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
+            .background(ShionTheme.windowBackground(for: colorScheme))
+
+            Rectangle()
+                .fill(ShionTheme.subtleBorder)
+                .frame(height: 1)
+
+            // iOS 3-Tab Bar + Home Indicator
+            VStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    ForEach(ShionWorkspaceSection.allCases) { tab in
+                        let isSelected = tab == selectedSection
+                        VStack(spacing: 3) {
+                            ZStack(alignment: .topTrailing) {
+                                Image(systemName: tab.symbolName)
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(width: 30, height: 20)
+                                if tab == .inboxCards && store.pendingCardCount > 0 {
+                                    Text("\(store.pendingCardCount)")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 1)
+                                        .background(Color.red, in: Capsule())
+                                        .offset(x: 6, y: -4)
+                                }
+                            }
+                            Text(tab.title)
+                                .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                        }
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(.top, 8)
+
+                Capsule()
+                    .fill(Color.primary.opacity(0.28))
+                    .frame(width: 124, height: 4)
+                    .padding(.bottom, 6)
+            }
+            .shionBarChrome()
+        }
+        .background(ShionTheme.windowBackground(for: colorScheme))
+    }
+
+    private func snapshotFilterCapsule(title: String, symbol: String?, isSelected: Bool) -> some View {
+        HStack(spacing: 4) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.caption2)
+            }
+            Text(title)
+                .font(.caption.weight(.semibold))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(
+            isSelected ? Color.accentColor.opacity(0.18) : ShionTheme.cardSurface,
+            in: Capsule()
+        )
+        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
     }
 }
 

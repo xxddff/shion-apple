@@ -97,13 +97,23 @@ final class ShionIOSAppDelegate: NSObject, UIApplicationDelegate {
 @main
 struct ShionIOSApp: App {
     @UIApplicationDelegateAdaptor(ShionIOSAppDelegate.self) private var appDelegate
-    @State private var store = ShionStore()
+    @State private var store: ShionStore
+    private let isDemoPreviewMode: Bool
+
+    init() {
+        let processInfo = ProcessInfo.processInfo
+        let demoMode = processInfo.arguments.contains("--shion-demo-preview")
+            || processInfo.environment["SHION_DEMO_PREVIEW"] == "1"
+        self.isDemoPreviewMode = demoMode
+        _store = State(initialValue: demoMode ? ShionStore.previewStore() : ShionStore())
+    }
 
     var body: some Scene {
         WindowGroup {
             ShionRootWorkspaceView(store: store)
                 .task {
                     appDelegate.store = store
+                    guard !isDemoPreviewMode else { return }
                     await requestPushAuthorizationIfAvailable()
                     if store.isConfigured && store.connectionState == .disconnected {
                         await store.connect()

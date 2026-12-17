@@ -7,6 +7,8 @@ import ShionKit
 /// Unified workspace view for `LongHorizonWatch` durable sagas and `ReferenceDocument` Set-Diff anchors.
 public struct WatchesAndShelfView: View {
     public let store: ShionStore
+    @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
+    @Environment(\.shionSnapshotLayoutMode) private var snapshotLayoutMode
     @State private var showUploadDrawer: Bool = false
 
     public init(store: ShionStore) {
@@ -14,15 +16,30 @@ public struct WatchesAndShelfView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                watchesSection
+        Group {
+            if isSnapshotRendering {
+                VStack(alignment: .leading, spacing: 18) {
+                    watchesSection
 
-                Divider()
+                    Divider()
 
-                referenceShelfSection
+                    referenceShelfSection
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        watchesSection
+
+                        Divider()
+
+                        referenceShelfSection
+                    }
+                    .padding(16)
+                }
             }
-            .padding(16)
         }
         .navigationTitle("Watches & Shelf")
         .toolbar {
@@ -41,7 +58,7 @@ public struct WatchesAndShelfView: View {
     // MARK: - 1. Long-Horizon Watches (`pi-durable` Sagas)
 
     private var watchesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label("Long-Horizon Watches", systemImage: "binoculars.fill")
                     .font(.title3.weight(.semibold))
@@ -65,6 +82,13 @@ public struct WatchesAndShelfView: View {
                     description: Text("Journal submission reviews and monthly point tiers register here automatically.")
                 )
                 .padding(.vertical, 18)
+            } else if isSnapshotRendering && snapshotLayoutMode != .compactIOS && store.watches.count >= 2 {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(store.watches.prefix(2), id: \.watchId) { watch in
+                        LongHorizonWatchCardView(watch: watch, store: store)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                    }
+                }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(store.watches, id: \.watchId) { watch in
@@ -78,7 +102,7 @@ public struct WatchesAndShelfView: View {
     // MARK: - 2. Reference Shelf (`Set-Diff Reconciler` Anchors)
 
     private var referenceShelfSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label("Reference Shelf", systemImage: "books.vertical.fill")
                     .font(.title3.weight(.semibold))
@@ -94,26 +118,62 @@ public struct WatchesAndShelfView: View {
                     )
                     .font(.caption.weight(.semibold))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .shionActionButton(size: .small)
             }
 
             Text("Explicitly uploaded handbooks, course timetables, academic society templates, and point profiles used for 30-day Set-Diff deadline reconciliation.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            if showUploadDrawer || store.referenceShelf.isEmpty {
-                ReferenceShelfUploadDrawerView(store: store)
-            }
-
-            if !store.referenceShelf.isEmpty {
-                LazyVStack(alignment: .leading, spacing: 10) {
+            if isSnapshotRendering {
+                snapshotCompactDropzoneBar
+                VStack(alignment: .leading, spacing: 8) {
                     ForEach(store.referenceShelf, id: \.docId) { doc in
                         ReferenceDocumentRowView(document: doc)
                     }
                 }
+            } else {
+                if showUploadDrawer || store.referenceShelf.isEmpty {
+                    ReferenceShelfUploadDrawerView(store: store)
+                }
+
+                if !store.referenceShelf.isEmpty {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ForEach(store.referenceShelf, id: \.docId) { doc in
+                            ReferenceDocumentRowView(document: doc)
+                        }
+                    }
+                }
             }
         }
+    }
+
+    private var snapshotCompactDropzoneBar: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.up.doc.fill")
+                .font(.title3)
+                .foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Drop Handbook, Timetable, Society Template, or Point Profile (`16 MB` SHA-256 Chunked Upload)")
+                    .font(.caption.weight(.semibold))
+                Text("Automatically indexes structured deadline & rule anchors for 30-day Set-Diff Reconciliation.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button {
+            } label: {
+                Label("Choose File…", systemImage: "folder")
+                    .font(.caption.weight(.semibold))
+            }
+            .shionActionButton(size: .small)
+        }
+        .padding(12)
+        .background(ShionTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(ShionTheme.subtleBorder, style: StrokeStyle(lineWidth: 1.3, dash: [6, 4]))
+        )
     }
 }
 
@@ -191,6 +251,7 @@ public struct WatchesAndShelfListColumnView: View {
 public struct LongHorizonWatchCardView: View {
     public let watch: LongHorizonWatch
     public let store: ShionStore
+    @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
     @State private var isControlling: Bool = false
 
     public init(watch: LongHorizonWatch, store: ShionStore) {
@@ -228,40 +289,15 @@ public struct LongHorizonWatchCardView: View {
                 .font(.headline)
 
             // Multi-Stage Timeline Dots & Connector Track
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 0) {
-                    ForEach(Array(watch.stages.enumerated()), id: \.element.stageId) { index, stage in
-                        HStack(alignment: .center, spacing: 0) {
-                            VStack(alignment: .center, spacing: 6) {
-                                stageDot(for: stage.status)
-
-                                Text(stage.label)
-                                    .font(.caption.weight(stage.status == .active ? .bold : .medium))
-                                    .foregroundStyle(stage.status == .upcoming ? .secondary : .primary)
-                                    .multilineTextAlignment(.center)
-                                    .frame(width: 118)
-
-                                if let completedAt = stage.completedAt {
-                                    Text(String(completedAt.prefix(10)))
-                                        .font(.caption2)
-                                        .foregroundStyle(.green)
-                                } else if let expected = stage.expectedDate {
-                                    Text("Est. \(String(expected.prefix(10)))")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-
-                            if index < watch.stages.count - 1 {
-                                Rectangle()
-                                    .fill(stage.status == .completed ? Color.green.opacity(0.6) : ShionTheme.subtleBorder)
-                                    .frame(width: 28, height: 2)
-                                    .padding(.bottom, 32)
-                            }
-                        }
+            if isSnapshotRendering {
+                stagesTimelineTrack
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    stagesTimelineTrack
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        stagesTimelineTrack
                     }
                 }
-                .padding(.vertical, 4)
             }
 
             if !watch.wakeConditions.isEmpty {
@@ -294,8 +330,7 @@ public struct LongHorizonWatchCardView: View {
                     Label("Check Now", systemImage: "arrow.clockwise")
                         .font(.caption.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .shionActionButton(prominent: true, size: .small)
                 .disabled(isControlling)
 
                 if watch.status == .paused {
@@ -305,8 +340,7 @@ public struct LongHorizonWatchCardView: View {
                         Label("Resume", systemImage: "play.fill")
                             .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .shionActionButton(size: .small)
                     .disabled(isControlling)
                 } else if watch.status == .watching || watch.status == .actionNeeded {
                     Button {
@@ -315,37 +349,45 @@ public struct LongHorizonWatchCardView: View {
                         Label("Pause", systemImage: "pause.fill")
                             .font(.caption.weight(.semibold))
                     }
+                    .shionActionButton(size: .small)
+                    .disabled(isControlling)
+                }
+
+                if isSnapshotRendering {
+                    Button {
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .shionActionButton(size: .small)
+                } else {
+                    Menu {
+                        Button {
+                            dispatchControl(.advanceStage)
+                        } label: {
+                            Label("Advance to Next Stage", systemImage: "forward.end.fill")
+                        }
+
+                        ForEach(watch.stages, id: \.stageId) { stage in
+                            Button("Jump to: \(stage.label)") {
+                                dispatchControl(.advanceStage, targetStageId: stage.stageId)
+                            }
+                        }
+
+                        Divider()
+
+                        Button(role: .destructive) {
+                            dispatchControl(.cancel)
+                        } label: {
+                            Label("Cancel Watch", systemImage: "xmark.circle")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(isControlling)
                 }
-
-                Menu {
-                    Button {
-                        dispatchControl(.advanceStage)
-                    } label: {
-                        Label("Advance to Next Stage", systemImage: "forward.end.fill")
-                    }
-
-                    ForEach(watch.stages, id: \.stageId) { stage in
-                        Button("Jump to: \(stage.label)") {
-                            dispatchControl(.advanceStage, targetStageId: stage.stageId)
-                        }
-                    }
-
-                    Divider()
-
-                    Button(role: .destructive) {
-                        dispatchControl(.cancel)
-                    } label: {
-                        Label("Cancel Watch", systemImage: "xmark.circle")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(isControlling)
 
                 Spacer()
 
@@ -357,11 +399,43 @@ public struct LongHorizonWatchCardView: View {
             }
         }
         .padding(16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(ShionTheme.subtleBorder, lineWidth: 1)
-        )
+        .shionCardChrome(cornerRadius: 14)
+    }
+
+    private var stagesTimelineTrack: some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(watch.stages.enumerated()), id: \.element.stageId) { index, stage in
+                HStack(alignment: .center, spacing: 0) {
+                    VStack(alignment: .center, spacing: 6) {
+                        stageDot(for: stage.status)
+
+                        Text(stage.label)
+                            .font(.caption.weight(stage.status == .active ? .bold : .medium))
+                            .foregroundStyle(stage.status == .upcoming ? .secondary : .primary)
+                            .multilineTextAlignment(.center)
+                            .frame(width: 112)
+
+                        if let completedAt = stage.completedAt {
+                            Text(String(completedAt.prefix(10)))
+                                .font(.caption2)
+                                .foregroundStyle(.green)
+                        } else if let expected = stage.expectedDate {
+                            Text("Est. \(String(expected.prefix(10)))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if index < watch.stages.count - 1 {
+                        Rectangle()
+                            .fill(stage.status == .completed ? Color.green.opacity(0.6) : ShionTheme.subtleBorder)
+                            .frame(width: 28, height: 2)
+                            .padding(.bottom, 32)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 4)
     }
 
     @ViewBuilder
@@ -689,11 +763,7 @@ public struct ReferenceDocumentRowView: View {
             }
         }
         .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(ShionTheme.subtleBorder, lineWidth: 1)
-        )
+        .shionCardChrome(cornerRadius: 12)
     }
 }
 

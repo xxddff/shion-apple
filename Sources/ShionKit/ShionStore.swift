@@ -1373,15 +1373,25 @@ public final class ShionStore {
 
     // MARK: - Generic Public Sample Store for SwiftUI Previews
 
-    /// Populates an in-memory `ShionStore` with 100% generic sample data for SwiftUI `#Preview` canvases.
+    /// Populates an in-memory `ShionStore` with 100% generic sample data for SwiftUI `#Preview` canvases and CI UI snapshots.
     public static func previewStore() -> ShionStore {
-        let store = ShionStore(keychainStore: .inMemory())
-        let now = "2026-12-16T09:00:00Z"
+        let now = "2026-12-16T09:30:00Z"
+        let fixedClockDate = ShionTimestamp.date(from: now) ?? Date(timeIntervalSince1970: 1_797_413_400)
+        let previewEndpoint = URL(string: "https://shion-gateway.example.org")!
+        let store = ShionStore(
+            endpointConfig: ShionEndpointConfig(
+                baseURL: previewEndpoint,
+                deviceBearerToken: "preview-session-token"
+            ),
+            keychainStore: .inMemory(),
+            clock: { fixedClockDate }
+        )
+        store.connectionState = .connected
 
         let welcome = ServerWelcomePayload(
             presence: .awaitingDecision,
             pendingCardCount: 4,
-            activeWatchCount: 1,
+            activeWatchCount: 2,
             recentUndoableCount: 1,
             models: [
                 ModelSlotStatus(slotId: .auto, displayName: "Shion Auto", provider: .openaiAcp, available: true),
@@ -1395,6 +1405,14 @@ public final class ShionStore {
             store.apply(ServerEnvelope(v: "1.0", cursor: "cur_1", timestamp: now, type: .serverWelcome, payload: payload))
         }
 
+        let presence = ServerPresencePayload(
+            presence: .awaitingDecision,
+            statusLine: "5 model slots ready · Set-Diff & Durable Watches synced"
+        )
+        if let payload = try? ShionJSONValue.encodeModel(presence) {
+            store.apply(ServerEnvelope(v: "1.0", cursor: "cur_1b", timestamp: now, type: .serverPresence, payload: payload))
+        }
+
         let sampleAudit = SilentAuditEntry(
             auditId: "aud-preview-1",
             targetSystem: .omnifocus,
@@ -1402,7 +1420,7 @@ public final class ShionStore {
             summary: "Filed 'Review statistical appendix' into Research Seminar project",
             targetItemId: "of-task-101",
             beforeStateSummary: "Project: Inbox",
-            afterStateSummary: "Project: Research Seminar",
+            afterStateSummary: "Project: Research Seminar · #Shion",
             undoAvailable: true,
             createdAt: now
         )
@@ -1419,9 +1437,10 @@ public final class ShionStore {
                 status: .pending,
                 title: "Assign Task Destination",
                 summary: "Choose target project for new Inbox item 'Submit spring registration form'.",
+                whyNow: "Captured 18s ago via OmniFocus Inbox sync.",
                 options: [
-                    CardOption(optionId: "opt_admin", label: "Academic Admin", recommended: true, effectPreview: "Move to Academic Admin"),
-                    CardOption(optionId: "opt_research", label: "Research Lab", effectPreview: "Move to Research Lab")
+                    CardOption(optionId: "opt_admin", label: "Academic Admin", recommended: true, effectPreview: "Move to Academic Admin (#Shion)"),
+                    CardOption(optionId: "opt_research", label: "Research Lab", effectPreview: "Move to Research Lab (#Shion)")
                 ],
                 createdAt: now
             ),
@@ -1440,6 +1459,7 @@ public final class ShionStore {
                 evidence: [
                     EvidenceCite(sourceType: .referenceShelf, label: "Graduate Handbook p.14", snippet: "Course registration period ends on the 22nd at 17:00.")
                 ],
+                dueBy: "2026-12-22T17:00:00Z",
                 createdAt: now
             ),
             ShionCard(
@@ -1463,10 +1483,10 @@ public final class ShionStore {
                 status: .pending,
                 title: "Enable Manuscript Format Checker",
                 summary: "Validates bracket width, punctuation consistency, and page limits against society guidelines.",
-                markdownDetail: "```diff\n+ export function checkFormatting(text: string): FormatReport\n```",
+                markdownDetail: "--- a/extensions/format-checker/index.ts\n+++ b/extensions/format-checker/index.ts\n@@ -1,2 +1,3 @@\n-export const strictCheck = false;\n+export function checkFormatting(text: string): FormatReport\n+  return validateBracketsAndLimits(text);",
                 extensionManifest: ExtensionPermissionManifest(
                     networkDomains: [],
-                    mcpTools: [],
+                    mcpTools: ["shelf.readDocument"],
                     eventSubscriptions: ["shelf.indexed"],
                     writesExternalState: false
                 ),
@@ -1481,51 +1501,246 @@ public final class ShionStore {
             }
         }
 
-        let thread = ThreadSummary(
+        let formalThreads: [ThreadSummary] = [
+            ThreadSummary(
+                threadId: "thr-preview-1",
+                mode: .pinned,
+                title: "Longitudinal Model Specification",
+                domain: .research,
+                pinnedConsensusSummary: "Consensus: Adopt random-slope linear mixed model (LMM) for primary cohort analysis; verify AIC/BIC gain and run Bayesian hierarchical fork as sensitivity check.",
+                activeBranchId: "main",
+                branches: [
+                    ThreadBranchInfo(branchId: "main", label: "main (Random-Slope LMM)", headEntryId: "e-12"),
+                    ThreadBranchInfo(branchId: "fork-bayes", label: "fork: Bayesian Hierarchical", headEntryId: "e-16", parentEntryId: "e-09"),
+                    ThreadBranchInfo(branchId: "fork-gee", label: "fork: GEE Sensitivity", headEntryId: "e-18", parentEntryId: "e-09")
+                ],
+                updatedAt: "2026-12-16T09:28:00Z"
+            ),
+            ThreadSummary(
+                threadId: "thr-preview-2",
+                mode: .pinned,
+                title: "Spring Term Course & TA Schedule",
+                domain: .academicAdmin,
+                pinnedConsensusSummary: "Tuesday 13:00 slot reserved for Methodology II; zero conflict with seminar hours.",
+                originCardId: "card-prop-0",
+                activeBranchId: "main",
+                branches: [
+                    ThreadBranchInfo(branchId: "main", label: "main", headEntryId: "e-05")
+                ],
+                updatedAt: "2026-12-16T08:40:00Z"
+            ),
+            ThreadSummary(
+                threadId: "thr-preview-3",
+                mode: .pinned,
+                title: "Annual Travel Miles Transfer Window",
+                domain: .points,
+                pinnedConsensusSummary: "Hold conversion until +15% seasonal campaign opens; durable watch active.",
+                activeBranchId: "main",
+                branches: [
+                    ThreadBranchInfo(branchId: "main", label: "main", headEntryId: "e-04")
+                ],
+                updatedAt: "2026-12-15T19:15:00Z"
+            ),
+            ThreadSummary(
+                threadId: "thr-preview-4",
+                mode: .pinned,
+                title: "Camera-Ready LaTeX Build Pipeline",
+                domain: .tooling,
+                pinnedConsensusSummary: "Automated PDF/A font embedding and bibliography check verified.",
+                activeBranchId: "main",
+                branches: [
+                    ThreadBranchInfo(branchId: "main", label: "main", headEntryId: "e-03")
+                ],
+                updatedAt: "2026-12-15T16:10:00Z"
+            )
+        ]
+
+        for (index, thread) in formalThreads.enumerated() {
+            if let payload = try? ShionJSONValue.encodeModel(thread) {
+                store.apply(ServerEnvelope(v: "1.0", cursor: "cur_thr_\(index)", timestamp: thread.updatedAt, type: .threadUpdated, payload: payload))
+            }
+        }
+
+        // Populate side-by-side 3-model comparison turn on `thr-preview-1` (`main`)
+        let compareTurnKey = ShionBranchKey(threadId: "thr-preview-1", branchId: "main")
+        let multiModelTurn = ShionConversationTurn(
+            turnId: "turn-compare-1",
             threadId: "thr-preview-1",
-            mode: .pinned,
-            title: "Longitudinal Model Specification",
-            domain: .research,
-            pinnedConsensusSummary: "Comparing random-intercept vs random-slope linear mixed models on cohort retention.",
+            branchId: "main",
+            userPrompt: "Compare random-slope LMM, Bayesian hierarchical shrinkage, and GEE robustness when 12% of Week-8 cohort observations are missing at random (MAR).",
+            attachments: [
+                AttachmentRef(
+                    attachmentId: "att-cohort-csv",
+                    filename: "cohort_retention_summary.csv",
+                    mimeType: "text/csv",
+                    sizeBytes: 48_200,
+                    sourceHint: .dragDrop
+                )
+            ],
+            requestedCompareModels: [.claudeOpus, .gptCodex, .geminiNeon],
+            modelOrder: [.claudeOpus, .gptCodex, .geminiNeon],
+            responsesByModel: [
+                .claudeOpus: ShionModelStreamResponse(
+                    turnId: "turn-compare-1",
+                    entryId: "e-12a",
+                    modelId: .claudeOpus,
+                    text: "**Likelihood Unbiasedness under MAR**\nRandom-slope LMM via REML remains unbiased under MAR without explicit imputation weights. Partial pooling stabilizes individual trajectories for participants missing Week-8 follow-up.\n\n• **Recommendation**: Keep random-slope LMM as primary estimand; report intraclass correlation (ICC = 0.41).",
+                    thinkingText: "Checking MAR likelihood factorization across random-intercept vs random-slope covariance matrices.",
+                    toolActivities: [
+                        ShionToolActivity(id: "ta-1", toolName: "zotero.search", summary: "Matched 3 mixed-effects methodology notes", isRunning: false)
+                    ],
+                    recalledFactsCount: 4,
+                    isStreaming: false
+                ),
+                .gptCodex: ShionModelStreamResponse(
+                    turnId: "turn-compare-1",
+                    entryId: "e-12b",
+                    modelId: .gptCodex,
+                    text: "**Power & ΔAIC Simulation (N = 48)**\nMonte Carlo check across 1,000 MAR cohorts shows random-slope LMM achieves **0.89 power** (`ΔAIC = -11.4` vs random-intercept).\n\n• **GEE Caveat**: Standard GEE assumes MCAR unless paired with inverse-probability weights (IPW), inflating small-sample SEs.",
+                    thinkingText: "Evaluating small-sample Kenward-Roger degrees-of-freedom adjustment vs sandwich estimator variance.",
+                    toolActivities: [
+                        ShionToolActivity(id: "ta-2", toolName: "stats.power_check", summary: "Simulated power=0.89 at N=48, 12% MAR", isRunning: false)
+                    ],
+                    recalledFactsCount: 3,
+                    isStreaming: false
+                ),
+                .geminiNeon: ShionModelStreamResponse(
+                    turnId: "turn-compare-1",
+                    entryId: "e-12c",
+                    modelId: .geminiNeon,
+                    text: "**Manuscript Reporting Synthesis**\nSociety guidelines favor transparent sensitivity pairing:\n\n1. **Main Text**: REML random-slope LMM with Kenward-Roger CI.\n2. **Appendix (`/fork`)**: Weakly-informative LKJ(2) Bayesian hierarchical model confirming posterior slope stability.",
+                    thinkingText: "Cross-referencing society statistical reporting anchors from Reference Shelf.",
+                    toolActivities: [
+                        ShionToolActivity(id: "ta-3", toolName: "shelf.anchor_lookup", summary: "Verified society statistical checklist", isRunning: false)
+                    ],
+                    recalledFactsCount: 4,
+                    isStreaming: false
+                )
+            ],
+            isComplete: true,
+            createdAt: "2026-12-16T09:27:00Z"
+        )
+        store.turnsByBranch[compareTurnKey] = [multiModelTurn]
+
+        // Populate active ephemeral `scratch` thread for `QuickAskFloatingView` (excluded from formal sidebar)
+        let scratchThread = ThreadSummary(
+            threadId: "thr-scratch-preview",
+            mode: .scratch,
+            title: "Friday Registration & Calendar Conflict Check",
+            domain: .academicAdmin,
             activeBranchId: "main",
-            branches: [
-                ThreadBranchInfo(branchId: "main", label: "main", headEntryId: "e-2"),
-                ThreadBranchInfo(branchId: "fork-bayes", label: "Bayesian Hierarchical", headEntryId: "e-4", parentEntryId: "e-2")
-            ],
-            updatedAt: now
+            autoArchiveAt: "2026-12-16T21:25:00Z",
+            updatedAt: "2026-12-16T09:25:00Z"
         )
-        if let payload = try? ShionJSONValue.encodeModel(thread) {
-            store.apply(ServerEnvelope(v: "1.0", cursor: "cur_thr_1", timestamp: now, type: .threadUpdated, payload: payload))
+        if let payload = try? ShionJSONValue.encodeModel(scratchThread) {
+            store.apply(ServerEnvelope(v: "1.0", cursor: "cur_scratch_1", timestamp: scratchThread.updatedAt, type: .threadUpdated, payload: payload))
+        }
+        let scratchKey = ShionBranchKey(threadId: "thr-scratch-preview", branchId: "main")
+        store.turnsByBranch[scratchKey] = [
+            ShionConversationTurn(
+                turnId: "turn-scratch-1",
+                threadId: "thr-scratch-preview",
+                branchId: "main",
+                userPrompt: "Check what needs to be submitted before Friday's registration cutoff and verify my afternoon calendar has no conflicts.",
+                requestedCompareModels: [],
+                modelOrder: [.gpt63Astra],
+                responsesByModel: [
+                    .gpt63Astra: ShionModelStreamResponse(
+                        turnId: "turn-scratch-1",
+                        entryId: "e-scr-1",
+                        modelId: .gpt63Astra,
+                        text: "• **Required Form**: Graduate Handbook p.14 specifies online registration closes on the 22nd at **17:00**.\n• **Calendar Check**: Friday 14:00–16:30 is completely open across Primary and Shion Sub-Calendar — ready to block 30m for portal submission…",
+                        toolActivities: [
+                            ShionToolActivity(id: "ta-scr-1", toolName: "reconciler.quick_diff", summary: "Checked iCloud Calendar & Reference Shelf (0 conflicts)", isRunning: false)
+                        ],
+                        recalledFactsCount: 3,
+                        isStreaming: true
+                    )
+                ],
+                isComplete: false,
+                createdAt: "2026-12-16T09:25:00Z"
+            )
+        ]
+
+        store.selectedThreadId = "thr-preview-1"
+
+        let previewWatches: [LongHorizonWatch] = [
+            LongHorizonWatch(
+                watchId: "watch-preview-1",
+                domain: .research,
+                title: "Annual Conference Paper #204 Submission",
+                status: .watching,
+                stages: [
+                    WatchStage(stageId: "submitted", label: "Submitted", status: .completed, completedAt: "2026-11-20T08:00:00Z"),
+                    WatchStage(stageId: "under_review", label: "Under Review", status: .active, expectedDate: "2027-01-15"),
+                    WatchStage(stageId: "camera_ready", label: "Camera Ready", status: .upcoming, expectedDate: "2027-02-10")
+                ],
+                wakeConditions: [
+                    "Inbound email matching society review notification",
+                    "Fallback deadline alarm on 2027-01-15"
+                ],
+                linkedOmnifocusTaskId: "of-watch-204",
+                nextFallbackCheckAt: "2027-01-15T09:00:00Z",
+                updatedAt: now
+            ),
+            LongHorizonWatch(
+                watchId: "watch-preview-2",
+                domain: .points,
+                title: "Quarterly Reward Tier & Bonus Settlement",
+                status: .actionNeeded,
+                stages: [
+                    WatchStage(stageId: "qualifying", label: "Spend Verified", status: .completed, completedAt: "2026-12-01T09:00:00Z"),
+                    WatchStage(stageId: "bonus_post", label: "Bonus Posting", status: .active, expectedDate: "2026-12-20"),
+                    WatchStage(stageId: "transfer", label: "Mile Conversion", status: .upcoming, expectedDate: "2027-01-10")
+                ],
+                wakeConditions: [
+                    "Monthly statement ledger update detected",
+                    "Fallback check on 2026-12-21"
+                ],
+                linkedOmnifocusTaskId: "of-watch-309",
+                nextFallbackCheckAt: "2026-12-21T09:00:00Z",
+                updatedAt: "2026-12-16T08:30:00Z"
+            )
+        ]
+        for (index, watch) in previewWatches.enumerated() {
+            if let payload = try? ShionJSONValue.encodeModel(watch) {
+                store.apply(ServerEnvelope(v: "1.0", cursor: "cur_watch_\(index)", timestamp: watch.updatedAt, type: .watchUpserted, payload: payload))
+            }
         }
 
-        let watch = LongHorizonWatch(
-            watchId: "watch-preview-1",
-            domain: .research,
-            title: "Annual Conference Paper Submission",
-            status: .watching,
-            stages: [
-                WatchStage(stageId: "submitted", label: "Submitted", status: .completed, completedAt: "2026-11-20T08:00:00Z"),
-                WatchStage(stageId: "under_review", label: "Under Review", status: .active, expectedDate: "2027-01-15"),
-                WatchStage(stageId: "camera_ready", label: "Camera Ready", status: .upcoming, expectedDate: "2027-02-10")
-            ],
-            wakeConditions: ["Inbound email matching society domain", "Fallback check on 2027-01-15"],
-            updatedAt: now
-        )
-        if let payload = try? ShionJSONValue.encodeModel(watch) {
-            store.apply(ServerEnvelope(v: "1.0", cursor: "cur_watch_1", timestamp: now, type: .watchUpserted, payload: payload))
-        }
-
-        let doc = ReferenceDocument(
-            docId: "doc-preview-1",
-            title: "Graduate Academic Handbook",
-            category: .universityHandbook,
-            validFrom: "2026-04-01",
-            validUntil: "2027-03-31",
-            extractedAnchorsCount: 18,
-            indexedAt: now
-        )
-        if let payload = try? ShionJSONValue.encodeModel(doc) {
-            store.apply(ServerEnvelope(v: "1.0", cursor: "cur_doc_1", timestamp: now, type: .shelfIndexed, payload: payload))
+        let previewDocs: [ReferenceDocument] = [
+            ReferenceDocument(
+                docId: "doc-preview-1",
+                title: "Graduate Academic Handbook (2026–2027)",
+                category: .universityHandbook,
+                validFrom: "2026-04-01",
+                validUntil: "2027-03-31",
+                extractedAnchorsCount: 24,
+                indexedAt: now
+            ),
+            ReferenceDocument(
+                docId: "doc-preview-2",
+                title: "Spring Term Course & Seminar Timetable",
+                category: .courseTimetable,
+                validFrom: "2027-01-05",
+                validUntil: "2027-05-30",
+                extractedAnchorsCount: 16,
+                indexedAt: "2026-12-14T11:00:00Z"
+            ),
+            ReferenceDocument(
+                docId: "doc-preview-3",
+                title: "Society Camera-Ready Formatting Guidelines",
+                category: .societyTemplate,
+                validFrom: "2026-10-01",
+                validUntil: "2027-03-01",
+                extractedAnchorsCount: 11,
+                indexedAt: "2026-12-10T15:30:00Z"
+            )
+        ]
+        for (index, doc) in previewDocs.enumerated() {
+            if let payload = try? ShionJSONValue.encodeModel(doc) {
+                store.apply(ServerEnvelope(v: "1.0", cursor: "cur_doc_\(index)", timestamp: doc.indexedAt, type: .shelfIndexed, payload: payload))
+            }
         }
 
         return store
