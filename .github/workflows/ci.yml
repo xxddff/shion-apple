@@ -242,7 +242,19 @@ jobs:
             rm -f "${{ runner.temp }}/release-macos/ShionMac.dmg"
             sleep 3
           done
-          hdiutil verify "${{ runner.temp }}/release-macos/ShionMac.dmg"
+
+          # Retry hdiutil verify to handle transient macOS 15 XProtect/Spotlight scan locks immediately after DMG creation
+          for attempt in 1 2 3 4 5; do
+            if hdiutil verify "${{ runner.temp }}/release-macos/ShionMac.dmg"; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "ERROR: hdiutil verify failed after 5 attempts" >&2
+              exit 1
+            fi
+            echo "Retrying hdiutil verify after transient file lock (attempt $attempt)..."
+            sleep 2
+          done
 
           # Create macOS bundle-preserving zip archive via ditto (never zip)
           ditto -c -k --sequesterRsrc --keepParent "$SHION_MAC_APP_PATH" "${{ runner.temp }}/release-macos/ShionMac-macOS.zip"
