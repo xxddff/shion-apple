@@ -11,6 +11,27 @@
 
 ---
 
+## 下载与直接安装（无需本地编译）
+
+macOS 用户（支持 **macOS 14.0 Sonoma 及更高版本**，原生兼容 **Apple Silicon M1/M2/M3/M4** 与 Intel 架构）无需安装 Xcode，可直接下载预编译好的原生安装包开箱使用：
+
+1. **下载安装包**：前往 **[GitHub Releases](https://github.com/xxddff/shion-apple/releases)** 页面，下载最新版本的 **`ShionMac.dmg`**（推荐拖拽镜像包）或 **`ShionMac-macOS.zip`**（便携压缩包）。
+2. **安装至应用程序目录**：双击打开 `ShionMac.dmg`，将窗口中的 **`ShionMac.app`** 拖拽至右侧 **`Applications`（应用程序）** 文件夹（若下载 `ShionMac-macOS.zip`，双击解压后将 `ShionMac.app` 拖入 `/Applications`）。
+3. **清除 Gatekeeper 隔离标记（首次运行前执行一次）**：由于开源构建版本采用 Apple Silicon 兼容的 Ad-hoc 本地代码签名（未附加付费 Apple Developer ID 公证证书），首次直接双击可能会被 macOS Gatekeeper 拦截并提示“无法验证开发者”或“已损坏”。请打开系统「**终端（Terminal）**」执行一次以下命令即可放行：
+
+   ```bash
+   xattr -cr /Applications/ShionMac.app
+   ```
+
+4. **启动并连接服务端**：在「应用程序」或启动台中打开 **ShionMac**（应用将同时驻留于屏幕右上角菜单栏），在连接设置页填入服务端地址与访问凭据即可使用，并可随时通过 `Option + Space` 呼出随手问浮窗。
+5. **（可选）SHA-256 完整性校验**：将同版本发布的 `SHA256SUMS.txt` 与安装包放在同一目录下，执行以下命令核验文件哈希：
+
+   ```bash
+   shasum -a 256 -c SHA256SUMS.txt
+   ```
+
+---
+
 ## 仓库目录结构
 
 ```text
@@ -34,7 +55,7 @@ shion-apple/
 ├── Tests/
 │   ├── ShionProtocolTests/               # 协议编解码往返、状态机归约、传输层与钥匙串单元测试
 │   └── ShionUITests/                     # 跨平台工作区视图逻辑、三语键位 100% 对齐校验与 @2x 多语言高分屏快照渲染测试
-└── .github/workflows/ci.yml              # macos-15 契约同步校验、Swift 测试、高分屏快照导出与无签名构建 CI
+└── .github/workflows/ci.yml              # macos-15 契约校验、单元测试、快照导出、macOS Release 签名打包 (.dmg/.zip) 与自动发布 CI
 ```
 
 ---
@@ -69,39 +90,29 @@ swift test --parallel
 SHION_RENDER_SNAPSHOTS_DIR=./screenshots swift test --parallel
 ```
 
----
+### 2. 生成 Xcode 工程并执行本地应用编译与 Ad-hoc 签名
 
-## 多语言国际化与模拟器预览启动参数
-
-客户端及内嵌扩展原生覆盖 **简体中文 (`zh-Hans`)**、**日本語 (`ja`)** 与 **English (`en`)**：
-
-- **自动语言识别与实时热切换**：`ShionLocaleManager` 默认采用 `system`（跟随系统 `Locale.preferredLanguages` 自动映射 `zh* -> zh-Hans`、`ja* -> ja`、其余回退 `en`），用户可在应用内随时切换 `跟随系统 / 简体中文 / 日本語 / English`，SwiftUI 视图树与 CJK 字形（`PingFang SC` / `Hiragino Sans`）无需重启即时刷新。
-- **模拟器与预览语言覆盖参数**：`ShionIOS` 与 `ShionMac` 支持 `--shion-demo-preview` 配合 `--shion-lang <zh-Hans|ja|en>`（或环境变量 `SHION_LANG`）启动指定语言的演示数据与界面，便于自动化截图与多语言视觉回归验证：
-
-```bash
-xcrun simctl launch booted org.shion.ios --shion-demo-preview --shion-lang zh-Hans
-xcrun simctl launch booted org.shion.ios --shion-demo-preview --shion-lang ja
-```
-
-### 2. 生成 Xcode 工程并执行无签名应用构建
-
-仓库通过 [`project.yml`](project.yml) 管理多平台应用与内嵌 App Extensions，默认支持在无付费签名证书环境下完成本地与 CI 编译验证：
+仓库通过 [`project.yml`](project.yml) 管理多平台应用与内嵌 App Extensions，默认支持在无付费签名证书环境下完成本地与 CI 编译及 Apple Silicon Ad-hoc 签名：
 
 ```bash
 # 安装 XcodeGen（如尚未安装）并生成 ShionApple.xcodeproj
 brew install xcodegen
 xcodegen generate
 
-# 无签名编译 macOS 原生应用 (ShionMac)
+# 编译 Release 版 macOS 原生应用 (ShionMac Universal Binary) 并执行 Apple Silicon 兼容 Ad-hoc 签名
 xcodebuild \
   -project ShionApple.xcodeproj \
   -scheme ShionMac \
-  -configuration Debug \
-  -destination 'platform=macOS' \
+  -configuration Release \
+  -destination 'generic/platform=macOS' \
+  -derivedDataPath ./build/shion-mac \
+  ARCHS="arm64 x86_64" \
+  ONLY_ACTIVE_ARCH=NO \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
   build
+codesign --force --deep --sign - ./build/shion-mac/Build/Products/Release/ShionMac.app
 
 # 无签名编译 iOS 模拟器主应用及内嵌分享/通知扩展 (ShionIOS + App Extensions)
 xcodebuild \
@@ -118,9 +129,27 @@ xcodebuild \
 
 ---
 
-## GitHub Actions CI 与可选真机签名配置
+## 多语言国际化与模拟器预览启动参数
 
-每一次 `push` 与 `pull_request` 均会在 GitHub Actions `macos-15` 环境中自动执行 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)，依次校验协议代码生成一致性、`swift build`、`swift test --parallel`（含 `en` / `zh-Hans` / `ja` 三语词条 100% 完整性校验，并同步导出英、中、日三语收件匣卡片深/浅色、多分支多模型并排对比、速问浮窗、长周期守望与资料架及 iOS 紧凑视图 `@2x` PNG 快照）、`ShionMac` / `ShionIOS`（含内嵌 App Extensions）无签名完整构建，以及启动 iPhone 16 Pro 模拟器分别以 `en`、`zh-Hans`、`ja` 抓取 `ShionIOS.app` 实机运行截图（共 21 张高分屏 PNG）并上传为 `shion-ui-screenshots` 构建产物（Artifact）。
+客户端及内嵌扩展原生覆盖 **简体中文 (`zh-Hans`)**、**日本語 (`ja`)** 与 **English (`en`)**：
+
+- **自动语言识别与实时热切换**：`ShionLocaleManager` 默认采用 `system`（跟随系统 `Locale.preferredLanguages` 自动映射 `zh* -> zh-Hans`、`ja* -> ja`、其余回退 `en`），用户可在应用内随时切换 `跟随系统 / 简体中文 / 日本語 / English`，SwiftUI 视图树与 CJK 字形（`PingFang SC` / `Hiragino Sans`）无需重启即时刷新。
+- **模拟器与预览语言覆盖参数**：`ShionIOS` 与 `ShionMac` 支持 `--shion-demo-preview` 配合 `--shion-lang <zh-Hans|ja|en>`（或环境变量 `SHION_LANG`）启动指定语言的演示数据与界面，便于自动化截图与多语言视觉回归验证：
+
+```bash
+xcrun simctl launch booted org.shion.ios --shion-demo-preview --shion-lang zh-Hans
+xcrun simctl launch booted org.shion.ios --shion-demo-preview --shion-lang ja
+```
+
+---
+
+## GitHub Actions CI、预编译发布包与可选公证配置
+
+每一次 `push`、`pull_request` 以及 `v*` 版本标签推送均会在 GitHub Actions `macos-15` 环境中自动执行 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：
+
+1. **契约同步与多语言单元测试门禁**：校验协议代码生成一致性、`swift build`、`swift test --parallel`（含 `en` / `zh-Hans` / `ja` 三语词条 100% 完整性校验，并导出 18 张 `@2x` 高分屏工作区快照）。
+2. **macOS `Release` 构建、Ad-hoc 签名与安装包归档**：编译 `ShionMac.app`（`arm64` + `x86_64` 通用二进制），校验内嵌 `ShionApple_ShionKit.bundle` 三语资源包完整性，执行 `codesign --force --deep --sign -` 及严格签名验证（确保 Apple Silicon 设备零 `SIGKILL` 直接运行），自动打包 **`ShionMac.dmg`**（含 `/Applications` 拖拽软链接）、**`ShionMac-macOS.zip`**（基于 `ditto` 保留 Bundle 符号链接与元数据）及 **`SHA256SUMS.txt`**，上传为 `ShionMac-macOS-Release` 构建产物（Artifact），并在推送 `v*` 标签时通过 `softprops/action-gh-release@v2` 自动发布至 GitHub Releases。
+3. **iOS 模拟器构建与实机三语截图验证**：完成 `ShionIOS`（含内嵌 App Extensions）无签名构建，并启动 iPhone 16 Pro 模拟器分别抓取 `en`、`zh-Hans`、`ja` 实机运行截图（汇总共 21 张 PNG 上传为 `shion-ui-screenshots` 构建产物）。
 
 若后续需要启用自动化 **iOS TestFlight 真机分发** 与 **macOS 公证版（Notarized Release）** 构建，可在 GitHub 仓库的 **Settings -> Secrets and variables -> Actions** 中配置以下可选签名密钥：
 
