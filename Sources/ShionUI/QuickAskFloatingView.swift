@@ -391,7 +391,7 @@ public struct QuickAskFloatingView: View {
                 Button {
                     pinCurrentScratch(scratch)
                 } label: {
-                    Label("📌 Pin as Topic", systemImage: "pin.fill")
+                    Label("Pin as Topic", systemImage: "pin.fill")
                         .font(.caption.weight(.semibold))
                 }
                 .shionActionButton(prominent: true, size: .small)

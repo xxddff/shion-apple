@@ -6,6 +6,7 @@ import ShionKit
 /// Top collapsible banner listing recent Tier-1 `SilentAuditEntry` items with 1-tap `Undo`.
 public struct SilentUndoBanner: View {
     public let store: ShionStore
+    @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
     @State private var isExpanded: Bool = true
     @State private var pendingUndoIds: Set<String> = []
 
@@ -86,12 +87,12 @@ public struct SilentUndoBanner: View {
                                         .background(Color.secondary.opacity(0.12), in: Capsule())
                                 }
                             }
-                            .padding(.vertical, 4)
+                            .padding(.vertical, isSnapshotRendering ? 2 : 4)
                         }
                     }
                 }
             }
-            .padding(12)
+            .padding(isSnapshotRendering ? 10 : 12)
             .shionCardChrome(cornerRadius: 12)
         }
     }
@@ -310,10 +311,10 @@ public struct ShionCardRendererView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: isSnapshotRendering ? 11 : 14) {
             headerBadges
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(card.title)
                     .font(.headline)
                 Text(card.summary)
@@ -333,7 +334,7 @@ public struct ShionCardRendererView: View {
                 extensionApprovalSection
             }
         }
-        .padding(16)
+        .padding(isSnapshotRendering ? 13 : 16)
         .shionCardChrome(cornerRadius: 14)
     }
 
@@ -512,6 +513,7 @@ public struct ShionCardRendererView: View {
                 } label: {
                     Label("Snooze 1h", systemImage: "clock")
                         .font(.caption)
+                        .lineLimit(1)
                 }
                 .shionActionButton(size: .small)
                 .disabled(isExecutingAction)
@@ -521,6 +523,7 @@ public struct ShionCardRendererView: View {
                 } label: {
                     Label("Expand to Thread", systemImage: "bubble.left.and.bubble.right")
                         .font(.caption)
+                        .lineLimit(1)
                 }
                 .shionActionButton(size: .small)
                 .disabled(isExecutingAction)
@@ -612,12 +615,13 @@ public struct ShionCardRendererView: View {
                 .disabled(isExecutingAction)
             }
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Button {
                     expandToThread()
                 } label: {
                     Label("Expand to Thread", systemImage: "bubble.left.and.bubble.right")
                         .font(.caption)
+                        .lineLimit(1)
                 }
                 .shionActionButton(size: .small)
                 .disabled(isExecutingAction)
@@ -627,11 +631,12 @@ public struct ShionCardRendererView: View {
                 } label: {
                     Label("Snooze 1h", systemImage: "clock")
                         .font(.caption)
+                        .lineLimit(1)
                 }
                 .shionActionButton(size: .small)
                 .disabled(isExecutingAction)
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 Button(role: .destructive) {
                     runAction {
@@ -640,6 +645,7 @@ public struct ShionCardRendererView: View {
                 } label: {
                     Text("Dismiss")
                         .font(.caption)
+                        .lineLimit(1)
                 }
                 .shionActionButton(destructive: true, size: .small)
                 .disabled(isExecutingAction)
@@ -903,7 +909,8 @@ public struct ExtensionManifestPillsView: View {
     private func capabilityPill(label: String, symbol: String, tint: Color) -> some View {
         Label(label, systemImage: symbol)
             .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 9)
+            .lineLimit(1)
+            .padding(.horizontal, 7)
             .padding(.vertical, 4)
             .background(tint.opacity(0.14), in: Capsule())
             .foregroundStyle(tint)

@@ -388,17 +388,20 @@ public struct ShionRootWorkspaceView: View {
                     .fill(ShionTheme.subtleBorder)
                     .frame(height: 1)
 
-                Group {
-                    switch selectedSection {
-                    case .inboxCards:
-                        snapshotDesktopInboxCanvas
-                    case .threads:
-                        snapshotDesktopThreadsCanvas
-                    case .watchesAndShelf:
-                        WatchesAndShelfView(store: store)
+                GeometryReader { proxy in
+                    Group {
+                        switch selectedSection {
+                        case .inboxCards:
+                            snapshotDesktopInboxCanvas
+                        case .threads:
+                            snapshotDesktopThreadsCanvas
+                        case .watchesAndShelf:
+                            WatchesAndShelfView(store: store)
+                        }
                     }
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -534,7 +537,7 @@ public struct ShionRootWorkspaceView: View {
         let leftColumnCards = cards.enumerated().compactMap { idx, card in idx % 2 == 0 ? card : nil }
         let rightColumnCards = cards.enumerated().compactMap { idx, card in idx % 2 == 1 ? card : nil }
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 10) {
             SilentUndoBanner(store: store)
 
             HStack(spacing: 8) {
@@ -550,15 +553,15 @@ public struct ShionRootWorkspaceView: View {
                 Spacer()
             }
 
-            HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
                     ForEach(leftColumnCards, id: \.cardId) { card in
                         ShionCardRendererView(card: card, store: store)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
 
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
                     ForEach(rightColumnCards, id: \.cardId) { card in
                         ShionCardRendererView(card: card, store: store)
                     }
@@ -566,7 +569,8 @@ public struct ShionRootWorkspaceView: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
-        .padding(14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
     private var snapshotDesktopThreadsCanvas: some View {
@@ -689,23 +693,26 @@ public struct ShionRootWorkspaceView: View {
                 .fill(ShionTheme.subtleBorder)
                 .frame(height: 1)
 
-            // Compact Mobile Inbox Feed
-            VStack(alignment: .leading, spacing: 11) {
-                SilentUndoBanner(store: store)
+            // Compact Mobile Inbox Feed (Pinned Viewport via GeometryReader)
+            GeometryReader { proxy in
+                VStack(alignment: .leading, spacing: 10) {
+                    SilentUndoBanner(store: store)
 
-                HStack(spacing: 6) {
-                    snapshotFilterCapsule(title: "All (\(store.pendingCards.count))", symbol: nil, isSelected: true)
-                    snapshotFilterCapsule(title: "Proposal (1)", symbol: "lightbulb.max", isSelected: false)
-                    snapshotFilterCapsule(title: "Quick (1)", symbol: "hand.tap", isSelected: false)
-                    Spacer(minLength: 0)
-                }
+                    HStack(spacing: 6) {
+                        snapshotFilterCapsule(title: "All (\(store.pendingCards.count))", symbol: nil, isSelected: true)
+                        snapshotFilterCapsule(title: "Proposal (1)", symbol: "lightbulb.max", isSelected: false)
+                        snapshotFilterCapsule(title: "Quick (1)", symbol: "hand.tap", isSelected: false)
+                        Spacer(minLength: 0)
+                    }
 
-                ForEach(Array(store.pendingCards.prefix(2)), id: \.cardId) { card in
-                    ShionCardRendererView(card: card, store: store)
+                    ForEach(Array(store.pendingCards.prefix(2)), id: \.cardId) { card in
+                        ShionCardRendererView(card: card, store: store)
+                    }
                 }
+                .padding(12)
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
             .background(ShionTheme.windowBackground(for: colorScheme))
 
