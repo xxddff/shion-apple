@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "ShionApple",
+    defaultLocalization: "en",
     platforms: [
         .macOS(.v14),
         .iOS(.v17)
@@ -20,7 +21,10 @@ let package = Package(
         .target(
             name: "ShionKit",
             dependencies: ["ShionProtocol"],
-            path: "Sources/ShionKit"
+            path: "Sources/ShionKit",
+            resources: [
+                .process("Resources")
+            ]
         ),
         .target(
             name: "ShionUI",

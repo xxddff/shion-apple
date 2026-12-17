@@ -1,0 +1,318 @@
+/* Shion Apple Client — English (en) Localization Catalog */
+
+/* Language Switcher */
+"language.section_title" = "Interface Language";
+"language.picker_label" = "Language";
+"language.follow_system" = "Follow System";
+"language.follow_system_resolved" = "Follow System ({0})";
+"language.section_footer" = "Switches Shion's interface language live without restarting. Synced to shared App Group preferences when available.";
+"language.toolbar_accessibility" = "Language";
+
+/* Workspace & Root Chrome */
+"workspace.app_name" = "Shion";
+"workspace.sidebar_header" = "Shion Workspace";
+"workspace.sidebar_header_caps" = "SHION WORKSPACE";
+"workspace.status_header" = "Status";
+"workspace.live_transport_caps" = "LIVE TRANSPORT";
+"workspace.section.inbox_cards" = "Inbox Cards";
+"workspace.section.threads" = "Threads";
+"workspace.section.watches_shelf" = "Watches & Shelf";
+"workspace.subtitle.inbox_cards" = "4-Tier Autonomy · Zero Chat Clutter";
+"workspace.subtitle.threads" = "Pi Branch Tree & Parallel Model Synthesis";
+"workspace.subtitle.watches_shelf" = "Durable Sagas & Set-Diff Reconciliation";
+"workspace.toolbar.quick_ask_shortcut" = "Quick Ask (⌥Space)";
+"workspace.toolbar.quick_ask" = "Quick Ask";
+"workspace.toolbar.settings" = "Settings";
+"workspace.presence_line" = "Shion: {0}";
+"workspace.server_error_title" = "Server Error ({0})";
+"workspace.dismiss" = "Dismiss";
+"workspace.empty_topic.title" = "Select or Create a Topic";
+"workspace.empty_topic.description" = "Choose a pinned or card-upgraded topic from the middle column.";
+"workspace.snapshot.pinned_topics_header" = "Pinned & Card Topics";
+"workspace.snapshot.new_short" = "New";
+
+/* Connection States */
+"connection.short.online" = "Online";
+"connection.short.connecting" = "Connecting";
+"connection.short.reconnecting" = "Reconnecting";
+"connection.short.offline" = "Offline";
+"connection.short.setup_needed" = "Setup Needed";
+"connection.long.connected" = "Connected";
+"connection.long.connecting" = "Connecting…";
+"connection.long.reconnecting" = "Reconnecting…";
+"connection.long.disconnected" = "Disconnected";
+"connection.long.not_configured" = "Not Configured";
+
+/* Shion Presence States */
+"presence.idle" = "Idle";
+"presence.working" = "Working";
+"presence.awaiting_decision" = "Awaiting Decision";
+"presence.focus_dnd" = "Focus (DND)";
+"presence.degraded" = "Degraded";
+
+/* Domain Tags */
+"domain.research" = "Research";
+"domain.academic_admin" = "Academic Admin";
+"domain.points" = "Points & Rewards";
+"domain.tooling" = "Tooling";
+"domain.general" = "General";
+
+/* Model Slots */
+"model.auto" = "Auto";
+"model.azure_triage" = "Azure Triage";
+
+/* Inbox Cards & Silent Undo Banner */
+"inbox.silent_actions" = "Silent Actions";
+"inbox.undoable_count" = "{0} undoable";
+"inbox.undo" = "Undo";
+"inbox.undone" = "Undone";
+"inbox.filter_all" = "All ({0})";
+"inbox.filter_kind" = "{0} ({1})";
+"inbox.empty.clear_title" = "Inbox Clear";
+"inbox.empty.no_match_title" = "No Matching Cards";
+"inbox.empty.description" = "Shion handles routine triage silently and only surfaces cards when a decision is needed.";
+"inbox.empty.no_pending_short" = "No pending cards awaiting your decision.";
+"inbox.recently_resolved" = "Recently Resolved ({0})";
+"inbox.pending_decisions" = "Pending Decisions ({0})";
+
+/* Card Kinds, Priorities, Statuses & Actions */
+"card.kind.micro_ask" = "Quick Decision";
+"card.kind.proposal" = "Research Proposal";
+"card.kind.discussion_invite" = "Discussion Invite";
+"card.kind.extension_approval" = "Extension Approval";
+"card.priority.normal" = "Normal";
+"card.priority.high" = "High";
+"card.priority.time_sensitive" = "Time Sensitive";
+"card.status.pending" = "Pending";
+"card.status.resolved" = "Resolved";
+"card.status.snoozed" = "Snoozed";
+"card.status.expired" = "Expired";
+"card.status.upgraded_to_thread" = "Upgraded to Thread";
+"card.why_now" = "Why Now";
+"card.supporting_evidence" = "Supporting Evidence";
+"card.recommended" = "Recommended";
+"card.action.snooze_1h" = "Snooze 1h";
+"card.action.expand_to_thread" = "Expand to Thread";
+"card.action.approve_proposal" = "Approve Proposal";
+"card.action.dismiss" = "Dismiss";
+"card.action.discuss_with_shion" = "Discuss with Shion";
+"card.action.enable_extension" = "Enable Extension";
+"card.action.reject" = "Reject";
+"card.action.discuss_changes" = "Discuss Changes";
+"card.proposal.detail_header" = "Pre-Researched Detail & Breakdown";
+"card.extension.tests_passed" = "Sandbox Unit Tests Passed";
+"card.extension.tests_unverified" = "Sandbox Tests Not Verified";
+"card.extension.diff_header" = "Staged Extension Code Diff";
+"card.manifest.header" = "Permission Manifest";
+"card.manifest.writes_external" = "Writes External State";
+"card.manifest.read_only" = "Read-Only";
+"card.manifest.zero_network" = "Zero Network";
+"card.manifest.net_domain" = "Net: {0}";
+"card.manifest.no_mcp" = "No MCP Tools";
+"card.manifest.mcp_tool" = "MCP: {0}";
+"card.manifest.event_sub" = "Event: {0}";
+
+/* Evidence Sources & Audit Targets */
+"evidence.quote" = "“{0}”";
+"evidence.source.email" = "Email";
+"evidence.source.omnifocus" = "OmniFocus";
+"evidence.source.icloud_calendar" = "iCloud Calendar";
+"evidence.source.audio_recording" = "Audio";
+"evidence.source.reference_shelf" = "Reference Shelf";
+"evidence.source.zotero" = "Zotero";
+"evidence.source.notion" = "Notion";
+"evidence.source.web_research" = "Web";
+"audit.target.omnifocus" = "OmniFocus";
+"audit.target.icloud_subcalendar" = "Shion Suggested Calendar";
+"audit.target.watch_registry" = "Watch Registry";
+
+/* Threads & Multi-Model Workspace */
+"threads.empty.title" = "No Formal Topics Yet";
+"threads.empty.sidebar_desc" = "Scratch quick-asks stay hidden from this sidebar. Start a formal topic or tap 'Expand to Thread' on any Inbox Card.";
+"threads.empty.compact_desc" = "Scratch quick-asks stay out of your topic list. Start a pinned topic or upgrade an Inbox Card.";
+"threads.new_topic" = "New Topic";
+"threads.archive" = "Archive";
+"threads.fork_branch_count" = "/fork · {0} branches";
+"threads.switch_branch_section" = "Switch Pi Session Branch";
+"threads.fork_current_menu" = "Fork Current Branch (/fork)…";
+"threads.hide_consensus" = "Hide Consensus";
+"threads.show_consensus" = "Consensus Summary";
+"threads.rolling_consensus" = "Rolling Consensus Summary";
+"threads.cancel" = "Cancel";
+"threads.save_consensus" = "Save Consensus";
+"threads.edit" = "Edit";
+"threads.empty_consensus" = "No pinned consensus summary yet. Pi's compaction hook updates this automatically, or tap Edit to set explicit assumptions.";
+"threads.ready_title" = "Ready for Deep Reasoning";
+"threads.ready_desc" = "Select a model or toggle up to 3 models side-by-side to explore hypotheses on branch '{0}'.";
+"threads.generating_on_branch" = "Shion is generating on {0}…";
+"threads.mid_turn_steer" = "Mid-Turn Steer";
+"threads.abort" = "Abort";
+"threads.steer_placeholder" = "Inject mid-turn steering guidance…";
+"threads.inject" = "Inject";
+"threads.primary_model_badge" = "Primary: {0}";
+"threads.primary_model_picker" = "Primary Model";
+"threads.compare_models" = "Compare Models";
+"threads.comparing_count" = "Comparing {0}/3";
+"threads.attach" = "Attach";
+"threads.select_up_to_3" = "Select up to 3 models:";
+"threads.reset" = "Reset";
+"threads.composer_placeholder" = "Ask Shion or test hypotheses across models…";
+"threads.send" = "Send";
+"threads.uploading_chunks" = "Uploading attachment in 16 MB SHA-256 chunks ({0}%)…";
+"threads.fork_sheet.section" = "Fork Pi Session Tree";
+"threads.fork_sheet.origin_entry" = "Origin Entry ID";
+"threads.fork_sheet.label_placeholder" = "New Branch Label (e.g. 'Bayesian Hierarchical Alternative')";
+"threads.fork_sheet.title" = "Fork Branch";
+"threads.fork_sheet.create" = "Create Fork";
+"threads.fork_button" = "Fork";
+"threads.awaiting_stream" = "Awaiting model stream…";
+"threads.hindsight_facts" = "{0} Hindsight facts";
+"threads.live_badge" = "LIVE";
+"threads.reasoning_trace" = "Reasoning Trace";
+"threads.new_sheet.identity_section" = "Topic Identity";
+"threads.new_sheet.title_placeholder" = "Topic Title (e.g. 'Mixed-Effects Study Hypothesis')";
+"threads.new_sheet.domain" = "Domain";
+"threads.new_sheet.opening_section" = "Opening Prompt (Optional)";
+"threads.new_sheet.opening_placeholder" = "Describe what you want to explore with Shion…";
+"threads.new_sheet.nav_title" = "New Pinned Topic";
+"threads.new_sheet.create" = "Create Topic";
+
+/* Quick Ask Floating Panel */
+"quickask.placeholder" = "Quick Ask Shion (auto-archives after 12h unless pinned)…";
+"quickask.compare" = "Compare";
+"quickask.compare_count" = "Compare ({0})";
+"quickask.side_by_side" = "Side-by-Side (up to 3):";
+"quickask.clear" = "Clear";
+"quickask.empty_title" = "Ephemeral Scratch Quick-Ask";
+"quickask.empty_desc" = "Zero sidebar clutter — conclusions still distill to Hindsight after 12h of inactivity, or tap Pin as Topic to keep.";
+"quickask.new_scratch" = "New Scratch";
+"quickask.domain" = "Domain";
+"quickask.pin_as_topic" = "Pin as Topic";
+"quickask.close" = "Close";
+"quickask.default_pinned_title" = "Pinned Quick-Ask Topic";
+"quickask.thinking" = "Thinking…";
+"quickask.streaming" = "Streaming";
+
+/* Long-Horizon Watches */
+"watches.add_anchor" = "Add Reference Anchor";
+"watches.section_title" = "Long-Horizon Watches";
+"watches.section_title_count" = "Long-Horizon Watches ({0})";
+"watches.active_count" = "{0} active";
+"watches.section_subtitle" = "Zero-token sleeping durable state machines woken by inbound email triggers or fallback deadline alarms.";
+"watches.empty_title" = "No Active Watches";
+"watches.empty_short" = "No active watches";
+"watches.empty_desc" = "Journal submission reviews and monthly point tiers register here automatically.";
+"watches.stages_progress" = "{0}/{1} stages · {2}";
+"watches.fallback_date" = "Fallback: {0}";
+"watches.wake_conditions" = "Wake Conditions";
+"watches.check_now" = "Check Now";
+"watches.resume" = "Resume";
+"watches.pause" = "Pause";
+"watches.advance_stage" = "Advance to Next Stage";
+"watches.jump_to_stage" = "Jump to: {0}";
+"watches.cancel_watch" = "Cancel Watch";
+"watches.est_date" = "Est. {0}";
+"watches.status.watching" = "Watching";
+"watches.status.action_needed" = "Action Needed";
+"watches.status.paused" = "Paused";
+"watches.status.completed" = "Completed";
+"watches.status.cancelled" = "Cancelled";
+"watches.stage_status.completed" = "Completed";
+"watches.stage_status.active" = "Active";
+"watches.stage_status.upcoming" = "Upcoming";
+"watches.stage_status.skipped" = "Skipped";
+
+/* Reference Shelf */
+"shelf.section_title" = "Reference Shelf";
+"shelf.section_title_count" = "Reference Shelf ({0})";
+"shelf.hide_drawer" = "Hide Upload Drawer";
+"shelf.upload_document" = "Upload Document";
+"shelf.upload_reference_row" = "Upload Reference Document…";
+"shelf.section_subtitle" = "Explicitly uploaded handbooks, course timetables, academic society templates, and point profiles used for 30-day Set-Diff deadline reconciliation.";
+"shelf.dropzone_snapshot_title" = "Drop Handbook, Timetable, Society Template, or Point Profile (16 MB SHA-256 Chunked Upload)";
+"shelf.dropzone_snapshot_subtitle" = "Automatically indexes structured deadline & rule anchors for 30-day Set-Diff Reconciliation.";
+"shelf.dropzone_live_title" = "Drop Handbook, Timetable, Society Template, or Point Profile here";
+"shelf.choose_file" = "Choose File…";
+"shelf.choose_different_file" = "Choose Different File…";
+"shelf.doc_title_placeholder" = "Document Title (e.g. '2027 Spring Course Registration Guide')";
+"shelf.category" = "Category";
+"shelf.valid_from" = "Valid From";
+"shelf.valid_until" = "Valid Until";
+"shelf.notes_placeholder" = "Optional Notes or Section Focus…";
+"shelf.streaming_chunks" = "Streaming 16 MB SHA-256 verified chunks ({0}%)…";
+"shelf.upload_and_index" = "Upload & Index Anchor";
+"shelf.uploaded_success" = "Uploaded and queued '{0}' for Set-Diff anchor extraction.";
+"shelf.anchors_count" = "{0} anchors";
+"shelf.anchors_and_category" = "{0} anchors · {1}";
+"shelf.indexed_date" = "Indexed {0}";
+"shelf.category.university_handbook" = "University Handbook";
+"shelf.category.course_timetable" = "Course Timetable";
+"shelf.category.society_template" = "Academic Society Template";
+"shelf.category.point_card_profile" = "Point & Card Profile";
+"shelf.category.other_anchor" = "Reference Anchor";
+
+/* Connection & Language Settings */
+"settings.nav_title" = "Connection Settings";
+"settings.done" = "Done";
+"settings.cursor" = "Cursor: {0}";
+"settings.presence" = "Shion Presence: {0}";
+"settings.live_transport_header" = "Live Transport Status";
+"settings.ws_endpoint" = "WebSocket Endpoint";
+"settings.server_header" = "Shion Server Endpoint";
+"settings.server_footer" = "Use your Cloudflare Tunnel HTTPS hostname (or local http://127.0.0.1:8787 during development).";
+"settings.cf_header" = "Cloudflare Access Service Token";
+"settings.cf_footer" = "Stored in shared App Group Keychain ({0}) so background Share and Lock-Screen Notification actions authenticate without interactive browser redirects.";
+"settings.bearer_placeholder" = "Bearer Device Token";
+"settings.bearer_header" = "Application Bearer Token";
+"settings.bearer_footer" = "Sent as Authorization: Bearer <token> alongside Cloudflare Access headers.";
+"settings.save_and_connect" = "Save & Connect";
+"settings.save_only" = "Save to Keychain";
+"settings.disconnect" = "Disconnect";
+"settings.clear_keychain" = "Clear Keychain";
+"settings.feedback.disconnected" = "Disconnected from server.";
+"settings.feedback.invalid_url" = "Enter a valid http:// or https:// server URL.";
+"settings.feedback.saved_only" = "Saved credentials to Keychain.";
+"settings.feedback.saved_connected" = "Saved configuration and initiated WebSocket handshake.";
+"settings.feedback.cleared" = "Cleared saved endpoint and credentials from Keychain.";
+
+/* macOS App, Commands, MenuBarExtra & Panel */
+"mac.window_title" = "Shion";
+"mac.quickask.panel_title" = "Shion Quick Ask";
+"mac.cmd.toggle_quickask" = "Toggle Quick Ask Panel";
+"mac.menubar.header" = "Shion · {0}";
+"mac.menubar.quick_ask" = "Quick Ask Floating Panel (⌥Space)";
+"mac.menubar.open_workspace" = "Open Shion Workspace";
+"mac.menubar.pending_cards" = "Pending Cards ({0})";
+"mac.menubar.undo_item" = "Undo: {0}";
+"mac.menubar.disconnect" = "Disconnect Server";
+"mac.menubar.reconnect" = "Reconnect Server";
+"mac.menubar.quit" = "Quit Shion";
+
+/* Share Extension */
+"share.nav_title" = "Share to Shion";
+"share.items_section" = "Items to Send to Shion";
+"share.inspecting" = "Inspecting shared content…";
+"share.unsupported_empty" = "No supported audio, document, image, or link detected.";
+"share.note_section" = "Context Note (Optional)";
+"share.note_placeholder" = "Add guidance for Shion (e.g. 'Check campaign ROI' or 'Seminar audio')…";
+"share.uploading_chunks" = "Uploading via 16 MB SHA-256 chunks ({0}%)…";
+"share.cancel" = "Cancel";
+"share.send" = "Send";
+"share.default_note_title" = "Shared Note";
+"share.sheet_note_title" = "Share Sheet Note";
+
+/* Notification Extension Quick Actions */
+"notification.action.snooze_1h" = "Snooze 1h";
+"notification.action.discuss_in_shion" = "Discuss in Shion";
+"notification.action.discuss" = "Discuss";
+"notification.action.approve" = "Approve";
+"notification.action.reject" = "Reject";
+"notification.action.expand_to_thread" = "Expand to Thread";
+"notification.action.expand_discussion" = "Expand Discussion";
+"notification.action.enable_extension" = "Enable Extension";
+"notification.action.inspect_diff" = "Inspect Diff";
+
+/* Extension & Transport Errors */
+"error.ext.missing_config" = "No Shion server configuration found in shared App Group Keychain.";
+"error.ext.invalid_payload" = "Malformed Shion APNs notification payload: {0}";
+"error.ext.unsupported_share" = "Unsupported shared item content: {0}";

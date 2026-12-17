@@ -1,0 +1,318 @@
+/* Shion Apple Client — Simplified Chinese (zh-Hans) Localization Catalog */
+
+/* Language Switcher */
+"language.section_title" = "界面语言";
+"language.picker_label" = "显示语言";
+"language.follow_system" = "跟随系统";
+"language.follow_system_resolved" = "跟随系统（{0}）";
+"language.section_footer" = "实时切换界面语言，无需重启应用；偏好自动同步至共享 App Group。";
+"language.toolbar_accessibility" = "语言";
+
+/* Workspace & Root Chrome */
+"workspace.app_name" = "Shion";
+"workspace.sidebar_header" = "工作区导航";
+"workspace.sidebar_header_caps" = "工作区导航";
+"workspace.status_header" = "连接状态";
+"workspace.live_transport_caps" = "实时传输通道";
+"workspace.section.inbox_cards" = "收件匣卡片";
+"workspace.section.threads" = "话题会话";
+"workspace.section.watches_shelf" = "守望与资料架";
+"workspace.subtitle.inbox_cards" = "四级自治分流 · 零闲聊干扰";
+"workspace.subtitle.threads" = "Pi 分支会话树 · 多模型并行推演";
+"workspace.subtitle.watches_shelf" = "长周期持久化守望 · 集合差对齐";
+"workspace.toolbar.quick_ask_shortcut" = "速问 (⌥Space)";
+"workspace.toolbar.quick_ask" = "速问";
+"workspace.toolbar.settings" = "设置";
+"workspace.presence_line" = "シオン：{0}";
+"workspace.server_error_title" = "服务端错误 ({0})";
+"workspace.dismiss" = "关闭";
+"workspace.empty_topic.title" = "选择或新建正式话题";
+"workspace.empty_topic.description" = "请从中间栏选择已钉选或由卡片展开的话题。";
+"workspace.snapshot.pinned_topics_header" = "正式与卡片话题";
+"workspace.snapshot.new_short" = "新建";
+
+/* Connection States */
+"connection.short.online" = "在线";
+"connection.short.connecting" = "连接中";
+"connection.short.reconnecting" = "重连中";
+"connection.short.offline" = "离线";
+"connection.short.setup_needed" = "待配置";
+"connection.long.connected" = "已连接";
+"connection.long.connecting" = "正在连接…";
+"connection.long.reconnecting" = "正在重连…";
+"connection.long.disconnected" = "未连接";
+"connection.long.not_configured" = "尚未配置服务器";
+
+/* Shion Presence States */
+"presence.idle" = "空闲待命";
+"presence.working" = "推理执行中";
+"presence.awaiting_decision" = "等待决策";
+"presence.focus_dnd" = "专注勿扰";
+"presence.degraded" = "服务降级";
+
+/* Domain Tags */
+"domain.research" = "学术研究";
+"domain.academic_admin" = "教务行政";
+"domain.points" = "积分与里程";
+"domain.tooling" = "工具与工作流";
+"domain.general" = "通用";
+
+/* Model Slots */
+"model.auto" = "自动";
+"model.azure_triage" = "Azure 分流";
+
+/* Inbox Cards & Silent Undo Banner */
+"inbox.silent_actions" = "静默操作";
+"inbox.undoable_count" = "{0} 项可撤回";
+"inbox.undo" = "撤回";
+"inbox.undone" = "已撤回";
+"inbox.filter_all" = "全部 ({0})";
+"inbox.filter_kind" = "{0} ({1})";
+"inbox.empty.clear_title" = "收件匣已清空";
+"inbox.empty.no_match_title" = "无匹配卡片";
+"inbox.empty.description" = "シオン已在后台静默完成常规归档，仅在需要你拍板时呈递卡片。";
+"inbox.empty.no_pending_short" = "当前没有等待你决策的卡片。";
+"inbox.recently_resolved" = "近期已处理 ({0})";
+"inbox.pending_decisions" = "待决策事项 ({0})";
+
+/* Card Kinds, Priorities, Statuses & Actions */
+"card.kind.micro_ask" = "轻量决策";
+"card.kind.proposal" = "预研提案";
+"card.kind.discussion_invite" = "探讨邀约";
+"card.kind.extension_approval" = "扩展审批";
+"card.priority.normal" = "普通";
+"card.priority.high" = "高优";
+"card.priority.time_sensitive" = "时效紧急";
+"card.status.pending" = "待处理";
+"card.status.resolved" = "已处理";
+"card.status.snoozed" = "已延后";
+"card.status.expired" = "已过期";
+"card.status.upgraded_to_thread" = "已展开为话题";
+"card.why_now" = "为什么是现在";
+"card.supporting_evidence" = "支撑证据";
+"card.recommended" = "推荐";
+"card.action.snooze_1h" = "延后 1 小时";
+"card.action.expand_to_thread" = "展开为话题";
+"card.action.approve_proposal" = "批准提案";
+"card.action.dismiss" = "忽略";
+"card.action.discuss_with_shion" = "与シオン探讨";
+"card.action.enable_extension" = "启用扩展";
+"card.action.reject" = "拒绝";
+"card.action.discuss_changes" = "探讨修改";
+"card.proposal.detail_header" = "预研详情与拆解";
+"card.extension.tests_passed" = "沙箱单元测试已通过";
+"card.extension.tests_unverified" = "沙箱测试未通过验证";
+"card.extension.diff_header" = "待审扩展代码变更 (Diff)";
+"card.manifest.header" = "权限清单";
+"card.manifest.writes_external" = "写入外部状态";
+"card.manifest.read_only" = "只读";
+"card.manifest.zero_network" = "零网络";
+"card.manifest.net_domain" = "网络: {0}";
+"card.manifest.no_mcp" = "无 MCP 工具";
+"card.manifest.mcp_tool" = "MCP: {0}";
+"card.manifest.event_sub" = "事件: {0}";
+
+/* Evidence Sources & Audit Targets */
+"evidence.quote" = "“{0}”";
+"evidence.source.email" = "邮件";
+"evidence.source.omnifocus" = "OmniFocus";
+"evidence.source.icloud_calendar" = "iCloud 日历";
+"evidence.source.audio_recording" = "录音";
+"evidence.source.reference_shelf" = "参考资料架";
+"evidence.source.zotero" = "Zotero";
+"evidence.source.notion" = "Notion";
+"evidence.source.web_research" = "网页检索";
+"audit.target.omnifocus" = "OmniFocus";
+"audit.target.icloud_subcalendar" = "Shion 建议日历";
+"audit.target.watch_registry" = "守望注册表";
+
+/* Threads & Multi-Model Workspace */
+"threads.empty.title" = "暂无正式话题";
+"threads.empty.sidebar_desc" = "随手速问不会干扰此侧边栏。你可以新建正式话题，或在任意收件匣卡片上点击「展开为话题」。";
+"threads.empty.compact_desc" = "随手速问不会进入话题列表。请新建正式话题，或将收件匣卡片展开为话题。";
+"threads.new_topic" = "新建话题";
+"threads.archive" = "归档";
+"threads.fork_branch_count" = "/fork · {0} 个分支";
+"threads.switch_branch_section" = "切换 Pi 会话分支";
+"threads.fork_current_menu" = "从当前分支分叉 (/fork)…";
+"threads.hide_consensus" = "收起共识";
+"threads.show_consensus" = "阶段共识摘要";
+"threads.rolling_consensus" = "阶段共识摘要";
+"threads.cancel" = "取消";
+"threads.save_consensus" = "保存共识";
+"threads.edit" = "编辑";
+"threads.empty_consensus" = "暂无阶段共识摘要。Pi 压缩钩子会自动提炼共识，你也可点击「编辑」手动设定前提假设。";
+"threads.ready_title" = "准备开始深度推演";
+"threads.ready_desc" = "在分支「{0}」上选择单个模型，或开启最多 3 个模型并排对比推演。";
+"threads.generating_on_branch" = "シオン正在分支「{0}」上生成回复…";
+"threads.mid_turn_steer" = "中途纠偏";
+"threads.abort" = "中止";
+"threads.steer_placeholder" = "输入中途纠偏指令，实时调整推理方向…";
+"threads.inject" = "注入";
+"threads.primary_model_badge" = "主模型: {0}";
+"threads.primary_model_picker" = "主模型";
+"threads.compare_models" = "多模型对比";
+"threads.comparing_count" = "并排对比 {0}/3";
+"threads.attach" = "附件";
+"threads.select_up_to_3" = "最多选择 3 个模型:";
+"threads.reset" = "重置";
+"threads.composer_placeholder" = "向シオン提问，或跨多个模型并行验证假设…";
+"threads.send" = "发送";
+"threads.uploading_chunks" = "正在以 16 MB SHA-256 分片上传附件 ({0}%)…";
+"threads.fork_sheet.section" = "分叉 Pi 会话树";
+"threads.fork_sheet.origin_entry" = "起点节点 ID";
+"threads.fork_sheet.label_placeholder" = "新分支名称（例如：贝叶斯分层备选方案）";
+"threads.fork_sheet.title" = "新建分支";
+"threads.fork_sheet.create" = "创建分支";
+"threads.fork_button" = "分叉";
+"threads.awaiting_stream" = "等待模型流式响应…";
+"threads.hindsight_facts" = "召回 {0} 条记忆";
+"threads.live_badge" = "生成中";
+"threads.reasoning_trace" = "推理轨迹";
+"threads.new_sheet.identity_section" = "话题信息";
+"threads.new_sheet.title_placeholder" = "话题标题（例如：混合效应模型假设检验）";
+"threads.new_sheet.domain" = "所属领域";
+"threads.new_sheet.opening_section" = "首轮提问（可选）";
+"threads.new_sheet.opening_placeholder" = "描述你想与シオン深入探讨的问题…";
+"threads.new_sheet.nav_title" = "新建正式话题";
+"threads.new_sheet.create" = "创建话题";
+
+/* Quick Ask Floating Panel */
+"quickask.placeholder" = "向シオン随手速问（闲置 12 小时自动无痕归档）…";
+"quickask.compare" = "对比";
+"quickask.compare_count" = "对比 ({0})";
+"quickask.side_by_side" = "并排对比（最多 3 个）:";
+"quickask.clear" = "清空";
+"quickask.empty_title" = "轻量无痕速问";
+"quickask.empty_desc" = "零侧边栏干扰——闲置 12 小时后自动隐藏并将结论提炼至 Hindsight 长期记忆，也可点击「钉为正式话题」长期保留。";
+"quickask.new_scratch" = "新速问";
+"quickask.domain" = "领域";
+"quickask.pin_as_topic" = "钉为正式话题";
+"quickask.close" = "关闭";
+"quickask.default_pinned_title" = "已钉选的速问话题";
+"quickask.thinking" = "思考中…";
+"quickask.streaming" = "流式生成中";
+
+/* Long-Horizon Watches */
+"watches.add_anchor" = "添加参考基准文档";
+"watches.section_title" = "长周期守望";
+"watches.section_title_count" = "长周期守望 ({0})";
+"watches.active_count" = "{0} 项活跃";
+"watches.section_subtitle" = "平时零 Token 休眠的持久化状态机，由收件触发器或兜底期限闹钟自动唤醒。";
+"watches.empty_title" = "暂无活跃守望";
+"watches.empty_short" = "暂无活跃守望";
+"watches.empty_desc" = "论文投稿审稿进度与季度积分达标追踪会自动登记于此。";
+"watches.stages_progress" = "已完成 {0}/{1} 阶段 · {2}";
+"watches.fallback_date" = "兜底检查: {0}";
+"watches.wake_conditions" = "唤醒条件";
+"watches.check_now" = "立即检查";
+"watches.resume" = "恢复";
+"watches.pause" = "暂停";
+"watches.advance_stage" = "推进至下一阶段";
+"watches.jump_to_stage" = "跳转至: {0}";
+"watches.cancel_watch" = "取消守望";
+"watches.est_date" = "预计 {0}";
+"watches.status.watching" = "守望中";
+"watches.status.action_needed" = "需处理";
+"watches.status.paused" = "已暂停";
+"watches.status.completed" = "已完成";
+"watches.status.cancelled" = "已取消";
+"watches.stage_status.completed" = "已完成";
+"watches.stage_status.active" = "进行中";
+"watches.stage_status.upcoming" = "待进入";
+"watches.stage_status.skipped" = "已跳过";
+
+/* Reference Shelf */
+"shelf.section_title" = "参考资料架";
+"shelf.section_title_count" = "参考资料架 ({0})";
+"shelf.hide_drawer" = "收起上传面板";
+"shelf.upload_document" = "上传基准文档";
+"shelf.upload_reference_row" = "上传参考基准文档…";
+"shelf.section_subtitle" = "存放主动上传的培养手册、课程时间表、学会排版规范与积分细则，用于未来 30 天集合差（Set-Diff）期限对齐。";
+"shelf.dropzone_snapshot_title" = "拖入培养手册、课程表、学会模板或积分规则（16 MB SHA-256 分片校验上传）";
+"shelf.dropzone_snapshot_subtitle" = "自动抽取结构化截止日期与规则锚点，驱动 30 天集合差主动排雷。";
+"shelf.dropzone_live_title" = "将培养手册、课程表、学会模板或积分规则拖放至此";
+"shelf.choose_file" = "选择文件…";
+"shelf.choose_different_file" = "重新选择文件…";
+"shelf.doc_title_placeholder" = "文档标题（例如：2027 春季学期选课指南）";
+"shelf.category" = "文档类别";
+"shelf.valid_from" = "生效日期";
+"shelf.valid_until" = "失效日期";
+"shelf.notes_placeholder" = "可选备注或重点章节说明…";
+"shelf.streaming_chunks" = "正在流式上传 16 MB SHA-256 校验分片 ({0}%)…";
+"shelf.upload_and_index" = "上传并提取锚点";
+"shelf.uploaded_success" = "已上传「{0}」并排入集合差锚点提取队列。";
+"shelf.anchors_count" = "{0} 个锚点";
+"shelf.anchors_and_category" = "{0} 个锚点 · {1}";
+"shelf.indexed_date" = "索引于 {0}";
+"shelf.category.university_handbook" = "培养与教务手册";
+"shelf.category.course_timetable" = "课程时间表";
+"shelf.category.society_template" = "学会排版规范";
+"shelf.category.point_card_profile" = "积分与卡片规则";
+"shelf.category.other_anchor" = "参考基准文档";
+
+/* Connection & Language Settings */
+"settings.nav_title" = "连接与语言设置";
+"settings.done" = "完成";
+"settings.cursor" = "事件游标: {0}";
+"settings.presence" = "シオン状态: {0}";
+"settings.live_transport_header" = "实时传输状态";
+"settings.ws_endpoint" = "WebSocket 端点";
+"settings.server_header" = "Shion 服务端地址";
+"settings.server_footer" = "填写 Cloudflare Tunnel HTTPS 域名（本地开发调试可填 http://127.0.0.1:8787）。";
+"settings.cf_header" = "Cloudflare Access 服务令牌";
+"settings.cf_footer" = "安全保存在共享 App Group 钥匙串（{0}）中，供系统分享面板与锁屏通知操作在后台免交互完成鉴权。";
+"settings.bearer_placeholder" = "Bearer 设备访问令牌";
+"settings.bearer_header" = "应用层 Bearer 令牌";
+"settings.bearer_footer" = "作为 Authorization: Bearer <token> 请求头与 Cloudflare Access 凭证一并发送。";
+"settings.save_and_connect" = "保存并连接";
+"settings.save_only" = "仅保存至钥匙串";
+"settings.disconnect" = "断开连接";
+"settings.clear_keychain" = "清除钥匙串凭证";
+"settings.feedback.disconnected" = "已断开与服务端的连接。";
+"settings.feedback.invalid_url" = "请输入合法的 http:// 或 https:// 服务端地址。";
+"settings.feedback.saved_only" = "凭证已安全保存至钥匙串。";
+"settings.feedback.saved_connected" = "已保存配置并发起 WebSocket 握手连接。";
+"settings.feedback.cleared" = "已从钥匙串清除保存的服务端地址与凭证。";
+
+/* macOS App, Commands, MenuBarExtra & Panel */
+"mac.window_title" = "Shion";
+"mac.quickask.panel_title" = "Shion 速问";
+"mac.cmd.toggle_quickask" = "切换速问浮窗";
+"mac.menubar.header" = "シオン · {0}";
+"mac.menubar.quick_ask" = "打开速问浮窗 (⌥Space)";
+"mac.menubar.open_workspace" = "打开主工作区";
+"mac.menubar.pending_cards" = "待处理卡片 ({0})";
+"mac.menubar.undo_item" = "撤回: {0}";
+"mac.menubar.disconnect" = "断开服务端";
+"mac.menubar.reconnect" = "重新连接服务端";
+"mac.menubar.quit" = "退出 Shion";
+
+/* Share Extension */
+"share.nav_title" = "分享至 Shion";
+"share.items_section" = "待发送至シオン的内容";
+"share.inspecting" = "正在解析分享内容…";
+"share.unsupported_empty" = "未检测到受支持的音频、文档、图片或网页链接。";
+"share.note_section" = "补充说明（可选）";
+"share.note_placeholder" = "为シオン添加处理提示（例如：核算活动积分回报率，或组会录音精听）…";
+"share.uploading_chunks" = "正在通过 16 MB SHA-256 分片上传 ({0}%)…";
+"share.cancel" = "取消";
+"share.send" = "发送";
+"share.default_note_title" = "分享笔记";
+"share.sheet_note_title" = "分享附言";
+
+/* Notification Extension Quick Actions */
+"notification.action.snooze_1h" = "延后 1 小时";
+"notification.action.discuss_in_shion" = "与シオン探讨";
+"notification.action.discuss" = "探讨";
+"notification.action.approve" = "批准";
+"notification.action.reject" = "拒绝";
+"notification.action.expand_to_thread" = "展开为话题";
+"notification.action.expand_discussion" = "展开探讨";
+"notification.action.enable_extension" = "启用扩展";
+"notification.action.inspect_diff" = "审查代码变更";
+
+/* Extension & Transport Errors */
+"error.ext.missing_config" = "未在共享 App Group 钥匙串中找到 Shion 服务端配置。";
+"error.ext.invalid_payload" = "Shion APNs 推送载荷格式无效: {0}";
+"error.ext.unsupported_share" = "不支持的分享内容格式: {0}";

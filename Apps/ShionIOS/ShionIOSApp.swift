@@ -63,9 +63,20 @@ final class ShionIOSAppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        let processInfo = ProcessInfo.processInfo
+        if let launchLang = ShionLanguage.detectLaunchOverride(
+            arguments: processInfo.arguments,
+            environment: processInfo.environment
+        ) {
+            ShionLocaleManager.shared.selectedLanguage = launchLang
+        }
         let center = UNUserNotificationCenter.current()
         center.delegate = ShionIOSNotificationCenterDelegate.shared
-        center.setNotificationCategories(ShionNotificationSupport.defaultNotificationCategories())
+        center.setNotificationCategories(
+            ShionNotificationSupport.defaultNotificationCategories(
+                language: ShionLocaleManager.shared.resolvedLanguage
+            )
+        )
         return true
     }
 
@@ -102,15 +113,27 @@ struct ShionIOSApp: App {
 
     init() {
         let processInfo = ProcessInfo.processInfo
+        if let launchLang = ShionLanguage.detectLaunchOverride(
+            arguments: processInfo.arguments,
+            environment: processInfo.environment
+        ) {
+            ShionLocaleManager.shared.selectedLanguage = launchLang
+        }
         let demoMode = processInfo.arguments.contains("--shion-demo-preview")
             || processInfo.environment["SHION_DEMO_PREVIEW"] == "1"
         self.isDemoPreviewMode = demoMode
-        _store = State(initialValue: demoMode ? ShionStore.previewStore() : ShionStore())
+        let activeLang = ShionLocaleManager.shared.resolvedLanguage
+        _store = State(initialValue: demoMode ? ShionStore.previewStore(language: activeLang) : ShionStore())
     }
 
     var body: some Scene {
         WindowGroup {
             ShionRootWorkspaceView(store: store)
+                .onChange(of: ShionLocaleManager.shared.resolvedLanguage) { _, newLang in
+                    UNUserNotificationCenter.current().setNotificationCategories(
+                        ShionNotificationSupport.defaultNotificationCategories(language: newLang)
+                    )
+                }
                 .task {
                     appDelegate.store = store
                     guard !isDemoPreviewMode else { return }

@@ -6,12 +6,13 @@ import ShionKit
 /// Adaptive Multiplatform Root Workspace:
 /// - 3-column `NavigationSplitView` on macOS and iPadOS (`horizontalSizeClass == .regular`)
 /// - 3-Tab `TabView` on iOS (`Inbox Cards`, `Threads`, `Watches & Shelf`)
-/// Includes live connection & presence status indicator, Quick-Ask sheet trigger, and toolbar Settings button.
+/// Includes live connection & presence status indicator, live language switcher, Quick-Ask sheet trigger, and Settings button.
 public struct ShionRootWorkspaceView: View {
     public let store: ShionStore
 
     @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
     @Environment(\.shionSnapshotLayoutMode) private var snapshotLayoutMode
+    @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.colorScheme) private var colorScheme
 
     #if os(iOS)
@@ -33,7 +34,24 @@ public struct ShionRootWorkspaceView: View {
         self._selectedSidebarSection = State(initialValue: initialSection)
     }
 
+    private var lang: ShionLanguage {
+        (languageOverride ?? ShionLocaleManager.shared.resolvedLanguage).resolved()
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
+    }
+
+    private func trf(_ key: String, _ args: CustomStringConvertible...) -> String {
+        var output = ShionL10n.string(key, language: lang)
+        for (idx, arg) in args.enumerated() {
+            output = output.replacingOccurrences(of: "{\(idx)}", with: arg.description)
+        }
+        return output
+    }
+
     public var body: some View {
+        let activeLang = lang
         VStack(spacing: 0) {
             if let serverError = store.lastError {
                 serverErrorBanner(serverError)
@@ -41,6 +59,8 @@ public struct ShionRootWorkspaceView: View {
 
             adaptiveMainContainer
         }
+        .environment(\.shionLanguage, activeLang)
+        .environment(\.locale, activeLang.locale)
         .onChange(of: selectedSidebarSection) { _, newValue in
             if let newValue, newValue != selectedSection {
                 selectedSection = newValue
@@ -57,7 +77,9 @@ public struct ShionRootWorkspaceView: View {
                     showSettingsSheet = false
                 }
             }
-            .frame(minWidth: 460, minHeight: 480)
+            .environment(\.shionLanguage, activeLang)
+            .environment(\.locale, activeLang.locale)
+            .frame(minWidth: 460, minHeight: 520)
         }
         .sheet(isPresented: $showQuickAskSheet) {
             QuickAskFloatingView(
@@ -71,6 +93,8 @@ public struct ShionRootWorkspaceView: View {
                     showQuickAskSheet = false
                 }
             )
+            .environment(\.shionLanguage, activeLang)
+            .environment(\.locale, activeLang.locale)
         }
     }
 
@@ -105,10 +129,10 @@ public struct ShionRootWorkspaceView: View {
     private var threeColumnSplitWorkspace: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             List(selection: $selectedSidebarSection) {
-                Section("Shion Workspace") {
+                Section(tr("workspace.sidebar_header")) {
                     ForEach(ShionWorkspaceSection.allCases) { section in
                         HStack {
-                            Label(section.title, systemImage: section.symbolName)
+                            Label(section.title(in: lang), systemImage: section.symbolName)
                             Spacer()
                             if let count = badgeCount(for: section), count > 0 {
                                 Text("\(count)")
@@ -123,13 +147,14 @@ public struct ShionRootWorkspaceView: View {
                     }
                 }
 
-                Section("Status") {
+                Section(tr("workspace.status_header")) {
                     connectionStatusRow
                 }
             }
             .listStyle(.sidebar)
-            .navigationTitle("Shion")
+            .navigationTitle(tr("workspace.app_name"))
             .modifier(WorkspaceToolbarModifier(
+                language: lang,
                 connectionPill: connectionToolbarPill,
                 onOpenQuickAsk: { showQuickAskSheet = true },
                 onOpenSettings: { showSettingsSheet = true }
@@ -174,7 +199,7 @@ public struct ShionRootWorkspaceView: View {
                 }
                 .padding(20)
             }
-            .navigationTitle(card.kind.displayTitle)
+            .navigationTitle(card.kind.displayTitle(in: lang))
         } else {
             InboxCardsView(store: store) {
                 selectedSection = .threads
@@ -187,11 +212,11 @@ public struct ShionRootWorkspaceView: View {
         if let selectedThread = store.selectedThread {
             ThreadConversationDetailView(thread: selectedThread, store: store)
         } else {
-            ContentUnavailableView(
-                "Select or Create a Topic",
-                systemImage: "bubble.left.and.bubble.right",
-                description: Text("Choose a pinned or card-upgraded topic from the middle column.")
-            )
+            ContentUnavailableView {
+                Label(tr("workspace.empty_topic.title"), systemImage: "bubble.left.and.bubble.right")
+            } description: {
+                Text(tr("workspace.empty_topic.description"))
+            }
         }
     }
 
@@ -237,13 +262,17 @@ public struct ShionRootWorkspaceView: View {
                     selectedSection = .threads
                 }
                 .modifier(WorkspaceToolbarModifier(
+                    language: lang,
                     connectionPill: connectionToolbarPill,
                     onOpenQuickAsk: { showQuickAskSheet = true },
                     onOpenSettings: { showSettingsSheet = true }
                 ))
             }
             .tabItem {
-                Label(ShionWorkspaceSection.inboxCards.title, systemImage: ShionWorkspaceSection.inboxCards.symbolName)
+                Label(
+                    ShionWorkspaceSection.inboxCards.title(in: lang),
+                    systemImage: ShionWorkspaceSection.inboxCards.symbolName
+                )
             }
             .badge(store.pendingCardCount)
             .tag(ShionWorkspaceSection.inboxCards)
@@ -251,26 +280,34 @@ public struct ShionRootWorkspaceView: View {
             NavigationStack {
                 ThreadsWorkspaceView(store: store)
                     .modifier(WorkspaceToolbarModifier(
+                        language: lang,
                         connectionPill: connectionToolbarPill,
                         onOpenQuickAsk: { showQuickAskSheet = true },
                         onOpenSettings: { showSettingsSheet = true }
                     ))
             }
             .tabItem {
-                Label(ShionWorkspaceSection.threads.title, systemImage: ShionWorkspaceSection.threads.symbolName)
+                Label(
+                    ShionWorkspaceSection.threads.title(in: lang),
+                    systemImage: ShionWorkspaceSection.threads.symbolName
+                )
             }
             .tag(ShionWorkspaceSection.threads)
 
             NavigationStack {
                 WatchesAndShelfView(store: store)
                     .modifier(WorkspaceToolbarModifier(
+                        language: lang,
                         connectionPill: connectionToolbarPill,
                         onOpenQuickAsk: { showQuickAskSheet = true },
                         onOpenSettings: { showSettingsSheet = true }
                     ))
             }
             .tabItem {
-                Label(ShionWorkspaceSection.watchesAndShelf.title, systemImage: ShionWorkspaceSection.watchesAndShelf.symbolName)
+                Label(
+                    ShionWorkspaceSection.watchesAndShelf.title(in: lang),
+                    systemImage: ShionWorkspaceSection.watchesAndShelf.symbolName
+                )
             }
             .tag(ShionWorkspaceSection.watchesAndShelf)
         }
@@ -288,12 +325,27 @@ public struct ShionRootWorkspaceView: View {
                     .frame(width: 8, height: 8)
                 Text(shortConnectionText)
                     .font(.caption.weight(.medium))
+                    .lineLimit(1)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(ShionTheme.cardSurface, in: Capsule())
         }
         .buttonStyle(.plain)
+    }
+
+    private var snapshotLanguageBadgePill: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "globe")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+            Text(lang.compactBadgeLabel())
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(ShionTheme.cardSurface, in: Capsule())
     }
 
     private var connectionStatusRow: some View {
@@ -309,7 +361,7 @@ public struct ShionRootWorkspaceView: View {
                 Image(systemName: store.presence.symbolName)
                     .font(.caption2)
                     .foregroundStyle(store.presence.statusColor)
-                Text("Shion: \(store.presence.displayTitle)")
+                Text(trf("workspace.presence_line", store.presence.displayTitle(in: lang)))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -321,7 +373,7 @@ public struct ShionRootWorkspaceView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.white)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Server Error (\(errorPayload.code))")
+                Text(trf("workspace.server_error_title", errorPayload.code))
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.white)
                 Text(errorPayload.message)
@@ -329,7 +381,7 @@ public struct ShionRootWorkspaceView: View {
                     .foregroundStyle(.white.opacity(0.92))
             }
             Spacer()
-            Button("Dismiss") {
+            Button(tr("workspace.dismiss")) {
                 store.dismissError()
             }
             .font(.caption.weight(.semibold))
@@ -362,12 +414,7 @@ public struct ShionRootWorkspaceView: View {
     }
 
     private var shortConnectionText: String {
-        switch store.connectionState {
-        case .connected: return "Online"
-        case .connecting: return "Connecting"
-        case .reconnecting: return "Reconnecting"
-        case .disconnected: return store.isConfigured ? "Offline" : "Setup Needed"
-        }
+        store.connectionState.shortTitle(in: lang, isConfigured: store.isConfigured)
     }
 
     // MARK: - 3. Deterministic Pure-SwiftUI Snapshot Workspace Layouts (`ImageRenderer`)
@@ -423,7 +470,7 @@ public struct ShionRootWorkspaceView: View {
             }
             .padding(.bottom, 4)
 
-            Text("SHION WORKSPACE")
+            Text(tr("workspace.sidebar_header_caps"))
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
@@ -436,10 +483,11 @@ public struct ShionRootWorkspaceView: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(isSelected ? Color.white : Color.accentColor)
                             .frame(width: 20)
-                        Text(section.title)
+                        Text(section.title(in: lang))
                             .font(.subheadline.weight(isSelected ? .semibold : .medium))
                             .foregroundStyle(isSelected ? Color.white : Color.primary)
-                        Spacer()
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
                         if let count = badgeCount(for: section), count > 0 {
                             Text("\(count)")
                                 .font(.caption2.weight(.bold))
@@ -464,7 +512,7 @@ public struct ShionRootWorkspaceView: View {
             Spacer()
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("LIVE TRANSPORT")
+                Text(tr("workspace.live_transport_caps"))
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.secondary)
 
@@ -492,37 +540,30 @@ public struct ShionRootWorkspaceView: View {
                 .font(.headline)
                 .foregroundStyle(Color.accentColor)
 
-            Text(selectedSection.title)
+            Text(selectedSection.title(in: lang))
                 .font(.headline.weight(.semibold))
 
-            if selectedSection == .inboxCards {
-                Text("4-Tier Autonomy · Zero Chat Clutter")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else if selectedSection == .threads {
-                Text("Pi Branch Tree & Parallel Model Synthesis")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("Durable Sagas & Set-Diff Reconciliation")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Text(selectedSection.subtitle(in: lang))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
 
             Spacer()
 
             connectionToolbarPill
 
+            snapshotLanguageBadgePill
+
             Button {
             } label: {
-                Label("Quick Ask (⌥Space)", systemImage: "bolt.horizontal.circle")
+                Label(tr("workspace.toolbar.quick_ask_shortcut"), systemImage: "bolt.horizontal.circle")
                     .font(.caption.weight(.semibold))
             }
             .shionActionButton(size: .small)
 
             Button {
             } label: {
-                Label("Settings", systemImage: "gearshape")
+                Label(tr("workspace.toolbar.settings"), systemImage: "gearshape")
                     .font(.caption.weight(.semibold))
             }
             .shionActionButton(size: .small)
@@ -541,11 +582,15 @@ public struct ShionRootWorkspaceView: View {
             SilentUndoBanner(store: store)
 
             HStack(spacing: 8) {
-                snapshotFilterCapsule(title: "All (\(cards.count))", symbol: nil, isSelected: true)
+                snapshotFilterCapsule(
+                    title: trf("inbox.filter_all", cards.count),
+                    symbol: nil,
+                    isSelected: true
+                )
                 ForEach(ShionCardKind.allCases, id: \.rawValue) { kind in
                     let count = cards.filter { $0.kind == kind }.count
                     snapshotFilterCapsule(
-                        title: "\(kind.displayTitle) (\(count))",
+                        title: trf("inbox.filter_kind", kind.displayTitle(in: lang), count),
                         symbol: kind.symbolName,
                         isSelected: false
                     )
@@ -580,13 +625,13 @@ public struct ShionRootWorkspaceView: View {
         return HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("Pinned & Card Topics")
+                    Text(tr("workspace.snapshot.pinned_topics_header"))
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button {
                     } label: {
-                        Label("New", systemImage: "square.and.pencil")
+                        Label(tr("workspace.snapshot.new_short"), systemImage: "square.and.pencil")
                             .font(.caption2.weight(.semibold))
                     }
                     .shionActionButton(size: .mini)
@@ -595,7 +640,7 @@ public struct ShionRootWorkspaceView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(domainGroups) { group in
                         VStack(alignment: .leading, spacing: 5) {
-                            Label(group.domain.displayTitle, systemImage: group.domain.symbolName)
+                            Label(group.domain.displayTitle(in: lang), systemImage: group.domain.symbolName)
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(group.domain.tintColor)
 
@@ -654,7 +699,10 @@ public struct ShionRootWorkspaceView: View {
     }
 
     private var snapshotCompactIOSWorkspace: some View {
-        VStack(spacing: 0) {
+        let proposalCount = store.pendingCards.filter { $0.kind == .proposal }.count
+        let microAskCount = store.pendingCards.filter { $0.kind == .microAsk }.count
+
+        return VStack(spacing: 0) {
             // iOS Status Bar
             HStack {
                 Text("9:41")
@@ -674,10 +722,14 @@ public struct ShionRootWorkspaceView: View {
 
             // iOS Navigation Header
             HStack(spacing: 10) {
-                Text(selectedSection.title)
+                Text(selectedSection.title(in: lang))
                     .font(.title3.weight(.bold))
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 4)
                 connectionToolbarPill
+                Image(systemName: "globe")
+                    .font(.body)
+                    .foregroundStyle(Color.accentColor)
                 Image(systemName: "bolt.horizontal.circle")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color.accentColor)
@@ -698,11 +750,42 @@ public struct ShionRootWorkspaceView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     SilentUndoBanner(store: store)
 
-                    HStack(spacing: 6) {
-                        snapshotFilterCapsule(title: "All (\(store.pendingCards.count))", symbol: nil, isSelected: true)
-                        snapshotFilterCapsule(title: "Proposal (1)", symbol: "lightbulb.max", isSelected: false)
-                        snapshotFilterCapsule(title: "Quick (1)", symbol: "hand.tap", isSelected: false)
-                        Spacer(minLength: 0)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            snapshotFilterCapsule(
+                                title: trf("inbox.filter_all", store.pendingCards.count),
+                                symbol: nil,
+                                isSelected: true
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+                            snapshotFilterCapsule(
+                                title: trf("inbox.filter_kind", ShionCardKind.proposal.displayTitle(in: lang), proposalCount),
+                                symbol: "lightbulb.max",
+                                isSelected: false
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+                            snapshotFilterCapsule(
+                                title: trf("inbox.filter_kind", ShionCardKind.microAsk.displayTitle(in: lang), microAskCount),
+                                symbol: "hand.tap",
+                                isSelected: false
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+                            Spacer(minLength: 0)
+                        }
+
+                        HStack(spacing: 6) {
+                            snapshotFilterCapsule(
+                                title: trf("inbox.filter_all", store.pendingCards.count),
+                                symbol: nil,
+                                isSelected: true
+                            )
+                            snapshotFilterCapsule(
+                                title: trf("inbox.filter_kind", ShionCardKind.proposal.displayTitle(in: lang), proposalCount),
+                                symbol: "lightbulb.max",
+                                isSelected: false
+                            )
+                            Spacer(minLength: 0)
+                        }
                     }
 
                     ForEach(Array(store.pendingCards.prefix(2)), id: \.cardId) { card in
@@ -740,8 +823,9 @@ public struct ShionRootWorkspaceView: View {
                                         .offset(x: 6, y: -4)
                                 }
                             }
-                            Text(tab.title)
+                            Text(tab.title(in: lang))
                                 .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
                         }
                         .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                         .frame(maxWidth: .infinity)
@@ -767,6 +851,7 @@ public struct ShionRootWorkspaceView: View {
             }
             Text(title)
                 .font(.caption.weight(.semibold))
+                .lineLimit(1)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
@@ -779,27 +864,57 @@ public struct ShionRootWorkspaceView: View {
 }
 
 private struct WorkspaceToolbarModifier<Pill: View>: ViewModifier {
+    let language: ShionLanguage
     let connectionPill: Pill
     let onOpenQuickAsk: @MainActor @Sendable () -> Void
     let onOpenSettings: @MainActor @Sendable () -> Void
 
     func body(content: Content) -> some View {
+        let localeManager = ShionLocaleManager.shared
         content.toolbar {
             ToolbarItem(placement: .automatic) {
                 connectionPill
             }
             ToolbarItem(placement: .automatic) {
+                Menu {
+                    Section(ShionL10n.string("language.section_title", language: language)) {
+                        ForEach(ShionLanguage.allCases) { option in
+                            Button {
+                                localeManager.selectedLanguage = option
+                            } label: {
+                                if localeManager.selectedLanguage == option {
+                                    Label(option.displayName(in: language), systemImage: "checkmark")
+                                } else {
+                                    Text(option.displayName(in: language))
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Label(
+                        ShionL10n.string("language.toolbar_accessibility", language: language),
+                        systemImage: "globe"
+                    )
+                }
+            }
+            ToolbarItem(placement: .automatic) {
                 Button {
                     onOpenQuickAsk()
                 } label: {
-                    Label("Quick Ask", systemImage: "bolt.horizontal.circle")
+                    Label(
+                        ShionL10n.string("workspace.toolbar.quick_ask", language: language),
+                        systemImage: "bolt.horizontal.circle"
+                    )
                 }
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     onOpenSettings()
                 } label: {
-                    Label("Settings", systemImage: "gearshape")
+                    Label(
+                        ShionL10n.string("workspace.toolbar.settings", language: language),
+                        systemImage: "gearshape"
+                    )
                 }
             }
         }

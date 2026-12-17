@@ -9,10 +9,27 @@ public struct WatchesAndShelfView: View {
     public let store: ShionStore
     @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
     @Environment(\.shionSnapshotLayoutMode) private var snapshotLayoutMode
+    @Environment(\.shionLanguage) private var envLanguage
     @State private var showUploadDrawer: Bool = false
 
     public init(store: ShionStore) {
         self.store = store
+    }
+
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
+    }
+
+    private func trf(_ key: String, _ args: CustomStringConvertible...) -> String {
+        var output = ShionL10n.string(key, language: lang)
+        for (idx, arg) in args.enumerated() {
+            output = output.replacingOccurrences(of: "{\(idx)}", with: arg.description)
+        }
+        return output
     }
 
     public var body: some View {
@@ -41,7 +58,7 @@ public struct WatchesAndShelfView: View {
                 }
             }
         }
-        .navigationTitle("Watches & Shelf")
+        .navigationTitle(ShionWorkspaceSection.watchesAndShelf.title(in: lang))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -49,7 +66,7 @@ public struct WatchesAndShelfView: View {
                         showUploadDrawer.toggle()
                     }
                 } label: {
-                    Label("Add Reference Anchor", systemImage: "doc.badge.plus")
+                    Label(tr("watches.add_anchor"), systemImage: "doc.badge.plus")
                 }
             }
         }
@@ -60,10 +77,10 @@ public struct WatchesAndShelfView: View {
     private var watchesSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Long-Horizon Watches", systemImage: "binoculars.fill")
+                Label(tr("watches.section_title"), systemImage: "binoculars.fill")
                     .font(.title3.weight(.semibold))
                 Spacer()
-                Text("\(store.activeWatches.count) active")
+                Text(trf("watches.active_count", store.activeWatches.count))
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 3)
@@ -71,16 +88,16 @@ public struct WatchesAndShelfView: View {
                     .foregroundStyle(.blue)
             }
 
-            Text("Zero-token sleeping durable state machines woken by inbound email triggers or fallback deadline alarms.")
+            Text(tr("watches.section_subtitle"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
             if store.watches.isEmpty {
-                ContentUnavailableView(
-                    "No Active Watches",
-                    systemImage: "binoculars",
-                    description: Text("Journal submission reviews and monthly point tiers register here automatically.")
-                )
+                ContentUnavailableView {
+                    Label(tr("watches.empty_title"), systemImage: "binoculars")
+                } description: {
+                    Text(tr("watches.empty_desc"))
+                }
                 .padding(.vertical, 18)
             } else if isSnapshotRendering && snapshotLayoutMode != .compactIOS && store.watches.count >= 2 {
                 HStack(alignment: .top, spacing: 14) {
@@ -104,7 +121,7 @@ public struct WatchesAndShelfView: View {
     private var referenceShelfSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Reference Shelf", systemImage: "books.vertical.fill")
+                Label(tr("shelf.section_title"), systemImage: "books.vertical.fill")
                     .font(.title3.weight(.semibold))
                 Spacer()
                 Button {
@@ -113,15 +130,17 @@ public struct WatchesAndShelfView: View {
                     }
                 } label: {
                     Label(
-                        showUploadDrawer ? "Hide Upload Drawer" : "Upload Document",
+                        showUploadDrawer ? tr("shelf.hide_drawer") : tr("shelf.upload_document"),
                         systemImage: showUploadDrawer ? "chevron.up" : "plus.circle.fill"
                     )
                     .font(.caption.weight(.semibold))
+                    .lineLimit(1)
                 }
                 .shionActionButton(size: .small)
+                .fixedSize(horizontal: true, vertical: false)
             }
 
-            Text("Explicitly uploaded handbooks, course timetables, academic society templates, and point profiles used for 30-day Set-Diff deadline reconciliation.")
+            Text(tr("shelf.section_subtitle"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -154,19 +173,21 @@ public struct WatchesAndShelfView: View {
                 .font(.title3)
                 .foregroundStyle(Color.accentColor)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Drop Handbook, Timetable, Society Template, or Point Profile (`16 MB` SHA-256 Chunked Upload)")
+                Text(tr("shelf.dropzone_snapshot_title"))
                     .font(.caption.weight(.semibold))
-                Text("Automatically indexes structured deadline & rule anchors for 30-day Set-Diff Reconciliation.")
+                Text(tr("shelf.dropzone_snapshot_subtitle"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
             Spacer()
             Button {
             } label: {
-                Label("Choose File…", systemImage: "folder")
+                Label(tr("shelf.choose_file"), systemImage: "folder")
                     .font(.caption.weight(.semibold))
+                    .lineLimit(1)
             }
             .shionActionButton(size: .small)
+            .fixedSize(horizontal: true, vertical: false)
         }
         .padding(12)
         .background(ShionTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -187,17 +208,34 @@ public struct WatchesAndShelfListColumnView: View {
 
     public let store: ShionStore
     @Binding public var selection: SelectionItem?
+    @Environment(\.shionLanguage) private var envLanguage
 
     public init(store: ShionStore, selection: Binding<SelectionItem?>) {
         self.store = store
         self._selection = selection
     }
 
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
+    }
+
+    private func trf(_ key: String, _ args: CustomStringConvertible...) -> String {
+        var output = ShionL10n.string(key, language: lang)
+        for (idx, arg) in args.enumerated() {
+            output = output.replacingOccurrences(of: "{\(idx)}", with: arg.description)
+        }
+        return output
+    }
+
     public var body: some View {
         List(selection: $selection) {
-            Section("Long-Horizon Watches (\(store.watches.count))") {
+            Section(trf("watches.section_title_count", store.watches.count)) {
                 if store.watches.isEmpty {
-                    Text("No active watches")
+                    Text(tr("watches.empty_short"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -208,14 +246,21 @@ public struct WatchesAndShelfListColumnView: View {
                                     .font(.subheadline.weight(.semibold))
                                     .lineLimit(1)
                                 Spacer()
-                                Text(watch.status.displayTitle)
+                                Text(watch.status.displayTitle(in: lang))
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(watch.status.badgeColor)
                             }
                             let completedCount = watch.stages.filter { $0.status == .completed }.count
-                            Text("\(completedCount)/\(max(1, watch.stages.count)) stages · \(watch.domain.displayTitle)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            Text(
+                                trf(
+                                    "watches.stages_progress",
+                                    completedCount,
+                                    max(1, watch.stages.count),
+                                    watch.domain.displayTitle(in: lang)
+                                )
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 3)
                         .tag(SelectionItem.watch(watch.watchId))
@@ -223,8 +268,8 @@ public struct WatchesAndShelfListColumnView: View {
                 }
             }
 
-            Section("Reference Shelf (\(store.referenceShelf.count))") {
-                Label("Upload Reference Document…", systemImage: "square.and.arrow.up")
+            Section(trf("shelf.section_title_count", store.referenceShelf.count)) {
+                Label(tr("shelf.upload_reference_row"), systemImage: "square.and.arrow.up")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color.accentColor)
                     .tag(SelectionItem.uploadDrawer)
@@ -234,7 +279,7 @@ public struct WatchesAndShelfListColumnView: View {
                         Label(doc.title, systemImage: doc.category.symbolName)
                             .font(.subheadline.weight(.medium))
                             .lineLimit(1)
-                        Text("\(doc.extractedAnchorsCount) anchors · \(doc.category.displayTitle)")
+                        Text(trf("shelf.anchors_and_category", doc.extractedAnchorsCount, doc.category.displayTitle(in: lang)))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -243,7 +288,7 @@ public struct WatchesAndShelfListColumnView: View {
                 }
             }
         }
-        .navigationTitle("Watches & Shelf")
+        .navigationTitle(ShionWorkspaceSection.watchesAndShelf.title(in: lang))
     }
 }
 
@@ -252,6 +297,7 @@ public struct LongHorizonWatchCardView: View {
     public let watch: LongHorizonWatch
     public let store: ShionStore
     @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
+    @Environment(\.shionLanguage) private var envLanguage
     @State private var isControlling: Bool = false
 
     public init(watch: LongHorizonWatch, store: ShionStore) {
@@ -259,18 +305,32 @@ public struct LongHorizonWatchCardView: View {
         self.store = store
     }
 
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
+    }
+
+    private func trf(_ key: String, _ arg: String) -> String {
+        ShionL10n.string(key, language: lang).replacingOccurrences(of: "{0}", with: arg)
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
-                Label(watch.domain.displayTitle, systemImage: watch.domain.symbolName)
+                Label(watch.domain.displayTitle(in: lang), systemImage: watch.domain.symbolName)
                     .font(.caption.weight(.semibold))
+                    .lineLimit(1)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(watch.domain.tintColor.opacity(0.14), in: Capsule())
                     .foregroundStyle(watch.domain.tintColor)
 
-                Text(watch.status.displayTitle)
+                Text(watch.status.displayTitle(in: lang))
                     .font(.caption2.weight(.bold))
+                    .lineLimit(1)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(watch.status.badgeColor.opacity(0.15), in: Capsule())
@@ -279,8 +339,9 @@ public struct LongHorizonWatchCardView: View {
                 Spacer()
 
                 if let nextCheck = watch.nextFallbackCheckAt {
-                    Label("Fallback: \(String(nextCheck.prefix(10)))", systemImage: "alarm")
+                    Label(trf("watches.fallback_date", String(nextCheck.prefix(10))), systemImage: "alarm")
                         .font(.caption2)
+                        .lineLimit(1)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -302,7 +363,7 @@ public struct LongHorizonWatchCardView: View {
 
             if !watch.wakeConditions.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("Wake Conditions")
+                    Text(tr("watches.wake_conditions"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
 
@@ -327,29 +388,35 @@ public struct LongHorizonWatchCardView: View {
                 Button {
                     dispatchControl(.checkNow)
                 } label: {
-                    Label("Check Now", systemImage: "arrow.clockwise")
+                    Label(tr("watches.check_now"), systemImage: "arrow.clockwise")
                         .font(.caption.weight(.semibold))
+                        .lineLimit(1)
                 }
                 .shionActionButton(prominent: true, size: .small)
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(isControlling)
 
                 if watch.status == .paused {
                     Button {
                         dispatchControl(.resume)
                     } label: {
-                        Label("Resume", systemImage: "play.fill")
+                        Label(tr("watches.resume"), systemImage: "play.fill")
                             .font(.caption.weight(.semibold))
+                            .lineLimit(1)
                     }
                     .shionActionButton(size: .small)
+                    .fixedSize(horizontal: true, vertical: false)
                     .disabled(isControlling)
                 } else if watch.status == .watching || watch.status == .actionNeeded {
                     Button {
                         dispatchControl(.pause)
                     } label: {
-                        Label("Pause", systemImage: "pause.fill")
+                        Label(tr("watches.pause"), systemImage: "pause.fill")
                             .font(.caption.weight(.semibold))
+                            .lineLimit(1)
                     }
                     .shionActionButton(size: .small)
+                    .fixedSize(horizontal: true, vertical: false)
                     .disabled(isControlling)
                 }
 
@@ -365,11 +432,11 @@ public struct LongHorizonWatchCardView: View {
                         Button {
                             dispatchControl(.advanceStage)
                         } label: {
-                            Label("Advance to Next Stage", systemImage: "forward.end.fill")
+                            Label(tr("watches.advance_stage"), systemImage: "forward.end.fill")
                         }
 
                         ForEach(watch.stages, id: \.stageId) { stage in
-                            Button("Jump to: \(stage.label)") {
+                            Button(trf("watches.jump_to_stage", stage.label)) {
                                 dispatchControl(.advanceStage, targetStageId: stage.stageId)
                             }
                         }
@@ -379,7 +446,7 @@ public struct LongHorizonWatchCardView: View {
                         Button(role: .destructive) {
                             dispatchControl(.cancel)
                         } label: {
-                            Label("Cancel Watch", systemImage: "xmark.circle")
+                            Label(tr("watches.cancel_watch"), systemImage: "xmark.circle")
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -394,6 +461,7 @@ public struct LongHorizonWatchCardView: View {
                 if let ofTask = watch.linkedOmnifocusTaskId {
                     Label("OF: \(ofTask)", systemImage: "checklist")
                         .font(.caption2)
+                        .lineLimit(1)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -420,7 +488,7 @@ public struct LongHorizonWatchCardView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.green)
                         } else if let expected = stage.expectedDate {
-                            Text("Est. \(String(expected.prefix(10)))")
+                            Text(trf("watches.est_date", String(expected.prefix(10))))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -482,6 +550,7 @@ public struct LongHorizonWatchCardView: View {
 /// Drag-and-drop + `fileImporter` upload drawer for `ReferenceDocument` anchors with category & `validFrom`/`validUntil` pickers.
 public struct ReferenceShelfUploadDrawerView: View {
     public let store: ShionStore
+    @Environment(\.shionLanguage) private var envLanguage
 
     @State private var selectedFileURL: URL?
     @State private var documentTitle: String = ""
@@ -502,6 +571,18 @@ public struct ReferenceShelfUploadDrawerView: View {
         self.store = store
     }
 
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
+    }
+
+    private func trf(_ key: String, _ arg: CustomStringConvertible) -> String {
+        ShionL10n.string(key, language: lang).replacingOccurrences(of: "{0}", with: arg.description)
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             // Drag & Drop + File Importer Dropzone
@@ -514,7 +595,7 @@ public struct ReferenceShelfUploadDrawerView: View {
                     Text(selectedFileURL.lastPathComponent)
                         .font(.subheadline.weight(.semibold))
                 } else {
-                    Text("Drop Handbook, Timetable, Society Template, or Point Profile here")
+                    Text(tr("shelf.dropzone_live_title"))
                         .font(.subheadline.weight(.medium))
                         .multilineTextAlignment(.center)
                 }
@@ -523,7 +604,7 @@ public struct ReferenceShelfUploadDrawerView: View {
                     showFileImporter = true
                 } label: {
                     Label(
-                        selectedFileURL == nil ? "Choose File…" : "Choose Different File…",
+                        selectedFileURL == nil ? tr("shelf.choose_file") : tr("shelf.choose_different_file"),
                         systemImage: "folder"
                     )
                     .font(.caption.weight(.semibold))
@@ -554,24 +635,24 @@ public struct ReferenceShelfUploadDrawerView: View {
 
             // Metadata & Validity Window Pickers
             VStack(alignment: .leading, spacing: 10) {
-                TextField("Document Title (e.g. '2027 Spring Course Registration Guide')", text: $documentTitle)
+                TextField(tr("shelf.doc_title_placeholder"), text: $documentTitle)
                     .textFieldStyle(.roundedBorder)
 
                 HStack(spacing: 12) {
-                    Text("Category")
+                    Text(tr("shelf.category"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
 
-                    Picker("Category", selection: $category) {
+                    Picker(tr("shelf.category"), selection: $category) {
                         ForEach(ShelfRegisterPayloadCategory.allCases, id: \.rawValue) { cat in
-                            Text(cat.displayTitle).tag(cat)
+                            Text(cat.displayTitle(in: lang)).tag(cat)
                         }
                     }
                     .labelsHidden()
                 }
 
                 HStack(spacing: 16) {
-                    Toggle("Valid From", isOn: $includeValidFrom)
+                    Toggle(tr("shelf.valid_from"), isOn: $includeValidFrom)
                         .font(.caption.weight(.medium))
                     if includeValidFrom {
                         DatePicker("", selection: $validFromDate, displayedComponents: .date)
@@ -581,7 +662,7 @@ public struct ReferenceShelfUploadDrawerView: View {
                 }
 
                 HStack(spacing: 16) {
-                    Toggle("Valid Until", isOn: $includeValidUntil)
+                    Toggle(tr("shelf.valid_until"), isOn: $includeValidUntil)
                         .font(.caption.weight(.medium))
                     if includeValidUntil {
                         DatePicker("", selection: $validUntilDate, displayedComponents: .date)
@@ -590,14 +671,14 @@ public struct ReferenceShelfUploadDrawerView: View {
                     Spacer()
                 }
 
-                TextField("Optional Notes or Section Focus…", text: $notes)
+                TextField(tr("shelf.notes_placeholder"), text: $notes)
                     .textFieldStyle(.roundedBorder)
                     .font(.caption)
             }
 
             if let uploadFraction {
                 ProgressView(value: uploadFraction) {
-                    Text("Streaming 16 MB SHA-256 verified chunks (\(Int(uploadFraction * 100))%)…")
+                    Text(trf("shelf.streaming_chunks", Int(uploadFraction * 100)))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -617,7 +698,7 @@ public struct ReferenceShelfUploadDrawerView: View {
                 Button {
                     uploadAndRegister()
                 } label: {
-                    Label("Upload & Index Anchor", systemImage: "tray.and.arrow.up.fill")
+                    Label(tr("shelf.upload_and_index"), systemImage: "tray.and.arrow.up.fill")
                         .font(.subheadline.weight(.semibold))
                 }
                 .buttonStyle(.borderedProminent)
@@ -702,7 +783,7 @@ public struct ReferenceShelfUploadDrawerView: View {
                 documentTitle = ""
                 notes = ""
                 isErrorMessage = false
-                statusMessage = "Uploaded and queued '\(trimmedTitle)' for Set-Diff anchor extraction."
+                statusMessage = trf("shelf.uploaded_success", trimmedTitle)
             } catch {
                 uploadFraction = nil
                 isErrorMessage = true
@@ -715,9 +796,18 @@ public struct ReferenceShelfUploadDrawerView: View {
 /// Displays an indexed `ReferenceDocument` anchor entry in the Reference Shelf.
 public struct ReferenceDocumentRowView: View {
     public let document: ReferenceDocument
+    @Environment(\.shionLanguage) private var envLanguage
 
     public init(document: ReferenceDocument) {
         self.document = document
+    }
+
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
+
+    private func trf(_ key: String, _ arg: CustomStringConvertible) -> String {
+        ShionL10n.string(key, language: lang).replacingOccurrences(of: "{0}", with: arg.description)
     }
 
     public var body: some View {
@@ -733,7 +823,7 @@ public struct ReferenceDocumentRowView: View {
                     .font(.subheadline.weight(.semibold))
 
                 HStack(spacing: 8) {
-                    Text(document.category.displayTitle)
+                    Text(document.category.displayTitle(in: lang))
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -750,15 +840,17 @@ public struct ReferenceDocumentRowView: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 2) {
-                Text("\(document.extractedAnchorsCount) anchors")
+                Text(trf("shelf.anchors_count", document.extractedAnchorsCount))
                     .font(.caption.weight(.semibold))
+                    .lineLimit(1)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(Color.teal.opacity(0.14), in: Capsule())
                     .foregroundStyle(.teal)
 
-                Text("Indexed \(String(document.indexedAt.prefix(10)))")
+                Text(trf("shelf.indexed_date", String(document.indexedAt.prefix(10))))
                     .font(.caption2)
+                    .lineLimit(1)
                     .foregroundStyle(.secondary)
             }
         }

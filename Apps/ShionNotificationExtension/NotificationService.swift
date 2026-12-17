@@ -4,7 +4,7 @@ import ShionProtocol
 import ShionKit
 
 /// Notification Service Extension (`NSExtensionPrincipalClass = $(PRODUCT_MODULE_NAME).NotificationService`).
-/// Enriches incoming `mutable-content: 1` APNs payloads and dynamically registers per-card lock-screen quick-action buttons.
+/// Enriches incoming `mutable-content: 1` APNs payloads and dynamically registers localized per-card lock-screen quick-action buttons.
 public final class NotificationService: UNNotificationServiceExtension {
     override public init() {
         super.init()
@@ -20,9 +20,13 @@ public final class NotificationService: UNNotificationServiceExtension {
         }
 
         if let payload = try? ShionNotificationSupport.decodePayload(from: request.content.userInfo) {
-            let (dynamicCategory, categoryIdentifier) = ShionNotificationSupport.dynamicNotificationCategory(for: payload)
+            let activeLanguage = ShionL10n.currentLanguage
+            let (dynamicCategory, categoryIdentifier) = ShionNotificationSupport.dynamicNotificationCategory(
+                for: payload,
+                language: activeLanguage
+            )
 
-            var categories = ShionNotificationSupport.defaultNotificationCategories()
+            var categories = ShionNotificationSupport.defaultNotificationCategories(language: activeLanguage)
             categories.insert(dynamicCategory)
             UNUserNotificationCenter.current().setNotificationCategories(categories)
 

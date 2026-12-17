@@ -45,6 +45,7 @@ public final class QuickAskPanelController {
 
     public func showPanel() {
         let targetPanel = ensurePanel()
+        refreshPanelLocalization()
         centerInUpperScreen(targetPanel)
         targetPanel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -54,6 +55,11 @@ public final class QuickAskPanelController {
     public func hidePanel() {
         panel?.orderOut(nil)
         isVisible = false
+    }
+
+    public func refreshPanelLocalization() {
+        let lang = ShionLocaleManager.shared.resolvedLanguage
+        panel?.title = ShionL10n.string("mac.quickask.panel_title", language: lang)
     }
 
     private func ensurePanel() -> QuickAskVibrancyPanel {
@@ -67,6 +73,10 @@ public final class QuickAskPanelController {
             styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView, .resizable],
             backing: .buffered,
             defer: false
+        )
+        created.title = ShionL10n.string(
+            "mac.quickask.panel_title",
+            language: ShionLocaleManager.shared.resolvedLanguage
         )
         created.level = .floating
         created.isFloatingPanel = true

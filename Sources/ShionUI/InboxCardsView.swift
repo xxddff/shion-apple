@@ -7,11 +7,28 @@ import ShionKit
 public struct SilentUndoBanner: View {
     public let store: ShionStore
     @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
+    @Environment(\.shionLanguage) private var envLanguage
     @State private var isExpanded: Bool = true
     @State private var pendingUndoIds: Set<String> = []
 
     public init(store: ShionStore) {
         self.store = store
+    }
+
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
+    }
+
+    private func trf(_ key: String, _ args: CustomStringConvertible...) -> String {
+        var output = ShionL10n.string(key, language: lang)
+        for (idx, arg) in args.enumerated() {
+            output = output.replacingOccurrences(of: "{\(idx)}", with: arg.description)
+        }
+        return output
     }
 
     public var body: some View {
@@ -25,10 +42,10 @@ public struct SilentUndoBanner: View {
                     HStack(spacing: 8) {
                         Image(systemName: "arrow.uturn.backward.circle.fill")
                             .foregroundStyle(.blue)
-                        Text("Silent Actions")
+                        Text(tr("inbox.silent_actions"))
                             .font(.subheadline.weight(.semibold))
                         if !store.undoableAudits.isEmpty {
-                            Text("\(store.undoableAudits.count) undoable")
+                            Text(trf("inbox.undoable_count", store.undoableAudits.count))
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
@@ -73,18 +90,21 @@ public struct SilentUndoBanner: View {
                                     Button {
                                         triggerUndo(entry)
                                     } label: {
-                                        Label("Undo", systemImage: "arrow.uturn.backward")
+                                        Label(tr("inbox.undo"), systemImage: "arrow.uturn.backward")
                                             .font(.caption.weight(.semibold))
+                                            .lineLimit(1)
                                     }
                                     .shionActionButton(size: .small)
+                                    .fixedSize(horizontal: true, vertical: false)
                                     .disabled(pendingUndoIds.contains(entry.auditId))
                                 } else {
-                                    Text("Undone")
+                                    Text(tr("inbox.undone"))
                                         .font(.caption2.weight(.medium))
                                         .foregroundStyle(.secondary)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
                                         .background(Color.secondary.opacity(0.12), in: Capsule())
+                                        .fixedSize(horizontal: true, vertical: false)
                                 }
                             }
                             .padding(.vertical, isSnapshotRendering ? 2 : 4)
@@ -111,12 +131,29 @@ public struct InboxCardsView: View {
     public let store: ShionStore
     public var onNavigateToThreads: (@MainActor @Sendable () -> Void)?
 
+    @Environment(\.shionLanguage) private var envLanguage
     @State private var selectedKindFilter: ShionCardKind?
     @State private var showResolvedHistory: Bool = false
 
     public init(store: ShionStore, onNavigateToThreads: (@MainActor @Sendable () -> Void)? = nil) {
         self.store = store
         self.onNavigateToThreads = onNavigateToThreads
+    }
+
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
+    }
+
+    private func trf(_ key: String, _ args: CustomStringConvertible...) -> String {
+        var output = ShionL10n.string(key, language: lang)
+        for (idx, arg) in args.enumerated() {
+            output = output.replacingOccurrences(of: "{\(idx)}", with: arg.description)
+        }
+        return output
     }
 
     private var filteredPendingCards: [ShionCard] {
@@ -132,11 +169,14 @@ public struct InboxCardsView: View {
                 kindFilterStrip
 
                 if filteredPendingCards.isEmpty {
-                    ContentUnavailableView(
-                        selectedKindFilter == nil ? "Inbox Clear" : "No Matching Cards",
-                        systemImage: "checkmark.seal",
-                        description: Text("Shion handles routine triage silently and only surfaces cards when a decision is needed.")
-                    )
+                    ContentUnavailableView {
+                        Label(
+                            selectedKindFilter == nil ? tr("inbox.empty.clear_title") : tr("inbox.empty.no_match_title"),
+                            systemImage: "checkmark.seal"
+                        )
+                    } description: {
+                        Text(tr("inbox.empty.description"))
+                    }
                     .padding(.vertical, 36)
                 } else {
                     LazyVStack(alignment: .leading, spacing: 14) {
@@ -152,7 +192,7 @@ public struct InboxCardsView: View {
 
                 if !store.resolvedCards.isEmpty {
                     DisclosureGroup(
-                        "Recently Resolved (\(store.resolvedCards.count))",
+                        trf("inbox.recently_resolved", store.resolvedCards.count),
                         isExpanded: $showResolvedHistory
                     ) {
                         VStack(alignment: .leading, spacing: 8) {
@@ -163,7 +203,7 @@ public struct InboxCardsView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(resolved.title)
                                             .font(.subheadline)
-                                        Text(resolved.status.rawValue.replacingOccurrences(of: "_", with: " ").capitalized)
+                                        Text(resolved.status.displayTitle(in: lang))
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     }
@@ -182,19 +222,22 @@ public struct InboxCardsView: View {
             }
             .padding(16)
         }
-        .navigationTitle("Inbox Cards")
+        .navigationTitle(ShionWorkspaceSection.inboxCards.title(in: lang))
     }
 
     private var kindFilterStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                filterPill(title: "All (\(store.pendingCards.count))", isSelected: selectedKindFilter == nil) {
+                filterPill(
+                    title: trf("inbox.filter_all", store.pendingCards.count),
+                    isSelected: selectedKindFilter == nil
+                ) {
                     selectedKindFilter = nil
                 }
                 ForEach(ShionCardKind.allCases, id: \.rawValue) { kind in
                     let count = store.pendingCards.filter { $0.kind == kind }.count
                     filterPill(
-                        title: "\(kind.displayTitle) (\(count))",
+                        title: trf("inbox.filter_kind", kind.displayTitle(in: lang), count),
                         symbol: kind.symbolName,
                         isSelected: selectedKindFilter == kind
                     ) {
@@ -219,6 +262,7 @@ public struct InboxCardsView: View {
                 }
                 Text(title)
                     .font(.caption.weight(.semibold))
+                    .lineLimit(1)
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
@@ -229,6 +273,7 @@ public struct InboxCardsView: View {
             .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -236,10 +281,27 @@ public struct InboxCardsView: View {
 public struct InboxCardsListColumnView: View {
     public let store: ShionStore
     @Binding public var selectedCardId: String?
+    @Environment(\.shionLanguage) private var envLanguage
 
     public init(store: ShionStore, selectedCardId: Binding<String?>) {
         self.store = store
         self._selectedCardId = selectedCardId
+    }
+
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
+    }
+
+    private func trf(_ key: String, _ args: CustomStringConvertible...) -> String {
+        var output = ShionL10n.string(key, language: lang)
+        for (idx, arg) in args.enumerated() {
+            output = output.replacingOccurrences(of: "{\(idx)}", with: arg.description)
+        }
+        return output
     }
 
     public var body: some View {
@@ -250,23 +312,23 @@ public struct InboxCardsListColumnView: View {
             }
 
             if store.pendingCards.isEmpty {
-                ContentUnavailableView(
-                    "Inbox Clear",
-                    systemImage: "checkmark.seal",
-                    description: Text("No pending cards awaiting your decision.")
-                )
+                ContentUnavailableView {
+                    Label(tr("inbox.empty.clear_title"), systemImage: "checkmark.seal")
+                } description: {
+                    Text(tr("inbox.empty.no_pending_short"))
+                }
             } else {
                 List(selection: $selectedCardId) {
-                    Section("Pending Decisions (\(store.pendingCards.count))") {
+                    Section(trf("inbox.pending_decisions", store.pendingCards.count)) {
                         ForEach(store.pendingCards, id: \.cardId) { card in
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 6) {
-                                    Label(card.kind.displayTitle, systemImage: card.kind.symbolName)
+                                    Label(card.kind.displayTitle(in: lang), systemImage: card.kind.symbolName)
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(card.kind.badgeColor)
                                     Spacer()
                                     if let priority = card.priority, priority != .normal {
-                                        Text(priority.displayTitle)
+                                        Text(priority.displayTitle(in: lang))
                                             .font(.caption2.weight(.bold))
                                             .foregroundStyle(priority.badgeColor)
                                     }
@@ -286,7 +348,7 @@ public struct InboxCardsListColumnView: View {
                 }
             }
         }
-        .navigationTitle("Inbox Cards")
+        .navigationTitle(ShionWorkspaceSection.inboxCards.title(in: lang))
     }
 }
 
@@ -297,6 +359,7 @@ public struct ShionCardRendererView: View {
     public var onNavigateToThreads: (@MainActor @Sendable () -> Void)?
 
     @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
+    @Environment(\.shionLanguage) private var envLanguage
     @State private var isDetailExpanded: Bool = false
     @State private var isExecutingAction: Bool = false
 
@@ -308,6 +371,14 @@ public struct ShionCardRendererView: View {
         self.card = card
         self.store = store
         self.onNavigateToThreads = onNavigateToThreads
+    }
+
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
     }
 
     public var body: some View {
@@ -344,10 +415,14 @@ public struct ShionCardRendererView: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 kindBadgePill
+                    .fixedSize(horizontal: true, vertical: false)
                 domainBadgePill
+                    .fixedSize(horizontal: true, vertical: false)
                 priorityBadgePill
+                    .fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 4)
                 dueByLabel
+                    .fixedSize(horizontal: true, vertical: false)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -368,7 +443,7 @@ public struct ShionCardRendererView: View {
     }
 
     private var kindBadgePill: some View {
-        Label(card.kind.displayTitle, systemImage: card.kind.symbolName)
+        Label(card.kind.displayTitle(in: lang), systemImage: card.kind.symbolName)
             .font(.caption.weight(.semibold))
             .lineLimit(1)
             .padding(.horizontal, 9)
@@ -378,7 +453,7 @@ public struct ShionCardRendererView: View {
     }
 
     private var domainBadgePill: some View {
-        Label(card.domain.displayTitle, systemImage: card.domain.symbolName)
+        Label(card.domain.displayTitle(in: lang), systemImage: card.domain.symbolName)
             .font(.caption)
             .lineLimit(1)
             .padding(.horizontal, 8)
@@ -390,7 +465,7 @@ public struct ShionCardRendererView: View {
     @ViewBuilder
     private var priorityBadgePill: some View {
         if let priority = card.priority, priority != .normal {
-            Text(priority.displayTitle)
+            Text(priority.displayTitle(in: lang))
                 .font(.caption2.weight(.bold))
                 .lineLimit(1)
                 .padding(.horizontal, 8)
@@ -418,12 +493,13 @@ public struct ShionCardRendererView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Why Now")
+                    Text(tr("card.why_now"))
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(.orange)
                     Text(whyNow)
                         .font(.caption)
                         .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
@@ -436,7 +512,7 @@ public struct ShionCardRendererView: View {
     private var evidenceChipsList: some View {
         if let evidence = card.evidence, !evidence.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Supporting Evidence")
+                Text(tr("card.supporting_evidence"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
 
@@ -470,7 +546,7 @@ public struct ShionCardRendererView: View {
                                         Text(option.label)
                                             .font(.subheadline.weight(.semibold))
                                         if option.recommended == true {
-                                            Text("Recommended")
+                                            Text(tr("card.recommended"))
                                                 .font(.caption2.weight(.semibold))
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 1)
@@ -507,26 +583,19 @@ public struct ShionCardRendererView: View {
                 }
             }
 
-            HStack(spacing: 12) {
-                Button {
-                    snoozeOneHour()
-                } label: {
-                    Label("Snooze 1h", systemImage: "clock")
-                        .font(.caption)
-                        .lineLimit(1)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    snoozeSmallButton
+                        .fixedSize(horizontal: true, vertical: false)
+                    expandToThreadSmallButton
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
                 }
-                .shionActionButton(size: .small)
-                .disabled(isExecutingAction)
 
-                Button {
-                    expandToThread()
-                } label: {
-                    Label("Expand to Thread", systemImage: "bubble.left.and.bubble.right")
-                        .font(.caption)
-                        .lineLimit(1)
+                VStack(alignment: .leading, spacing: 8) {
+                    expandToThreadSmallButton
+                    snoozeSmallButton
                 }
-                .shionActionButton(size: .small)
-                .disabled(isExecutingAction)
             }
         }
     }
@@ -544,11 +613,11 @@ public struct ShionCardRendererView: View {
                         Image(systemName: "chevron.right")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.secondary)
-                        Text("Pre-Researched Detail & Breakdown")
+                        Text(tr("card.proposal.detail_header"))
                             .font(.caption.weight(.semibold))
                     }
                 } else {
-                    DisclosureGroup("Pre-Researched Detail & Breakdown", isExpanded: $isDetailExpanded) {
+                    DisclosureGroup(tr("card.proposal.detail_header"), isExpanded: $isDetailExpanded) {
                         Text(markdownDetail)
                             .font(.caption.monospaced())
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -609,46 +678,37 @@ public struct ShionCardRendererView: View {
                         try await store.approveCard(card)
                     }
                 } label: {
-                    Label("Approve Proposal", systemImage: "checkmark.circle.fill")
+                    Label(tr("card.action.approve_proposal"), systemImage: "checkmark.circle.fill")
                 }
                 .shionActionButton(prominent: true)
                 .disabled(isExecutingAction)
             }
 
-            HStack(spacing: 8) {
-                Button {
-                    expandToThread()
-                } label: {
-                    Label("Expand to Thread", systemImage: "bubble.left.and.bubble.right")
-                        .font(.caption)
-                        .lineLimit(1)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    expandToThreadSmallButton
+                        .fixedSize(horizontal: true, vertical: false)
+                    snoozeSmallButton
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 4)
+                    dismissDestructiveSmallButton
+                        .fixedSize(horizontal: true, vertical: false)
                 }
-                .shionActionButton(size: .small)
-                .disabled(isExecutingAction)
 
-                Button {
-                    snoozeOneHour()
-                } label: {
-                    Label("Snooze 1h", systemImage: "clock")
-                        .font(.caption)
-                        .lineLimit(1)
-                }
-                .shionActionButton(size: .small)
-                .disabled(isExecutingAction)
-
-                Spacer(minLength: 4)
-
-                Button(role: .destructive) {
-                    runAction {
-                        try await store.rejectCard(card)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        expandToThreadSmallButton
+                            .fixedSize(horizontal: true, vertical: false)
+                        snoozeSmallButton
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 0)
                     }
-                } label: {
-                    Text("Dismiss")
-                        .font(.caption)
-                        .lineLimit(1)
+                    HStack {
+                        dismissDestructiveSmallButton
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 0)
+                    }
                 }
-                .shionActionButton(destructive: true, size: .small)
-                .disabled(isExecutingAction)
             }
         }
     }
@@ -660,24 +720,19 @@ public struct ShionCardRendererView: View {
             whyNowCallout
             evidenceChipsList
 
-            HStack(spacing: 12) {
-                Button {
-                    expandToThread()
-                } label: {
-                    Label("Discuss with Shion", systemImage: "bubble.left.and.bubble.right.fill")
-                        .font(.subheadline.weight(.semibold))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    discussWithShionButton
+                        .fixedSize(horizontal: true, vertical: false)
+                    snoozeRegularButton
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
                 }
-                .shionActionButton(prominent: true)
-                .disabled(isExecutingAction)
 
-                Button {
-                    snoozeOneHour()
-                } label: {
-                    Label("Snooze 1h", systemImage: "clock")
-                        .font(.subheadline)
+                VStack(alignment: .leading, spacing: 8) {
+                    discussWithShionButton
+                    snoozeRegularButton
                 }
-                .shionActionButton()
-                .disabled(isExecutingAction)
             }
         }
     }
@@ -689,7 +744,7 @@ public struct ShionCardRendererView: View {
             HStack(spacing: 8) {
                 let passed = card.extensionTestPassed ?? false
                 Label(
-                    passed ? "Sandbox Unit Tests Passed" : "Sandbox Tests Not Verified",
+                    passed ? tr("card.extension.tests_passed") : tr("card.extension.tests_unverified"),
                     systemImage: passed ? "checkmark.shield.fill" : "exclamationmark.shield.fill"
                 )
                 .font(.caption.weight(.semibold))
@@ -707,7 +762,7 @@ public struct ShionCardRendererView: View {
 
             if let diffText = card.markdownDetail, !diffText.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Staged Extension Code Diff")
+                    Text(tr("card.extension.diff_header"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
 
@@ -731,41 +786,134 @@ public struct ShionCardRendererView: View {
                 }
             }
 
-            HStack(spacing: 12) {
-                Button {
-                    runAction {
-                        try await store.approveCard(card)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    enableExtensionButton
+                        .fixedSize(horizontal: true, vertical: false)
+                    rejectExtensionButton
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 4)
+                    discussChangesButton
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        enableExtensionButton
+                            .fixedSize(horizontal: true, vertical: false)
+                        rejectExtensionButton
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 0)
                     }
-                } label: {
-                    Label("Enable Extension", systemImage: "puzzlepiece.extension.fill")
-                        .font(.subheadline.weight(.semibold))
+                    discussChangesButton
+                        .fixedSize(horizontal: true, vertical: false)
                 }
-                .shionActionButton(prominent: true)
-                .disabled(isExecutingAction || card.extensionTestPassed == false)
-
-                Button(role: .destructive) {
-                    runAction {
-                        try await store.rejectCard(card)
-                    }
-                } label: {
-                    Label("Reject", systemImage: "xmark.circle")
-                        .font(.subheadline)
-                }
-                .shionActionButton(destructive: true)
-                .disabled(isExecutingAction)
-
-                Spacer()
-
-                Button {
-                    expandToThread()
-                } label: {
-                    Label("Discuss Changes", systemImage: "bubble.left")
-                        .font(.caption)
-                }
-                .shionActionButton(size: .small)
-                .disabled(isExecutingAction)
             }
         }
+    }
+
+    // MARK: - Reusable Localized Action Buttons
+
+    private var expandToThreadSmallButton: some View {
+        Button {
+            expandToThread()
+        } label: {
+            Label(tr("card.action.expand_to_thread"), systemImage: "bubble.left.and.bubble.right")
+                .font(.caption)
+                .lineLimit(1)
+        }
+        .shionActionButton(size: .small)
+        .disabled(isExecutingAction)
+    }
+
+    private var snoozeSmallButton: some View {
+        Button {
+            snoozeOneHour()
+        } label: {
+            Label(tr("card.action.snooze_1h"), systemImage: "clock")
+                .font(.caption)
+                .lineLimit(1)
+        }
+        .shionActionButton(size: .small)
+        .disabled(isExecutingAction)
+    }
+
+    private var snoozeRegularButton: some View {
+        Button {
+            snoozeOneHour()
+        } label: {
+            Label(tr("card.action.snooze_1h"), systemImage: "clock")
+                .font(.subheadline)
+                .lineLimit(1)
+        }
+        .shionActionButton()
+        .disabled(isExecutingAction)
+    }
+
+    private var dismissDestructiveSmallButton: some View {
+        Button(role: .destructive) {
+            runAction {
+                try await store.rejectCard(card)
+            }
+        } label: {
+            Text(tr("card.action.dismiss"))
+                .font(.caption)
+                .lineLimit(1)
+        }
+        .shionActionButton(destructive: true, size: .small)
+        .disabled(isExecutingAction)
+    }
+
+    private var discussWithShionButton: some View {
+        Button {
+            expandToThread()
+        } label: {
+            Label(tr("card.action.discuss_with_shion"), systemImage: "bubble.left.and.bubble.right.fill")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+        }
+        .shionActionButton(prominent: true)
+        .disabled(isExecutingAction)
+    }
+
+    private var enableExtensionButton: some View {
+        Button {
+            runAction {
+                try await store.approveCard(card)
+            }
+        } label: {
+            Label(tr("card.action.enable_extension"), systemImage: "puzzlepiece.extension.fill")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+        }
+        .shionActionButton(prominent: true)
+        .disabled(isExecutingAction || card.extensionTestPassed == false)
+    }
+
+    private var rejectExtensionButton: some View {
+        Button(role: .destructive) {
+            runAction {
+                try await store.rejectCard(card)
+            }
+        } label: {
+            Label(tr("card.action.reject"), systemImage: "xmark.circle")
+                .font(.subheadline)
+                .lineLimit(1)
+        }
+        .shionActionButton(destructive: true)
+        .disabled(isExecutingAction)
+    }
+
+    private var discussChangesButton: some View {
+        Button {
+            expandToThread()
+        } label: {
+            Label(tr("card.action.discuss_changes"), systemImage: "bubble.left")
+                .font(.caption)
+                .lineLimit(1)
+        }
+        .shionActionButton(size: .small)
+        .disabled(isExecutingAction)
     }
 
     private func diffLinesStack(_ diffText: String) -> some View {
@@ -811,9 +959,14 @@ public struct ShionCardRendererView: View {
 /// Renders an `EvidenceCite` chip with optional 2-stage audio fine-listen timestamp badge.
 public struct EvidenceCiteChipView: View {
     public let cite: EvidenceCite
+    @Environment(\.shionLanguage) private var envLanguage
 
     public init(cite: EvidenceCite) {
         self.cite = cite
+    }
+
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
     }
 
     public var body: some View {
@@ -837,7 +990,9 @@ public struct EvidenceCiteChipView: View {
             }
 
             if let snippet = cite.snippet, !snippet.isEmpty {
-                Text("“\(snippet)”")
+                let quoted = ShionL10n.string("evidence.quote", language: lang)
+                    .replacingOccurrences(of: "{0}", with: snippet)
+                Text(quoted)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -852,14 +1007,27 @@ public struct EvidenceCiteChipView: View {
 public struct ExtensionManifestPillsView: View {
     public let manifest: ExtensionPermissionManifest
     @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
+    @Environment(\.shionLanguage) private var envLanguage
 
     public init(manifest: ExtensionPermissionManifest) {
         self.manifest = manifest
     }
 
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
+    }
+
+    private func trf(_ key: String, _ arg: String) -> String {
+        ShionL10n.string(key, language: lang).replacingOccurrences(of: "{0}", with: arg)
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Permission Manifest")
+            Text(tr("card.manifest.header"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
 
@@ -879,29 +1047,29 @@ public struct ExtensionManifestPillsView: View {
     private var pillsRow: some View {
         HStack(spacing: 6) {
             capabilityPill(
-                label: manifest.writesExternalState ? "Writes External State" : "Read-Only",
+                label: manifest.writesExternalState ? tr("card.manifest.writes_external") : tr("card.manifest.read_only"),
                 symbol: manifest.writesExternalState ? "exclamationmark.lock.fill" : "lock.shield.fill",
                 tint: manifest.writesExternalState ? .orange : .green
             )
 
             if manifest.networkDomains.isEmpty {
-                capabilityPill(label: "Zero Network", symbol: "network.slash", tint: .green)
+                capabilityPill(label: tr("card.manifest.zero_network"), symbol: "network.slash", tint: .green)
             } else {
                 ForEach(manifest.networkDomains, id: \.self) { domain in
-                    capabilityPill(label: "Net: \(domain)", symbol: "network", tint: .blue)
+                    capabilityPill(label: trf("card.manifest.net_domain", domain), symbol: "network", tint: .blue)
                 }
             }
 
             if manifest.mcpTools.isEmpty {
-                capabilityPill(label: "No MCP Tools", symbol: "wrench.adjustable", tint: .secondary)
+                capabilityPill(label: tr("card.manifest.no_mcp"), symbol: "wrench.adjustable", tint: .secondary)
             } else {
                 ForEach(manifest.mcpTools, id: \.self) { tool in
-                    capabilityPill(label: "MCP: \(tool)", symbol: "wrench.and.screwdriver.fill", tint: .purple)
+                    capabilityPill(label: trf("card.manifest.mcp_tool", tool), symbol: "wrench.and.screwdriver.fill", tint: .purple)
                 }
             }
 
             ForEach(manifest.eventSubscriptions, id: \.self) { event in
-                capabilityPill(label: "Event: \(event)", symbol: "bolt.horizontal", tint: .indigo)
+                capabilityPill(label: trf("card.manifest.event_sub", event), symbol: "bolt.horizontal", tint: .indigo)
             }
         }
     }
@@ -914,6 +1082,7 @@ public struct ExtensionManifestPillsView: View {
             .padding(.vertical, 4)
             .background(tint.opacity(0.14), in: Capsule())
             .foregroundStyle(tint)
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 

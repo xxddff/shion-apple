@@ -14,6 +14,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
     #if os(macOS)
     private struct SnapshotSpec {
         let filename: String
+        let language: ShionLanguage
         let width: CGFloat
         let height: CGFloat
         let colorScheme: ColorScheme
@@ -23,15 +24,20 @@ final class ShionUISnapshotRendererTests: XCTestCase {
 
     @MainActor
     func testRenderAllWorkspaceHighDPISnapshots() throws {
-        let store = ShionStore.previewStore()
+        let storesByLanguage: [ShionLanguage: ShionStore] = [
+            .en: ShionStore.previewStore(language: .en),
+            .zhHans: ShionStore.previewStore(language: .zhHans),
+            .ja: ShionStore.previewStore(language: .ja)
+        ]
 
-        // Verify previewStore is richly populated yet 100% generic
-        XCTAssertEqual(store.pendingCards.count, 4)
-        XCTAssertFalse(store.undoableAudits.isEmpty)
-        XCTAssertGreaterThanOrEqual(store.sidebarThreads.count, 4)
-        XCTAssertFalse(store.activeScratchTurns.isEmpty)
-        XCTAssertGreaterThanOrEqual(store.watches.count, 2)
-        XCTAssertGreaterThanOrEqual(store.referenceShelf.count, 3)
+        for (lang, store) in storesByLanguage {
+            XCTAssertEqual(store.pendingCards.count, 4, "Missing cards for \(lang.rawValue)")
+            XCTAssertFalse(store.undoableAudits.isEmpty, "Missing audits for \(lang.rawValue)")
+            XCTAssertGreaterThanOrEqual(store.sidebarThreads.count, 4, "Missing threads for \(lang.rawValue)")
+            XCTAssertFalse(store.activeScratchTurns.isEmpty, "Missing scratch turns for \(lang.rawValue)")
+            XCTAssertGreaterThanOrEqual(store.watches.count, 2, "Missing watches for \(lang.rawValue)")
+            XCTAssertGreaterThanOrEqual(store.referenceShelf.count, 3, "Missing shelf docs for \(lang.rawValue)")
+        }
 
         let configuredDir = ProcessInfo.processInfo.environment["SHION_RENDER_SNAPSHOTS_DIR"]?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -54,9 +60,33 @@ final class ShionUISnapshotRendererTests: XCTestCase {
             }
         }
 
-        let specs: [SnapshotSpec] = [
+        let specs: [SnapshotSpec] =
+            makeLanguageSuite(prefixStart: 1, suffix: "", language: .en)
+            + makeLanguageSuite(prefixStart: 8, suffix: "-zh-Hans", language: .zhHans)
+            + makeLanguageSuite(prefixStart: 15, suffix: "-ja", language: .ja)
+
+        for spec in specs {
+            let store = try XCTUnwrap(storesByLanguage[spec.language])
+            let fileURL = outputDirectoryURL.appendingPathComponent(spec.filename)
+            try renderHighDPISnapshot(spec: spec, store: store, destinationURL: fileURL)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path), "Missing rendered PNG: \(spec.filename)")
+        }
+    }
+
+    @MainActor
+    private func makeLanguageSuite(
+        prefixStart: Int,
+        suffix: String,
+        language: ShionLanguage
+    ) -> [SnapshotSpec] {
+        func num(_ offset: Int) -> String {
+            String(format: "%02d", prefixStart + offset)
+        }
+
+        return [
             SnapshotSpec(
-                filename: "01-macos-inbox-cards-dark.png",
+                filename: "\(num(0))-macos-inbox-cards\(suffix)-dark.png",
+                language: language,
                 width: 1360,
                 height: 860,
                 colorScheme: .dark,
@@ -66,7 +96,8 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 }
             ),
             SnapshotSpec(
-                filename: "02-macos-inbox-cards-light.png",
+                filename: "\(num(1))-macos-inbox-cards\(suffix)-light.png",
+                language: language,
                 width: 1360,
                 height: 860,
                 colorScheme: .light,
@@ -76,7 +107,8 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 }
             ),
             SnapshotSpec(
-                filename: "03-macos-threads-multimodel-dark.png",
+                filename: "\(num(2))-macos-threads-multimodel\(suffix)-dark.png",
+                language: language,
                 width: 1360,
                 height: 860,
                 colorScheme: .dark,
@@ -86,7 +118,8 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 }
             ),
             SnapshotSpec(
-                filename: "04-macos-quickask-panel-dark.png",
+                filename: "\(num(3))-macos-quickask-panel\(suffix)-dark.png",
+                language: language,
                 width: 760,
                 height: 520,
                 colorScheme: .dark,
@@ -96,7 +129,8 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 }
             ),
             SnapshotSpec(
-                filename: "05-macos-watches-shelf-dark.png",
+                filename: "\(num(4))-macos-watches-shelf\(suffix)-dark.png",
+                language: language,
                 width: 1360,
                 height: 860,
                 colorScheme: .dark,
@@ -106,7 +140,8 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 }
             ),
             SnapshotSpec(
-                filename: "06-ios-compact-workspace-dark.png",
+                filename: "\(num(5))-ios-compact-workspace\(suffix)-dark.png",
+                language: language,
                 width: 393,
                 height: 852,
                 colorScheme: .dark,
@@ -116,12 +151,6 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 }
             )
         ]
-
-        for spec in specs {
-            let fileURL = outputDirectoryURL.appendingPathComponent(spec.filename)
-            try renderHighDPISnapshot(spec: spec, store: store, destinationURL: fileURL)
-            XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path), "Missing rendered PNG: \(spec.filename)")
-        }
     }
 
     @MainActor
@@ -141,6 +170,9 @@ final class ShionUISnapshotRendererTests: XCTestCase {
             .environment(\.colorScheme, spec.colorScheme)
             .environment(\.shionSnapshotRendering, true)
             .environment(\.shionSnapshotLayoutMode, spec.layoutMode)
+            .environment(\.shionLanguageOverride, spec.language)
+            .environment(\.shionLanguage, spec.language)
+            .environment(\.locale, spec.language.locale)
 
         let renderer = ImageRenderer(content: framedContent)
         renderer.scale = scale

@@ -62,11 +62,11 @@ public enum ShionExtensionError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .missingEndpointConfig:
-            return "No Shion server configuration found in shared App Group Keychain."
+            return ShionL10n.string("error.ext.missing_config")
         case .invalidNotificationPayload(let detail):
-            return "Malformed Shion APNs notification payload: \(detail)"
+            return ShionL10n.format("error.ext.invalid_payload", detail)
         case .unsupportedShareContent(let detail):
-            return "Unsupported shared item content: \(detail)"
+            return ShionL10n.format("error.ext.unsupported_share", detail)
         }
     }
 }
@@ -74,18 +74,18 @@ public enum ShionExtensionError: Error, Sendable, Equatable, LocalizedError {
 /// Shared helpers for iOS/macOS Notification Service/Content Extensions and lock-screen action callbacks.
 public enum ShionNotificationSupport: Sendable {
     /// Default specs for all four `ApnsNotificationPayloadApsCategory` categories (`SHION_MICRO_ASK`, `SHION_PROPOSAL`, `SHION_DISCUSSION`, `SHION_EXTENSION`).
-    public static func defaultCategorySpecs() -> [ShionNotificationCategorySpec] {
+    public static func defaultCategorySpecs(language: ShionLanguage? = nil) -> [ShionNotificationCategorySpec] {
         [
             ShionNotificationCategorySpec(
                 categoryIdentifier: ApnsNotificationPayloadApsCategory.shionMicroAsk.rawValue,
                 actions: [
                     ShionNotificationActionSpec(
                         identifier: ShionNotificationActionID.snooze1Hour,
-                        title: "Snooze 1h"
+                        title: ShionL10n.string("notification.action.snooze_1h", language: language)
                     ),
                     ShionNotificationActionSpec(
                         identifier: ShionNotificationActionID.expandToThread,
-                        title: "Discuss in Shion",
+                        title: ShionL10n.string("notification.action.discuss_in_shion", language: language),
                         opensForeground: true
                     )
                 ]
@@ -95,21 +95,21 @@ public enum ShionNotificationSupport: Sendable {
                 actions: [
                     ShionNotificationActionSpec(
                         identifier: ShionNotificationActionID.approve,
-                        title: "Approve"
+                        title: ShionL10n.string("notification.action.approve", language: language)
                     ),
                     ShionNotificationActionSpec(
                         identifier: ShionNotificationActionID.reject,
-                        title: "Reject",
+                        title: ShionL10n.string("notification.action.reject", language: language),
                         isDestructive: true
                     ),
                     ShionNotificationActionSpec(
                         identifier: ShionNotificationActionID.expandToThread,
-                        title: "Expand to Thread",
+                        title: ShionL10n.string("notification.action.expand_to_thread", language: language),
                         opensForeground: true
                     ),
                     ShionNotificationActionSpec(
                         identifier: ShionNotificationActionID.snooze1Hour,
-                        title: "Snooze 1h"
+                        title: ShionL10n.string("notification.action.snooze_1h", language: language)
                     )
                 ]
             ),
@@ -118,12 +118,12 @@ public enum ShionNotificationSupport: Sendable {
                 actions: [
                     ShionNotificationActionSpec(
                         identifier: ShionNotificationActionID.expandToThread,
-                        title: "Expand Discussion",
+                        title: ShionL10n.string("notification.action.expand_discussion", language: language),
                         opensForeground: true
                     ),
                     ShionNotificationActionSpec(
                         identifier: ShionNotificationActionID.snooze1Hour,
-                        title: "Snooze 1h"
+                        title: ShionL10n.string("notification.action.snooze_1h", language: language)
                     )
                 ]
             ),
@@ -132,17 +132,17 @@ public enum ShionNotificationSupport: Sendable {
                 actions: [
                     ShionNotificationActionSpec(
                         identifier: ShionNotificationActionID.approve,
-                        title: "Enable Extension",
+                        title: ShionL10n.string("notification.action.enable_extension", language: language),
                         requiresAuthentication: true
                     ),
                     ShionNotificationActionSpec(
                         identifier: ShionNotificationActionID.reject,
-                        title: "Reject",
+                        title: ShionL10n.string("notification.action.reject", language: language),
                         isDestructive: true
                     ),
                     ShionNotificationActionSpec(
                         identifier: ShionNotificationActionID.expandToThread,
-                        title: "Inspect Diff",
+                        title: ShionL10n.string("notification.action.inspect_diff", language: language),
                         opensForeground: true
                     )
                 ]
@@ -151,7 +151,10 @@ public enum ShionNotificationSupport: Sendable {
     }
 
     /// Builds a per-card dynamic category spec incorporating up to 3 `quick_actions` from `ApnsNotificationPayload`.
-    public static func dynamicCategorySpec(for payload: ApnsNotificationPayload) -> ShionNotificationCategorySpec {
+    public static func dynamicCategorySpec(
+        for payload: ApnsNotificationPayload,
+        language: ShionLanguage? = nil
+    ) -> ShionNotificationCategorySpec {
         let requiresAuth = payload.aps.category == .shionExtension
         var actions: [ShionNotificationActionSpec] = payload.shion.quickActions.prefix(3).map { item in
             ShionNotificationActionSpec(
@@ -168,7 +171,7 @@ public enum ShionNotificationSupport: Sendable {
             actions.append(
                 ShionNotificationActionSpec(
                     identifier: ShionNotificationActionID.expandToThread,
-                    title: "Discuss",
+                    title: ShionL10n.string("notification.action.discuss", language: language),
                     opensForeground: true
                 )
             )
@@ -177,21 +180,21 @@ public enum ShionNotificationSupport: Sendable {
                 actions.append(
                     ShionNotificationActionSpec(
                         identifier: ShionNotificationActionID.approve,
-                        title: "Approve"
+                        title: ShionL10n.string("notification.action.approve", language: language)
                     )
                 )
             }
             actions.append(
                 ShionNotificationActionSpec(
                     identifier: ShionNotificationActionID.reject,
-                    title: "Reject",
+                    title: ShionL10n.string("notification.action.reject", language: language),
                     isDestructive: true
                 )
             )
             actions.append(
                 ShionNotificationActionSpec(
                     identifier: ShionNotificationActionID.expandToThread,
-                    title: "Expand to Thread",
+                    title: ShionL10n.string("notification.action.expand_to_thread", language: language),
                     opensForeground: true
                 )
             )
@@ -199,7 +202,7 @@ public enum ShionNotificationSupport: Sendable {
             actions.append(
                 ShionNotificationActionSpec(
                     identifier: ShionNotificationActionID.expandToThread,
-                    title: "Expand Discussion",
+                    title: ShionL10n.string("notification.action.expand_discussion", language: language),
                     opensForeground: true
                 )
             )
@@ -208,7 +211,7 @@ public enum ShionNotificationSupport: Sendable {
                 actions.append(
                     ShionNotificationActionSpec(
                         identifier: ShionNotificationActionID.approve,
-                        title: "Enable Extension",
+                        title: ShionL10n.string("notification.action.enable_extension", language: language),
                         requiresAuthentication: true
                     )
                 )
@@ -216,14 +219,14 @@ public enum ShionNotificationSupport: Sendable {
             actions.append(
                 ShionNotificationActionSpec(
                     identifier: ShionNotificationActionID.reject,
-                    title: "Reject",
+                    title: ShionL10n.string("notification.action.reject", language: language),
                     isDestructive: true
                 )
             )
             actions.append(
                 ShionNotificationActionSpec(
                     identifier: ShionNotificationActionID.expandToThread,
-                    title: "Inspect Diff",
+                    title: ShionL10n.string("notification.action.inspect_diff", language: language),
                     opensForeground: true
                 )
             )
@@ -363,16 +366,17 @@ public enum ShionNotificationSupport: Sendable {
 
     #if canImport(UserNotifications)
     /// Converts `defaultCategorySpecs()` into `Set<UNNotificationCategory>` for registration at app launch.
-    public static func defaultNotificationCategories() -> Set<UNNotificationCategory> {
-        Set(defaultCategorySpecs().map(makeUNCategory))
+    public static func defaultNotificationCategories(language: ShionLanguage? = nil) -> Set<UNNotificationCategory> {
+        Set(defaultCategorySpecs(language: language).map(makeUNCategory))
     }
 
     /// Builds a dynamic `UNNotificationCategory` and its identifier from an incoming `ApnsNotificationPayload`
     /// inside `UNNotificationServiceExtension.didReceive(_:withContentHandler:)`.
     public static func dynamicNotificationCategory(
-        for payload: ApnsNotificationPayload
+        for payload: ApnsNotificationPayload,
+        language: ShionLanguage? = nil
     ) -> (category: UNNotificationCategory, categoryIdentifier: String) {
-        let spec = dynamicCategorySpec(for: payload)
+        let spec = dynamicCategorySpec(for: payload, language: language)
         return (makeUNCategory(from: spec), spec.categoryIdentifier)
     }
 
@@ -592,7 +596,8 @@ public enum ShionShareClassifier: Sendable {
     public static func classify(
         text: String,
         title: String? = nil,
-        sourceHint: AttachmentRefSourceHint = .shareSheet
+        sourceHint: AttachmentRefSourceHint = .shareSheet,
+        language: ShionLanguage? = nil
     ) -> ShionClassifiedShareItem {
         if let detectedURL = detectStandaloneURL(in: text) {
             return classify(webURL: detectedURL, title: title, sourceHint: sourceHint)
@@ -600,7 +605,7 @@ public enum ShionShareClassifier: Sendable {
         let filename = "shared-note.txt"
         return ShionClassifiedShareItem(
             kind: .document,
-            title: title ?? "Shared Note",
+            title: title ?? ShionL10n.string("share.default_note_title", language: language),
             textContent: text,
             suggestedFilename: filename,
             mimeType: "text/plain",
@@ -660,7 +665,11 @@ public enum ShionShareClassifier: Sendable {
 
     private static func isLikelyScreenshot(filename: String) -> Bool {
         let lower = filename.lowercased()
-        return lower.contains("screenshot") || lower.contains("screen shot") || lower.contains("スクリーンショット")
+        return lower.contains("screenshot")
+            || lower.contains("screen shot")
+            || lower.contains("スクリーンショット")
+            || lower.contains("截屏")
+            || lower.contains("截图")
     }
 
     private static func detectStandaloneURL(in raw: String) -> URL? {

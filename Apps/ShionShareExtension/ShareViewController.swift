@@ -46,6 +46,7 @@ final class ShareExtensionViewModel {
 
         let itemsSnapshot = items
         let trimmedNote = userNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeLanguage = ShionLocaleManager.shared.resolvedLanguage
         let queue = uploadQueue
         let keychain = keychainStore
 
@@ -57,8 +58,9 @@ final class ShareExtensionViewModel {
                 if !trimmedNote.isEmpty {
                     let noteItem = ShionShareClassifier.classify(
                         text: trimmedNote,
-                        title: "Share Sheet Note",
-                        sourceHint: .shareSheet
+                        title: ShionL10n.string("share.sheet_note_title", language: activeLanguage),
+                        sourceHint: .shareSheet,
+                        language: activeLanguage
                     )
                     _ = await queue.enqueue(noteItem)
                 }
@@ -226,18 +228,31 @@ private struct ShareExtensionSheetView: View {
     let onCancel: @MainActor @Sendable () -> Void
     let onCompleted: @MainActor @Sendable () -> Void
 
+    private var lang: ShionLanguage {
+        ShionLocaleManager.shared.resolvedLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
+    }
+
+    private func trf(_ key: String, _ arg: CustomStringConvertible) -> String {
+        ShionL10n.string(key, language: lang).replacingOccurrences(of: "{0}", with: arg.description)
+    }
+
     var body: some View {
+        let activeLang = lang
         NavigationStack {
             Form {
-                Section("Items to Send to Shion") {
+                Section(tr("share.items_section")) {
                     if viewModel.isExtracting {
                         HStack(spacing: 10) {
                             ProgressView()
-                            Text("Inspecting shared content…")
+                            Text(tr("share.inspecting"))
                                 .foregroundStyle(.secondary)
                         }
                     } else if viewModel.items.isEmpty {
-                        Text("No supported audio, document, image, or link detected.")
+                        Text(tr("share.unsupported_empty"))
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(viewModel.items) { item in
@@ -257,15 +272,15 @@ private struct ShareExtensionSheetView: View {
                     }
                 }
 
-                Section("Context Note (Optional)") {
-                    TextField("Add guidance for Shion (e.g. 'Check campaign ROI' or 'Seminar audio')…", text: $viewModel.userNote, axis: .vertical)
+                Section(tr("share.note_section")) {
+                    TextField(tr("share.note_placeholder"), text: $viewModel.userNote, axis: .vertical)
                         .lineLimit(2...5)
                 }
 
                 if viewModel.isUploading {
                     Section {
                         ProgressView(value: viewModel.uploadFraction) {
-                            Text("Uploading via 16 MB SHA-256 chunks (\(Int(viewModel.uploadFraction * 100))%)…")
+                            Text(trf("share.uploading_chunks", Int(viewModel.uploadFraction * 100)))
                                 .font(.caption)
                         }
                     }
@@ -279,23 +294,24 @@ private struct ShareExtensionSheetView: View {
                     }
                 }
             }
-            .navigationTitle("Share to Shion")
+            .navigationTitle(tr("share.nav_title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
+                    Button(tr("share.cancel")) {
                         onCancel()
                     }
                     .disabled(viewModel.isUploading)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Send") {
+                    Button(tr("share.send")) {
                         viewModel.submitAll(onComplete: onCompleted)
                     }
                     .disabled(viewModel.isExtracting || viewModel.items.isEmpty || viewModel.isUploading)
                 }
             }
         }
+        .environment(\.locale, activeLang.locale)
     }
 
     private func iconName(for kind: ShionSharedMediaKind) -> String {

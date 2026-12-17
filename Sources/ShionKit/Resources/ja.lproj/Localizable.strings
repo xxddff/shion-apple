@@ -1,0 +1,318 @@
+/* Shion Apple Client — Japanese (ja) Localization Catalog */
+
+/* Language Switcher */
+"language.section_title" = "表示言語";
+"language.picker_label" = "言語";
+"language.follow_system" = "システム設定に従う";
+"language.follow_system_resolved" = "システム設定に従う（{0}）";
+"language.section_footer" = "アプリを再起動せず即座に表示言語を切り替えます。設定は共有 App Group に同期されます。";
+"language.toolbar_accessibility" = "言語";
+
+/* Workspace & Root Chrome */
+"workspace.app_name" = "Shion";
+"workspace.sidebar_header" = "ワークスペース";
+"workspace.sidebar_header_caps" = "ワークスペース";
+"workspace.status_header" = "ステータス";
+"workspace.live_transport_caps" = "リアルタイム通信";
+"workspace.section.inbox_cards" = "受信カード";
+"workspace.section.threads" = "スレッド";
+"workspace.section.watches_shelf" = "ウォッチ & 資料棚";
+"workspace.subtitle.inbox_cards" = "4段階自律トリアージ · チャットノイズゼロ";
+"workspace.subtitle.threads" = "Pi ブランチツリー & 複数モデル並列推論";
+"workspace.subtitle.watches_shelf" = "長期永続ウォッチ & 集合差分照合";
+"workspace.toolbar.quick_ask_shortcut" = "クイック質問 (⌥Space)";
+"workspace.toolbar.quick_ask" = "クイック質問";
+"workspace.toolbar.settings" = "設定";
+"workspace.presence_line" = "シオン: {0}";
+"workspace.server_error_title" = "サーバーエラー ({0})";
+"workspace.dismiss" = "閉じる";
+"workspace.empty_topic.title" = "トピックを選択または作成";
+"workspace.empty_topic.description" = "中央カラムから固定済みまたはカードから展開したトピックを選択してください。";
+"workspace.snapshot.pinned_topics_header" = "固定・カード展開トピック";
+"workspace.snapshot.new_short" = "新規";
+
+/* Connection States */
+"connection.short.online" = "オンライン";
+"connection.short.connecting" = "接続中";
+"connection.short.reconnecting" = "再接続中";
+"connection.short.offline" = "オフライン";
+"connection.short.setup_needed" = "未設定";
+"connection.long.connected" = "接続済み";
+"connection.long.connecting" = "接続中…";
+"connection.long.reconnecting" = "再接続中…";
+"connection.long.disconnected" = "切断";
+"connection.long.not_configured" = "サーバー未設定";
+
+/* Shion Presence States */
+"presence.idle" = "待機中";
+"presence.working" = "実行中";
+"presence.awaiting_decision" = "判断待ち";
+"presence.focus_dnd" = "集中モード";
+"presence.degraded" = "縮退運転";
+
+/* Domain Tags */
+"domain.research" = "研究";
+"domain.academic_admin" = "教務・学務";
+"domain.points" = "ポイント・マイル";
+"domain.tooling" = "ツール連携";
+"domain.general" = "一般";
+
+/* Model Slots */
+"model.auto" = "自動";
+"model.azure_triage" = "Azure 仕分け";
+
+/* Inbox Cards & Silent Undo Banner */
+"inbox.silent_actions" = "サイレント操作";
+"inbox.undoable_count" = "{0} 件取消可能";
+"inbox.undo" = "元に戻す";
+"inbox.undone" = "取消済み";
+"inbox.filter_all" = "すべて ({0})";
+"inbox.filter_kind" = "{0} ({1})";
+"inbox.empty.clear_title" = "受信カードはありません";
+"inbox.empty.no_match_title" = "該当するカードがありません";
+"inbox.empty.description" = "シオンは日常の仕分けを自動で処理し、判断が必要な場合のみカードを表示します。";
+"inbox.empty.no_pending_short" = "現在、判断待ちのカードはありません。";
+"inbox.recently_resolved" = "最近処理したカード ({0})";
+"inbox.pending_decisions" = "判断待ち ({0})";
+
+/* Card Kinds, Priorities, Statuses & Actions */
+"card.kind.micro_ask" = "クイック判断";
+"card.kind.proposal" = "事前調査提案";
+"card.kind.discussion_invite" = "議論への招待";
+"card.kind.extension_approval" = "拡張機能の承認";
+"card.priority.normal" = "通常";
+"card.priority.high" = "高優先";
+"card.priority.time_sensitive" = "期限切迫";
+"card.status.pending" = "保留中";
+"card.status.resolved" = "完了";
+"card.status.snoozed" = "スヌーズ中";
+"card.status.expired" = "期限切れ";
+"card.status.upgraded_to_thread" = "スレッドへ展開済み";
+"card.why_now" = "今通知する理由";
+"card.supporting_evidence" = "根拠・出典";
+"card.recommended" = "推奨";
+"card.action.snooze_1h" = "1時間スヌーズ";
+"card.action.expand_to_thread" = "スレッドで展開";
+"card.action.approve_proposal" = "提案を承認";
+"card.action.dismiss" = "却下";
+"card.action.discuss_with_shion" = "シオンと議論する";
+"card.action.enable_extension" = "拡張機能を有効化";
+"card.action.reject" = "却下";
+"card.action.discuss_changes" = "変更を議論";
+"card.proposal.detail_header" = "事前調査の詳細・内訳";
+"card.extension.tests_passed" = "サンドボックス単体テスト合格";
+"card.extension.tests_unverified" = "サンドボックステスト未検証";
+"card.extension.diff_header" = "拡張機能のコード差分 (Diff)";
+"card.manifest.header" = "権限マニフェスト";
+"card.manifest.writes_external" = "外部書込あり";
+"card.manifest.read_only" = "読み取り専用";
+"card.manifest.zero_network" = "ネットワークなし";
+"card.manifest.net_domain" = "通信: {0}";
+"card.manifest.no_mcp" = "MCP ツールなし";
+"card.manifest.mcp_tool" = "MCP: {0}";
+"card.manifest.event_sub" = "イベント: {0}";
+
+/* Evidence Sources & Audit Targets */
+"evidence.quote" = "「{0}」";
+"evidence.source.email" = "メール";
+"evidence.source.omnifocus" = "OmniFocus";
+"evidence.source.icloud_calendar" = "iCloud カレンダー";
+"evidence.source.audio_recording" = "音声録音";
+"evidence.source.reference_shelf" = "参考資料棚";
+"evidence.source.zotero" = "Zotero";
+"evidence.source.notion" = "Notion";
+"evidence.source.web_research" = "Web 調査";
+"audit.target.omnifocus" = "OmniFocus";
+"audit.target.icloud_subcalendar" = "Shion 提案カレンダー";
+"audit.target.watch_registry" = "ウォッチ台帳";
+
+/* Threads & Multi-Model Workspace */
+"threads.empty.title" = "正式トピックはまだありません";
+"threads.empty.sidebar_desc" = "一時的なクイック質問はここには表示されません。新規トピックを作成するか、受信カードから「スレッドで展開」を選択してください。";
+"threads.empty.compact_desc" = "一時的なクイック質問は一覧を汚しません。固定トピックを作成するか、受信カードを展開してください。";
+"threads.new_topic" = "新規トピック";
+"threads.archive" = "アーカイブ";
+"threads.fork_branch_count" = "/fork · {0} ブランチ";
+"threads.switch_branch_section" = "Pi セッションブランチを切替";
+"threads.fork_current_menu" = "現在のブランチから分岐 (/fork)…";
+"threads.hide_consensus" = "合意を隠す";
+"threads.show_consensus" = "合意サマリー";
+"threads.rolling_consensus" = "合意サマリー";
+"threads.cancel" = "キャンセル";
+"threads.save_consensus" = "合意を保存";
+"threads.edit" = "編集";
+"threads.empty_consensus" = "合意サマリーはまだありません。Pi のコンパクション時に自動更新されるほか、「編集」から前提条件を明記できます。";
+"threads.ready_title" = "深い推論の準備ができました";
+"threads.ready_desc" = "ブランチ「{0}」でモデルを選択するか、最大3モデルを並列比較して仮説を検証できます。";
+"threads.generating_on_branch" = "シオンがブランチ「{0}」で応答を生成中…";
+"threads.mid_turn_steer" = "途中ステアリング";
+"threads.abort" = "停止";
+"threads.steer_placeholder" = "生成途中の軌道修正指示を入力…";
+"threads.inject" = "送信";
+"threads.primary_model_badge" = "主モデル: {0}";
+"threads.primary_model_picker" = "メインモデル";
+"threads.compare_models" = "モデル並列比較";
+"threads.comparing_count" = "並列比較 {0}/3";
+"threads.attach" = "添付";
+"threads.select_up_to_3" = "最大3モデル選択:";
+"threads.reset" = "リセット";
+"threads.composer_placeholder" = "シオンに質問、または複数モデルで仮説を比較検証…";
+"threads.send" = "送信";
+"threads.uploading_chunks" = "16 MB SHA-256 チャンクで添付をアップロード中 ({0}%)…";
+"threads.fork_sheet.section" = "Pi セッションツリーを分岐";
+"threads.fork_sheet.origin_entry" = "分岐元エントリ ID";
+"threads.fork_sheet.label_placeholder" = "新しいブランチ名（例: ベイズ階層モデル案）";
+"threads.fork_sheet.title" = "ブランチを分岐";
+"threads.fork_sheet.create" = "分岐を作成";
+"threads.fork_button" = "分岐";
+"threads.awaiting_stream" = "モデルのストリーム応答を待機中…";
+"threads.hindsight_facts" = "記憶 {0} 件参照";
+"threads.live_badge" = "生成中";
+"threads.reasoning_trace" = "推論トレース";
+"threads.new_sheet.identity_section" = "トピック情報";
+"threads.new_sheet.title_placeholder" = "トピック名（例: 混合効果モデルの仮説検証）";
+"threads.new_sheet.domain" = "ドメイン";
+"threads.new_sheet.opening_section" = "最初の質問（任意）";
+"threads.new_sheet.opening_placeholder" = "シオンと掘り下げたいテーマを入力…";
+"threads.new_sheet.nav_title" = "新規固定トピック";
+"threads.new_sheet.create" = "トピックを作成";
+
+/* Quick Ask Floating Panel */
+"quickask.placeholder" = "シオンにクイック質問（12時間で自動アーカイブ）…";
+"quickask.compare" = "比較";
+"quickask.compare_count" = "比較 ({0})";
+"quickask.side_by_side" = "並列比較（最大3つ）:";
+"quickask.clear" = "クリア";
+"quickask.empty_title" = "一時スクラッチ・クイック質問";
+"quickask.empty_desc" = "サイドバーを汚しません — 12時間経過後に結論のみ Hindsight 記憶へ蒸留して非表示になります。「トピックとして固定」で永続化も可能です。";
+"quickask.new_scratch" = "新規質問";
+"quickask.domain" = "ドメイン";
+"quickask.pin_as_topic" = "トピックとして固定";
+"quickask.close" = "閉じる";
+"quickask.default_pinned_title" = "固定されたクイック質問";
+"quickask.thinking" = "思考中…";
+"quickask.streaming" = "ストリーミング中";
+
+/* Long-Horizon Watches */
+"watches.add_anchor" = "基準資料を追加";
+"watches.section_title" = "長期ウォッチ";
+"watches.section_title_count" = "長期ウォッチ ({0})";
+"watches.active_count" = "{0} 件稼働中";
+"watches.section_subtitle" = "待機中はトークン消費ゼロの永続ステートマシン。着信メールや期限アラームで自動起動します。";
+"watches.empty_title" = "稼働中のウォッチはありません";
+"watches.empty_short" = "稼働中のウォッチなし";
+"watches.empty_desc" = "論文査読の進行や月次ポイント達成状況がここに自動登録されます。";
+"watches.stages_progress" = "{0}/{1} 段階完了 · {2}";
+"watches.fallback_date" = "期限確認: {0}";
+"watches.wake_conditions" = "起動条件";
+"watches.check_now" = "今すぐ確認";
+"watches.resume" = "再開";
+"watches.pause" = "一時停止";
+"watches.advance_stage" = "次の段階へ進める";
+"watches.jump_to_stage" = "段階へ移動: {0}";
+"watches.cancel_watch" = "ウォッチを終了";
+"watches.est_date" = "予定 {0}";
+"watches.status.watching" = "ウォッチ中";
+"watches.status.action_needed" = "要対応";
+"watches.status.paused" = "一時停止";
+"watches.status.completed" = "完了";
+"watches.status.cancelled" = "キャンセル済み";
+"watches.stage_status.completed" = "完了";
+"watches.stage_status.active" = "進行中";
+"watches.stage_status.upcoming" = "予定";
+"watches.stage_status.skipped" = "スキップ";
+
+/* Reference Shelf */
+"shelf.section_title" = "参考資料棚";
+"shelf.section_title_count" = "参考資料棚 ({0})";
+"shelf.hide_drawer" = "アップロード欄を閉じる";
+"shelf.upload_document" = "資料をアップロード";
+"shelf.upload_reference_row" = "基準資料をアップロード…";
+"shelf.section_subtitle" = "履修便覧・時間割・学会テンプレート・ポイント規約を登録し、今後30日間の集合差分（Set-Diff）期限照合に利用します。";
+"shelf.dropzone_snapshot_title" = "便覧・時間割・学会テンプレート・規約をドロップ（16 MB SHA-256 分割検証アップロード）";
+"shelf.dropzone_snapshot_subtitle" = "締切日や規則アンカーを自動構造化インデックスし、30日間の集合差分照合を実行します。";
+"shelf.dropzone_live_title" = "便覧・時間割・学会テンプレート・ポイント規約をここにドロップ";
+"shelf.choose_file" = "ファイルを選択…";
+"shelf.choose_different_file" = "別のファイルを選択…";
+"shelf.doc_title_placeholder" = "資料タイトル（例: 2027年度 春学期履修登録ガイド）";
+"shelf.category" = "カテゴリ";
+"shelf.valid_from" = "有効開始日";
+"shelf.valid_until" = "有効終了日";
+"shelf.notes_placeholder" = "任意のメモ・重点章節…";
+"shelf.streaming_chunks" = "16 MB SHA-256 検証チャンクを転送中 ({0}%)…";
+"shelf.upload_and_index" = "アップロードして索引化";
+"shelf.uploaded_success" = "「{0}」をアップロードし、集合差分アンカー抽出キューに登録しました。";
+"shelf.anchors_count" = "アンカー {0} 件";
+"shelf.anchors_and_category" = "アンカー {0} 件 · {1}";
+"shelf.indexed_date" = "索引日 {0}";
+"shelf.category.university_handbook" = "履修・学務便覧";
+"shelf.category.course_timetable" = "講義時間割";
+"shelf.category.society_template" = "学会投稿テンプレート";
+"shelf.category.point_card_profile" = "ポイント・カード規約";
+"shelf.category.other_anchor" = "基準ドキュメント";
+
+/* Connection & Language Settings */
+"settings.nav_title" = "接続と言語設定";
+"settings.done" = "完了";
+"settings.cursor" = "カーソル: {0}";
+"settings.presence" = "シオンの状態: {0}";
+"settings.live_transport_header" = "リアルタイム通信状態";
+"settings.ws_endpoint" = "WebSocket エンドポイント";
+"settings.server_header" = "Shion サーバー接続先";
+"settings.server_footer" = "Cloudflare Tunnel の HTTPS ホスト名を入力してください（開発時は http://127.0.0.1:8787）。";
+"settings.cf_header" = "Cloudflare Access サービストークン";
+"settings.cf_footer" = "共有 App Group キーチェーン（{0}）に保存され、共有シートやロック画面通知からのバックグラウンド操作をブラウザ認証なしで実行します。";
+"settings.bearer_placeholder" = "Bearer デバイストークン";
+"settings.bearer_header" = "アプリケーション Bearer トークン";
+"settings.bearer_footer" = "Cloudflare Access ヘッダーと共に Authorization: Bearer <token> として送信されます。";
+"settings.save_and_connect" = "保存して接続";
+"settings.save_only" = "キーチェーンに保存";
+"settings.disconnect" = "切断";
+"settings.clear_keychain" = "認証情報を消去";
+"settings.feedback.disconnected" = "サーバーから切断しました。";
+"settings.feedback.invalid_url" = "有効な http:// または https:// のサーバー URL を入力してください。";
+"settings.feedback.saved_only" = "認証情報をキーチェーンに保存しました。";
+"settings.feedback.saved_connected" = "設定を保存し、WebSocket ハンドシェイクを開始しました。";
+"settings.feedback.cleared" = "保存済みの接続先と認証情報をキーチェーンから消去しました。";
+
+/* macOS App, Commands, MenuBarExtra & Panel */
+"mac.window_title" = "Shion";
+"mac.quickask.panel_title" = "Shion クイック質問";
+"mac.cmd.toggle_quickask" = "クイック質問パネルを切替";
+"mac.menubar.header" = "シオン · {0}";
+"mac.menubar.quick_ask" = "クイック質問パネル (⌥Space)";
+"mac.menubar.open_workspace" = "ワークスペースを開く";
+"mac.menubar.pending_cards" = "保留中のカード ({0})";
+"mac.menubar.undo_item" = "元に戻す: {0}";
+"mac.menubar.disconnect" = "サーバーから切断";
+"mac.menubar.reconnect" = "サーバーに再接続";
+"mac.menubar.quit" = "Shion を終了";
+
+/* Share Extension */
+"share.nav_title" = "Shion に共有";
+"share.items_section" = "シオンに送信する項目";
+"share.inspecting" = "共有コンテンツを解析中…";
+"share.unsupported_empty" = "対応する音声・書類・画像・リンクが見つかりませんでした。";
+"share.note_section" = "補足メモ（任意）";
+"share.note_placeholder" = "シオンへの指示を追加（例: キャンペーン還元率を計算、ゼミ録音）…";
+"share.uploading_chunks" = "16 MB SHA-256 チャンクでアップロード中 ({0}%)…";
+"share.cancel" = "キャンセル";
+"share.send" = "送信";
+"share.default_note_title" = "共有メモ";
+"share.sheet_note_title" = "共有シートのメモ";
+
+/* Notification Extension Quick Actions */
+"notification.action.snooze_1h" = "1時間スヌーズ";
+"notification.action.discuss_in_shion" = "シオンで議論";
+"notification.action.discuss" = "議論する";
+"notification.action.approve" = "承認";
+"notification.action.reject" = "却下";
+"notification.action.expand_to_thread" = "スレッドで展開";
+"notification.action.expand_discussion" = "議論を展開";
+"notification.action.enable_extension" = "拡張機能を有効化";
+"notification.action.inspect_diff" = "差分を確認";
+
+/* Extension & Transport Errors */
+"error.ext.missing_config" = "共有 App Group キーチェーンに Shion サーバー設定が見つかりません。";
+"error.ext.invalid_payload" = "不正な Shion APNs 通知ペイロード: {0}";
+"error.ext.unsupported_share" = "未対応の共有コンテンツ形式: {0}";

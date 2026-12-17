@@ -7,10 +7,19 @@ import ShionKit
 /// Sidebar thread list column showing ONLY `pinned` and card-upgraded threads grouped by `DomainTag` (zero `scratch` clutter).
 public struct ThreadsSidebarColumnView: View {
     public let store: ShionStore
+    @Environment(\.shionLanguage) private var envLanguage
     @State private var showNewTopicSheet: Bool = false
 
     public init(store: ShionStore) {
         self.store = store
+    }
+
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
     }
 
     private var domainGroups: [ShionThreadFilter.DomainGroup] {
@@ -23,14 +32,14 @@ public struct ThreadsSidebarColumnView: View {
         Group {
             if domainGroups.isEmpty {
                 ContentUnavailableView {
-                    Label("No Formal Topics Yet", systemImage: "bubble.left.and.bubble.right")
+                    Label(tr("threads.empty.title"), systemImage: "bubble.left.and.bubble.right")
                 } description: {
-                    Text("Scratch quick-asks stay hidden from this sidebar. Start a formal topic or tap 'Expand to Thread' on any Inbox Card.")
+                    Text(tr("threads.empty.sidebar_desc"))
                 } actions: {
                     Button {
                         showNewTopicSheet = true
                     } label: {
-                        Label("New Topic", systemImage: "plus")
+                        Label(tr("threads.new_topic"), systemImage: "plus")
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -47,25 +56,25 @@ public struct ThreadsSidebarColumnView: View {
                                                 try? await store.archiveThread(threadId: thread.threadId)
                                             }
                                         } label: {
-                                            Label("Archive", systemImage: "archivebox")
+                                            Label(tr("threads.archive"), systemImage: "archivebox")
                                         }
                                     }
                             }
                         } header: {
-                            Label(group.domain.displayTitle, systemImage: group.domain.symbolName)
+                            Label(group.domain.displayTitle(in: lang), systemImage: group.domain.symbolName)
                                 .foregroundStyle(group.domain.tintColor)
                         }
                     }
                 }
             }
         }
-        .navigationTitle("Threads")
+        .navigationTitle(ShionWorkspaceSection.threads.title(in: lang))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     showNewTopicSheet = true
                 } label: {
-                    Label("New Topic", systemImage: "square.and.pencil")
+                    Label(tr("threads.new_topic"), systemImage: "square.and.pencil")
                 }
             }
         }
@@ -73,6 +82,8 @@ public struct ThreadsSidebarColumnView: View {
             NewTopicComposerSheet(store: store) {
                 showNewTopicSheet = false
             }
+            .environment(\.shionLanguage, lang)
+            .environment(\.locale, lang.locale)
         }
     }
 }
@@ -80,10 +91,19 @@ public struct ThreadsSidebarColumnView: View {
 /// Compact iOS `TabView` entry view pushing into `ThreadConversationDetailView` via `NavigationStack`.
 public struct ThreadsWorkspaceView: View {
     public let store: ShionStore
+    @Environment(\.shionLanguage) private var envLanguage
     @State private var showNewTopicSheet: Bool = false
 
     public init(store: ShionStore) {
         self.store = store
+    }
+
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
     }
 
     private var domainGroups: [ShionThreadFilter.DomainGroup] {
@@ -94,14 +114,14 @@ public struct ThreadsWorkspaceView: View {
         Group {
             if domainGroups.isEmpty {
                 ContentUnavailableView {
-                    Label("No Formal Topics Yet", systemImage: "bubble.left.and.bubble.right")
+                    Label(tr("threads.empty.title"), systemImage: "bubble.left.and.bubble.right")
                 } description: {
-                    Text("Scratch quick-asks stay out of your topic list. Start a pinned topic or upgrade an Inbox Card.")
+                    Text(tr("threads.empty.compact_desc"))
                 } actions: {
                     Button {
                         showNewTopicSheet = true
                     } label: {
-                        Label("New Topic", systemImage: "plus")
+                        Label(tr("threads.new_topic"), systemImage: "plus")
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -121,25 +141,25 @@ public struct ThreadsWorkspaceView: View {
                                             try? await store.archiveThread(threadId: thread.threadId)
                                         }
                                     } label: {
-                                        Label("Archive", systemImage: "archivebox")
+                                        Label(tr("threads.archive"), systemImage: "archivebox")
                                     }
                                 }
                             }
                         } header: {
-                            Label(group.domain.displayTitle, systemImage: group.domain.symbolName)
+                            Label(group.domain.displayTitle(in: lang), systemImage: group.domain.symbolName)
                                 .foregroundStyle(group.domain.tintColor)
                         }
                     }
                 }
             }
         }
-        .navigationTitle("Threads")
+        .navigationTitle(ShionWorkspaceSection.threads.title(in: lang))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     showNewTopicSheet = true
                 } label: {
-                    Label("New Topic", systemImage: "square.and.pencil")
+                    Label(tr("threads.new_topic"), systemImage: "square.and.pencil")
                 }
             }
         }
@@ -147,6 +167,8 @@ public struct ThreadsWorkspaceView: View {
             NewTopicComposerSheet(store: store) {
                 showNewTopicSheet = false
             }
+            .environment(\.shionLanguage, lang)
+            .environment(\.locale, lang.locale)
         }
     }
 }
@@ -198,6 +220,7 @@ public struct ThreadConversationDetailView: View {
     public let store: ShionStore
 
     @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
+    @Environment(\.shionLanguage) private var envLanguage
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var isConsensusExpanded: Bool = true
@@ -223,6 +246,22 @@ public struct ThreadConversationDetailView: View {
     public init(thread: ThreadSummary, store: ShionStore) {
         self.thread = thread
         self.store = store
+    }
+
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
+    }
+
+    private func trf(_ key: String, _ args: CustomStringConvertible...) -> String {
+        var output = ShionL10n.string(key, language: lang)
+        for (idx, arg) in args.enumerated() {
+            output = output.replacingOccurrences(of: "{\(idx)}", with: arg.description)
+        }
+        return output
     }
 
     private var liveThread: ThreadSummary {
@@ -281,6 +320,8 @@ public struct ThreadConversationDetailView: View {
         }
         .sheet(isPresented: $showForkSheet) {
             forkBranchSheet
+                .environment(\.shionLanguage, lang)
+                .environment(\.locale, lang.locale)
         }
     }
 
@@ -289,8 +330,9 @@ public struct ThreadConversationDetailView: View {
     private var topHeaderAndConsensusBar: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Label(liveThread.domain.displayTitle, systemImage: liveThread.domain.symbolName)
+                Label(liveThread.domain.displayTitle(in: lang), systemImage: liveThread.domain.symbolName)
                     .font(.caption.weight(.semibold))
+                    .lineLimit(1)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(liveThread.domain.tintColor.opacity(0.14), in: Capsule())
@@ -303,6 +345,7 @@ public struct ThreadConversationDetailView: View {
                             Image(systemName: "arrow.triangle.branch")
                                 .foregroundStyle(.indigo)
                             Text(activeBranchInfo?.label ?? liveThread.activeBranchId)
+                                .lineLimit(1)
                             Image(systemName: "chevron.down")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -314,17 +357,21 @@ public struct ThreadConversationDetailView: View {
                         .overlay(Capsule().strokeBorder(ShionTheme.subtleBorder, lineWidth: 1))
 
                         if branches.count > 1 {
-                            Label("/fork · \(branches.count) branches", systemImage: "point.3.connected.trianglepath.dotted")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color.indigo.opacity(0.14), in: Capsule())
-                                .foregroundStyle(.indigo)
+                            Label(
+                                trf("threads.fork_branch_count", branches.count),
+                                systemImage: "point.3.connected.trianglepath.dotted"
+                            )
+                            .font(.caption2.weight(.semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.indigo.opacity(0.14), in: Capsule())
+                            .foregroundStyle(.indigo)
                         }
                     }
                 } else {
                     Menu {
-                        Section("Switch Pi Session Branch") {
+                        Section(tr("threads.switch_branch_section")) {
                             ForEach(branches, id: \.branchId) { branch in
                                 Button {
                                     store.selectBranch(threadId: liveThread.threadId, branchId: branch.branchId)
@@ -345,12 +392,13 @@ public struct ThreadConversationDetailView: View {
                             forkBranchLabel = ""
                             showForkSheet = true
                         } label: {
-                            Label("Fork Current Branch (/fork)…", systemImage: "arrow.triangle.branch")
+                            Label(tr("threads.fork_current_menu"), systemImage: "arrow.triangle.branch")
                         }
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.triangle.branch")
                             Text(activeBranchInfo?.label ?? liveThread.activeBranchId)
+                                .lineLimit(1)
                             Image(systemName: "chevron.down")
                                 .font(.caption2)
                         }
@@ -370,29 +418,31 @@ public struct ThreadConversationDetailView: View {
                     }
                 } label: {
                     Label(
-                        isConsensusExpanded ? "Hide Consensus" : "Consensus Summary",
+                        isConsensusExpanded ? tr("threads.hide_consensus") : tr("threads.show_consensus"),
                         systemImage: "pin.square"
                     )
                     .font(.caption)
+                    .lineLimit(1)
                 }
                 .shionActionButton(size: .small)
+                .fixedSize(horizontal: true, vertical: false)
             }
 
             if isConsensusExpanded {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Label("Rolling Consensus Summary", systemImage: "text.quote")
+                        Label(tr("threads.rolling_consensus"), systemImage: "text.quote")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.indigo)
                         Spacer()
                         if isEditingConsensus {
-                            Button("Cancel") {
+                            Button(tr("threads.cancel")) {
                                 isEditingConsensus = false
                             }
                             .font(.caption)
                             .shionActionButton(size: .small)
 
-                            Button("Save Consensus") {
+                            Button(tr("threads.save_consensus")) {
                                 saveConsensusEdit()
                             }
                             .font(.caption.weight(.semibold))
@@ -402,10 +452,12 @@ public struct ThreadConversationDetailView: View {
                                 draftConsensusText = liveThread.pinnedConsensusSummary ?? ""
                                 isEditingConsensus = true
                             } label: {
-                                Label("Edit", systemImage: "pencil")
+                                Label(tr("threads.edit"), systemImage: "pencil")
                                     .font(.caption)
+                                    .lineLimit(1)
                             }
                             .shionActionButton(size: .small)
+                            .fixedSize(horizontal: true, vertical: false)
                         }
                     }
 
@@ -422,7 +474,7 @@ public struct ThreadConversationDetailView: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     } else {
-                        Text("No pinned consensus summary yet. Pi's compaction hook updates this automatically, or tap Edit to set explicit assumptions.")
+                        Text(tr("threads.empty_consensus"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -459,11 +511,11 @@ public struct ThreadConversationDetailView: View {
         } else {
             ScrollView {
                 if activeTurns.isEmpty {
-                    ContentUnavailableView(
-                        "Ready for Deep Reasoning",
-                        systemImage: "sparkles.rectangle.stack",
-                        description: Text("Select a model or toggle up to 3 models side-by-side to explore hypotheses on branch '\(activeBranchInfo?.label ?? liveThread.activeBranchId)'.")
-                    )
+                    ContentUnavailableView {
+                        Label(tr("threads.ready_title"), systemImage: "sparkles.rectangle.stack")
+                    } description: {
+                        Text(trf("threads.ready_desc", activeBranchInfo?.label ?? liveThread.activeBranchId))
+                    }
                     .padding(.vertical, 48)
                 } else {
                     LazyVStack(alignment: .leading, spacing: 18) {
@@ -495,7 +547,7 @@ public struct ThreadConversationDetailView: View {
                         ProgressView()
                             .controlSize(.small)
                     }
-                    Text("Shion is generating on \(activeBranchInfo?.label ?? liveThread.activeBranchId)…")
+                    Text(trf("threads.generating_on_branch", activeBranchInfo?.label ?? liveThread.activeBranchId))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
 
@@ -506,7 +558,7 @@ public struct ThreadConversationDetailView: View {
                             showSteerField.toggle()
                         }
                     } label: {
-                        Label("Mid-Turn Steer", systemImage: "steeringwheel")
+                        Label(tr("threads.mid_turn_steer"), systemImage: "steeringwheel")
                             .font(.caption.weight(.semibold))
                     }
                     .shionActionButton(size: .small)
@@ -516,7 +568,7 @@ public struct ThreadConversationDetailView: View {
                             try? await store.abortThread(threadId: liveThread.threadId)
                         }
                     } label: {
-                        Label("Abort", systemImage: "stop.circle.fill")
+                        Label(tr("threads.abort"), systemImage: "stop.circle.fill")
                             .font(.caption.weight(.semibold))
                     }
                     .shionActionButton(destructive: true, size: .small)
@@ -524,13 +576,13 @@ public struct ThreadConversationDetailView: View {
 
                 if showSteerField && !isSnapshotRendering {
                     HStack(spacing: 8) {
-                        TextField("Inject mid-turn steering guidance…", text: $steerInstruction)
+                        TextField(tr("threads.steer_placeholder"), text: $steerInstruction)
                             .textFieldStyle(.roundedBorder)
                             .font(.caption)
                             .onSubmit {
                                 sendMidTurnSteer()
                             }
-                        Button("Inject") {
+                        Button(tr("threads.inject")) {
                             sendMidTurnSteer()
                         }
                         .shionActionButton(prominent: true, size: .small)
@@ -551,8 +603,9 @@ public struct ThreadConversationDetailView: View {
                         Image(systemName: "cpu")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                        Text("Primary: \(selectedModel.shortLabel)")
+                        Text(trf("threads.primary_model_badge", selectedModel.shortLabel(in: lang)))
                             .font(.caption.weight(.semibold))
+                            .lineLimit(1)
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -565,9 +618,9 @@ public struct ThreadConversationDetailView: View {
                             .strokeBorder(ShionTheme.subtleBorder, lineWidth: 1)
                     )
                 } else {
-                    Picker("Primary Model", selection: $selectedModel) {
+                    Picker(tr("threads.primary_model_picker"), selection: $selectedModel) {
                         ForEach(ModelSlotId.interactiveCases, id: \.rawValue) { slot in
-                            Text(slot.shortLabel).tag(slot)
+                            Text(slot.shortLabel(in: lang)).tag(slot)
                         }
                     }
                     .labelsHidden()
@@ -582,7 +635,12 @@ public struct ThreadConversationDetailView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "square.split.3x1")
-                        Text(activeCompareList.isEmpty ? "Compare Models" : "Comparing \(activeCompareList.count)/3")
+                        Text(
+                            activeCompareList.isEmpty
+                                ? tr("threads.compare_models")
+                                : trf("threads.comparing_count", activeCompareList.count)
+                        )
+                        .lineLimit(1)
                     }
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 9)
@@ -598,8 +656,9 @@ public struct ThreadConversationDetailView: View {
                 Button {
                     showFileImporter = true
                 } label: {
-                    Label("Attach", systemImage: "paperclip")
+                    Label(tr("threads.attach"), systemImage: "paperclip")
                         .font(.caption.weight(.semibold))
+                        .lineLimit(1)
                 }
                 .shionActionButton(size: .small)
 
@@ -608,9 +667,10 @@ public struct ThreadConversationDetailView: View {
 
             if shouldShowCompareBar {
                 let pillsContent = HStack(spacing: 6) {
-                    Text("Select up to 3 models:")
+                    Text(tr("threads.select_up_to_3"))
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
 
                     ForEach(ModelSlotId.comparableCases, id: \.rawValue) { slot in
                         let selected = activeCompareList.contains(slot)
@@ -622,8 +682,9 @@ public struct ThreadConversationDetailView: View {
                                     Image(systemName: "checkmark.circle.fill")
                                         .font(.caption2)
                                 }
-                                Text(slot.shortLabel)
+                                Text(slot.shortLabel(in: lang))
                                     .font(.caption2.weight(.semibold))
+                                    .lineLimit(1)
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
@@ -634,10 +695,11 @@ public struct ThreadConversationDetailView: View {
                             .foregroundStyle(selected ? Color.indigo : Color.secondary)
                         }
                         .buttonStyle(.plain)
+                        .fixedSize(horizontal: true, vertical: false)
                     }
 
                     if !activeCompareList.isEmpty {
-                        Button("Reset") {
+                        Button(tr("threads.reset")) {
                             compareModels.removeAll()
                         }
                         .font(.caption2)
@@ -657,7 +719,7 @@ public struct ThreadConversationDetailView: View {
 
             HStack(alignment: .center, spacing: 10) {
                 if isSnapshotRendering {
-                    Text(composerText.isEmpty ? "Ask Shion or test hypotheses across models…" : composerText)
+                    Text(composerText.isEmpty ? tr("threads.composer_placeholder") : composerText)
                         .font(.callout)
                         .foregroundStyle(composerText.isEmpty ? .secondary : .primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -673,7 +735,7 @@ public struct ThreadConversationDetailView: View {
                         )
                 } else {
                     TextField(
-                        "Ask Shion or test hypotheses across models…",
+                        tr("threads.composer_placeholder"),
                         text: $composerText,
                         axis: .vertical
                     )
@@ -684,10 +746,12 @@ public struct ThreadConversationDetailView: View {
                 Button {
                     submitPrompt()
                 } label: {
-                    Label("Send", systemImage: "paperplane.fill")
+                    Label(tr("threads.send"), systemImage: "paperplane.fill")
                         .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
                 }
                 .shionActionButton(prominent: true)
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(!isSnapshotRendering && !canSendPrompt)
             }
         }
@@ -699,7 +763,7 @@ public struct ThreadConversationDetailView: View {
         VStack(alignment: .leading, spacing: 6) {
             if let uploadFraction {
                 ProgressView(value: uploadFraction) {
-                    Text("Uploading attachment in 16 MB SHA-256 chunks (\(Int(uploadFraction * 100))%)…")
+                    Text(trf("threads.uploading_chunks", Int(uploadFraction * 100)))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -739,24 +803,24 @@ public struct ThreadConversationDetailView: View {
     private var forkBranchSheet: some View {
         NavigationStack {
             Form {
-                Section("Fork Pi Session Tree") {
-                    LabeledContent("Origin Entry ID") {
+                Section(tr("threads.fork_sheet.section")) {
+                    LabeledContent(tr("threads.fork_sheet.origin_entry")) {
                         Text(forkEntryIdTarget)
                             .font(.caption.monospaced())
                     }
-                    TextField("New Branch Label (e.g. 'Bayesian Hierarchical Alternative')", text: $forkBranchLabel)
+                    TextField(tr("threads.fork_sheet.label_placeholder"), text: $forkBranchLabel)
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Fork Branch")
+            .navigationTitle(tr("threads.fork_sheet.title"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
+                    Button(tr("threads.cancel")) {
                         showForkSheet = false
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Create Fork") {
+                    Button(tr("threads.fork_sheet.create")) {
                         let label = forkBranchLabel.trimmingCharacters(in: .whitespacesAndNewlines)
                         let entryId = forkEntryIdTarget
                         showForkSheet = false
@@ -861,9 +925,14 @@ private struct ThreadTurnCardView: View {
 
     @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
     @Environment(\.shionSnapshotLayoutMode) private var snapshotLayoutMode
+    @Environment(\.shionLanguage) private var envLanguage
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
+
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
 
     private var shouldStackColumnsVertically: Bool {
         if snapshotLayoutMode == .compactIOS {
@@ -897,15 +966,17 @@ private struct ThreadTurnCardView: View {
                         }
                     }
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 Button {
                     let entryId = turn.primaryResponse?.entryId ?? turn.turnId
                     onForkFromEntry(entryId)
                 } label: {
-                    Label("Fork", systemImage: "arrow.triangle.branch")
+                    Label(ShionL10n.string("threads.fork_button", language: lang), systemImage: "arrow.triangle.branch")
                         .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
                 }
                 .shionActionButton(size: .mini)
+                .fixedSize(horizontal: true, vertical: false)
             }
             .padding(12)
             .background(Color.accentColor.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -940,7 +1011,7 @@ private struct ThreadTurnCardView: View {
                         ProgressView()
                             .controlSize(.small)
                     }
-                    Text("Awaiting model stream…")
+                    Text(ShionL10n.string("threads.awaiting_stream", language: lang))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -953,18 +1024,27 @@ private struct ThreadTurnCardView: View {
 private struct ThreadModelResponseColumn: View {
     let response: ShionModelStreamResponse
     @Environment(\.shionSnapshotRendering) private var isSnapshotRendering
+    @Environment(\.shionLanguage) private var envLanguage
     @State private var showThinking: Bool = false
+
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Label(response.modelId.shortLabel, systemImage: "cpu")
+                Label(response.modelId.shortLabel(in: lang), systemImage: "cpu")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.indigo)
+                    .lineLimit(1)
 
                 if let recalled = response.recalledFactsCount, recalled > 0 {
-                    Label("\(recalled) Hindsight facts", systemImage: "brain")
+                    let recalledLabel = ShionL10n.string("threads.hindsight_facts", language: lang)
+                        .replacingOccurrences(of: "{0}", with: "\(recalled)")
+                    Label(recalledLabel, systemImage: "brain")
                         .font(.caption2)
+                        .lineLimit(1)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(Color.teal.opacity(0.14), in: Capsule())
@@ -975,7 +1055,7 @@ private struct ThreadModelResponseColumn: View {
 
                 if response.isStreaming {
                     if isSnapshotRendering {
-                        Text("LIVE")
+                        Text(ShionL10n.string("threads.live_badge", language: lang))
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.blue)
                     } else {
@@ -986,16 +1066,17 @@ private struct ThreadModelResponseColumn: View {
             }
 
             if !response.thinkingText.isEmpty {
+                let traceHeader = ShionL10n.string("threads.reasoning_trace", language: lang)
                 if isSnapshotRendering {
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.right")
                             .font(.caption2.weight(.semibold))
-                        Text("Reasoning Trace")
+                        Text(traceHeader)
                             .font(.caption2.weight(.semibold))
                     }
                     .foregroundStyle(.secondary)
                 } else {
-                    DisclosureGroup("Reasoning Trace", isExpanded: $showThinking) {
+                    DisclosureGroup(traceHeader, isExpanded: $showThinking) {
                         Text(response.thinkingText)
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
@@ -1040,44 +1121,53 @@ private struct NewTopicComposerSheet: View {
     let store: ShionStore
     let onFinish: @MainActor @Sendable () -> Void
 
+    @Environment(\.shionLanguage) private var envLanguage
     @State private var title: String = ""
     @State private var domain: DomainTag = .research
     @State private var primaryModel: ModelSlotId = .auto
     @State private var initialPrompt: String = ""
     @State private var isCreating: Bool = false
 
+    private var lang: ShionLanguage {
+        envLanguage == .system ? ShionLocaleManager.shared.resolvedLanguage : envLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("Topic Identity") {
-                    TextField("Topic Title (e.g. 'Mixed-Effects Study Hypothesis')", text: $title)
-                    Picker("Domain", selection: $domain) {
+                Section(tr("threads.new_sheet.identity_section")) {
+                    TextField(tr("threads.new_sheet.title_placeholder"), text: $title)
+                    Picker(tr("threads.new_sheet.domain"), selection: $domain) {
                         ForEach(DomainTag.allCases, id: \.rawValue) { tag in
-                            Label(tag.displayTitle, systemImage: tag.symbolName).tag(tag)
+                            Label(tag.displayTitle(in: lang), systemImage: tag.symbolName).tag(tag)
                         }
                     }
-                    Picker("Primary Model", selection: $primaryModel) {
+                    Picker(tr("threads.primary_model_picker"), selection: $primaryModel) {
                         ForEach(ModelSlotId.interactiveCases, id: \.rawValue) { slot in
-                            Text(slot.shortLabel).tag(slot)
+                            Text(slot.shortLabel(in: lang)).tag(slot)
                         }
                     }
                 }
 
-                Section("Opening Prompt (Optional)") {
-                    TextField("Describe what you want to explore with Shion…", text: $initialPrompt, axis: .vertical)
+                Section(tr("threads.new_sheet.opening_section")) {
+                    TextField(tr("threads.new_sheet.opening_placeholder"), text: $initialPrompt, axis: .vertical)
                         .lineLimit(3...7)
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("New Pinned Topic")
+            .navigationTitle(tr("threads.new_sheet.nav_title"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
+                    Button(tr("threads.cancel")) {
                         onFinish()
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Create Topic") {
+                    Button(tr("threads.new_sheet.create")) {
                         createPinnedTopic()
                     }
                     .disabled(isCreating || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

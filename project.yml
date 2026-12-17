@@ -1,6 +1,11 @@
 name: ShionApple
 options:
   bundleIdPrefix: org.shion
+  developmentLanguage: en
+  knownRegions:
+    - en
+    - zh-Hans
+    - ja
   deploymentTarget:
     macOS: "14.0"
     iOS: "17.0"

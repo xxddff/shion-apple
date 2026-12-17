@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import ShionProtocol
+import ShionKit
 
 /// Primary top-level workspace sections shared between macOS/iPadOS NavigationSplitView and iOS TabView.
 public enum ShionWorkspaceSection: String, CaseIterable, Identifiable, Sendable {
@@ -11,10 +12,28 @@ public enum ShionWorkspaceSection: String, CaseIterable, Identifiable, Sendable 
     public var id: String { rawValue }
 
     public var title: String {
+        title(in: ShionL10n.currentLanguage)
+    }
+
+    public func title(in language: ShionLanguage) -> String {
         switch self {
-        case .inboxCards: return "Inbox Cards"
-        case .threads: return "Threads"
-        case .watchesAndShelf: return "Watches & Shelf"
+        case .inboxCards:
+            return ShionL10n.string("workspace.section.inbox_cards", language: language)
+        case .threads:
+            return ShionL10n.string("workspace.section.threads", language: language)
+        case .watchesAndShelf:
+            return ShionL10n.string("workspace.section.watches_shelf", language: language)
+        }
+    }
+
+    public func subtitle(in language: ShionLanguage) -> String {
+        switch self {
+        case .inboxCards:
+            return ShionL10n.string("workspace.subtitle.inbox_cards", language: language)
+        case .threads:
+            return ShionL10n.string("workspace.subtitle.threads", language: language)
+        case .watchesAndShelf:
+            return ShionL10n.string("workspace.subtitle.watches_shelf", language: language)
         }
     }
 
@@ -42,6 +61,14 @@ private struct ShionSnapshotLayoutModeKey: EnvironmentKey {
     static let defaultValue: ShionSnapshotLayoutMode = .adaptive
 }
 
+private struct ShionLanguageEnvironmentKey: EnvironmentKey {
+    static let defaultValue: ShionLanguage = .system
+}
+
+private struct ShionLanguageOverrideEnvironmentKey: EnvironmentKey {
+    static let defaultValue: ShionLanguage? = nil
+}
+
 extension EnvironmentValues {
     /// Enables pure-SwiftUI offscreen vector rendering for `ImageRenderer` (avoiding AppKit `NSViewRepresentable` placeholders).
     public var shionSnapshotRendering: Bool {
@@ -53,6 +80,39 @@ extension EnvironmentValues {
     public var shionSnapshotLayoutMode: ShionSnapshotLayoutMode {
         get { self[ShionSnapshotLayoutModeKey.self] }
         set { self[ShionSnapshotLayoutModeKey.self] = newValue }
+    }
+
+    /// Active UI language propagated reactively across all Shion SwiftUI views.
+    public var shionLanguage: ShionLanguage {
+        get { self[ShionLanguageEnvironmentKey.self] }
+        set { self[ShionLanguageEnvironmentKey.self] = newValue }
+    }
+
+    /// Optional deterministic language override used by headless `ImageRenderer` snapshots and SwiftUI previews.
+    public var shionLanguageOverride: ShionLanguage? {
+        get { self[ShionLanguageOverrideEnvironmentKey.self] }
+        set { self[ShionLanguageOverrideEnvironmentKey.self] = newValue }
+    }
+}
+
+/// Observes `ShionLocaleManager` and injects `.shionLanguage` + `.locale` reactively into a SwiftUI subtree.
+private struct ShionLocaleScopeModifier: ViewModifier {
+    let localeManager: ShionLocaleManager
+    @Environment(\.shionLanguageOverride) private var languageOverride
+
+    func body(content: Content) -> some View {
+        let effective = (languageOverride ?? localeManager.resolvedLanguage).resolved()
+        content
+            .environment(\.shionLanguage, effective)
+            .environment(\.locale, effective.locale)
+    }
+}
+
+extension View {
+    /// Binds a root view hierarchy to `ShionLocaleManager` for zero-restart live language switching and CJK locale shaping.
+    @MainActor
+    public func shionLocaleScope(_ localeManager: ShionLocaleManager = .shared) -> some View {
+        modifier(ShionLocaleScopeModifier(localeManager: localeManager))
     }
 }
 
@@ -326,12 +386,16 @@ extension View {
 
 extension DomainTag {
     public var displayTitle: String {
+        displayTitle(in: ShionL10n.currentLanguage)
+    }
+
+    public func displayTitle(in language: ShionLanguage) -> String {
         switch self {
-        case .research: return "Research"
-        case .academicAdmin: return "Academic Admin"
-        case .points: return "Points & Rewards"
-        case .tooling: return "Tooling"
-        case .general: return "General"
+        case .research: return ShionL10n.string("domain.research", language: language)
+        case .academicAdmin: return ShionL10n.string("domain.academic_admin", language: language)
+        case .points: return ShionL10n.string("domain.points", language: language)
+        case .tooling: return ShionL10n.string("domain.tooling", language: language)
+        case .general: return ShionL10n.string("domain.general", language: language)
         }
     }
 
@@ -358,8 +422,12 @@ extension DomainTag {
 
 extension ModelSlotId {
     public var shortLabel: String {
+        shortLabel(in: ShionL10n.currentLanguage)
+    }
+
+    public func shortLabel(in language: ShionLanguage) -> String {
         switch self {
-        case .auto: return "Auto"
+        case .auto: return ShionL10n.string("model.auto", language: language)
         case .gptCodex: return "GPT Codex"
         case .gpt63Astra: return "GPT-6.3 Astra"
         case .claudeOpus: return "Claude Opus"
@@ -367,7 +435,7 @@ extension ModelSlotId {
         case .geminiNeon: return "Gemini Neon"
         case .geminiCarbon: return "Gemini Carbon"
         case .geminiHydrogen: return "Gemini Hydrogen"
-        case .azureTriage: return "Azure Triage"
+        case .azureTriage: return ShionL10n.string("model.azure_triage", language: language)
         }
     }
 
@@ -384,12 +452,16 @@ extension ModelSlotId {
 
 extension ShionPresenceState {
     public var displayTitle: String {
+        displayTitle(in: ShionL10n.currentLanguage)
+    }
+
+    public func displayTitle(in language: ShionLanguage) -> String {
         switch self {
-        case .idle: return "Idle"
-        case .working: return "Working"
-        case .awaitingDecision: return "Awaiting Decision"
-        case .focusDnd: return "Focus (DND)"
-        case .degraded: return "Degraded"
+        case .idle: return ShionL10n.string("presence.idle", language: language)
+        case .working: return ShionL10n.string("presence.working", language: language)
+        case .awaitingDecision: return ShionL10n.string("presence.awaiting_decision", language: language)
+        case .focusDnd: return ShionL10n.string("presence.focus_dnd", language: language)
+        case .degraded: return ShionL10n.string("presence.degraded", language: language)
         }
     }
 
@@ -416,11 +488,15 @@ extension ShionPresenceState {
 
 extension ShionCardKind {
     public var displayTitle: String {
+        displayTitle(in: ShionL10n.currentLanguage)
+    }
+
+    public func displayTitle(in language: ShionLanguage) -> String {
         switch self {
-        case .microAsk: return "Quick Decision"
-        case .proposal: return "Research Proposal"
-        case .discussionInvite: return "Discussion Invite"
-        case .extensionApproval: return "Extension Approval"
+        case .microAsk: return ShionL10n.string("card.kind.micro_ask", language: language)
+        case .proposal: return ShionL10n.string("card.kind.proposal", language: language)
+        case .discussionInvite: return ShionL10n.string("card.kind.discussion_invite", language: language)
+        case .extensionApproval: return ShionL10n.string("card.kind.extension_approval", language: language)
         }
     }
 
@@ -445,10 +521,14 @@ extension ShionCardKind {
 
 extension ShionCardPriority {
     public var displayTitle: String {
+        displayTitle(in: ShionL10n.currentLanguage)
+    }
+
+    public func displayTitle(in language: ShionLanguage) -> String {
         switch self {
-        case .normal: return "Normal"
-        case .high: return "High"
-        case .timeSensitive: return "Time Sensitive"
+        case .normal: return ShionL10n.string("card.priority.normal", language: language)
+        case .high: return ShionL10n.string("card.priority.high", language: language)
+        case .timeSensitive: return ShionL10n.string("card.priority.time_sensitive", language: language)
         }
     }
 
@@ -461,17 +541,37 @@ extension ShionCardPriority {
     }
 }
 
+extension ShionCardStatus {
+    public var displayTitle: String {
+        displayTitle(in: ShionL10n.currentLanguage)
+    }
+
+    public func displayTitle(in language: ShionLanguage) -> String {
+        switch self {
+        case .pending: return ShionL10n.string("card.status.pending", language: language)
+        case .resolved: return ShionL10n.string("card.status.resolved", language: language)
+        case .snoozed: return ShionL10n.string("card.status.snoozed", language: language)
+        case .expired: return ShionL10n.string("card.status.expired", language: language)
+        case .upgradedToThread: return ShionL10n.string("card.status.upgraded_to_thread", language: language)
+        }
+    }
+}
+
 extension EvidenceCiteSourceType {
     public var displayTitle: String {
+        displayTitle(in: ShionL10n.currentLanguage)
+    }
+
+    public func displayTitle(in language: ShionLanguage) -> String {
         switch self {
-        case .email: return "Email"
-        case .omnifocus: return "OmniFocus"
-        case .icloudCalendar: return "iCloud Calendar"
-        case .audioRecording: return "Audio"
-        case .referenceShelf: return "Reference Shelf"
-        case .zotero: return "Zotero"
-        case .notion: return "Notion"
-        case .webResearch: return "Web"
+        case .email: return ShionL10n.string("evidence.source.email", language: language)
+        case .omnifocus: return ShionL10n.string("evidence.source.omnifocus", language: language)
+        case .icloudCalendar: return ShionL10n.string("evidence.source.icloud_calendar", language: language)
+        case .audioRecording: return ShionL10n.string("evidence.source.audio_recording", language: language)
+        case .referenceShelf: return ShionL10n.string("evidence.source.reference_shelf", language: language)
+        case .zotero: return ShionL10n.string("evidence.source.zotero", language: language)
+        case .notion: return ShionL10n.string("evidence.source.notion", language: language)
+        case .webResearch: return ShionL10n.string("evidence.source.web_research", language: language)
         }
     }
 
@@ -491,10 +591,14 @@ extension EvidenceCiteSourceType {
 
 extension SilentAuditEntryTargetSystem {
     public var displayTitle: String {
+        displayTitle(in: ShionL10n.currentLanguage)
+    }
+
+    public func displayTitle(in language: ShionLanguage) -> String {
         switch self {
-        case .omnifocus: return "OmniFocus"
-        case .icloudShionSubcalendar: return "Shion Suggested Calendar"
-        case .watchRegistry: return "Watch Registry"
+        case .omnifocus: return ShionL10n.string("audit.target.omnifocus", language: language)
+        case .icloudShionSubcalendar: return ShionL10n.string("audit.target.icloud_subcalendar", language: language)
+        case .watchRegistry: return ShionL10n.string("audit.target.watch_registry", language: language)
         }
     }
 
@@ -509,12 +613,16 @@ extension SilentAuditEntryTargetSystem {
 
 extension LongHorizonWatchStatus {
     public var displayTitle: String {
+        displayTitle(in: ShionL10n.currentLanguage)
+    }
+
+    public func displayTitle(in language: ShionLanguage) -> String {
         switch self {
-        case .watching: return "Watching"
-        case .actionNeeded: return "Action Needed"
-        case .paused: return "Paused"
-        case .completed: return "Completed"
-        case .cancelled: return "Cancelled"
+        case .watching: return ShionL10n.string("watches.status.watching", language: language)
+        case .actionNeeded: return ShionL10n.string("watches.status.action_needed", language: language)
+        case .paused: return ShionL10n.string("watches.status.paused", language: language)
+        case .completed: return ShionL10n.string("watches.status.completed", language: language)
+        case .cancelled: return ShionL10n.string("watches.status.cancelled", language: language)
         }
     }
 
@@ -529,14 +637,33 @@ extension LongHorizonWatchStatus {
     }
 }
 
+extension WatchStageStatus {
+    public var displayTitle: String {
+        displayTitle(in: ShionL10n.currentLanguage)
+    }
+
+    public func displayTitle(in language: ShionLanguage) -> String {
+        switch self {
+        case .completed: return ShionL10n.string("watches.stage_status.completed", language: language)
+        case .active: return ShionL10n.string("watches.stage_status.active", language: language)
+        case .upcoming: return ShionL10n.string("watches.stage_status.upcoming", language: language)
+        case .skipped: return ShionL10n.string("watches.stage_status.skipped", language: language)
+        }
+    }
+}
+
 extension ReferenceDocumentCategory {
     public var displayTitle: String {
+        displayTitle(in: ShionL10n.currentLanguage)
+    }
+
+    public func displayTitle(in language: ShionLanguage) -> String {
         switch self {
-        case .universityHandbook: return "University Handbook"
-        case .courseTimetable: return "Course Timetable"
-        case .societyTemplate: return "Academic Society Template"
-        case .pointCardProfile: return "Point & Card Profile"
-        case .otherAnchor: return "Reference Anchor"
+        case .universityHandbook: return ShionL10n.string("shelf.category.university_handbook", language: language)
+        case .courseTimetable: return ShionL10n.string("shelf.category.course_timetable", language: language)
+        case .societyTemplate: return ShionL10n.string("shelf.category.society_template", language: language)
+        case .pointCardProfile: return ShionL10n.string("shelf.category.point_card_profile", language: language)
+        case .otherAnchor: return ShionL10n.string("shelf.category.other_anchor", language: language)
         }
     }
 
@@ -553,13 +680,55 @@ extension ReferenceDocumentCategory {
 
 extension ShelfRegisterPayloadCategory {
     public var displayTitle: String {
+        displayTitle(in: ShionL10n.currentLanguage)
+    }
+
+    public func displayTitle(in language: ShionLanguage) -> String {
         switch self {
-        case .universityHandbook: return "University Handbook"
-        case .courseTimetable: return "Course Timetable"
-        case .societyTemplate: return "Academic Society Template"
-        case .pointCardProfile: return "Point & Card Profile"
-        case .otherAnchor: return "Reference Anchor"
+        case .universityHandbook: return ShionL10n.string("shelf.category.university_handbook", language: language)
+        case .courseTimetable: return ShionL10n.string("shelf.category.course_timetable", language: language)
+        case .societyTemplate: return ShionL10n.string("shelf.category.society_template", language: language)
+        case .pointCardProfile: return ShionL10n.string("shelf.category.point_card_profile", language: language)
+        case .otherAnchor: return ShionL10n.string("shelf.category.other_anchor", language: language)
         }
+    }
+}
+
+extension ShionConnectionState {
+    public func shortTitle(in language: ShionLanguage, isConfigured: Bool = true) -> String {
+        switch self {
+        case .connected:
+            return ShionL10n.string("connection.short.online", language: language)
+        case .connecting:
+            return ShionL10n.string("connection.short.connecting", language: language)
+        case .reconnecting:
+            return ShionL10n.string("connection.short.reconnecting", language: language)
+        case .disconnected:
+            return ShionL10n.string(
+                isConfigured ? "connection.short.offline" : "connection.short.setup_needed",
+                language: language
+            )
+        }
+    }
+
+    public func displayTitle(in language: ShionLanguage, isConfigured: Bool = true) -> String {
+        switch self {
+        case .connected:
+            return ShionL10n.string("connection.long.connected", language: language)
+        case .connecting:
+            return ShionL10n.string("connection.long.connecting", language: language)
+        case .reconnecting:
+            return ShionL10n.string("connection.long.reconnecting", language: language)
+        case .disconnected:
+            return ShionL10n.string(
+                isConfigured ? "connection.long.disconnected" : "connection.long.not_configured",
+                language: language
+            )
+        }
+    }
+
+    public var displayTitle: String {
+        displayTitle(in: ShionL10n.currentLanguage)
     }
 }
 

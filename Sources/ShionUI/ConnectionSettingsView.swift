@@ -3,10 +3,13 @@ import SwiftUI
 import ShionProtocol
 import ShionKit
 
-/// Multiplatform connection & Cloudflare Access Service Token settings form persisted via `ShionKeychainStore`.
+/// Multiplatform connection, Cloudflare Access Service Token, and live UI Language settings form.
 public struct ConnectionSettingsView: View {
     public let store: ShionStore
+    public let localeManager: ShionLocaleManager
     public var onDismiss: (@MainActor @Sendable () -> Void)?
+
+    @Environment(\.shionLanguageOverride) private var languageOverride
 
     @State private var serverURLString: String = ""
     @State private var cfAccessClientId: String = ""
@@ -16,13 +19,56 @@ public struct ConnectionSettingsView: View {
     @State private var isErrorBanner: Bool = false
     @State private var isBusy: Bool = false
 
-    public init(store: ShionStore, onDismiss: (@MainActor @Sendable () -> Void)? = nil) {
+    @MainActor
+    public init(
+        store: ShionStore,
+        localeManager: ShionLocaleManager = .shared,
+        onDismiss: (@MainActor @Sendable () -> Void)? = nil
+    ) {
         self.store = store
+        self.localeManager = localeManager
         self.onDismiss = onDismiss
     }
 
+    private var lang: ShionLanguage {
+        (languageOverride ?? localeManager.resolvedLanguage).resolved()
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
+    }
+
+    private func trf(_ key: String, _ args: CustomStringConvertible...) -> String {
+        var output = ShionL10n.string(key, language: lang)
+        for (idx, arg) in args.enumerated() {
+            output = output.replacingOccurrences(of: "{\(idx)}", with: arg.description)
+        }
+        return output
+    }
+
     public var body: some View {
+        @Bindable var bindableLocale = localeManager
+        let activeLang = lang
+        let systemResolvedName = ShionLanguage.resolveSystemLanguage().displayName(in: activeLang)
+
         Form {
+            Section {
+                Picker(tr("language.picker_label"), selection: $bindableLocale.selectedLanguage) {
+                    Text(trf("language.follow_system_resolved", systemResolvedName))
+                        .tag(ShionLanguage.system)
+                    Text(ShionLanguage.zhHans.displayName(in: activeLang))
+                        .tag(ShionLanguage.zhHans)
+                    Text(ShionLanguage.ja.displayName(in: activeLang))
+                        .tag(ShionLanguage.ja)
+                    Text(ShionLanguage.en.displayName(in: activeLang))
+                        .tag(ShionLanguage.en)
+                }
+            } header: {
+                Text(tr("language.section_title"))
+            } footer: {
+                Text(tr("language.section_footer"))
+            }
+
             Section {
                 HStack(spacing: 10) {
                     Circle()
@@ -32,7 +78,7 @@ public struct ConnectionSettingsView: View {
                         .font(.headline)
                     Spacer()
                     if let cursor = store.lastEventCursor, !cursor.isEmpty {
-                        Text("Cursor: \(cursor)")
+                        Text(trf("settings.cursor", cursor))
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
                     }
@@ -42,7 +88,7 @@ public struct ConnectionSettingsView: View {
                     HStack(spacing: 8) {
                         Image(systemName: store.presence.symbolName)
                             .foregroundStyle(store.presence.statusColor)
-                        Text("Shion Presence: \(store.presence.displayTitle)")
+                        Text(trf("settings.presence", store.presence.displayTitle(in: activeLang)))
                             .font(.subheadline)
                         if let line = store.presenceStatusLine, !line.isEmpty {
                             Text("· \(line)")
@@ -52,7 +98,7 @@ public struct ConnectionSettingsView: View {
                     }
                 }
             } header: {
-                Text("Live Transport Status")
+                Text(tr("settings.live_transport_header"))
             }
 
             Section {
@@ -60,7 +106,7 @@ public struct ConnectionSettingsView: View {
                     .shionTechnicalFieldStyle()
 
                 if let previewConfig = buildValidatedConfig() {
-                    LabeledContent("WebSocket Endpoint") {
+                    LabeledContent(tr("settings.ws_endpoint")) {
                         Text(previewConfig.webSocketURL().absoluteString)
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
@@ -68,9 +114,9 @@ public struct ConnectionSettingsView: View {
                     }
                 }
             } header: {
-                Text("Shion Server Endpoint")
+                Text(tr("settings.server_header"))
             } footer: {
-                Text("Use your Cloudflare Tunnel HTTPS hostname (or local http://127.0.0.1:8787 during development).")
+                Text(tr("settings.server_footer"))
             }
 
             Section {
@@ -79,18 +125,18 @@ public struct ConnectionSettingsView: View {
                 SecureField("CF-Access-Client-Secret", text: $cfAccessClientSecret)
                     .shionTechnicalFieldStyle()
             } header: {
-                Text("Cloudflare Access Service Token")
+                Text(tr("settings.cf_header"))
             } footer: {
-                Text("Stored in shared App Group Keychain (\(ShionEndpointConfig.defaultAppGroupIdentifier)) so background Share and Lock-Screen Notification actions authenticate without interactive browser redirects.")
+                Text(trf("settings.cf_footer", ShionEndpointConfig.defaultAppGroupIdentifier))
             }
 
             Section {
-                SecureField("Bearer Device Token", text: $deviceBearerToken)
+                SecureField(tr("settings.bearer_placeholder"), text: $deviceBearerToken)
                     .shionTechnicalFieldStyle()
             } header: {
-                Text("Application Bearer Token")
+                Text(tr("settings.bearer_header"))
             } footer: {
-                Text("Sent as Authorization: Bearer <token> alongside Cloudflare Access headers.")
+                Text(tr("settings.bearer_footer"))
             }
 
             if let statusBannerMessage {
@@ -105,58 +151,24 @@ public struct ConnectionSettingsView: View {
             }
 
             Section {
-                HStack(spacing: 12) {
-                    Button {
-                        saveAndConnect()
-                    } label: {
-                        Label("Save & Connect", systemImage: "bolt.horizontal.circle.fill")
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        actionButtonsContent
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(isBusy || buildValidatedConfig() == nil)
-
-                    Button {
-                        saveOnly()
-                    } label: {
-                        Text("Save to Keychain")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(isBusy || buildValidatedConfig() == nil)
-
-                    if store.connectionState != .disconnected {
-                        Button {
-                            Task {
-                                isBusy = true
-                                await store.disconnect()
-                                isBusy = false
-                                showFeedback("Disconnected from server.", isError: false)
-                            }
-                        } label: {
-                            Text("Disconnect")
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(isBusy)
-                    }
-
-                    Spacer()
-
-                    if store.isConfigured {
-                        Button(role: .destructive) {
-                            clearStoredCredentials()
-                        } label: {
-                            Label("Clear Keychain", systemImage: "trash")
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(isBusy)
+                    VStack(alignment: .leading, spacing: 10) {
+                        actionButtonsContent
                     }
                 }
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Connection Settings")
+        .navigationTitle(tr("settings.nav_title"))
+        .environment(\.shionLanguage, activeLang)
+        .environment(\.locale, activeLang.locale)
         .toolbar {
             if let onDismiss {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
+                    Button(tr("settings.done")) {
                         onDismiss()
                     }
                 }
@@ -167,15 +179,56 @@ public struct ConnectionSettingsView: View {
         }
     }
 
+    @ViewBuilder
+    private var actionButtonsContent: some View {
+        Button {
+            saveAndConnect()
+        } label: {
+            Label(tr("settings.save_and_connect"), systemImage: "bolt.horizontal.circle.fill")
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(isBusy || buildValidatedConfig() == nil)
+
+        Button {
+            saveOnly()
+        } label: {
+            Text(tr("settings.save_only"))
+        }
+        .buttonStyle(.bordered)
+        .disabled(isBusy || buildValidatedConfig() == nil)
+
+        if store.connectionState != .disconnected {
+            Button {
+                Task {
+                    isBusy = true
+                    await store.disconnect()
+                    isBusy = false
+                    showFeedback(tr("settings.feedback.disconnected"), isError: false)
+                }
+            } label: {
+                Text(tr("settings.disconnect"))
+            }
+            .buttonStyle(.bordered)
+            .disabled(isBusy)
+        }
+
+        Spacer(minLength: 4)
+
+        if store.isConfigured {
+            Button(role: .destructive) {
+                clearStoredCredentials()
+            } label: {
+                Label(tr("settings.clear_keychain"), systemImage: "trash")
+            }
+            .buttonStyle(.bordered)
+            .disabled(isBusy)
+        }
+    }
+
     // MARK: - Helpers
 
     private var connectionStateLabel: String {
-        switch store.connectionState {
-        case .connected: return "Connected"
-        case .connecting: return "Connecting…"
-        case .reconnecting: return "Reconnecting…"
-        case .disconnected: return store.isConfigured ? "Disconnected" : "Not Configured"
-        }
+        store.connectionState.displayTitle(in: lang, isConfigured: store.isConfigured)
     }
 
     private var connectionIndicatorColor: Color {
@@ -219,12 +272,12 @@ public struct ConnectionSettingsView: View {
 
     private func saveOnly() {
         guard let config = buildValidatedConfig() else {
-            showFeedback("Enter a valid http:// or https:// server URL.", isError: true)
+            showFeedback(tr("settings.feedback.invalid_url"), isError: true)
             return
         }
         do {
             try store.saveConfiguration(config)
-            showFeedback("Saved credentials to Keychain.", isError: false)
+            showFeedback(tr("settings.feedback.saved_only"), isError: false)
         } catch {
             showFeedback(error.localizedDescription, isError: true)
         }
@@ -232,7 +285,7 @@ public struct ConnectionSettingsView: View {
 
     private func saveAndConnect() {
         guard let config = buildValidatedConfig() else {
-            showFeedback("Enter a valid http:// or https:// server URL.", isError: true)
+            showFeedback(tr("settings.feedback.invalid_url"), isError: true)
             return
         }
         isBusy = true
@@ -241,7 +294,7 @@ public struct ConnectionSettingsView: View {
                 try store.saveConfiguration(config)
                 await store.configureAndConnect(config, persistToKeychain: false)
                 isBusy = false
-                showFeedback("Saved configuration and initiated WebSocket handshake.", isError: false)
+                showFeedback(tr("settings.feedback.saved_connected"), isError: false)
             } catch {
                 isBusy = false
                 showFeedback(error.localizedDescription, isError: true)
@@ -259,7 +312,7 @@ public struct ConnectionSettingsView: View {
                 cfAccessClientSecret = ""
                 deviceBearerToken = ""
                 isBusy = false
-                showFeedback("Cleared saved endpoint and credentials from Keychain.", isError: false)
+                showFeedback(tr("settings.feedback.cleared"), isError: false)
             } catch {
                 isBusy = false
                 showFeedback(error.localizedDescription, isError: true)
