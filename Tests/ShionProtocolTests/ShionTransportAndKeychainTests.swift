@@ -307,7 +307,8 @@ final class ShionTransportAndKeychainTests: XCTestCase {
         )
 
         try await client.connect()
-        let upgradeReq = try XCTUnwrap(await transport.lastUpgradeRequest)
+        let rawUpgradeReq = await transport.lastUpgradeRequest
+        let upgradeReq = try XCTUnwrap(rawUpgradeReq)
         XCTAssertEqual(upgradeReq.url?.absoluteString, "wss://shion.example.org/api/v1/ws")
         XCTAssertEqual(upgradeReq.value(forHTTPHeaderField: "CF-Access-Client-Id"), "ws-cf-id")
 
