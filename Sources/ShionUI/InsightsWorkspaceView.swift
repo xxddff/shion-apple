@@ -7,6 +7,7 @@ import ShionKit
 public struct InsightsWorkspaceView: View {
     public let store: ShionStore
     @Environment(\.shionLanguage) private var lang
+    @Environment(\.shionSnapshotRendering) private var isSnapshot
     @State private var selectedKindFilter: InsightItemKind?
     @State private var draftNote = ""
 
@@ -104,13 +105,17 @@ public struct InsightsWorkspaceView: View {
                 } label: { Label(insight.pinned == true ? tr("insights.unpin") : tr("insights.pin"), systemImage: insight.pinned == true ? "pin.slash" : "pin") }
                 .buttonStyle(.bordered).controlSize(.small)
 
-                Menu(insight.status.displayTitle(in: lang)) {
-                    ForEach(InsightUpdatePayloadStatus.allCases, id: \.self) { st in
-                        Button(InsightItemStatus(rawValue: st.rawValue)?.displayTitle(in: lang) ?? st.rawValue) {
-                            Task { try? await store.updateInsight(InsightUpdatePayload(insightId: insight.insightId, operation: .setStatus, status: st)) }
+                if isSnapshot {
+                    Text(insight.status.displayTitle(in: lang)).font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill()
+                } else {
+                    Menu(insight.status.displayTitle(in: lang)) {
+                        ForEach(InsightUpdatePayloadStatus.allCases, id: \.self) { st in
+                            Button(InsightItemStatus(rawValue: st.rawValue)?.displayTitle(in: lang) ?? st.rawValue) {
+                                Task { try? await store.updateInsight(InsightUpdatePayload(insightId: insight.insightId, operation: .setStatus, status: st)) }
+                            }
                         }
-                    }
-                }.controlSize(.small)
+                    }.controlSize(.small)
+                }
             }
 
             Text(insight.summary).font(.body).foregroundStyle(.secondary)
@@ -153,7 +158,7 @@ public struct InsightsWorkspaceView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(tr("insights.note_header")).font(.caption.weight(.bold)).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
-                    TextField(tr("insights.note_placeholder"), text: $draftNote, axis: .vertical).lineLimit(2...4).textFieldStyle(.roundedBorder)
+                    ShionTextInput(tr("insights.note_placeholder"), text: $draftNote, vertical: true, lineRange: 2...4)
                     Button(tr("insights.save_note")) {
                         let n = draftNote.trimmingCharacters(in: .whitespacesAndNewlines)
                         Task { try? await store.updateInsight(InsightUpdatePayload(insightId: insight.insightId, operation: .updateNote, userNote: n)) }

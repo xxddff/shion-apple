@@ -7,12 +7,38 @@ import ShionKit
 public struct ThreadsSidebarColumnView: View {
     public let store: ShionStore
     @Environment(\.shionLanguage) private var lang
+    @Environment(\.shionSnapshotRendering) private var isSnapshot
     @State private var showNewTopicSheet = false
     public init(store: ShionStore) { self.store = store }
 
     public var body: some View {
+        if isSnapshot {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(ShionThreadFilter.groupedByDomain(store.allThreads)) { group in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label(group.domain.displayTitle(in: lang), systemImage: group.domain.symbolName).font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+                            ForEach(group.threads, id: \.threadId) { thread in
+                                let sel = (thread.threadId == store.selectedThreadId)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(thread.title).font(.subheadline.weight(.semibold)).foregroundStyle(sel ? .white : .primary).lineLimit(1)
+                                    if let s = thread.pinnedConsensusSummary, !s.isEmpty { Text(s).font(.caption2).foregroundStyle(sel ? .white.opacity(0.85) : .secondary).lineLimit(2) }
+                                }
+                                .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(sel ? Color.accentColor : ShionTheme.cardSurface, in: RoundedRectangle(cornerRadius: 8))
+                            }
+                        }
+                    }
+                }.padding(10)
+            }
+        } else {
+            liveSidebarList
+        }
+    }
+
+    private var liveSidebarList: some View {
         @Bindable var bindableStore = store
-        List(selection: $bindableStore.selectedThreadId) {
+        return List(selection: $bindableStore.selectedThreadId) {
             ForEach(ShionThreadFilter.groupedByDomain(store.allThreads)) { group in
                 Section {
                     ForEach(group.threads, id: \.threadId) { thread in
@@ -49,6 +75,7 @@ public struct ThreadsSidebarColumnView: View {
 public struct ThreadsWorkspaceView: View {
     public let store: ShionStore
     @Environment(\.shionLanguage) private var lang
+    @Environment(\.shionSnapshotRendering) private var isSnapshot
 
     @State private var promptText = ""
     @State private var steerText = ""
@@ -135,8 +162,7 @@ public struct ThreadsWorkspaceView: View {
             }
         }
         .navigationTitle(activeThread?.title ?? tr("workspace.section.conversation"))
-        .dropDestination(for: URL.self) { urls, _ in guard let u = urls.first else { return false }; uploadFile(u, hint: .dragDrop); return true }
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { if case .success(let u) = $0 { uploadFile(u, hint: .dragDrop) } }
+        .modifier(ThreadsLiveFileModifiers(isSnapshot: isSnapshot, showFileImporter: $showFileImporter) { uploadFile($0, hint: .dragDrop) })
         .sheet(isPresented: $showForkSheet) {
             if let thread = activeThread {
                 NavigationStack {
@@ -164,24 +190,29 @@ public struct ThreadsWorkspaceView: View {
         let branches = store.branches(for: thread.threadId)
         return HStack(spacing: 10) {
             Label(thread.domain.displayTitle(in: lang), systemImage: thread.domain.symbolName).font(.caption.weight(.semibold)).foregroundStyle(thread.domain.tintColor)
-            Menu {
-                Section(tr("threads.switch_branch_section")) {
-                    ForEach(branches, id: \.branchId) { b in
-                        Button { store.selectBranch(threadId: thread.threadId, branchId: b.branchId) } label: {
-                            Label(b.label, systemImage: b.branchId == branchId ? "checkmark" : "arrow.triangle.branch")
-                        }
-                    }
-                }
-                Divider()
-                Button(tr("threads.fork_current_menu")) {
-                    forkFromEntryId = branches.first(where: { $0.branchId == branchId })?.headEntryId ?? "head"
-                    showForkSheet = true
-                }
-            } label: {
+            if isSnapshot {
                 Label(ShionL10n.format("threads.fork_branch_count", branches.count, language: lang), systemImage: "arrow.triangle.branch")
                     .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill()
+            } else {
+                Menu {
+                    Section(tr("threads.switch_branch_section")) {
+                        ForEach(branches, id: \.branchId) { b in
+                            Button { store.selectBranch(threadId: thread.threadId, branchId: b.branchId) } label: {
+                                Label(b.label, systemImage: b.branchId == branchId ? "checkmark" : "arrow.triangle.branch")
+                            }
+                        }
+                    }
+                    Divider()
+                    Button(tr("threads.fork_current_menu")) {
+                        forkFromEntryId = branches.first(where: { $0.branchId == branchId })?.headEntryId ?? "head"
+                        showForkSheet = true
+                    }
+                } label: {
+                    Label(ShionL10n.format("threads.fork_branch_count", branches.count, language: lang), systemImage: "arrow.triangle.branch")
+                        .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill()
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             Spacer()
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
@@ -219,8 +250,7 @@ public struct ThreadsWorkspaceView: View {
                 ProgressView(value: uploadFraction) { Text(ShionL10n.format("threads.uploading_tus", Int(uploadFraction * 100), language: lang)).font(.caption2) }
             }
             HStack(spacing: 8) {
-                Picker("", selection: $primaryModel) { ForEach(ModelSlotId.interactiveCases, id: \.self) { Text($0.shortLabel(in: lang)).tag($0) } }
-                    .labelsHidden().frame(maxWidth: 150)
+                ShionModelPicker(selection: $primaryModel)
                 Button { showCompareBar.toggle() } label: {
                     Label(compareSelection.count > 1 ? ShionL10n.format("threads.comparing_count", compareSelection.count, language: lang) : tr("threads.compare_models"), systemImage: "rectangle.split.3x1").font(.caption)
                 }.buttonStyle(.bordered).controlSize(.small)
@@ -234,9 +264,9 @@ public struct ThreadsWorkspaceView: View {
             }
 
             HStack(alignment: .bottom, spacing: 8) {
-                TextField(tr("threads.composer_placeholder"), text: $promptText, axis: .vertical)
-                    .lineLimit(1...5).textFieldStyle(.roundedBorder)
-                    .onSubmit { submit(activeThread: activeThread, branchId: branchId) }
+                ShionTextInput(tr("threads.composer_placeholder"), text: $promptText, vertical: true, lineRange: 1...5) {
+                    submit(activeThread: activeThread, branchId: branchId)
+                }
                 Button { submit(activeThread: activeThread, branchId: branchId) } label: { Label(tr("threads.send"), systemImage: "arrow.up.circle.fill") }
                     .buttonStyle(.borderedProminent)
                     .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && stagedAttachments.isEmpty)
@@ -272,6 +302,21 @@ public struct ThreadsWorkspaceView: View {
 }
 
 private struct CardBox: Identifiable { let card: ShionCard; var id: String { card.cardId } }
+
+private struct ThreadsLiveFileModifiers: ViewModifier {
+    let isSnapshot: Bool
+    @Binding var showFileImporter: Bool
+    let onUpload: (URL) -> Void
+    @ViewBuilder func body(content: Content) -> some View {
+        if isSnapshot {
+            content
+        } else {
+            content
+                .dropDestination(for: URL.self) { urls, _ in guard let u = urls.first else { return false }; onUpload(u); return true }
+                .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { if case .success(let u) = $0 { onUpload(u) } }
+        }
+    }
+}
 
 public struct ConversationTurnCardView: View {
     public let turn: ShionConversationTurn

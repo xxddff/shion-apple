@@ -12,6 +12,8 @@ public struct QuickAskFloatingView: View {
     public var onOpenSettings: (@MainActor () -> Void)?
 
     @Environment(\.shionLanguage) private var lang
+    @Environment(\.shionSnapshotRendering) private var isSnapshot
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var isPromptFocused: Bool
     @State private var promptText = ""
     @State private var primaryModel: ModelSlotId = .auto
@@ -32,9 +34,7 @@ public struct QuickAskFloatingView: View {
                 Image(systemName: "bolt.horizontal.circle.fill").font(.title3).foregroundStyle(Color.accentColor)
                 Text(tr("mac.quickask.panel_title")).font(.headline)
                 Spacer()
-                Picker("", selection: $primaryModel) {
-                    ForEach(ModelSlotId.interactiveCases, id: \.self) { Text($0.shortLabel(in: lang)).tag($0) }
-                }.labelsHidden().frame(maxWidth: 140)
+                ShionModelPicker(selection: $primaryModel)
                 Button { showCompare.toggle() } label: {
                     Text(compareModels.count > 1 ? ShionL10n.format("quickask.compare_count", compareModels.count, language: lang) : tr("quickask.compare")).font(.caption.weight(.semibold))
                 }.buttonStyle(.bordered).controlSize(.small)
@@ -59,7 +59,11 @@ public struct QuickAskFloatingView: View {
             }
 
             HStack(spacing: 8) {
-                TextField(tr("quickask.placeholder"), text: $promptText).textFieldStyle(.roundedBorder).focused($isPromptFocused).onSubmit { sendQuickPrompt() }
+                if isSnapshot {
+                    ShionTextInput(tr("quickask.placeholder"), text: $promptText)
+                } else {
+                    TextField(tr("quickask.placeholder"), text: $promptText).textFieldStyle(.roundedBorder).focused($isPromptFocused).onSubmit { sendQuickPrompt() }
+                }
                 Button { toggleVoiceMemo() } label: {
                     Image(systemName: audioRecorder.isRecording ? "stop.circle.fill" : "mic.fill").foregroundStyle(audioRecorder.isRecording ? .red : .primary)
                 }.buttonStyle(.bordered)
@@ -101,8 +105,10 @@ public struct QuickAskFloatingView: View {
             }
         }
         .padding(16)
-        .onAppear { isPromptFocused = true }
-        .onChange(of: store.quickAskFocusTrigger) { _, _ in isPromptFocused = true }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(isSnapshot ? ShionTheme.windowBackground(for: colorScheme) : Color.clear)
+        .onAppear { guard !isSnapshot else { return }; isPromptFocused = true }
+        .onChange(of: store.quickAskFocusTrigger) { _, _ in guard !isSnapshot else { return }; isPromptFocused = true }
     }
 
     private func sendQuickPrompt() {

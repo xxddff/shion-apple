@@ -137,6 +137,51 @@ extension View {
     }
 }
 
+/// Snapshot-safe text input: renders native `TextField` in live app and pure SwiftUI chrome inside headless `ImageRenderer`.
+public struct ShionTextInput: View {
+    public let placeholder: String
+    @Binding public var text: String
+    public var vertical: Bool
+    public var lineRange: ClosedRange<Int>
+    public var onSubmit: (() -> Void)?
+    @Environment(\.shionSnapshotRendering) private var isSnapshot
+
+    public init(_ placeholder: String, text: Binding<String>, vertical: Bool = false, lineRange: ClosedRange<Int> = 1...4, onSubmit: (() -> Void)? = nil) {
+        self.placeholder = placeholder; self._text = text; self.vertical = vertical; self.lineRange = lineRange; self.onSubmit = onSubmit
+    }
+
+    public var body: some View {
+        if isSnapshot {
+            Text(text.isEmpty ? placeholder : text)
+                .font(.callout).foregroundStyle(text.isEmpty ? .secondary : .primary).lineLimit(lineRange.upperBound)
+                .padding(.horizontal, 10).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
+                .background(ShionTheme.cardSurface, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(ShionTheme.subtleBorder, lineWidth: 1))
+        } else if vertical {
+            TextField(placeholder, text: $text, axis: .vertical).lineLimit(lineRange).textFieldStyle(.roundedBorder).onSubmit { onSubmit?() }
+        } else {
+            TextField(placeholder, text: $text).textFieldStyle(.roundedBorder).onSubmit { onSubmit?() }
+        }
+    }
+}
+
+/// Snapshot-safe model picker: renders native `Picker` in live app and pure SwiftUI pill inside headless `ImageRenderer`.
+public struct ShionModelPicker: View {
+    @Binding public var selection: ModelSlotId
+    @Environment(\.shionLanguage) private var lang
+    @Environment(\.shionSnapshotRendering) private var isSnapshot
+    public init(selection: Binding<ModelSlotId>) { self._selection = selection }
+    public var body: some View {
+        if isSnapshot {
+            Label(selection.shortLabel(in: lang), systemImage: "cpu").font(.caption.weight(.semibold))
+                .padding(.horizontal, 10).padding(.vertical, 5).shionGlassPill()
+        } else {
+            Picker("", selection: $selection) { ForEach(ModelSlotId.interactiveCases, id: \.self) { Text($0.shortLabel(in: lang)).tag($0) } }
+                .labelsHidden().frame(maxWidth: 150)
+        }
+    }
+}
+
 extension DomainTag {
     public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("domain.\(rawValue)", language: lang) }
     public var symbolName: String { switch self { case .research: "graduationcap"; case .academicAdmin: "building.columns"; case .points: "star.circle"; case .tooling: "wrench.and.screwdriver"; case .general: "sparkles" } }

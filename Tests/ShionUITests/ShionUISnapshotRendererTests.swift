@@ -149,7 +149,6 @@ final class ShionUISnapshotRendererTests: XCTestCase {
         let framedContent = spec.makeView(store)
             .frame(width: spec.width, height: spec.height)
             .background(ShionTheme.windowBackground(for: spec.colorScheme))
-            .background(Color(nsColor: .windowBackgroundColor))
             .environment(\.colorScheme, spec.colorScheme)
             .environment(\.shionSnapshotRendering, true)
             .environment(\.shionSnapshotLayoutMode, spec.layoutMode)

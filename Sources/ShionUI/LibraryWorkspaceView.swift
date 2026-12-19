@@ -13,6 +13,7 @@ import ShionKit
 public struct LibraryWorkspaceView: View {
     public let store: ShionStore
     @Environment(\.shionLanguage) private var lang
+    @Environment(\.shionSnapshotRendering) private var isSnapshot
 
     @State private var searchText = ""
     @State private var selectedMediaFilter: LibraryFileItemMediaKind?
@@ -72,15 +73,13 @@ public struct LibraryWorkspaceView: View {
             }
         }
         .navigationTitle(tr("workspace.section.library"))
-        .quickLookPreview($quickLookURL)
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { if case .success(let u) = $0 { uploadToLibrary(u) } }
-        .dropDestination(for: URL.self) { urls, _ in guard let u = urls.first else { return false }; uploadToLibrary(u); return true }
+        .modifier(LibraryLiveSheetModifiers(isSnapshot: isSnapshot, quickLookURL: $quickLookURL, showFileImporter: $showFileImporter, onUpload: uploadToLibrary))
     }
 
     private var libraryToolbarHeader: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                TextField(tr("library.search_placeholder"), text: $searchText).textFieldStyle(.roundedBorder)
+                ShionTextInput(tr("library.search_placeholder"), text: $searchText)
                 Button { showFileImporter = true } label: { Label(tr("library.upload_button"), systemImage: "icloud.and.arrow.up") }
                     .buttonStyle(.borderedProminent).controlSize(.small)
             }
@@ -158,6 +157,23 @@ public struct LibraryWorkspaceView: View {
             defer { if accessed { url.stopAccessingSecurityScopedResource() }; isUploading = false }
             do { _ = try await store.uploadAttachment(fileURL: url, sourceHint: .vpsLibrary) { p in Task { @MainActor in uploadFraction = p.fractionCompleted } } }
             catch { store.recordClientError(error) }
+        }
+    }
+}
+
+private struct LibraryLiveSheetModifiers: ViewModifier {
+    let isSnapshot: Bool
+    @Binding var quickLookURL: URL?
+    @Binding var showFileImporter: Bool
+    let onUpload: (URL) -> Void
+    @ViewBuilder func body(content: Content) -> some View {
+        if isSnapshot {
+            content
+        } else {
+            content
+                .quickLookPreview($quickLookURL)
+                .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { if case .success(let u) = $0 { onUpload(u) } }
+                .dropDestination(for: URL.self) { urls, _ in guard let u = urls.first else { return false }; onUpload(u); return true }
         }
     }
 }
