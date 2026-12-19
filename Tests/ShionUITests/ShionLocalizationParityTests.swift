@@ -84,16 +84,16 @@ final class ShionLocalizationParityTests: XCTestCase {
 
     func testIdiomaticTerminologyAndEnumDisplayTitlesAcrossAllLanguages() {
         XCTAssertEqual(ShionWorkspaceSection.conversation.title(in: .zhHans), "对话与速记")
-        XCTAssertEqual(ShionWorkspaceSection.insights.title(in: .zhHans), "问题与灵感")
-        XCTAssertEqual(ShionWorkspaceSection.library.title(in: .zhHans), "统一文件库")
+        XCTAssertEqual(ShionWorkspaceSection.insights.title(in: .zhHans), "问题与洞见")
+        XCTAssertEqual(ShionWorkspaceSection.library.title(in: .zhHans), "文件知识库")
 
         XCTAssertEqual(ShionWorkspaceSection.conversation.title(in: .ja), "対話・キャプチャ")
         XCTAssertEqual(ShionWorkspaceSection.insights.title(in: .ja), "課題・アイデア")
-        XCTAssertEqual(ShionWorkspaceSection.library.title(in: .ja), "統合ライブラリ")
+        XCTAssertEqual(ShionWorkspaceSection.library.title(in: .ja), "ファイル書庫")
 
         XCTAssertEqual(ShionL10n.string("insights.promote_to_thread", language: .zhHans), "展开专题对话")
         XCTAssertEqual(ShionL10n.string("insights.promote_to_extension", language: .zhHans), "生成自扩展")
-        XCTAssertEqual(ShionL10n.string("quickask.pin_as_topic", language: .ja), "トピックとして固定")
+        XCTAssertEqual(ShionL10n.string("quickask.pin_as_topic", language: .ja), "トピック固定")
 
         for lang in ShionLanguage.concreteCases {
             for sec in ShionWorkspaceSection.allCases {
