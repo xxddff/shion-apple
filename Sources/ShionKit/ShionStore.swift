@@ -63,7 +63,7 @@ public final class ShionStore {
     public nonisolated static let insightsSectionId = "insights"
     public nonisolated static let librarySectionId = "library"
 
-    public private(set) var connectionState: ShionConnectionState = .disconnected
+    public internal(set) var connectionState: ShionConnectionState = .disconnected
     public private(set) var endpointConfig: ShionEndpointConfig?
     public private(set) var lastEventCursor: String?
     public private(set) var presence: ShionPresenceState = .idle
