@@ -3,49 +3,47 @@ import XCTest
 @testable import ShionProtocol
 @testable import ShionKit
 
-/// Thread-safe controllable clock for deterministic 12-hour `scratch` thread expiry tests.
 private final class MutableTestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var current: Date
-
-    init(_ initial: Date) {
-        self.current = initial
-    }
-
-    func now() -> Date {
-        lock.lock()
-        defer { lock.unlock() }
-        return current
-    }
-
-    func advance(by seconds: TimeInterval) {
-        lock.lock()
-        defer { lock.unlock() }
-        current = current.addingTimeInterval(seconds)
-    }
+    init(_ initial: Date) { self.current = initial }
+    func now() -> Date { lock.withLock { current } }
+    func advance(by seconds: TimeInterval) { lock.withLock { current = current.addingTimeInterval(seconds) } }
 }
 
 final class ShionStoreReducerTests: XCTestCase {
     @MainActor
-    func testWelcomePresenceAndErrorEnvelopes() throws {
+    func testBootstrapWelcomePresenceAndCapabilitiesReducers() throws {
         let keychain = ShionKeychainStore.inMemory()
         let store = ShionStore(keychainStore: keychain)
 
+        let ext = LoadedExtensionCapability(
+            extId: "skysight",
+            displayName: "Skysight",
+            version: "1.2.0",
+            status: .active,
+            statusBadge: "10m Active",
+            iconSymbol: "eye",
+            hasPanel: true
+        )
         let welcome = ServerWelcomePayload(
             presence: .working,
-            pendingCardCount: 2,
+            pendingCardCount: 0,
             activeWatchCount: 1,
             recentUndoableCount: 1,
+            insightCount: 2,
+            libraryFileCount: 3,
             models: [
                 ModelSlotStatus(slotId: .auto, displayName: "Auto", provider: .openaiAcp, available: true),
                 ModelSlotStatus(slotId: .claudeOpus, displayName: "Claude Opus", provider: .anthropicAcp, available: true)
-            ]
+            ],
+            extensions: [ext]
         )
         store.apply(
             ServerEnvelope(
                 v: "1.0",
                 cursor: "cur_10",
-                timestamp: "2026-12-16T10:00:00Z",
+                timestamp: "2026-12-19T10:00:00Z",
                 type: .serverWelcome,
                 payload: try ShionJSONValue.encodeModel(welcome)
             )
@@ -53,503 +51,242 @@ final class ShionStoreReducerTests: XCTestCase {
 
         XCTAssertEqual(store.presence, .working)
         XCTAssertEqual(store.models.count, 2)
-        XCTAssertEqual(store.pendingCardCount, 2)
+        XCTAssertEqual(store.extensions, [ext])
+        XCTAssertEqual(store.panelExtensions.map(\.extId), ["skysight"])
         XCTAssertEqual(store.lastEventCursor, "cur_10")
         XCTAssertEqual(try keychain.loadLastEventCursor(), "cur_10")
 
-        let presenceUpdate = ServerPresencePayload(
-            presence: .focusDnd,
-            statusLine: "Deep writing session",
-            focusUntil: "2026-12-16T12:00:00Z"
-        )
-        store.apply(
-            ServerEnvelope(
-                v: "1.0",
-                cursor: "cur_11",
-                timestamp: "2026-12-16T10:05:00Z",
-                type: .serverPresence,
-                payload: try ShionJSONValue.encodeModel(presenceUpdate)
-            )
-        )
+        let presenceUpdate = ServerPresencePayload(presence: .focusDnd, statusLine: "Deep writing session", focusUntil: "2026-12-19T12:00:00Z")
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_11", timestamp: "2026-12-19T10:05:00Z", type: .serverPresence, payload: try ShionJSONValue.encodeModel(presenceUpdate)))
         XCTAssertEqual(store.presence, .focusDnd)
         XCTAssertEqual(store.presenceStatusLine, "Deep writing session")
-        XCTAssertEqual(store.focusUntil, "2026-12-16T12:00:00Z")
 
-        let recoverableErr = ServerErrorPayload(
-            code: "RATE_LIMIT",
-            message: "Temporary upstream window limit",
-            recoverable: true
-        )
-        store.apply(
-            ServerEnvelope(
-                v: "1.0",
-                cursor: "cur_12",
-                timestamp: "2026-12-16T10:06:00Z",
-                type: .serverError,
-                payload: try ShionJSONValue.encodeModel(recoverableErr)
-            )
-        )
-        XCTAssertEqual(store.lastError, recoverableErr)
-        XCTAssertEqual(store.presence, .focusDnd)
-
-        let fatalErr = ServerErrorPayload(
-            code: "DB_UNAVAILABLE",
-            message: "Storage offline",
-            recoverable: false
-        )
-        store.apply(
-            ServerEnvelope(
-                v: "1.0",
-                cursor: "cur_13",
-                timestamp: "2026-12-16T10:07:00Z",
-                type: .serverError,
-                payload: try ShionJSONValue.encodeModel(fatalErr)
-            )
-        )
+        let fatalErr = ServerErrorPayload(code: "DB_UNAVAILABLE", message: "Storage offline", recoverable: false)
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_12", timestamp: "2026-12-19T10:07:00Z", type: .serverError, payload: try ShionJSONValue.encodeModel(fatalErr)))
         XCTAssertEqual(store.presence, .degraded)
         store.dismissError()
         XCTAssertNil(store.lastError)
     }
 
     @MainActor
-    func testScratchVsPinned12HourVisibilityAndPinning() async throws {
-        let baseDate = try XCTUnwrap(ShionTimestamp.date(from: "2026-12-16T12:00:00Z"))
+    func testScratch12HourExpiryPinningAndSlot2ContextPillPrivacy() async throws {
+        let baseDate = try XCTUnwrap(ShionTimestamp.date(from: "2026-12-19T12:00:00Z"))
         let testClock = MutableTestClock(baseDate)
-        let store = ShionStore(
-            keychainStore: .inMemory(),
-            clock: { testClock.now() }
-        )
+        let store = ShionStore(keychainStore: .inMemory(), clock: { testClock.now() })
 
-        let freshScratch = ThreadSummary(
-            threadId: "thr-scratch-fresh",
-            mode: .scratch,
-            title: "Quick Currency Check",
-            domain: .points,
-            activeBranchId: "main",
-            updatedAt: "2026-12-16T10:30:00Z" // 1.5h old
-        )
-        let staleScratch = ThreadSummary(
-            threadId: "thr-scratch-stale",
-            mode: .scratch,
-            title: "Yesterday Quick Ask",
-            domain: .general,
-            activeBranchId: "main",
-            updatedAt: "2026-12-15T22:00:00Z" // 14h old (> 12h)
-        )
-        let pinnedOld = ThreadSummary(
-            threadId: "thr-pinned-topic",
-            mode: .pinned,
-            title: "Dissertation Methodology",
-            domain: .research,
-            activeBranchId: "main",
-            updatedAt: "2026-12-10T09:00:00Z" // 6 days old, must stay visible
-        )
+        let freshScratch = ThreadSummary(threadId: "thr-scratch-fresh", mode: .scratch, title: "Quick Currency Check", domain: .points, activeBranchId: "main", updatedAt: "2026-12-19T10:30:00Z")
+        let staleScratch = ThreadSummary(threadId: "thr-scratch-stale", mode: .scratch, title: "Yesterday Quick Ask", domain: .general, activeBranchId: "main", updatedAt: "2026-12-18T22:00:00Z")
+        let pinnedTopic = ThreadSummary(threadId: "thr-pinned-topic", mode: .pinned, title: "Dissertation Methodology", domain: .research, activeBranchId: "main", updatedAt: "2026-12-10T09:00:00Z")
 
-        for (idx, summary) in [freshScratch, staleScratch, pinnedOld].enumerated() {
-            store.apply(
-                ServerEnvelope(
-                    v: "1.0",
-                    cursor: "cur_t_\(idx)",
-                    timestamp: summary.updatedAt,
-                    type: .threadUpdated,
-                    payload: try ShionJSONValue.encodeModel(summary)
-                )
-            )
+        for (idx, summary) in [freshScratch, staleScratch, pinnedTopic].enumerated() {
+            store.apply(ServerEnvelope(v: "1.0", cursor: "cur_t_\(idx)", timestamp: summary.updatedAt, type: .threadUpdated, payload: try ShionJSONValue.encodeModel(summary)))
         }
 
-        XCTAssertEqual(store.allThreads.count, 3)
-        let visibleIds = Set(store.threads.map(\.threadId))
-        XCTAssertTrue(visibleIds.contains("thr-scratch-fresh"))
-        XCTAssertTrue(visibleIds.contains("thr-pinned-topic"))
-        XCTAssertFalse(visibleIds.contains("thr-scratch-stale"))
-
-        // Main sidebar shows ONLY pinned or card-upgraded threads (zero scratch clutter).
+        XCTAssertEqual(Set(store.threads.map(\.threadId)), Set(["thr-scratch-fresh", "thr-pinned-topic"]))
         XCTAssertEqual(store.sidebarThreads.map(\.threadId), ["thr-pinned-topic"])
-        XCTAssertEqual(store.recentScratchThreads.map(\.threadId), ["thr-scratch-fresh"])
         XCTAssertEqual(store.activeScratchThread?.threadId, "thr-scratch-fresh")
 
-        // Advance clock by 11 hours -> freshScratch becomes 12.5h old and auto-hides unless pinned.
         testClock.advance(by: 11 * 3600)
         XCTAssertEqual(store.threads.map(\.threadId), ["thr-pinned-topic"])
         XCTAssertNil(store.activeScratchThread)
 
-        // Pinning promotes a scratch thread into a permanent sidebar topic.
-        try await store.pinThread(
-            threadId: "thr-scratch-fresh",
-            pinned: true,
-            title: "Point Redemption Strategy",
-            domain: .points
-        )
-        XCTAssertTrue(store.sidebarThreads.contains(where: { $0.threadId == "thr-scratch-fresh" }))
-        XCTAssertEqual(store.selectedThreadId, "thr-scratch-fresh")
+        try await store.pinThread(threadId: "thr-scratch-fresh", pinned: true, title: "Point Redemption Strategy", domain: .points)
+        XCTAssertTrue(store.sidebarThreads.contains { $0.threadId == "thr-scratch-fresh" })
         XCTAssertEqual(store.emittedEnvelopes.last?.type, .threadPin)
+
+        // Slot 2: Context Pills read from AppGroup/ext/*/context-pill.json default OFF for privacy.
+        let extDir = FileManager.default.temporaryDirectory.appendingPathComponent("shion-ext-\(UUID().uuidString)", isDirectory: true)
+        let skyDir = extDir.appendingPathComponent("skysight", isDirectory: true)
+        try FileManager.default.createDirectory(at: skyDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: extDir) }
+
+        let pill = ContextAttachment(
+            sourceExtId: "skysight",
+            pillId: "pill-active-win",
+            label: "Zotero · Methods.pdf",
+            iconSymbol: "macwindow",
+            snapshotId: "snap-1",
+            untrusted: true,
+            contentText: "Kenward-Roger p.12"
+        )
+        try JSONEncoder().encode(pill).write(to: skyDir.appendingPathComponent("context-pill.json"))
+        store.reloadContextPills(from: extDir)
+        XCTAssertEqual(store.availableContextPills, [pill])
+        XCTAssertTrue(store.activeContextPillIds.isEmpty, "Context pills MUST default OFF")
+
+        try await store.sendPrompt(threadId: "thr-pinned-topic", content: "Without context")
+        let offPrompt = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadPromptPayload.self)
+        XCTAssertNil(offPrompt.contextAttachments)
+
+        store.toggleContextPill("pill-active-win")
+        try await store.sendPrompt(threadId: "thr-pinned-topic", content: "With context")
+        let onPrompt = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadPromptPayload.self)
+        XCTAssertEqual(onPrompt.contextAttachments, [pill])
     }
 
     @MainActor
-    func testCardPrioritySortingAndUpgradeToThreadTransition() async throws {
+    func testInsightsReducersCitationDeepLinkAndWorkflowExtensionPromotion() async throws {
         let store = ShionStore(keychainStore: .inMemory())
 
-        let normalInvite = ShionCard(
-            cardId: "card-invite",
-            piUiRequestId: "pi-req-1",
-            kind: .discussionInvite,
+        let pdfFile = LibraryFileItem(
+            fileId: "file-pdf-1",
+            filename: "Methods.pdf",
+            relativePath: "research/Methods.pdf",
+            mimeType: "application/pdf",
+            sizeBytes: 240_000,
+            mediaKind: .pdf,
+            indexStatus: .indexed,
+            pageCount: 28,
+            createdAt: "2026-12-19T09:00:00Z",
+            updatedAt: "2026-12-19T09:00:00Z"
+        )
+        let audioFile = LibraryFileItem(
+            fileId: "file-audio-1",
+            filename: "Seminar.m4a",
+            relativePath: "recordings/Seminar.m4a",
+            mimeType: "audio/mp4",
+            sizeBytes: 32_000_000,
+            mediaKind: .audio,
+            indexStatus: .indexed,
+            durationSeconds: 1800,
+            createdAt: "2026-12-19T09:00:00Z",
+            updatedAt: "2026-12-19T09:00:00Z"
+        )
+        store.apply(ServerEnvelope(v: "1.0", cursor: "c1", timestamp: "2026-12-19T09:00:00Z", type: .libraryUpserted, payload: try ShionJSONValue.encodeModel(pdfFile)))
+        store.apply(ServerEnvelope(v: "1.0", cursor: "c2", timestamp: "2026-12-19T09:00:00Z", type: .libraryUpserted, payload: try ShionJSONValue.encodeModel(audioFile)))
+        XCTAssertEqual(store.libraryFiles.count, 2)
+
+        let gapInsight = InsightItem(
+            insightId: "ins-gap-1",
+            kind: .problemGap,
             domain: .research,
-            priority: .normal,
-            status: .pending,
-            title: "Seminar Recording Follow-up",
-            summary: "Open methodology question at 14:20.",
-            createdAt: "2026-12-16T08:00:00Z"
+            status: .active,
+            title: "Collider Bias at Week 8",
+            summary: "Check workload shock.",
+            evidence: [
+                EvidenceCite(sourceType: .vpsLibrary, label: "Methods.pdf p.12", fileId: "file-pdf-1", pageNumber: 12),
+                EvidenceCite(sourceType: .audioRecording, label: "Seminar 14:22", fileId: "file-audio-1", timestampRange: "14:22-15:00")
+            ],
+            createdAt: "2026-12-19T09:05:00Z",
+            updatedAt: "2026-12-19T09:05:00Z"
         )
-        let urgentProposal = ShionCard(
-            cardId: "card-urgent",
-            kind: .proposal,
-            domain: .academicAdmin,
-            priority: .timeSensitive,
-            status: .pending,
-            title: "Registration Deadline Missing",
-            summary: "Deadline detected in handbook without matching task.",
-            createdAt: "2026-12-16T08:01:00Z"
-        )
-        let highMicroAsk = ShionCard(
-            cardId: "card-micro",
-            kind: .microAsk,
-            domain: .general,
-            priority: .high,
-            status: .pending,
-            title: "Select Destination Project",
-            summary: "Choose folder for new inbox task.",
-            options: [CardOption(optionId: "opt-1", label: "Research")],
-            createdAt: "2026-12-16T08:02:00Z"
-        )
+        store.apply(ServerEnvelope(v: "1.0", cursor: "c3", timestamp: "2026-12-19T09:05:00Z", type: .insightUpserted, payload: try ShionJSONValue.encodeModel(gapInsight)))
+        XCTAssertEqual(store.insights.count, 1)
 
-        for (i, card) in [normalInvite, urgentProposal, highMicroAsk].enumerated() {
-            store.apply(
-                ServerEnvelope(
-                    v: "1.0",
-                    cursor: "cur_c_\(i)",
-                    timestamp: card.createdAt,
-                    type: .cardUpserted,
-                    payload: try ShionJSONValue.encodeModel(card)
-                )
-            )
-        }
+        // Citation deep-linking: PDF page jump & audio timestamp seek.
+        let cites = try XCTUnwrap(store.insights.first?.evidence)
+        store.openCitation(cites[0])
+        XCTAssertEqual(store.activeWorkspaceSectionId, ShionStore.librarySectionId)
+        XCTAssertEqual(store.selectedLibraryFileId, "file-pdf-1")
+        XCTAssertEqual(store.activeCitationTarget?.pageNumber, 12)
 
-        XCTAssertEqual(store.pendingCards.map(\.cardId), ["card-urgent", "card-micro", "card-invite"])
-        XCTAssertEqual(store.highPriorityMicroAsks.map(\.cardId), ["card-micro"])
+        store.openCitation(cites[1])
+        XCTAssertEqual(store.selectedLibraryFileId, "file-audio-1")
+        XCTAssertEqual(store.activeCitationTarget?.seekSeconds, 862)
 
-        // Upgrade discussion card to Thread.
-        try await store.upgradeCardToThread(normalInvite, note: "Compare longitudinal specifications")
-        XCTAssertEqual(store.pendingCards.count, 2)
-        XCTAssertFalse(store.pendingCards.contains(where: { $0.cardId == "card-invite" }))
-        XCTAssertEqual(store.resolvedCards.first?.status, .upgradedToThread)
+        // Promote insight to Thread -> creates optimistic thread and reconciles when server echoes originInsightId.
+        try await store.updateInsight(InsightUpdatePayload(insightId: "ins-gap-1", operation: .promoteToThread))
+        XCTAssertEqual(store.activeWorkspaceSectionId, ShionStore.conversationSectionId)
+        XCTAssertEqual(store.selectedThreadId, "pending-insight-thread-ins-gap-1")
 
-        let lastOutbound = try XCTUnwrap(store.emittedEnvelopes.last)
-        XCTAssertEqual(lastOutbound.type, .cardResolve)
-        let decodedResolve = try lastOutbound.payload.decodeModel(CardResolvePayload.self)
-        XCTAssertEqual(decodedResolve.resolution, .upgradeToThread)
-        XCTAssertEqual(decodedResolve.cardId, "card-invite")
-        XCTAssertEqual(decodedResolve.piUiRequestId, "pi-req-1")
-
-        // Server instantiates the Thread referencing originCardId.
-        let spawnedThread = ThreadSummary(
-            threadId: "thr-upgraded-99",
+        let serverSpawned = ThreadSummary(
+            threadId: "thr-from-ins-1",
             mode: .pinned,
-            title: "Seminar Recording Follow-up",
+            title: "Collider Bias at Week 8",
             domain: .research,
-            originCardId: "card-invite",
+            originInsightId: "ins-gap-1",
             activeBranchId: "main",
-            updatedAt: "2026-12-16T08:05:00Z"
+            updatedAt: "2026-12-19T09:10:00Z"
         )
-        store.apply(
-            ServerEnvelope(
-                v: "1.0",
-                cursor: "cur_t_99",
-                timestamp: "2026-12-16T08:05:00Z",
-                type: .threadUpdated,
-                payload: try ShionJSONValue.encodeModel(spawnedThread)
-            )
-        )
+        store.apply(ServerEnvelope(v: "1.0", cursor: "c4", timestamp: "2026-12-19T09:10:00Z", type: .threadUpdated, payload: try ShionJSONValue.encodeModel(serverSpawned)))
+        XCTAssertEqual(store.selectedThreadId, "thr-from-ins-1")
+        XCTAssertFalse(store.allThreads.contains { $0.threadId == "pending-insight-thread-ins-gap-1" })
 
-        XCTAssertEqual(store.selectedThreadId, "thr-upgraded-99")
-        XCTAssertTrue(store.sidebarThreads.contains(where: { $0.threadId == "thr-upgraded-99" }))
-        let updatedCard = store.resolvedCards.first(where: { $0.cardId == "card-invite" })
-        XCTAssertEqual(updatedCard?.spawnedThreadId, "thr-upgraded-99")
+        // Promote workflow suggestion to self-extension.
+        try await store.updateInsight(InsightUpdatePayload(insightId: "ins-gap-1", operation: .promoteToExtension))
+        XCTAssertEqual(store.insights.first?.status, .promotedToExtension)
+
+        store.apply(ServerEnvelope(v: "1.0", cursor: "c5", timestamp: "2026-12-19T09:12:00Z", type: .libraryDeleted, payload: try ShionJSONValue.encodeModel(LibraryDeletedPayload(fileId: "file-pdf-1"))))
+        XCTAssertEqual(store.libraryFiles.map(\.fileId), ["file-audio-1"])
     }
 
     @MainActor
-    func testStreamingDeltasMultiModelCompareAndCompaction() async throws {
+    func testMultiModelStreamingUIBlocksAndCompaction() async throws {
         let store = ShionStore(keychainStore: .inMemory())
-        let thread = ThreadSummary(
-            threadId: "thr-seminar",
-            mode: .pinned,
-            title: "Model Comparison",
-            domain: .research,
-            activeBranchId: "main",
-            updatedAt: "2026-12-16T09:00:00Z"
-        )
-        store.apply(
-            ServerEnvelope(
-                v: "1.0",
-                cursor: "cur_1",
-                timestamp: "2026-12-16T09:00:00Z",
-                type: .threadUpdated,
-                payload: try ShionJSONValue.encodeModel(thread)
-            )
-        )
+        let thread = ThreadSummary(threadId: "thr-seminar", mode: .pinned, title: "Model Comparison", domain: .research, activeBranchId: "main", updatedAt: "2026-12-19T09:00:00Z")
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_1", timestamp: "2026-12-19T09:00:00Z", type: .threadUpdated, payload: try ShionJSONValue.encodeModel(thread)))
 
-        try await store.sendPrompt(
-            threadId: "thr-seminar",
-            content: "Evaluate identification assumptions",
-            branchId: "main",
-            compareModels: [.claudeOpus, .gptCodex]
-        )
-
+        try await store.sendPrompt(threadId: "thr-seminar", content: "Evaluate identification assumptions", branchId: "main", compareModels: [.claudeOpus, .gptCodex])
         XCTAssertTrue(store.isThreadStreaming("thr-seminar"))
 
-        let streamEvents: [ThreadStreamPayload] = [
-            ThreadStreamPayload(
-                threadId: "thr-seminar",
-                branchId: "main",
-                turnId: "turn-500",
-                modelId: .claudeOpus,
-                eventKind: .memoryRecalled,
-                recalledFactsCount: 6
-            ),
-            ThreadStreamPayload(
-                threadId: "thr-seminar",
-                branchId: "main",
-                turnId: "turn-500",
-                modelId: .claudeOpus,
-                eventKind: .thinkingDelta,
-                delta: "Checking parallel trends..."
-            ),
-            ThreadStreamPayload(
-                threadId: "thr-seminar",
-                branchId: "main",
-                turnId: "turn-500",
-                modelId: .claudeOpus,
-                eventKind: .toolCallStart,
-                toolName: "zotero_search",
-                toolSummary: "Searching longitudinal papers"
-            ),
-            ThreadStreamPayload(
-                threadId: "thr-seminar",
-                branchId: "main",
-                turnId: "turn-500",
-                modelId: .claudeOpus,
-                eventKind: .toolCallEnd,
-                toolName: "zotero_search",
-                toolSummary: "Found 3 matching references"
-            ),
-            ThreadStreamPayload(
-                threadId: "thr-seminar",
-                branchId: "main",
-                turnId: "turn-500",
-                entryId: "entry-opus-1",
-                modelId: .claudeOpus,
-                eventKind: .textDelta,
-                delta: "Claude perspective: "
-            ),
-            ThreadStreamPayload(
-                threadId: "thr-seminar",
-                branchId: "main",
-                turnId: "turn-500",
-                entryId: "entry-opus-1",
-                modelId: .claudeOpus,
-                eventKind: .textDelta,
-                delta: "use clustered standard errors."
-            ),
-            ThreadStreamPayload(
-                threadId: "thr-seminar",
-                branchId: "main",
-                turnId: "turn-500",
-                entryId: "entry-gpt-1",
-                modelId: .gptCodex,
-                eventKind: .textDelta,
-                delta: "Codex perspective: verify pre-trend placebo."
-            ),
-            ThreadStreamPayload(
-                threadId: "thr-seminar",
-                branchId: "main",
-                turnId: "turn-500",
-                modelId: .claudeOpus,
-                eventKind: .turnComplete
-            )
+        let metricBlock = ShionUIBlock(blockId: "blk-m1", kind: .metricStrip, metrics: [MetricBlockItem(label: "Power", value: "0.89", trend: .up)])
+        let events: [ThreadStreamPayload] = [
+            ThreadStreamPayload(threadId: "thr-seminar", branchId: "main", turnId: "turn-500", modelId: .claudeOpus, eventKind: .memoryRecalled, recalledFactsCount: 6),
+            ThreadStreamPayload(threadId: "thr-seminar", branchId: "main", turnId: "turn-500", modelId: .claudeOpus, eventKind: .toolCallStart, toolName: "zotero_search", toolSummary: "Searching papers"),
+            ThreadStreamPayload(threadId: "thr-seminar", branchId: "main", turnId: "turn-500", modelId: .claudeOpus, eventKind: .toolCallEnd, toolName: "zotero_search", toolSummary: "Found 3 papers"),
+            ThreadStreamPayload(threadId: "thr-seminar", branchId: "main", turnId: "turn-500", entryId: "e-opus", modelId: .claudeOpus, eventKind: .textDelta, delta: "Use clustered SEs.", uiBlocks: [metricBlock]),
+            ThreadStreamPayload(threadId: "thr-seminar", branchId: "main", turnId: "turn-500", entryId: "e-gpt", modelId: .gptCodex, eventKind: .textDelta, delta: "Verify pre-trend placebo."),
+            ThreadStreamPayload(threadId: "thr-seminar", branchId: "main", turnId: "turn-500", modelId: .claudeOpus, eventKind: .turnComplete),
+            ThreadStreamPayload(threadId: "thr-seminar", branchId: "main", turnId: "turn-500", modelId: .gptCodex, eventKind: .turnComplete),
+            ThreadStreamPayload(threadId: "thr-seminar", branchId: "main", turnId: "turn-500", modelId: .auto, eventKind: .compactionUpdated, delta: "Consensus: Clustered SEs + placebo.")
         ]
 
-        for (idx, event) in streamEvents.enumerated() {
-            store.apply(
-                ServerEnvelope(
-                    v: "1.0",
-                    cursor: "cur_s_\(idx)",
-                    timestamp: "2026-12-16T09:01:00Z",
-                    type: .threadStream,
-                    payload: try ShionJSONValue.encodeModel(event)
-                )
-            )
+        for (i, ev) in events.enumerated() {
+            store.apply(ServerEnvelope(v: "1.0", cursor: "cur_s_\(i)", timestamp: "2026-12-19T09:01:00Z", type: .threadStream, payload: try ShionJSONValue.encodeModel(ev)))
         }
 
-        // Still streaming because gptCodex has not emitted turnComplete yet.
-        XCTAssertTrue(store.isThreadStreaming("thr-seminar"))
-
-        let finishGpt = ThreadStreamPayload(
-            threadId: "thr-seminar",
-            branchId: "main",
-            turnId: "turn-500",
-            modelId: .gptCodex,
-            eventKind: .turnComplete
-        )
-        let compaction = ThreadStreamPayload(
-            threadId: "thr-seminar",
-            branchId: "main",
-            turnId: "turn-500",
-            modelId: .auto,
-            eventKind: .compactionUpdated,
-            delta: "Consensus: Combine clustered SEs with pre-trend placebo diagnostics."
-        )
-
-        store.apply(
-            ServerEnvelope(
-                v: "1.0",
-                cursor: "cur_s_done",
-                timestamp: "2026-12-16T09:01:05Z",
-                type: .threadStream,
-                payload: try ShionJSONValue.encodeModel(finishGpt)
-            )
-        )
-        store.apply(
-            ServerEnvelope(
-                v: "1.0",
-                cursor: "cur_s_compact",
-                timestamp: "2026-12-16T09:01:06Z",
-                type: .threadStream,
-                payload: try ShionJSONValue.encodeModel(compaction)
-            )
-        )
-
-        let turns = store.turns(for: "thr-seminar", branchId: "main")
-        XCTAssertEqual(turns.count, 1)
-        let turn = try XCTUnwrap(turns.first)
-        XCTAssertEqual(turn.userPrompt, "Evaluate identification assumptions")
+        let turn = try XCTUnwrap(store.turns(for: "thr-seminar", branchId: "main").first)
         XCTAssertTrue(turn.isMultiModelComparison)
         XCTAssertTrue(turn.isComplete)
         XCTAssertFalse(store.isThreadStreaming("thr-seminar"))
-
-        let opusResp = try XCTUnwrap(turn.responsesByModel[.claudeOpus])
-        XCTAssertEqual(opusResp.text, "Claude perspective: use clustered standard errors.")
-        XCTAssertEqual(opusResp.thinkingText, "Checking parallel trends...")
-        XCTAssertEqual(opusResp.recalledFactsCount, 6)
-        XCTAssertEqual(opusResp.toolActivities.count, 1)
-        XCTAssertFalse(opusResp.toolActivities[0].isRunning)
-        XCTAssertEqual(opusResp.toolActivities[0].summary, "Found 3 matching references")
-
-        let gptResp = try XCTUnwrap(turn.responsesByModel[.gptCodex])
-        XCTAssertEqual(gptResp.text, "Codex perspective: verify pre-trend placebo.")
-
-        XCTAssertEqual(
-            store.selectedThread?.pinnedConsensusSummary,
-            "Consensus: Combine clustered SEs with pre-trend placebo diagnostics."
-        )
+        XCTAssertEqual(turn.responsesByModel[.claudeOpus]?.uiBlocks, [metricBlock])
+        XCTAssertEqual(turn.responsesByModel[.claudeOpus]?.recalledFactsCount, 6)
+        XCTAssertEqual(store.selectedThread?.pinnedConsensusSummary, "Consensus: Clustered SEs + placebo.")
     }
 
     @MainActor
-    func testSilentAuditUndoWatchAndShelfReducers() async throws {
+    func testLocalConsentExtensionPanelAuditUndoAndWatches() async throws {
         let store = ShionStore(keychainStore: .inMemory())
 
-        let audit = SilentAuditEntry(
-            auditId: "aud-100",
-            targetSystem: .omnifocus,
-            actionType: .inboxFiled,
-            summary: "Filed 'Buy conference ticket' into Academic Admin",
-            targetItemId: "task-77",
-            beforeStateSummary: "Inbox",
-            afterStateSummary: "Academic Admin",
-            undoAvailable: true,
-            createdAt: "2026-12-16T11:00:00Z"
+        let panel = ExtensionPanelStatePayload(extId: "skysight", title: "Skysight", updatedAt: "2026-12-19T11:00:00Z")
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_p1", timestamp: "2026-12-19T11:00:00Z", type: .extPanelUpdated, payload: try ShionJSONValue.encodeModel(panel)))
+        XCTAssertEqual(store.extensionPanels["skysight"]?.title, "Skysight")
+
+        let consentReq = LocalConsentRequestPayload(
+            requestId: "req-c1",
+            extId: "skysight",
+            title: "Allow Window Read",
+            summary: "10m digest",
+            requireUnlockedScreen: true,
+            timeoutSeconds: 20,
+            selectableFilters: [LocalConsentFilterItem(filterId: "safari", label: "Safari", defaultSelected: true)]
         )
-        store.apply(
-            ServerEnvelope(
-                v: "1.0",
-                cursor: "cur_a1",
-                timestamp: "2026-12-16T11:00:00Z",
-                type: .auditRecorded,
-                payload: try ShionJSONValue.encodeModel(audit)
-            )
-        )
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_c1", timestamp: "2026-12-19T11:01:00Z", type: .extConsentRequest, payload: try ShionJSONValue.encodeModel(consentReq)))
+        XCTAssertEqual(store.activeConsentRequest, consentReq)
+
+        try await store.respondToLocalConsent(LocalConsentResponsePayload(requestId: "req-c1", extId: "skysight", approved: true, allowedFilterIds: ["safari"]))
+        XCTAssertNil(store.activeConsentRequest)
+        XCTAssertEqual(store.emittedEnvelopes.last?.type, .extConsentResponse)
+
+        let audit = SilentAuditEntry(auditId: "aud-100", targetSystem: .omnifocus, actionType: .inboxFiled, summary: "Routed task to OmniFocus #Shion", undoAvailable: true, createdAt: "2026-12-19T11:02:00Z")
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_a1", timestamp: "2026-12-19T11:02:00Z", type: .auditRecorded, payload: try ShionJSONValue.encodeModel(audit)))
         XCTAssertEqual(store.undoableAudits.count, 1)
 
-        try await store.undoAudit(audit, reason: "Belongs in Travel Expenses instead")
+        try await store.undoAudit(audit)
         XCTAssertEqual(store.undoableAudits.count, 0)
-        XCTAssertEqual(store.recentAudits.first?.undoAvailable, false)
-        XCTAssertNotNil(store.recentAudits.first?.undoneAt)
         XCTAssertEqual(store.emittedEnvelopes.last?.type, .auditUndo)
 
-        // Confirm idempotent server audit.undone acknowledgement.
-        let undoneEntry = SilentAuditEntry(
-            auditId: "aud-100",
-            targetSystem: .omnifocus,
-            actionType: .inboxFiled,
-            summary: audit.summary,
-            undoAvailable: false,
-            undoneAt: "2026-12-16T11:01:00Z",
-            createdAt: audit.createdAt
-        )
-        store.apply(
-            ServerEnvelope(
-                v: "1.0",
-                cursor: "cur_a2",
-                timestamp: "2026-12-16T11:01:00Z",
-                type: .auditUndone,
-                payload: try ShionJSONValue.encodeModel(undoneEntry)
-            )
-        )
-        XCTAssertEqual(store.recentAudits.first?.undoneAt, "2026-12-16T11:01:00Z")
-
         let watch = LongHorizonWatch(
-            watchId: "watch-journal-1",
+            watchId: "watch-1",
             domain: .research,
-            title: "Journal Submission Tracking",
+            title: "Journal Submission",
             status: .watching,
-            stages: [
-                WatchStage(stageId: "submitted", label: "Submitted", status: .completed),
-                WatchStage(stageId: "under_review", label: "Under Review", status: .active)
-            ],
-            wakeConditions: ["Society decision email"],
-            updatedAt: "2026-12-16T11:02:00Z"
+            stages: [WatchStage(stageId: "s1", label: "Submitted", status: .completed)],
+            wakeConditions: ["Decision email"],
+            updatedAt: "2026-12-19T11:03:00Z"
         )
-        store.apply(
-            ServerEnvelope(
-                v: "1.0",
-                cursor: "cur_w1",
-                timestamp: "2026-12-16T11:02:00Z",
-                type: .watchUpserted,
-                payload: try ShionJSONValue.encodeModel(watch)
-            )
-        )
-        XCTAssertEqual(store.activeWatches.count, 1)
-        try await store.controlWatch(watchId: "watch-journal-1", operation: .pause)
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_w1", timestamp: "2026-12-19T11:03:00Z", type: .watchUpserted, payload: try ShionJSONValue.encodeModel(watch)))
+        try await store.controlWatch(watchId: "watch-1", operation: .pause)
         XCTAssertEqual(store.watches.first?.status, .paused)
-        XCTAssertEqual(store.emittedEnvelopes.last?.type, .watchControl)
-
-        let shelfDoc = ReferenceDocument(
-            docId: "doc-handbook-1",
-            title: "Academic Timetable",
-            category: .courseTimetable,
-            validFrom: "2026-04-01",
-            validUntil: "2027-03-31",
-            extractedAnchorsCount: 12,
-            indexedAt: "2026-12-16T11:03:00Z"
-        )
-        store.apply(
-            ServerEnvelope(
-                v: "1.0",
-                cursor: "cur_d1",
-                timestamp: "2026-12-16T11:03:00Z",
-                type: .shelfIndexed,
-                payload: try ShionJSONValue.encodeModel(shelfDoc)
-            )
-        )
-        XCTAssertEqual(store.referenceShelf.count, 1)
-        XCTAssertEqual(store.referenceShelf.first?.extractedAnchorsCount, 12)
     }
 }

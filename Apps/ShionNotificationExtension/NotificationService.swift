@@ -3,60 +3,34 @@ import Foundation
 import ShionProtocol
 import ShionKit
 
-/// Notification Service Extension (`NSExtensionPrincipalClass = $(PRODUCT_MODULE_NAME).NotificationService`).
-/// Enriches incoming `mutable-content: 1` APNs payloads and dynamically registers localized per-card lock-screen quick-action buttons.
+/// Notification Service Extension enriching `mutable-content: 1` APNs payloads with localized quick-action buttons.
 public final class NotificationService: UNNotificationServiceExtension {
-    override public init() {
-        super.init()
-    }
+    override public init() { super.init() }
 
-    override public func didReceive(
-        _ request: UNNotificationRequest,
-        withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
-    ) {
-        guard let mutableContent = (request.content.mutableCopy() as? UNMutableNotificationContent) else {
-            contentHandler(request.content)
-            return
+    override public func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
+        guard let mutable = request.content.mutableCopy() as? UNMutableNotificationContent else {
+            contentHandler(request.content); return
         }
-
         if let payload = try? ShionNotificationSupport.decodePayload(from: request.content.userInfo) {
-            let activeLanguage = ShionL10n.currentLanguage
-            let (dynamicCategory, categoryIdentifier) = ShionNotificationSupport.dynamicNotificationCategory(
-                for: payload,
-                language: activeLanguage
-            )
-
-            var categories = ShionNotificationSupport.defaultNotificationCategories(language: activeLanguage)
-            categories.insert(dynamicCategory)
+            let lang = ShionL10n.currentLanguage
+            let (dynCategory, catId) = ShionNotificationSupport.dynamicNotificationCategory(for: payload, language: lang)
+            var categories = ShionNotificationSupport.defaultNotificationCategories(language: lang)
+            categories.insert(dynCategory)
             UNUserNotificationCenter.current().setNotificationCategories(categories)
 
-            mutableContent.categoryIdentifier = categoryIdentifier
-            mutableContent.title = payload.aps.alert.title
-            if let subtitle = payload.aps.alert.subtitle, !subtitle.isEmpty {
-                mutableContent.subtitle = subtitle
-            }
-            mutableContent.body = payload.aps.alert.body
-
-            if let threadId = payload.aps.threadId, !threadId.isEmpty {
-                mutableContent.threadIdentifier = threadId
-            }
-
+            mutable.categoryIdentifier = catId
+            mutable.title = payload.aps.alert.title
+            if let sub = payload.aps.alert.subtitle, !sub.isEmpty { mutable.subtitle = sub }
+            mutable.body = payload.aps.alert.body
+            if let tid = payload.aps.threadId, !tid.isEmpty { mutable.threadIdentifier = tid }
             if let level = payload.aps.interruptionLevel {
-                switch level {
-                case .passive:
-                    mutableContent.interruptionLevel = .passive
-                case .active:
-                    mutableContent.interruptionLevel = .active
-                case .timeSensitive:
-                    mutableContent.interruptionLevel = .timeSensitive
+                mutable.interruptionLevel = switch level {
+                case .passive: .passive
+                case .active: .active
+                case .timeSensitive: .timeSensitive
                 }
             }
         }
-
-        contentHandler(mutableContent)
-    }
-
-    override public func serviceExtensionTimeWillExpire() {
-        // Enrichment in `didReceive` executes synchronously with zero network wait.
+        contentHandler(mutable)
     }
 }

@@ -72,7 +72,7 @@ public enum DomainTag: String, Codable, Sendable, Equatable, CaseIterable {
     case general = "general"
 }
 
-/// Logical model slot routed via ACP subscription harnesses or Azure API.
+/// Logical model slot routed via Pi providers (OpenAI Codex, pi-claude-code, agy Gemini, or Azure API).
 public enum ModelSlotId: String, Codable, Sendable, Equatable, CaseIterable {
     case auto = "auto"
     case gptCodex = "gpt-codex"
@@ -85,7 +85,7 @@ public enum ModelSlotId: String, Codable, Sendable, Equatable, CaseIterable {
     case azureTriage = "azure-triage"
 }
 
-/// 4-tier autonomy classification for incoming events.
+/// Autonomy classification for incoming events (all pending tasks/decisions route directly to OmniFocus #Shion).
 public enum AutonomyTier: String, Codable, Sendable, Equatable, CaseIterable {
     case tier1SilentReversible = "tier1_silent_reversible"
     case tier2MicroAsk = "tier2_micro_ask"
@@ -111,13 +111,18 @@ public enum ClientEnvelopeType: String, Codable, Sendable, Equatable, CaseIterab
     case threadFork = "thread.fork"
     case threadPin = "thread.pin"
     case threadArchive = "thread.archive"
+    case insightUpdate = "insight.update"
+    case libraryDelete = "library.delete"
     case cardResolve = "card.resolve"
     case auditUndo = "audit.undo"
     case watchControl = "watch.control"
     case shelfRegister = "shelf.register"
+    case extCommand = "ext.command"
+    case extRpc = "ext.rpc"
+    case extConsentResponse = "ext.consent_response"
 }
 
-/// Frames sent from Apple native client to Shion Server over WebSocket (or REST fallback for background APNs actions).
+/// Frames sent from Apple native client to Shion Server over WebSocket (or REST fallback).
 public struct ClientEnvelope: Codable, Sendable, Equatable {
     public let v: String
     /// Client-generated UUID for request correlation and idempotency.
@@ -183,6 +188,7 @@ public enum AttachmentRefSourceHint: String, Codable, Sendable, Equatable, CaseI
     case voiceMemo = "voice_memo"
     case screenshot = "screenshot"
     case referenceShelf = "reference_shelf"
+    case vpsLibrary = "vps_library"
 }
 
 public struct AttachmentRef: Codable, Sendable, Equatable {
@@ -212,6 +218,229 @@ public struct AttachmentRef: Codable, Sendable, Equatable {
     }
 }
 
+/// Slot 2 (Composer Context Pill): Local pre-focus window or companion snapshot attached directly to user prompt without an MCP roundtrip.
+public struct ContextAttachment: Codable, Sendable, Equatable {
+    /// Extension identifier, e.g. 'skysight'.
+    public let sourceExtId: String
+    public let pillId: String
+    public let label: String
+    public let iconSymbol: String?
+    /// Frozen pre-focus snapshot token captured before QuickAsk stole focus.
+    public let snapshotId: String?
+    /// When true, server wraps content in untrusted-context prompt-injection guardrails.
+    public let untrusted: Bool
+    public let contentText: String?
+    public let sourceAppBundleId: String?
+    public let sourceUrl: String?
+
+    public init(sourceExtId: String, pillId: String, label: String, iconSymbol: String? = nil, snapshotId: String? = nil, untrusted: Bool, contentText: String? = nil, sourceAppBundleId: String? = nil, sourceUrl: String? = nil) {
+        self.sourceExtId = sourceExtId
+        self.pillId = pillId
+        self.label = label
+        self.iconSymbol = iconSymbol
+        self.snapshotId = snapshotId
+        self.untrusted = untrusted
+        self.contentText = contentText
+        self.sourceAppBundleId = sourceAppBundleId
+        self.sourceUrl = sourceUrl
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case sourceExtId = "source_ext_id"
+        case pillId = "pill_id"
+        case label = "label"
+        case iconSymbol = "icon_symbol"
+        case snapshotId = "snapshot_id"
+        case untrusted = "untrusted"
+        case contentText = "content_text"
+        case sourceAppBundleId = "source_app_bundle_id"
+        case sourceUrl = "source_url"
+    }
+}
+
+public struct TimelineBlockItem: Codable, Sendable, Equatable {
+    public let itemId: String
+    public let timestampLabel: String
+    public let durationLabel: String?
+    public let title: String
+    public let subtitle: String?
+    public let iconSymbol: String?
+    public let badge: String?
+    public let deepLink: String?
+
+    public init(itemId: String, timestampLabel: String, durationLabel: String? = nil, title: String, subtitle: String? = nil, iconSymbol: String? = nil, badge: String? = nil, deepLink: String? = nil) {
+        self.itemId = itemId
+        self.timestampLabel = timestampLabel
+        self.durationLabel = durationLabel
+        self.title = title
+        self.subtitle = subtitle
+        self.iconSymbol = iconSymbol
+        self.badge = badge
+        self.deepLink = deepLink
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case itemId = "item_id"
+        case timestampLabel = "timestamp_label"
+        case durationLabel = "duration_label"
+        case title = "title"
+        case subtitle = "subtitle"
+        case iconSymbol = "icon_symbol"
+        case badge = "badge"
+        case deepLink = "deep_link"
+    }
+}
+
+public struct KeyValueBlockItem: Codable, Sendable, Equatable {
+    public let key: String
+    public let value: String
+    public let monospaced: Bool?
+
+    public init(key: String, value: String, monospaced: Bool? = nil) {
+        self.key = key
+        self.value = value
+        self.monospaced = monospaced
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case key = "key"
+        case value = "value"
+        case monospaced = "monospaced"
+    }
+}
+
+public struct DataTableBlockPayload: Codable, Sendable, Equatable {
+    public let columns: [String]
+    public let rows: [[String]]
+
+    public init(columns: [String], rows: [[String]]) {
+        self.columns = columns
+        self.rows = rows
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case columns = "columns"
+        case rows = "rows"
+    }
+}
+
+public enum MetricBlockItemTrend: String, Codable, Sendable, Equatable, CaseIterable {
+    case up = "up"
+    case down = "down"
+    case neutral = "neutral"
+}
+
+public struct MetricBlockItem: Codable, Sendable, Equatable {
+    public let label: String
+    public let value: String
+    public let delta: String?
+    public let trend: MetricBlockItemTrend?
+
+    public init(label: String, value: String, delta: String? = nil, trend: MetricBlockItemTrend? = nil) {
+        self.label = label
+        self.value = value
+        self.delta = delta
+        self.trend = trend
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case label = "label"
+        case value = "value"
+        case delta = "delta"
+        case trend = "trend"
+    }
+}
+
+public enum ShionUIBlockKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case timeline = "timeline"
+    case keyValueGrid = "key_value_grid"
+    case dataTable = "data_table"
+    case metricStrip = "metric_strip"
+}
+
+/// Slot 3 (Tier-1 Declarative Native UI): Rendered in 100% native SwiftUI across macOS 26 and iOS/iPadOS 26 with 0 WebKit overhead.
+public struct ShionUIBlock: Codable, Sendable, Equatable {
+    public let blockId: String
+    public let kind: ShionUIBlockKind
+    public let title: String?
+    public let timelineItems: [TimelineBlockItem]?
+    public let keyValues: [KeyValueBlockItem]?
+    public let dataTable: DataTableBlockPayload?
+    public let metrics: [MetricBlockItem]?
+
+    public init(blockId: String, kind: ShionUIBlockKind, title: String? = nil, timelineItems: [TimelineBlockItem]? = nil, keyValues: [KeyValueBlockItem]? = nil, dataTable: DataTableBlockPayload? = nil, metrics: [MetricBlockItem]? = nil) {
+        self.blockId = blockId
+        self.kind = kind
+        self.title = title
+        self.timelineItems = timelineItems
+        self.keyValues = keyValues
+        self.dataTable = dataTable
+        self.metrics = metrics
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case blockId = "block_id"
+        case kind = "kind"
+        case title = "title"
+        case timelineItems = "timeline_items"
+        case keyValues = "key_values"
+        case dataTable = "data_table"
+        case metrics = "metrics"
+    }
+}
+
+public struct McpAppCspPolicy: Codable, Sendable, Equatable {
+    public let connectDomains: [String]?
+    public let resourceDomains: [String]?
+    public let frameDomains: [String]?
+
+    public init(connectDomains: [String]? = nil, resourceDomains: [String]? = nil, frameDomains: [String]? = nil) {
+        self.connectDomains = connectDomains
+        self.resourceDomains = resourceDomains
+        self.frameDomains = frameDomains
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case connectDomains = "connect_domains"
+        case resourceDomains = "resource_domains"
+        case frameDomains = "frame_domains"
+    }
+}
+
+/// Slot 3 (Tier-2 Dynamic UI Escape Hatch): SEP-1865 ui:// widget mounted on-demand via macOS 26 / iOS 26 native SwiftUI WebView.
+public struct McpAppResourceDescriptor: Codable, Sendable, Equatable {
+    public let resourceUri: String
+    public let sourceExtId: String?
+    public let htmlContent: String
+    public let csp: McpAppCspPolicy?
+    public let toolName: String?
+    public let toolInputJson: String?
+    public let toolResultJson: String?
+    public let preferredHeight: Int?
+
+    public init(resourceUri: String, sourceExtId: String? = nil, htmlContent: String, csp: McpAppCspPolicy? = nil, toolName: String? = nil, toolInputJson: String? = nil, toolResultJson: String? = nil, preferredHeight: Int? = nil) {
+        self.resourceUri = resourceUri
+        self.sourceExtId = sourceExtId
+        self.htmlContent = htmlContent
+        self.csp = csp
+        self.toolName = toolName
+        self.toolInputJson = toolInputJson
+        self.toolResultJson = toolResultJson
+        self.preferredHeight = preferredHeight
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case resourceUri = "resource_uri"
+        case sourceExtId = "source_ext_id"
+        case htmlContent = "html_content"
+        case csp = "csp"
+        case toolName = "tool_name"
+        case toolInputJson = "tool_input_json"
+        case toolResultJson = "tool_result_json"
+        case preferredHeight = "preferred_height"
+    }
+}
+
 /// scratch threads auto-hide after 12h of inactivity while still distilling conclusions to Hindsight; pinned threads persist in sidebar.
 public enum ThreadCreatePayloadMode: String, Codable, Sendable, Equatable, CaseIterable {
     case scratch = "scratch"
@@ -226,14 +455,16 @@ public struct ThreadCreatePayload: Codable, Sendable, Equatable {
     public let primaryModel: ModelSlotId?
     public let initialPrompt: String?
     public let attachments: [AttachmentRef]?
+    public let contextAttachments: [ContextAttachment]?
 
-    public init(mode: ThreadCreatePayloadMode, title: String? = nil, domain: DomainTag? = nil, primaryModel: ModelSlotId? = nil, initialPrompt: String? = nil, attachments: [AttachmentRef]? = nil) {
+    public init(mode: ThreadCreatePayloadMode, title: String? = nil, domain: DomainTag? = nil, primaryModel: ModelSlotId? = nil, initialPrompt: String? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil) {
         self.mode = mode
         self.title = title
         self.domain = domain
         self.primaryModel = primaryModel
         self.initialPrompt = initialPrompt
         self.attachments = attachments
+        self.contextAttachments = contextAttachments
     }
 
     public enum CodingKeys: String, CodingKey {
@@ -243,6 +474,7 @@ public struct ThreadCreatePayload: Codable, Sendable, Equatable {
         case primaryModel = "primary_model"
         case initialPrompt = "initial_prompt"
         case attachments = "attachments"
+        case contextAttachments = "context_attachments"
     }
 }
 
@@ -252,17 +484,19 @@ public struct ThreadPromptPayload: Codable, Sendable, Equatable {
     public let branchId: String?
     public let content: String
     public let modelOverride: ModelSlotId?
-    /// When non-empty (e.g. ['claude-opus', 'gpt-codex', 'gemini-neon']), runs parallel perspectives and synthesizes agreement/divergence.
+    /// When non-empty, runs up to 3 subscription models in parallel and synthesizes agreement/divergence.
     public let compareModels: [ModelSlotId]?
     public let attachments: [AttachmentRef]?
+    public let contextAttachments: [ContextAttachment]?
 
-    public init(threadId: String, branchId: String? = nil, content: String, modelOverride: ModelSlotId? = nil, compareModels: [ModelSlotId]? = nil, attachments: [AttachmentRef]? = nil) {
+    public init(threadId: String, branchId: String? = nil, content: String, modelOverride: ModelSlotId? = nil, compareModels: [ModelSlotId]? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil) {
         self.threadId = threadId
         self.branchId = branchId
         self.content = content
         self.modelOverride = modelOverride
         self.compareModels = compareModels
         self.attachments = attachments
+        self.contextAttachments = contextAttachments
     }
 
     public enum CodingKeys: String, CodingKey {
@@ -272,6 +506,7 @@ public struct ThreadPromptPayload: Codable, Sendable, Equatable {
         case modelOverride = "model_override"
         case compareModels = "compare_models"
         case attachments = "attachments"
+        case contextAttachments = "context_attachments"
     }
 }
 
@@ -354,6 +589,469 @@ public struct ThreadArchivePayload: Codable, Sendable, Equatable {
     }
 }
 
+public enum InsightItemKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case problemGap = "problem_gap"
+    case researchIdea = "research_idea"
+    case workflowSuggestion = "workflow_suggestion"
+}
+
+public enum InsightItemStatus: String, Codable, Sendable, Equatable, CaseIterable {
+    case active = "active"
+    case exploring = "exploring"
+    case archived = "archived"
+    case promotedToExtension = "promoted_to_extension"
+}
+
+/// First-class Problem/Gap, Research Idea, or Workflow Automation Suggestion distilled from manual recordings, lectures, chat, or Skysight summaries.
+public struct InsightItem: Codable, Sendable, Equatable {
+    public let insightId: String
+    public let kind: InsightItemKind
+    public let domain: DomainTag
+    public let status: InsightItemStatus
+    public let pinned: Bool?
+    public let title: String
+    public let summary: String
+    public let markdownDetail: String?
+    public let userNote: String?
+    public let sourceThreadId: String?
+    public let sourceFileId: String?
+    public let sourceExtId: String?
+    public let evidence: [EvidenceCite]?
+    public let uiBlocks: [ShionUIBlock]?
+    public let suggestedExtensionName: String?
+    public let suggestedExtensionCode: String?
+    public let createdAt: String
+    public let updatedAt: String
+
+    public init(insightId: String, kind: InsightItemKind, domain: DomainTag, status: InsightItemStatus, pinned: Bool? = nil, title: String, summary: String, markdownDetail: String? = nil, userNote: String? = nil, sourceThreadId: String? = nil, sourceFileId: String? = nil, sourceExtId: String? = nil, evidence: [EvidenceCite]? = nil, uiBlocks: [ShionUIBlock]? = nil, suggestedExtensionName: String? = nil, suggestedExtensionCode: String? = nil, createdAt: String, updatedAt: String) {
+        self.insightId = insightId
+        self.kind = kind
+        self.domain = domain
+        self.status = status
+        self.pinned = pinned
+        self.title = title
+        self.summary = summary
+        self.markdownDetail = markdownDetail
+        self.userNote = userNote
+        self.sourceThreadId = sourceThreadId
+        self.sourceFileId = sourceFileId
+        self.sourceExtId = sourceExtId
+        self.evidence = evidence
+        self.uiBlocks = uiBlocks
+        self.suggestedExtensionName = suggestedExtensionName
+        self.suggestedExtensionCode = suggestedExtensionCode
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case insightId = "insight_id"
+        case kind = "kind"
+        case domain = "domain"
+        case status = "status"
+        case pinned = "pinned"
+        case title = "title"
+        case summary = "summary"
+        case markdownDetail = "markdown_detail"
+        case userNote = "user_note"
+        case sourceThreadId = "source_thread_id"
+        case sourceFileId = "source_file_id"
+        case sourceExtId = "source_ext_id"
+        case evidence = "evidence"
+        case uiBlocks = "ui_blocks"
+        case suggestedExtensionName = "suggested_extension_name"
+        case suggestedExtensionCode = "suggested_extension_code"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+}
+
+public enum InsightUpdatePayloadOperation: String, Codable, Sendable, Equatable, CaseIterable {
+    case setStatus = "set_status"
+    case setPinned = "set_pinned"
+    case updateNote = "update_note"
+    case promoteToThread = "promote_to_thread"
+    case promoteToExtension = "promote_to_extension"
+}
+
+public enum InsightUpdatePayloadStatus: String, Codable, Sendable, Equatable, CaseIterable {
+    case active = "active"
+    case exploring = "exploring"
+    case archived = "archived"
+    case promotedToExtension = "promoted_to_extension"
+}
+
+public struct InsightUpdatePayload: Codable, Sendable, Equatable {
+    public let insightId: String
+    public let operation: InsightUpdatePayloadOperation
+    public let status: InsightUpdatePayloadStatus?
+    public let pinned: Bool?
+    public let userNote: String?
+
+    public init(insightId: String, operation: InsightUpdatePayloadOperation, status: InsightUpdatePayloadStatus? = nil, pinned: Bool? = nil, userNote: String? = nil) {
+        self.insightId = insightId
+        self.operation = operation
+        self.status = status
+        self.pinned = pinned
+        self.userNote = userNote
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case insightId = "insight_id"
+        case operation = "operation"
+        case status = "status"
+        case pinned = "pinned"
+        case userNote = "user_note"
+    }
+}
+
+public enum LibraryFileItemMediaKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case pdf = "pdf"
+    case audio = "audio"
+    case office = "office"
+    case markdown = "markdown"
+    case image = "image"
+    case other = "other"
+}
+
+public enum LibraryFileItemIndexStatus: String, Codable, Sendable, Equatable, CaseIterable {
+    case uploading = "uploading"
+    case processing = "processing"
+    case indexed = "indexed"
+    case failed = "failed"
+}
+
+/// Unified VPS File Library item backed by /srv/shion-library (WebDAV + HTTP Range) and indexed via shion-hindsight built-in parsers.
+public struct LibraryFileItem: Codable, Sendable, Equatable {
+    public let fileId: String
+    public let filename: String
+    public let relativePath: String
+    public let mimeType: String
+    public let sizeBytes: Int
+    public let etag: String?
+    public let mediaKind: LibraryFileItemMediaKind
+    public let indexStatus: LibraryFileItemIndexStatus
+    public let pageCount: Int?
+    public let durationSeconds: Double?
+    public let summary: String?
+    public let transcriptMarkdown: String?
+    public let extractedInsightsCount: Int?
+    public let omnifocusTasksCount: Int?
+    /// Relative authenticated API path e.g. /api/v1/library/files/{file_id}/content supporting HTTP Range & ETag.
+    public let downloadPath: String?
+    public let webdavPath: String?
+    public let createdAt: String
+    public let updatedAt: String
+
+    public init(fileId: String, filename: String, relativePath: String, mimeType: String, sizeBytes: Int, etag: String? = nil, mediaKind: LibraryFileItemMediaKind, indexStatus: LibraryFileItemIndexStatus, pageCount: Int? = nil, durationSeconds: Double? = nil, summary: String? = nil, transcriptMarkdown: String? = nil, extractedInsightsCount: Int? = nil, omnifocusTasksCount: Int? = nil, downloadPath: String? = nil, webdavPath: String? = nil, createdAt: String, updatedAt: String) {
+        self.fileId = fileId
+        self.filename = filename
+        self.relativePath = relativePath
+        self.mimeType = mimeType
+        self.sizeBytes = sizeBytes
+        self.etag = etag
+        self.mediaKind = mediaKind
+        self.indexStatus = indexStatus
+        self.pageCount = pageCount
+        self.durationSeconds = durationSeconds
+        self.summary = summary
+        self.transcriptMarkdown = transcriptMarkdown
+        self.extractedInsightsCount = extractedInsightsCount
+        self.omnifocusTasksCount = omnifocusTasksCount
+        self.downloadPath = downloadPath
+        self.webdavPath = webdavPath
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case fileId = "file_id"
+        case filename = "filename"
+        case relativePath = "relative_path"
+        case mimeType = "mime_type"
+        case sizeBytes = "size_bytes"
+        case etag = "etag"
+        case mediaKind = "media_kind"
+        case indexStatus = "index_status"
+        case pageCount = "page_count"
+        case durationSeconds = "duration_seconds"
+        case summary = "summary"
+        case transcriptMarkdown = "transcript_markdown"
+        case extractedInsightsCount = "extracted_insights_count"
+        case omnifocusTasksCount = "omnifocus_tasks_count"
+        case downloadPath = "download_path"
+        case webdavPath = "webdav_path"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+}
+
+public struct LibraryDeletePayload: Codable, Sendable, Equatable {
+    public let fileId: String
+
+    public init(fileId: String) {
+        self.fileId = fileId
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case fileId = "file_id"
+    }
+}
+
+public struct LibraryDeletedPayload: Codable, Sendable, Equatable {
+    public let fileId: String
+
+    public init(fileId: String) {
+        self.fileId = fileId
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case fileId = "file_id"
+    }
+}
+
+public struct ExtensionCommandDescriptor: Codable, Sendable, Equatable {
+    public let commandId: String
+    public let label: String
+    public let iconSymbol: String?
+    public let destructive: Bool?
+
+    public init(commandId: String, label: String, iconSymbol: String? = nil, destructive: Bool? = nil) {
+        self.commandId = commandId
+        self.label = label
+        self.iconSymbol = iconSymbol
+        self.destructive = destructive
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case commandId = "command_id"
+        case label = "label"
+        case iconSymbol = "icon_symbol"
+        case destructive = "destructive"
+    }
+}
+
+public enum LoadedExtensionCapabilityStatus: String, Codable, Sendable, Equatable, CaseIterable {
+    case active = "active"
+    case paused = "paused"
+    case degraded = "degraded"
+}
+
+/// Slot 1 & Slot 3 capability manifest advertised by loaded server-side Pi extensions (e.g. extensions/skysight/).
+public struct LoadedExtensionCapability: Codable, Sendable, Equatable {
+    public let extId: String
+    public let displayName: String
+    public let version: String
+    public let status: LoadedExtensionCapabilityStatus
+    public let statusBadge: String?
+    public let iconSymbol: String?
+    /// Optional SMAppService LoginItem bundle ID managed by ShionMac, e.g. org.shion.mac.skysight-agent.
+    public let macSidecarBundleId: String?
+    public let hasPanel: Bool
+    /// Self-extension decay ledger score (auto-disables unused or repeatedly overridden auto-rules).
+    public let efficacyScore: Double?
+    public let commands: [ExtensionCommandDescriptor]?
+
+    public init(extId: String, displayName: String, version: String, status: LoadedExtensionCapabilityStatus, statusBadge: String? = nil, iconSymbol: String? = nil, macSidecarBundleId: String? = nil, hasPanel: Bool, efficacyScore: Double? = nil, commands: [ExtensionCommandDescriptor]? = nil) {
+        self.extId = extId
+        self.displayName = displayName
+        self.version = version
+        self.status = status
+        self.statusBadge = statusBadge
+        self.iconSymbol = iconSymbol
+        self.macSidecarBundleId = macSidecarBundleId
+        self.hasPanel = hasPanel
+        self.efficacyScore = efficacyScore
+        self.commands = commands
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case extId = "ext_id"
+        case displayName = "display_name"
+        case version = "version"
+        case status = "status"
+        case statusBadge = "status_badge"
+        case iconSymbol = "icon_symbol"
+        case macSidecarBundleId = "mac_sidecar_bundle_id"
+        case hasPanel = "has_panel"
+        case efficacyScore = "efficacy_score"
+        case commands = "commands"
+    }
+}
+
+public struct ServerCapabilitiesPayload: Codable, Sendable, Equatable {
+    public let extensions: [LoadedExtensionCapability]
+
+    public init(extensions: [LoadedExtensionCapability]) {
+        self.extensions = extensions
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case extensions = "extensions"
+    }
+}
+
+public struct ExtensionCommandInvokePayload: Codable, Sendable, Equatable {
+    public let extId: String
+    public let commandId: String
+    public let argsJson: String?
+
+    public init(extId: String, commandId: String, argsJson: String? = nil) {
+        self.extId = extId
+        self.commandId = commandId
+        self.argsJson = argsJson
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case extId = "ext_id"
+        case commandId = "command_id"
+        case argsJson = "args_json"
+    }
+}
+
+/// Generic bidirectional extension envelope so new paired extensions never modify core protocol schemas.
+public struct ExtensionRpcPayload: Codable, Sendable, Equatable {
+    public let extId: String
+    public let method: String
+    public let requestId: String?
+    public let paramsJson: String?
+
+    public init(extId: String, method: String, requestId: String? = nil, paramsJson: String? = nil) {
+        self.extId = extId
+        self.method = method
+        self.requestId = requestId
+        self.paramsJson = paramsJson
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case extId = "ext_id"
+        case method = "method"
+        case requestId = "request_id"
+        case paramsJson = "params_json"
+    }
+}
+
+/// Declarative cross-device extension panel state (e.g. Skysight 10min/6h Activity Timeline viewable on iPhone, iPad, and Mac).
+public struct ExtensionPanelStatePayload: Codable, Sendable, Equatable {
+    public let extId: String
+    public let title: String
+    public let subtitle: String?
+    public let statusBadge: String?
+    public let uiBlocks: [ShionUIBlock]?
+    public let mcpAppUi: McpAppResourceDescriptor?
+    public let updatedAt: String
+
+    public init(extId: String, title: String, subtitle: String? = nil, statusBadge: String? = nil, uiBlocks: [ShionUIBlock]? = nil, mcpAppUi: McpAppResourceDescriptor? = nil, updatedAt: String) {
+        self.extId = extId
+        self.title = title
+        self.subtitle = subtitle
+        self.statusBadge = statusBadge
+        self.uiBlocks = uiBlocks
+        self.mcpAppUi = mcpAppUi
+        self.updatedAt = updatedAt
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case extId = "ext_id"
+        case title = "title"
+        case subtitle = "subtitle"
+        case statusBadge = "status_badge"
+        case uiBlocks = "ui_blocks"
+        case mcpAppUi = "mcp_app_ui"
+        case updatedAt = "updated_at"
+    }
+}
+
+public struct LocalConsentFilterItem: Codable, Sendable, Equatable {
+    /// e.g. bundle ID com.tencent.xinWeChat
+    public let filterId: String
+    /// e.g. WeChat
+    public let label: String
+    public let iconSymbol: String?
+    public let defaultSelected: Bool
+
+    public init(filterId: String, label: String, iconSymbol: String? = nil, defaultSelected: Bool) {
+        self.filterId = filterId
+        self.label = label
+        self.iconSymbol = iconSymbol
+        self.defaultSelected = defaultSelected
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case filterId = "filter_id"
+        case label = "label"
+        case iconSymbol = "icon_symbol"
+        case defaultSelected = "default_selected"
+    }
+}
+
+/// Slot 4 (Local Physical-Presence Consent): Generic Mac authorization card with lock-screen auto-reject and per-App exclusion checkboxes.
+public struct LocalConsentRequestPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let extId: String
+    public let title: String
+    public let summary: String
+    public let timeRangeLabel: String?
+    public let scopeLabel: String?
+    public let requireUnlockedScreen: Bool
+    public let timeoutSeconds: Int
+    public let selectableFilters: [LocalConsentFilterItem]?
+
+    public init(requestId: String, extId: String, title: String, summary: String, timeRangeLabel: String? = nil, scopeLabel: String? = nil, requireUnlockedScreen: Bool, timeoutSeconds: Int, selectableFilters: [LocalConsentFilterItem]? = nil) {
+        self.requestId = requestId
+        self.extId = extId
+        self.title = title
+        self.summary = summary
+        self.timeRangeLabel = timeRangeLabel
+        self.scopeLabel = scopeLabel
+        self.requireUnlockedScreen = requireUnlockedScreen
+        self.timeoutSeconds = timeoutSeconds
+        self.selectableFilters = selectableFilters
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case requestId = "request_id"
+        case extId = "ext_id"
+        case title = "title"
+        case summary = "summary"
+        case timeRangeLabel = "time_range_label"
+        case scopeLabel = "scope_label"
+        case requireUnlockedScreen = "require_unlocked_screen"
+        case timeoutSeconds = "timeout_seconds"
+        case selectableFilters = "selectable_filters"
+    }
+}
+
+public enum LocalConsentResponsePayloadRejectedReason: String, Codable, Sendable, Equatable, CaseIterable {
+    case userDenied = "user_denied"
+    case screenLocked = "screen_locked"
+    case timeout = "timeout"
+}
+
+public struct LocalConsentResponsePayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let extId: String
+    public let approved: Bool
+    public let allowedFilterIds: [String]?
+    public let rejectedReason: LocalConsentResponsePayloadRejectedReason?
+
+    public init(requestId: String, extId: String, approved: Bool, allowedFilterIds: [String]? = nil, rejectedReason: LocalConsentResponsePayloadRejectedReason? = nil) {
+        self.requestId = requestId
+        self.extId = extId
+        self.approved = approved
+        self.allowedFilterIds = allowedFilterIds
+        self.rejectedReason = rejectedReason
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case requestId = "request_id"
+        case extId = "ext_id"
+        case approved = "approved"
+        case allowedFilterIds = "allowed_filter_ids"
+        case rejectedReason = "rejected_reason"
+    }
+}
+
 public enum CardResolvePayloadResolution: String, Codable, Sendable, Equatable, CaseIterable {
     case selectOption = "select_option"
     case approve = "approve"
@@ -362,15 +1060,13 @@ public enum CardResolvePayloadResolution: String, Codable, Sendable, Equatable, 
     case upgradeToThread = "upgrade_to_thread"
 }
 
-/// Identical payload used over WebSocket and over background REST POST /api/v1/cards/{card_id}/resolve from iOS/macOS APNs lock-screen actions.
+/// Used only for rare capability/sandbox grants or optional lock-screen APNs quick actions (all daily tasks flow directly to OmniFocus).
 public struct CardResolvePayload: Codable, Sendable, Equatable {
     public let cardId: String
-    /// Optional correlation ID when resolving a suspended Pi ctx.ui extension_ui_request.
     public let piUiRequestId: String?
     public let resolution: CardResolvePayloadResolution
     public let selectedOptionIds: [String]?
     public let userNote: String?
-    /// When true (or on rejection with reason), triggers Hindsight Retain + Reflect to update Mental Models.
     public let rememberPreference: Bool?
     public let snoozeUntil: String?
 
@@ -397,7 +1093,7 @@ public struct CardResolvePayload: Codable, Sendable, Equatable {
 
 public struct AuditUndoPayload: Codable, Sendable, Equatable {
     public let auditId: String
-    /// Optional feedback fed into Hindsight Mental Models so Shion avoids repeating the mistake.
+    /// Optional feedback fed into Hindsight Mental Models so Shion calibrates future routing.
     public let reason: String?
 
     public init(auditId: String, reason: String? = nil) {
@@ -475,15 +1171,22 @@ public struct ShelfRegisterPayload: Codable, Sendable, Equatable {
 public enum ServerEnvelopeType: String, Codable, Sendable, Equatable, CaseIterable {
     case serverWelcome = "server.welcome"
     case serverPresence = "server.presence"
+    case serverCapabilities = "server.capabilities"
     case serverError = "server.error"
     case threadStream = "thread.stream"
     case threadUpdated = "thread.updated"
+    case insightUpserted = "insight.upserted"
+    case libraryUpserted = "library.upserted"
+    case libraryDeleted = "library.deleted"
     case cardUpserted = "card.upserted"
     case cardResolved = "card.resolved"
     case auditRecorded = "audit.recorded"
     case auditUndone = "audit.undone"
     case watchUpserted = "watch.upserted"
     case shelfIndexed = "shelf.indexed"
+    case extPanelUpdated = "ext.panel_updated"
+    case extEvent = "ext.event"
+    case extConsentRequest = "ext.consent_request"
 }
 
 /// Frames pushed from Shion Server to Apple native client over WebSocket.
@@ -528,7 +1231,6 @@ public struct ModelSlotStatus: Codable, Sendable, Equatable {
     public let displayName: String
     public let provider: ModelSlotStatusProvider
     public let available: Bool
-    /// Optional window usage or auth expiry warning.
     public let quotaNote: String?
 
     public init(slotId: ModelSlotId, displayName: String, provider: ModelSlotStatusProvider, available: Bool, quotaNote: String? = nil) {
@@ -553,14 +1255,20 @@ public struct ServerWelcomePayload: Codable, Sendable, Equatable {
     public let pendingCardCount: Int
     public let activeWatchCount: Int
     public let recentUndoableCount: Int?
+    public let insightCount: Int?
+    public let libraryFileCount: Int?
     public let models: [ModelSlotStatus]
+    public let extensions: [LoadedExtensionCapability]?
 
-    public init(presence: ShionPresenceState, pendingCardCount: Int, activeWatchCount: Int, recentUndoableCount: Int? = nil, models: [ModelSlotStatus]) {
+    public init(presence: ShionPresenceState, pendingCardCount: Int, activeWatchCount: Int, recentUndoableCount: Int? = nil, insightCount: Int? = nil, libraryFileCount: Int? = nil, models: [ModelSlotStatus], extensions: [LoadedExtensionCapability]? = nil) {
         self.presence = presence
         self.pendingCardCount = pendingCardCount
         self.activeWatchCount = activeWatchCount
         self.recentUndoableCount = recentUndoableCount
+        self.insightCount = insightCount
+        self.libraryFileCount = libraryFileCount
         self.models = models
+        self.extensions = extensions
     }
 
     public enum CodingKeys: String, CodingKey {
@@ -568,7 +1276,10 @@ public struct ServerWelcomePayload: Codable, Sendable, Equatable {
         case pendingCardCount = "pending_card_count"
         case activeWatchCount = "active_watch_count"
         case recentUndoableCount = "recent_undoable_count"
+        case insightCount = "insight_count"
+        case libraryFileCount = "library_file_count"
         case models = "models"
+        case extensions = "extensions"
     }
 }
 
@@ -629,8 +1340,10 @@ public struct ThreadStreamPayload: Codable, Sendable, Equatable {
     public let toolName: String?
     public let toolSummary: String?
     public let recalledFactsCount: Int?
+    public let uiBlocks: [ShionUIBlock]?
+    public let mcpAppUi: McpAppResourceDescriptor?
 
-    public init(threadId: String, branchId: String, turnId: String, entryId: String? = nil, modelId: ModelSlotId, eventKind: ThreadStreamPayloadEventKind, delta: String? = nil, toolName: String? = nil, toolSummary: String? = nil, recalledFactsCount: Int? = nil) {
+    public init(threadId: String, branchId: String, turnId: String, entryId: String? = nil, modelId: ModelSlotId, eventKind: ThreadStreamPayloadEventKind, delta: String? = nil, toolName: String? = nil, toolSummary: String? = nil, recalledFactsCount: Int? = nil, uiBlocks: [ShionUIBlock]? = nil, mcpAppUi: McpAppResourceDescriptor? = nil) {
         self.threadId = threadId
         self.branchId = branchId
         self.turnId = turnId
@@ -641,6 +1354,8 @@ public struct ThreadStreamPayload: Codable, Sendable, Equatable {
         self.toolName = toolName
         self.toolSummary = toolSummary
         self.recalledFactsCount = recalledFactsCount
+        self.uiBlocks = uiBlocks
+        self.mcpAppUi = mcpAppUi
     }
 
     public enum CodingKeys: String, CodingKey {
@@ -654,6 +1369,8 @@ public struct ThreadStreamPayload: Codable, Sendable, Equatable {
         case toolName = "tool_name"
         case toolSummary = "tool_summary"
         case recalledFactsCount = "recalled_facts_count"
+        case uiBlocks = "ui_blocks"
+        case mcpAppUi = "mcp_app_ui"
     }
 }
 
@@ -688,22 +1405,22 @@ public struct ThreadSummary: Codable, Sendable, Equatable {
     public let mode: ThreadSummaryMode
     public let title: String
     public let domain: DomainTag
-    /// Editable rolling consensus summary produced by Pi compaction hook.
     public let pinnedConsensusSummary: String?
-    /// Present when this thread was instantiated by tapping 'Expand to Thread' on a ShionCard.
     public let originCardId: String?
+    public let originInsightId: String?
     public let activeBranchId: String
     public let branches: [ThreadBranchInfo]?
     public let autoArchiveAt: String?
     public let updatedAt: String
 
-    public init(threadId: String, mode: ThreadSummaryMode, title: String, domain: DomainTag, pinnedConsensusSummary: String? = nil, originCardId: String? = nil, activeBranchId: String, branches: [ThreadBranchInfo]? = nil, autoArchiveAt: String? = nil, updatedAt: String) {
+    public init(threadId: String, mode: ThreadSummaryMode, title: String, domain: DomainTag, pinnedConsensusSummary: String? = nil, originCardId: String? = nil, originInsightId: String? = nil, activeBranchId: String, branches: [ThreadBranchInfo]? = nil, autoArchiveAt: String? = nil, updatedAt: String) {
         self.threadId = threadId
         self.mode = mode
         self.title = title
         self.domain = domain
         self.pinnedConsensusSummary = pinnedConsensusSummary
         self.originCardId = originCardId
+        self.originInsightId = originInsightId
         self.activeBranchId = activeBranchId
         self.branches = branches
         self.autoArchiveAt = autoArchiveAt
@@ -717,6 +1434,7 @@ public struct ThreadSummary: Codable, Sendable, Equatable {
         case domain = "domain"
         case pinnedConsensusSummary = "pinned_consensus_summary"
         case originCardId = "origin_card_id"
+        case originInsightId = "origin_insight_id"
         case activeBranchId = "active_branch_id"
         case branches = "branches"
         case autoArchiveAt = "auto_archive_at"
@@ -729,7 +1447,6 @@ public struct CardOption: Codable, Sendable, Equatable {
     public let label: String
     public let subtitle: String?
     public let recommended: Bool?
-    /// Human-readable preview of the exact state mutation that will execute if selected.
     public let effectPreview: String?
 
     public init(optionId: String, label: String, subtitle: String? = nil, recommended: Bool? = nil, effectPreview: String? = nil) {
@@ -755,8 +1472,10 @@ public enum EvidenceCiteSourceType: String, Codable, Sendable, Equatable, CaseIt
     case icloudCalendar = "icloud_calendar"
     case audioRecording = "audio_recording"
     case referenceShelf = "reference_shelf"
+    case vpsLibrary = "vps_library"
     case zotero = "zotero"
     case notion = "notion"
+    case skysight = "skysight"
     case webResearch = "web_research"
 }
 
@@ -764,14 +1483,19 @@ public struct EvidenceCite: Codable, Sendable, Equatable {
     public let sourceType: EvidenceCiteSourceType
     public let label: String
     public let snippet: String?
-    /// For audio citations, e.g. '14:22-15:08 (Astra Fine-Listen Verified)'.
+    public let fileId: String?
+    public let pageNumber: Int?
+    public let seekSeconds: Double?
     public let timestampRange: String?
     public let deepLink: String?
 
-    public init(sourceType: EvidenceCiteSourceType, label: String, snippet: String? = nil, timestampRange: String? = nil, deepLink: String? = nil) {
+    public init(sourceType: EvidenceCiteSourceType, label: String, snippet: String? = nil, fileId: String? = nil, pageNumber: Int? = nil, seekSeconds: Double? = nil, timestampRange: String? = nil, deepLink: String? = nil) {
         self.sourceType = sourceType
         self.label = label
         self.snippet = snippet
+        self.fileId = fileId
+        self.pageNumber = pageNumber
+        self.seekSeconds = seekSeconds
         self.timestampRange = timestampRange
         self.deepLink = deepLink
     }
@@ -780,6 +1504,9 @@ public struct EvidenceCite: Codable, Sendable, Equatable {
         case sourceType = "source_type"
         case label = "label"
         case snippet = "snippet"
+        case fileId = "file_id"
+        case pageNumber = "page_number"
+        case seekSeconds = "seek_seconds"
         case timestampRange = "timestamp_range"
         case deepLink = "deep_link"
     }
@@ -827,7 +1554,7 @@ public enum ShionCardStatus: String, Codable, Sendable, Equatable, CaseIterable 
     case upgradedToThread = "upgraded_to_thread"
 }
 
-/// Unified actionable card in Shion's Inbox. Never creates a chat Thread unless the user explicitly chooses 'upgrade_to_thread'.
+/// Reserved solely for rare sandbox capability grants (extension_approval) or optional APNs lock-screen micro-choices; regular tasks go directly to OmniFocus.
 public struct ShionCard: Codable, Sendable, Equatable {
     public let cardId: String
     public let piUiRequestId: String?
@@ -837,11 +1564,11 @@ public struct ShionCard: Codable, Sendable, Equatable {
     public let status: ShionCardStatus
     public let title: String
     public let summary: String
-    /// Concise trigger explanation showing why this card surfaced now.
     public let whyNow: String?
     public let options: [CardOption]?
     public let evidence: [EvidenceCite]?
-    /// Optional rich breakdown, comparison table, or unified diff (for formatting checks and extension_approval).
+    public let uiBlocks: [ShionUIBlock]?
+    public let mcpAppUi: McpAppResourceDescriptor?
     public let markdownDetail: String?
     public let extensionManifest: ExtensionPermissionManifest?
     public let extensionTestPassed: Bool?
@@ -849,7 +1576,7 @@ public struct ShionCard: Codable, Sendable, Equatable {
     public let dueBy: String?
     public let createdAt: String
 
-    public init(cardId: String, piUiRequestId: String? = nil, kind: ShionCardKind, domain: DomainTag, priority: ShionCardPriority? = nil, status: ShionCardStatus, title: String, summary: String, whyNow: String? = nil, options: [CardOption]? = nil, evidence: [EvidenceCite]? = nil, markdownDetail: String? = nil, extensionManifest: ExtensionPermissionManifest? = nil, extensionTestPassed: Bool? = nil, spawnedThreadId: String? = nil, dueBy: String? = nil, createdAt: String) {
+    public init(cardId: String, piUiRequestId: String? = nil, kind: ShionCardKind, domain: DomainTag, priority: ShionCardPriority? = nil, status: ShionCardStatus, title: String, summary: String, whyNow: String? = nil, options: [CardOption]? = nil, evidence: [EvidenceCite]? = nil, uiBlocks: [ShionUIBlock]? = nil, mcpAppUi: McpAppResourceDescriptor? = nil, markdownDetail: String? = nil, extensionManifest: ExtensionPermissionManifest? = nil, extensionTestPassed: Bool? = nil, spawnedThreadId: String? = nil, dueBy: String? = nil, createdAt: String) {
         self.cardId = cardId
         self.piUiRequestId = piUiRequestId
         self.kind = kind
@@ -861,6 +1588,8 @@ public struct ShionCard: Codable, Sendable, Equatable {
         self.whyNow = whyNow
         self.options = options
         self.evidence = evidence
+        self.uiBlocks = uiBlocks
+        self.mcpAppUi = mcpAppUi
         self.markdownDetail = markdownDetail
         self.extensionManifest = extensionManifest
         self.extensionTestPassed = extensionTestPassed
@@ -881,6 +1610,8 @@ public struct ShionCard: Codable, Sendable, Equatable {
         case whyNow = "why_now"
         case options = "options"
         case evidence = "evidence"
+        case uiBlocks = "ui_blocks"
+        case mcpAppUi = "mcp_app_ui"
         case markdownDetail = "markdown_detail"
         case extensionManifest = "extension_manifest"
         case extensionTestPassed = "extension_test_passed"
@@ -894,16 +1625,23 @@ public enum SilentAuditEntryTargetSystem: String, Codable, Sendable, Equatable, 
     case omnifocus = "omnifocus"
     case icloudShionSubcalendar = "icloud_shion_subcalendar"
     case watchRegistry = "watch_registry"
+    case notion = "notion"
+    case vpsLibrary = "vps_library"
+    case `extension` = "extension"
 }
 
 public enum SilentAuditEntryActionType: String, Codable, Sendable, Equatable, CaseIterable {
     case inboxFiled = "inbox_filed"
     case taggedTaskCreated = "tagged_task_created"
+    case omnifocusPendingRouted = "omnifocus_pending_routed"
+    case lectureHomeworkExtracted = "lecture_homework_extracted"
+    case directCommandExecuted = "direct_command_executed"
     case tentativeEventCreated = "tentative_event_created"
     case watchStarted = "watch_started"
+    case extensionRuleDecayed = "extension_rule_decayed"
 }
 
-/// Audit log of Tier-1 silent reversible actions (strictly restricted to OmniFocus Inbox filing, #Shion task creation, and Shion sub-calendar entries).
+/// Reversible operation audit strip entry supporting 1-click Undo.
 public struct SilentAuditEntry: Codable, Sendable, Equatable {
     public let auditId: String
     public let targetSystem: SilentAuditEntryTargetSystem
@@ -982,14 +1720,12 @@ public enum LongHorizonWatchStatus: String, Codable, Sendable, Equatable, CaseIt
     case cancelled = "cancelled"
 }
 
-/// Backed by @earendil-works/pi-durable checkpoints. Tracks multi-month sagas like academic journal submissions or monthly point tiers.
 public struct LongHorizonWatch: Codable, Sendable, Equatable {
     public let watchId: String
     public let domain: DomainTag
     public let title: String
     public let status: LongHorizonWatchStatus
     public let stages: [WatchStage]
-    /// Human-readable event or fallback timer conditions that wake this watch.
     public let wakeConditions: [String]
     public let linkedOmnifocusTaskId: String?
     public let lastCheckedAt: String?
@@ -1037,7 +1773,6 @@ public struct ReferenceDocument: Codable, Sendable, Equatable {
     public let category: ReferenceDocumentCategory
     public let validFrom: String?
     public let validUntil: String?
-    /// Number of structured deadline/rule anchors extracted for Set-Diff Reconciliation.
     public let extractedAnchorsCount: Int
     public let indexedAt: String
 
@@ -1059,6 +1794,43 @@ public struct ReferenceDocument: Codable, Sendable, Equatable {
         case validUntil = "valid_until"
         case extractedAnchorsCount = "extracted_anchors_count"
         case indexedAt = "indexed_at"
+    }
+}
+
+/// Typed REST response returned by GET /api/v1/bootstrap on initial client sync.
+public struct BootstrapSnapshotResponse: Codable, Sendable, Equatable {
+    public let welcome: ServerWelcomePayload
+    public let threads: [ThreadSummary]
+    public let insights: [InsightItem]
+    public let libraryFiles: [LibraryFileItem]
+    public let audits: [SilentAuditEntry]
+    public let cards: [ShionCard]
+    public let watches: [LongHorizonWatch]
+    public let documents: [ReferenceDocument]?
+    public let extensionPanels: [ExtensionPanelStatePayload]
+
+    public init(welcome: ServerWelcomePayload, threads: [ThreadSummary], insights: [InsightItem], libraryFiles: [LibraryFileItem], audits: [SilentAuditEntry], cards: [ShionCard], watches: [LongHorizonWatch], documents: [ReferenceDocument]? = nil, extensionPanels: [ExtensionPanelStatePayload]) {
+        self.welcome = welcome
+        self.threads = threads
+        self.insights = insights
+        self.libraryFiles = libraryFiles
+        self.audits = audits
+        self.cards = cards
+        self.watches = watches
+        self.documents = documents
+        self.extensionPanels = extensionPanels
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case welcome = "welcome"
+        case threads = "threads"
+        case insights = "insights"
+        case libraryFiles = "library_files"
+        case audits = "audits"
+        case cards = "cards"
+        case watches = "watches"
+        case documents = "documents"
+        case extensionPanels = "extension_panels"
     }
 }
 
@@ -1146,7 +1918,6 @@ public struct ApnsNotificationPayloadShion: Codable, Sendable, Equatable {
     public let cardId: String
     public let piUiRequestId: String?
     public let kind: ApnsNotificationPayloadShionKind
-    /// Up to 3 quick options rendered dynamically by iOS Notification Service/Content Extension.
     public let quickActions: [ApnsNotificationPayloadShionQuickActionsItem]
 
     public init(cardId: String, piUiRequestId: String? = nil, kind: ApnsNotificationPayloadShionKind, quickActions: [ApnsNotificationPayloadShionQuickActionsItem]) {

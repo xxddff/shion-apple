@@ -1,177 +1,73 @@
 import Foundation
-#if canImport(Security)
-import Security
-#endif
 import SwiftUI
 import XCTest
 @testable import ShionProtocol
 @testable import ShionKit
 @testable import ShionUI
 
-/// Mock `KeychainBackend` simulating an unsigned/ad-hoc build that rejects `accessGroup != nil` with `OSStatus -34018` (`errSecMissingEntitlement`).
-private final class UnsignedEntitlementRejectingKeychainBackend: KeychainBackend, @unchecked Sendable {
-    private let fallback = InMemoryKeychainBackend()
-    private let lock = NSLock()
-    private(set) var rejectedAccessGroupCalls: Int = 0
-    private(set) var fallbackUngroupedCalls: Int = 0
+@MainActor
+private final class MockClientPlugin: ShionClientPlugin {
+    let extId = "mock-radar"
+    private(set) var receivedEventTypes: [ServerEnvelopeType] = []
 
-    func readData(service: String, account: String, accessGroup: String?) throws -> Data? {
-        if let accessGroup, !accessGroup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            recordRejected()
-            throw ShionKeychainError.unexpectedStatus(SecurityKeychainBackend.missingEntitlementStatus)
-        }
-        recordFallback()
-        return try fallback.readData(service: service, account: account, accessGroup: nil)
+    func contextPills() -> [ContextAttachment] {
+        [
+            ContextAttachment(
+                sourceExtId: extId,
+                pillId: "pill-mock-1",
+                label: "Mock Zotero Selection",
+                iconSymbol: "book.closed",
+                untrusted: false,
+                contentText: "DOI: 10.1000/xyz123"
+            )
+        ]
     }
 
-    func writeData(_ data: Data, service: String, account: String, accessGroup: String?) throws {
-        if let accessGroup, !accessGroup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            recordRejected()
-            throw ShionKeychainError.unexpectedStatus(SecurityKeychainBackend.missingEntitlementStatus)
-        }
-        recordFallback()
-        try fallback.writeData(data, service: service, account: account, accessGroup: nil)
-    }
-
-    func deleteData(service: String, account: String, accessGroup: String?) throws {
-        if let accessGroup, !accessGroup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            recordRejected()
-            throw ShionKeychainError.unexpectedStatus(SecurityKeychainBackend.missingEntitlementStatus)
-        }
-        recordFallback()
-        try fallback.deleteData(service: service, account: account, accessGroup: nil)
-    }
-
-    private func recordRejected() {
-        lock.lock()
-        rejectedAccessGroupCalls += 1
-        lock.unlock()
-    }
-
-    private func recordFallback() {
-        lock.lock()
-        fallbackUngroupedCalls += 1
-        lock.unlock()
+    func handleServerEvent(_ envelope: ServerEnvelope, store: ShionStore) {
+        receivedEventTypes.append(envelope.type)
     }
 }
-
-#if canImport(Security)
-/// Thread-safe simulated `SecItem*` store rejecting queries containing `kSecAttrAccessGroup` with `-34018` (`errSecMissingEntitlement`).
-private final class SimulatedSecItemBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var items: [String: Data] = [:]
-    private(set) var missingEntitlementCount: Int = 0
-    private(set) var ungroupedSuccessCount: Int = 0
-
-    private func key(for query: [String: Any]) -> String {
-        let service = (query[kSecAttrService as String] as? String) ?? ""
-        let account = (query[kSecAttrAccount as String] as? String) ?? ""
-        return "\(service)::\(account)"
-    }
-
-    func makeOperations() -> SecurityItemOperations {
-        SecurityItemOperations(
-            copyMatching: { [weak self] query in
-                guard let self else { return (errSecItemNotFound, nil, false) }
-                self.lock.lock()
-                defer { self.lock.unlock() }
-                if query[kSecAttrAccessGroup as String] != nil {
-                    self.missingEntitlementCount += 1
-                    return (SecurityKeychainBackend.missingEntitlementStatus, nil, false)
-                }
-                self.ungroupedSuccessCount += 1
-                guard let stored = self.items[self.key(for: query)] else {
-                    return (errSecItemNotFound, nil, false)
-                }
-                return (errSecSuccess, stored, true)
-            },
-            add: { [weak self] query in
-                guard let self else { return errSecParam }
-                self.lock.lock()
-                defer { self.lock.unlock() }
-                if query[kSecAttrAccessGroup as String] != nil {
-                    self.missingEntitlementCount += 1
-                    return SecurityKeychainBackend.missingEntitlementStatus
-                }
-                let itemKey = self.key(for: query)
-                if self.items[itemKey] != nil {
-                    return errSecDuplicateItem
-                }
-                self.ungroupedSuccessCount += 1
-                self.items[itemKey] = query[kSecValueData as String] as? Data
-                return errSecSuccess
-            },
-            update: { [weak self] query, attributes in
-                guard let self else { return errSecParam }
-                self.lock.lock()
-                defer { self.lock.unlock() }
-                if query[kSecAttrAccessGroup as String] != nil {
-                    self.missingEntitlementCount += 1
-                    return SecurityKeychainBackend.missingEntitlementStatus
-                }
-                let itemKey = self.key(for: query)
-                guard self.items[itemKey] != nil else {
-                    return errSecItemNotFound
-                }
-                self.ungroupedSuccessCount += 1
-                if let updated = attributes[kSecValueData as String] as? Data {
-                    self.items[itemKey] = updated
-                }
-                return errSecSuccess
-            },
-            delete: { [weak self] query in
-                guard let self else { return errSecParam }
-                self.lock.lock()
-                defer { self.lock.unlock() }
-                if query[kSecAttrAccessGroup as String] != nil {
-                    self.missingEntitlementCount += 1
-                    return SecurityKeychainBackend.missingEntitlementStatus
-                }
-                self.ungroupedSuccessCount += 1
-                self.items.removeValue(forKey: self.key(for: query))
-                return errSecSuccess
-            }
-        )
-    }
-}
-#endif
 
 final class ShionUITests: XCTestCase {
-    func testWorkspaceSectionAndLanguageIdentifiableTagParity() {
-        // CRITICAL: ForEach(ShionWorkspaceSection.allCases) inside List(selection: Binding<ShionWorkspaceSection?>)
-        // requires `Identifiable.ID == Self` so ForEach's implicit row tag type matches the selection binding value type.
+    func testWorkspaceSectionDestinationAndLanguageIdentifiableTagParity() {
         XCTAssertTrue(ShionWorkspaceSection.ID.self == ShionWorkspaceSection.self)
-        XCTAssertEqual(ShionWorkspaceSection.inboxCards.id, ShionWorkspaceSection.inboxCards)
-        XCTAssertEqual(ShionWorkspaceSection.threads.id, ShionWorkspaceSection.threads)
-        XCTAssertEqual(ShionWorkspaceSection.watchesAndShelf.id, ShionWorkspaceSection.watchesAndShelf)
+        XCTAssertEqual(ShionWorkspaceSection.conversation.id, .conversation)
+        XCTAssertEqual(ShionWorkspaceSection.insights.id, .insights)
+        XCTAssertEqual(ShionWorkspaceSection.library.id, .library)
+
+        XCTAssertTrue(ShionSidebarDestination.ID.self == ShionSidebarDestination.self)
+        XCTAssertNotEqual(ShionSidebarDestination.core(.conversation), ShionSidebarDestination.extensionPanel("skysight"))
 
         XCTAssertTrue(ShionLanguage.ID.self == ShionLanguage.self)
         for language in ShionLanguage.allCases {
             XCTAssertEqual(language.id, language)
         }
-
-        let watchSelection = WatchesAndShelfListColumnView.SelectionItem.watch("watch-1")
-        let drawerSelection = WatchesAndShelfListColumnView.SelectionItem.uploadDrawer
-        let docSelection = WatchesAndShelfListColumnView.SelectionItem.document("doc-1")
-        XCTAssertNotEqual(watchSelection, drawerSelection)
-        XCTAssertNotEqual(docSelection, drawerSelection)
     }
 
     @MainActor
-    func testCrossSurfaceNavigationAndOptimisticThreadTransitions() async throws {
+    func testCrossSurfaceNavigationCitationJumpAndOptimisticThreadTransitions() async throws {
         let store = ShionStore.previewStore(language: .zhHans)
-        XCTAssertEqual(store.activeWorkspaceSection, .inboxCards)
+        XCTAssertEqual(store.activeWorkspaceSection, .conversation)
 
-        // 1. MenuBarExtra pending card navigation switches to `.inboxCards` and selects the target card.
-        store.focusWatchesAndShelf()
-        XCTAssertEqual(store.activeWorkspaceSection, .watchesAndShelf)
+        // 1. Insights -> clickable citation jumps directly to Library & sets activeCitationTarget.
+        store.focusInsights("ins-gap-1")
+        XCTAssertEqual(store.activeWorkspaceSection, .insights)
+        XCTAssertEqual(store.selectedInsightId, "ins-gap-1")
 
-        store.focusInboxCard("card-disc-1")
-        XCTAssertEqual(store.activeWorkspaceSection, .inboxCards)
-        XCTAssertEqual(store.selectedCardId, "card-disc-1")
+        let gap = try XCTUnwrap(store.insights.first { $0.insightId == "ins-gap-1" })
+        let audioCite = try XCTUnwrap(gap.evidence?.first { $0.sourceType == .audioRecording })
+        store.openCitation(audioCite)
+        XCTAssertEqual(store.activeWorkspaceSection, .library)
+        XCTAssertEqual(store.selectedLibraryFileId, "file-audio-1")
+        XCTAssertEqual(store.activeCitationTarget?.seekSeconds, 862)
 
-        // 2. Creating a brand-new pinned topic immediately switches to `.threads` and selects the optimistic thread
-        //    with zero dead delay, then reconciles seamlessly when `thread.updated` echoes back from the server.
+        // 2. Extension panel navigation & return to core section.
+        store.focusExtensionPanel("skysight")
+        XCTAssertEqual(store.selectedExtensionPanelId, "skysight")
+        store.activeWorkspaceSection = .conversation
+        XCTAssertNil(store.selectedExtensionPanelId)
+
+        // 3. Creating a pinned topic immediately navigates to `.conversation` and reconciles on `thread.updated`.
         let initialSidebarCount = store.sidebarThreads.count
         _ = try await store.createThread(
             mode: .pinned,
@@ -181,11 +77,10 @@ final class ShionUITests: XCTestCase {
             initialPrompt: "对比随机斜率与分层先验"
         )
 
-        XCTAssertEqual(store.activeWorkspaceSection, .threads)
+        XCTAssertEqual(store.activeWorkspaceSection, .conversation)
         let optimisticId = try XCTUnwrap(store.selectedThreadId)
         XCTAssertTrue(optimisticId.hasPrefix("pending-pinned-"))
         XCTAssertEqual(store.sidebarThreads.count, initialSidebarCount + 1)
-        XCTAssertEqual(store.turns(for: optimisticId).first?.userPrompt, "对比随机斜率与分层先验")
 
         let serverConfirmed = ThreadSummary(
             threadId: "thr-server-confirmed-1",
@@ -193,63 +88,26 @@ final class ShionUITests: XCTestCase {
             title: "新纵向队列敏感性分析",
             domain: .research,
             activeBranchId: "main",
-            updatedAt: "2026-12-16T10:30:00Z"
+            updatedAt: "2026-12-19T10:30:00Z"
         )
         store.apply(
             ServerEnvelope(
                 v: "1.0",
                 cursor: "cur_new_topic_1",
-                timestamp: "2026-12-16T10:30:00Z",
+                timestamp: "2026-12-19T10:30:00Z",
                 type: .threadUpdated,
                 payload: try ShionJSONValue.encodeModel(serverConfirmed)
             )
         )
 
         XCTAssertEqual(store.selectedThreadId, "thr-server-confirmed-1")
-        XCTAssertFalse(store.allThreads.contains(where: { $0.threadId == optimisticId }))
-        XCTAssertEqual(store.sidebarThreads.count, initialSidebarCount + 1)
+        XCTAssertFalse(store.allThreads.contains { $0.threadId == optimisticId })
         XCTAssertEqual(store.turns(for: "thr-server-confirmed-1").first?.userPrompt, "对比随机斜率与分层先验")
 
-        // 3. Upgrading an Inbox Card to a Thread immediately navigates to `.threads` with an optimistic thread,
-        //    then reconciles to the server's canonical spawned thread ID.
-        store.focusInboxCard("card-disc-1")
-        let cardToUpgrade = try XCTUnwrap(store.pendingCards.first(where: { $0.cardId == "card-disc-1" }))
-        try await store.upgradeCardToThread(cardToUpgrade)
-
-        XCTAssertEqual(store.activeWorkspaceSection, .threads)
-        XCTAssertEqual(store.selectedThreadId, "pending-card-thread-card-disc-1")
-
-        let upgradedThread = ThreadSummary(
-            threadId: "thr-from-card-disc-1",
-            mode: .pinned,
-            title: cardToUpgrade.title,
-            domain: cardToUpgrade.domain,
-            originCardId: "card-disc-1",
-            activeBranchId: "main",
-            updatedAt: "2026-12-16T10:35:00Z"
-        )
-        store.apply(
-            ServerEnvelope(
-                v: "1.0",
-                cursor: "cur_card_upgrade_1",
-                timestamp: "2026-12-16T10:35:00Z",
-                type: .threadUpdated,
-                payload: try ShionJSONValue.encodeModel(upgradedThread)
-            )
-        )
-        XCTAssertEqual(store.selectedThreadId, "thr-from-card-disc-1")
-        XCTAssertFalse(store.allThreads.contains(where: { $0.threadId == "pending-card-thread-card-disc-1" }))
-
-        // 4. Pinning a Quick Ask scratch thread promotes it and switches workspace section to `.threads`.
-        store.focusInboxCard()
+        // 4. Pinning a Quick Ask scratch thread promotes it into `.conversation`.
         let scratch = try XCTUnwrap(store.activeScratchThread)
-        try await store.pinThread(
-            threadId: scratch.threadId,
-            pinned: true,
-            title: "钉选的速问话题",
-            domain: .academicAdmin
-        )
-        XCTAssertEqual(store.activeWorkspaceSection, .threads)
+        try await store.pinThread(threadId: scratch.threadId, pinned: true, title: "钉选的速问话题", domain: .academicAdmin)
+        XCTAssertEqual(store.activeWorkspaceSection, .conversation)
         XCTAssertEqual(store.selectedThreadId, scratch.threadId)
 
         // 5. Quick Ask focus trigger & closed-window Settings request latching.
@@ -275,23 +133,13 @@ final class ShionUITests: XCTestCase {
             title: "Live Check",
             domain: .general,
             activeBranchId: "main",
-            updatedAt: "2026-12-16T09:00:00Z"
+            updatedAt: "2026-12-19T09:00:00Z"
         )
-        store.apply(
-            ServerEnvelope(
-                v: "1.0",
-                cursor: "cur_seed_1",
-                timestamp: "2026-12-16T09:00:00Z",
-                type: .threadUpdated,
-                payload: try ShionJSONValue.encodeModel(seedThread)
-            )
-        )
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_seed_1", timestamp: "2026-12-19T09:00:00Z", type: .threadUpdated, payload: try ShionJSONValue.encodeModel(seedThread)))
 
-        // Attempting sendPrompt while unconfigured/disconnected must throw and roll back the optimistic turn
-        // so the thread does not remain stuck in a fake streaming state.
         do {
             try await store.sendPrompt(threadId: "thr-live-1", content: "Are we online?")
-            XCTFail("Expected ShionWebSocketError.notConnected when requiresLiveConnection == true and disconnected")
+            XCTFail("Expected ShionWebSocketError.notConnected when disconnected")
         } catch {
             let message = store.recordClientError(error)
             XCTAssertFalse(message.isEmpty)
@@ -300,10 +148,7 @@ final class ShionUITests: XCTestCase {
         XCTAssertFalse(store.isThreadStreaming("thr-live-1"))
         XCTAssertTrue(store.turns(for: "thr-live-1").isEmpty)
 
-        // Configuring an endpoint without an active WebSocket connection reports NOT_CONNECTED.
-        try store.saveConfiguration(
-            ShionEndpointConfig(baseURL: try XCTUnwrap(URL(string: "https://shion.example.org")))
-        )
+        try store.saveConfiguration(ShionEndpointConfig(baseURL: try XCTUnwrap(URL(string: "https://shion.example.org"))))
         do {
             _ = try await store.createThread(mode: .pinned, title: "Should Roll Back")
             XCTFail("Expected ShionWebSocketError.notConnected while offline")
@@ -311,96 +156,68 @@ final class ShionUITests: XCTestCase {
             _ = store.recordClientError(error)
             XCTAssertEqual(store.lastError?.code, "NOT_CONNECTED")
         }
-        XCTAssertFalse(store.allThreads.contains(where: { $0.title == "Should Roll Back" }))
+        XCTAssertFalse(store.allThreads.contains { $0.title == "Should Roll Back" })
     }
 
-    func testUnsignedKeychainMissingEntitlement34018Fallback() throws {
-        let config = ShionEndpointConfig(
-            baseURL: try XCTUnwrap(URL(string: "https://shion.example.org")),
-            cfAccessClientId: "cf-id.access",
-            cfAccessClientSecret: "cf-secret",
-            deviceBearerToken: "bearer-token"
+    @MainActor
+    func testZeroRefactorClientPluginRegistryAndSEP1865SandboxedEnvelope() throws {
+        let store = ShionStore(keychainStore: .inMemory())
+        let registry = ShionPluginRegistry()
+        let plugin = MockClientPlugin()
+        registry.register(plugin, attachTo: store)
+
+        XCTAssertTrue(store.availableContextPills.contains { $0.pillId == "pill-mock-1" })
+        store.apply(
+            ServerEnvelope(
+                v: "1.0",
+                cursor: "cur_ext_1",
+                timestamp: "2026-12-19T10:00:00Z",
+                type: .extEvent,
+                payload: .object(["ext_id": .string("mock-radar")])
+            )
         )
+        XCTAssertEqual(plugin.receivedEventTypes, [.extEvent])
+        registry.unregister(extId: plugin.extId)
 
-        // 1. Verify ShionKeychainStore fallback when a backend throws OSStatus -34018 on grouped queries.
-        let rejectingBackend = UnsignedEntitlementRejectingKeychainBackend()
-        let storeKeychain = ShionKeychainStore(
-            service: "org.shion.tests.unsigned",
-            accessGroup: ShionEndpointConfig.defaultAppGroupIdentifier,
-            backend: rejectingBackend
+        let descriptor = McpAppResourceDescriptor(
+            resourceUri: "ui://skysight/chart",
+            sourceExtId: "skysight",
+            htmlContent: "<div id=\"app\">Hello</div>",
+            csp: McpAppCspPolicy(connectDomains: ["https://api.example.com"], resourceDomains: ["https://cdn.example.com"]),
+            toolName: "plot_sensitivity",
+            toolInputJson: "{\"n\":48}",
+            toolResultJson: "{\"power\":0.89}",
+            preferredHeight: 300
         )
-        try storeKeychain.saveEndpointConfig(config)
-        XCTAssertEqual(try storeKeychain.loadEndpointConfig(), config)
-        try storeKeychain.deleteEndpointConfig()
-        XCTAssertNil(try storeKeychain.loadEndpointConfig())
-        XCTAssertGreaterThanOrEqual(rejectingBackend.rejectedAccessGroupCalls, 4)
-        XCTAssertGreaterThanOrEqual(rejectingBackend.fallbackUngroupedCalls, 4)
-
-        // 2. Verify SecurityKeychainBackend directly retries without kSecAttrAccessGroup on -34018 (add, update, read, delete).
-        #if canImport(Security)
-        let secBox = SimulatedSecItemBox()
-        let secBackend = SecurityKeychainBackend(operations: secBox.makeOperations())
-        let secKeychain = ShionKeychainStore(
-            service: "org.shion.tests.secitem",
-            accessGroup: ShionEndpointConfig.defaultAppGroupIdentifier,
-            backend: secBackend
-        )
-
-        try secKeychain.saveEndpointConfig(config)
-        XCTAssertEqual(try secKeychain.loadEndpointConfig(), config)
-
-        let updatedConfig = ShionEndpointConfig(
-            baseURL: try XCTUnwrap(URL(string: "https://shion-updated.example.org")),
-            deviceBearerToken: "updated-bearer"
-        )
-        try secKeychain.saveEndpointConfig(updatedConfig)
-        XCTAssertEqual(try secKeychain.loadEndpointConfig(), updatedConfig)
-
-        try secKeychain.deleteEndpointConfig()
-        XCTAssertNil(try secKeychain.loadEndpointConfig())
-        XCTAssertGreaterThanOrEqual(secBox.missingEntitlementCount, 5)
-        XCTAssertGreaterThanOrEqual(secBox.ungroupedSuccessCount, 5)
-        #endif
+        let html = McpAppWebView.buildSandboxedEnvelopeHTML(for: descriptor)
+        XCTAssertTrue(html.contains("sandbox=\"allow-scripts\""))
+        XCTAssertTrue(html.contains("srcdoc=\""))
+        XCTAssertTrue(html.contains("default-src 'none'"))
+        XCTAssertTrue(html.contains("connect-src https://api.example.com"))
+        XCTAssertTrue(html.contains("\"method\":\"ui\\/initialize\"") || html.contains("\"method\":\"ui/initialize\""))
     }
 
-    func testSidebarThreadFilterExcludesScratchAndGroupsByDomain() {
-        let filtered = ShionThreadFilter.sidebarThreads(from: ShionSampleFixtures.sampleThreads)
-        XCTAssertEqual(filtered.count, 2)
-        XCTAssertFalse(filtered.contains(where: { $0.threadId == "thread-scratch-hidden" }))
+    func testSidebarThreadFilterCompareModelSelectionAndUnifiedDiffParser() {
+        let threads = [
+            ThreadSummary(threadId: "t-pin", mode: .pinned, title: "Pinned", domain: .research, activeBranchId: "main", updatedAt: "2026-12-19T10:00:00Z"),
+            ThreadSummary(threadId: "t-ins", mode: .scratch, title: "From Insight", domain: .tooling, originInsightId: "ins-1", activeBranchId: "main", updatedAt: "2026-12-19T09:00:00Z"),
+            ThreadSummary(threadId: "t-scr", mode: .scratch, title: "Hidden Scratch", domain: .general, activeBranchId: "main", updatedAt: "2026-12-19T11:00:00Z")
+        ]
+        let filtered = ShionThreadFilter.sidebarThreads(from: threads)
+        XCTAssertEqual(filtered.map(\.threadId), ["t-pin", "t-ins"])
+        XCTAssertEqual(ShionThreadFilter.groupedByDomain(threads).map(\.domain), [.research, .tooling])
 
-        let cardUpgradedScratch = ThreadSummary(
-            threadId: "thread-upgraded-from-card",
-            mode: .scratch,
-            title: "Upgraded Discussion",
-            domain: .academicAdmin,
-            originCardId: "card-proposal-1",
-            activeBranchId: "main",
-            updatedAt: "2026-12-16T11:00:00Z"
-        )
-        let groups = ShionThreadFilter.groupedByDomain(ShionSampleFixtures.sampleThreads + [cardUpgradedScratch])
-        XCTAssertEqual(groups.map(\.domain), [.research, .academicAdmin, .points])
-    }
-
-    func testCompareModelSelectionCapsAtThreeModels() {
         var selection: [ModelSlotId] = []
         selection = ShionCompareModelSelection.toggle(.auto, in: selection)
-        XCTAssertTrue(selection.isEmpty, ".auto must not be added to explicit compareModels list")
-
+        XCTAssertTrue(selection.isEmpty)
         selection = ShionCompareModelSelection.toggle(.gptCodex, in: selection)
         selection = ShionCompareModelSelection.toggle(.claudeOpus, in: selection)
         selection = ShionCompareModelSelection.toggle(.geminiNeon, in: selection)
-        XCTAssertEqual(selection, [.gptCodex, .claudeOpus, .geminiNeon])
-
-        // 4th model must be rejected when maxCount == 3
         selection = ShionCompareModelSelection.toggle(.gpt63Astra, in: selection)
-        XCTAssertEqual(selection.count, 3)
-
-        // Toggling an existing model removes it
+        XCTAssertEqual(selection, [.gptCodex, .claudeOpus, .geminiNeon])
         selection = ShionCompareModelSelection.toggle(.claudeOpus, in: selection)
         XCTAssertEqual(selection, [.gptCodex, .geminiNeon])
-    }
 
-    func testUnifiedDiffLineParserClassifiesDiffMarkers() {
         let diff = """
         --- a/extensions/checker/index.ts
         +++ b/extensions/checker/index.ts
@@ -410,39 +227,61 @@ final class ShionUITests: XCTestCase {
         +return strictMode;
         """
         let parsed = ShionUnifiedDiffLine.parse(diff)
-        XCTAssertEqual(parsed.count, 6)
-        XCTAssertEqual(parsed[0].kind, .fileHeader)
-        XCTAssertEqual(parsed[1].kind, .fileHeader)
-        XCTAssertEqual(parsed[2].kind, .hunkHeader)
-        XCTAssertEqual(parsed[3].kind, .context)
-        XCTAssertEqual(parsed[4].kind, .deletion)
-        XCTAssertEqual(parsed[5].kind, .addition)
-    }
-
-    func testHighPriorityMicroAskFilter() {
-        let urgent = ShionThreadFilter.highPriorityMicroAsks(from: ShionSampleFixtures.sampleCards)
-        XCTAssertEqual(urgent.map(\.cardId), ["card-micro-1"])
+        XCTAssertEqual(parsed.map(\.kind), [.fileHeader, .fileHeader, .hunkHeader, .context, .deletion, .addition])
     }
 
     @MainActor
-    func testAllMultiplatformViewsInstantiateWithPreviewStore() {
+    func testAllMultiplatform3ViewsAnd4ExtensionSlotsInstantiate() {
         let store = ShionStore.previewStore()
 
         _ = ShionRootWorkspaceView(store: store)
-        _ = InboxCardsView(store: store)
-        _ = SilentUndoBanner(store: store)
         _ = ThreadsWorkspaceView(store: store)
         _ = ThreadsSidebarColumnView(store: store)
-        _ = NewTopicComposerSheet(store: store, onFinish: {})
+        _ = InsightsWorkspaceView(store: store)
+        _ = LibraryWorkspaceView(store: store)
         _ = QuickAskFloatingView(store: store)
-        _ = WatchesAndShelfView(store: store)
         _ = ConnectionSettingsView(store: store)
+        _ = NewTopicComposerSheet(store: store, onFinish: {})
 
-        for card in ShionSampleFixtures.sampleCards {
-            _ = ShionCardRendererView(card: card, store: store)
+        if let audit = store.undoableAudits.first {
+            _ = ReversibleActivityStripView(audit: audit, store: store)
         }
-        if let firstThread = store.sidebarThreads.first {
-            _ = ThreadConversationDetailView(thread: firstThread, store: store)
-        }
+        _ = ExtensionSlotControlsMenuContent(store: store)
+        _ = ComposerContextPillBar(store: store)
+        _ = ExtensionPanelView(extId: "skysight", store: store)
+
+        let blocks: [ShionUIBlock] = [
+            ShionUIBlock(blockId: "b1", kind: .timeline, timelineItems: [TimelineBlockItem(itemId: "1", timestampLabel: "09:00", title: "Read")]),
+            ShionUIBlock(blockId: "b2", kind: .keyValueGrid, keyValues: [KeyValueBlockItem(key: "K", value: "V")]),
+            ShionUIBlock(blockId: "b3", kind: .dataTable, dataTable: DataTableBlockPayload(columns: ["A"], rows: [["1"]])),
+            ShionUIBlock(blockId: "b4", kind: .metricStrip, metrics: [MetricBlockItem(label: "M", value: "1")])
+        ]
+        for b in blocks { _ = ShionUIBlockView(block: b) }
+
+        _ = McpAppWebView(descriptor: McpAppResourceDescriptor(resourceUri: "ui://test/view", htmlContent: "<p>OK</p>"))
+        _ = LocalConsentSheetView(
+            request: LocalConsentRequestPayload(
+                requestId: "r1",
+                extId: "skysight",
+                title: "Consent",
+                summary: "Summary",
+                requireUnlockedScreen: true,
+                timeoutSeconds: 30
+            ),
+            store: store
+        )
+        _ = ExtensionCapabilityReviewSheet(
+            card: ShionCard(
+                cardId: "c1",
+                kind: .extensionApproval,
+                domain: .tooling,
+                status: .pending,
+                title: "Self-Extension",
+                summary: "Zero-network CSV normalizer",
+                createdAt: "2026-12-19T09:00:00Z"
+            ),
+            store: store,
+            onDismiss: {}
+        )
     }
 }

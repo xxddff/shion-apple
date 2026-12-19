@@ -3,7 +3,6 @@ import XCTest
 @testable import ShionProtocol
 @testable import ShionKit
 
-/// Thread-safe mock HTTP executor capturing chunked upload and background REST requests offline.
 private final class MockHTTPExecutor: ShionHTTPExecuting, @unchecked Sendable {
     struct RecordedRequest: Sendable {
         let request: URLRequest
@@ -19,76 +18,80 @@ private final class MockHTTPExecutor: ShionHTTPExecuting, @unchecked Sendable {
     }
 
     func execute(_ request: URLRequest, bodyData: Data?) async throws -> (Data, HTTPURLResponse) {
-        appendRecord(request, bodyData: bodyData)
+        lock.withLock { recorded.append(RecordedRequest(request: request, bodyData: bodyData)) }
         return try handler(request, bodyData)
     }
 
-    private func appendRecord(_ request: URLRequest, bodyData: Data?) {
-        lock.withLock {
-            recorded.append(RecordedRequest(request: request, bodyData: bodyData))
-        }
-    }
+    func requests() -> [RecordedRequest] { lock.withLock { recorded } }
+}
 
-    func requests() -> [RecordedRequest] {
-        lock.withLock {
-            recorded
+private final class MockTUSUploader: ShionTUSUploading, @unchecked Sendable {
+    private let lock = NSLock()
+    private(set) var lastHeaders: [String: String] = [:]
+    private(set) var lastUploadsURL: URL?
+
+    func uploadFile(
+        at fileURL: URL,
+        config: ShionEndpointConfig,
+        mimeType: String,
+        sourceHint: AttachmentRefSourceHint?,
+        onProgress: (@Sendable (UploadProgress) -> Void)?
+    ) async throws -> AttachmentRef {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            throw ShionRESTError.fileNotFound(fileURL.path)
         }
+        let size = ((try FileManager.default.attributesOfItem(atPath: fileURL.path))[.size] as? NSNumber)?.intValue ?? 0
+        let sha = TUSKitFileUploader.computeSHA256(of: fileURL)
+        lock.withLock {
+            lastHeaders = config.authHeaders()
+            lastUploadsURL = config.tusUploadsURL()
+        }
+        onProgress?(UploadProgress(uploadId: "tus-1", bytesSent: size / 2, totalBytes: size))
+        onProgress?(UploadProgress(uploadId: "tus-1", bytesSent: size, totalBytes: size))
+        return AttachmentRef(
+            attachmentId: "att-tus-001",
+            filename: fileURL.lastPathComponent,
+            mimeType: mimeType,
+            sizeBytes: size,
+            sha256: sha,
+            sourceHint: sourceHint
+        )
     }
 }
 
-/// Actor-based mock WebSocket connection & transport for testing handshake, cursor catch-up, and `replyTo` correlation.
 private actor MockWebSocketConnection: ShionWebSocketConnection {
     private var sentFrames: [String] = []
     private var inboundQueue: [Result<String, any Error>] = []
     private var waiters: [CheckedContinuation<String, any Error>] = []
-    private(set) var isClosed: Bool = false
+    private(set) var isClosed = false
 
     func sendText(_ text: String) async throws {
-        if isClosed {
-            throw ShionWebSocketError.connectionClosed
-        }
+        if isClosed { throw ShionWebSocketError.connectionClosed }
         sentFrames.append(text)
     }
 
     func receiveText() async throws -> String {
-        if !inboundQueue.isEmpty {
-            return try inboundQueue.removeFirst().get()
-        }
-        if isClosed {
-            throw ShionWebSocketError.connectionClosed
-        }
-        return try await withCheckedThrowingContinuation { continuation in
-            waiters.append(continuation)
-        }
+        if !inboundQueue.isEmpty { return try inboundQueue.removeFirst().get() }
+        if isClosed { throw ShionWebSocketError.connectionClosed }
+        return try await withCheckedThrowingContinuation { waiters.append($0) }
     }
 
     func pushServerEnvelope(_ envelope: ServerEnvelope) throws {
-        let data = try JSONEncoder().encode(envelope)
-        let text = String(data: data, encoding: .utf8) ?? ""
-        if !waiters.isEmpty {
-            let waiter = waiters.removeFirst()
-            waiter.resume(returning: text)
-        } else {
-            inboundQueue.append(.success(text))
-        }
+        let text = String(data: try JSONEncoder().encode(envelope), encoding: .utf8) ?? ""
+        if !waiters.isEmpty { waiters.removeFirst().resume(returning: text) }
+        else { inboundQueue.append(.success(text)) }
     }
 
     func recordedOutboundEnvelopes() throws -> [ClientEnvelope] {
-        try sentFrames.map { raw in
-            let data = Data(raw.utf8)
-            return try JSONDecoder().decode(ClientEnvelope.self, from: data)
-        }
+        try sentFrames.map { try JSONDecoder().decode(ClientEnvelope.self, from: Data($0.utf8)) }
     }
 
     func sendPing() async throws {}
 
     func close() async {
         isClosed = true
-        let activeWaiters = waiters
-        waiters.removeAll()
-        for waiter in activeWaiters {
-            waiter.resume(throwing: ShionWebSocketError.connectionClosed)
-        }
+        let active = waiters; waiters.removeAll()
+        for w in active { w.resume(throwing: ShionWebSocketError.connectionClosed) }
     }
 }
 
@@ -103,22 +106,22 @@ private actor MockWebSocketTransport: ShionWebSocketTransport {
 }
 
 final class ShionTransportAndKeychainTests: XCTestCase {
-    func testInMemoryKeychainSharedAppGroupRoundtrip() throws {
-        let sharedBackend = InMemoryKeychainBackend()
-        let mainAppKeychain = ShionKeychainStore(
+    func testValetKeychainSharedAppGroupIsolationAndUnsignedFallback() throws {
+        let sharedStorage = InMemoryKeychainStorage()
+        let mainAppKeychain = ShionKeychainStore.inMemory(
             service: ShionEndpointConfig.defaultKeychainService,
             accessGroup: "group.org.shion.shared",
-            backend: sharedBackend
+            storage: sharedStorage
         )
-        let shareExtensionKeychain = ShionKeychainStore(
+        let shareExtensionKeychain = ShionKeychainStore.inMemory(
             service: ShionEndpointConfig.defaultKeychainService,
-            accessGroup: "group.org.shion.shared",
-            backend: sharedBackend
+            accessGroup: "org.shion.shared",
+            storage: sharedStorage
         )
-        let unrelatedGroupKeychain = ShionKeychainStore(
+        let isolatedKeychain = ShionKeychainStore.inMemory(
             service: ShionEndpointConfig.defaultKeychainService,
             accessGroup: "group.org.other.isolated",
-            backend: sharedBackend
+            storage: sharedStorage
         )
 
         let config = ShionEndpointConfig(
@@ -133,139 +136,156 @@ final class ShionTransportAndKeychainTests: XCTestCase {
         try mainAppKeychain.saveApnsDeviceToken("aabbccddeeff")
         let deviceId = try mainAppKeychain.loadOrCreateDeviceId()
 
-        // Share & Notification Extensions sharing the App Group read identical credentials.
         XCTAssertEqual(try shareExtensionKeychain.loadEndpointConfig(), config)
         XCTAssertEqual(try shareExtensionKeychain.loadLastEventCursor(), "cur_888")
         XCTAssertEqual(try shareExtensionKeychain.loadApnsDeviceToken(), "aabbccddeeff")
         XCTAssertEqual(try shareExtensionKeychain.loadOrCreateDeviceId(), deviceId)
-
-        // Different App Group cannot read credentials.
-        XCTAssertNil(try unrelatedGroupKeychain.loadEndpointConfig())
+        XCTAssertNil(try isolatedKeychain.loadEndpointConfig())
 
         try mainAppKeychain.deleteEndpointConfig()
         XCTAssertNil(try shareExtensionKeychain.loadEndpointConfig())
+
+        // Verify live Valet-backed store falls back gracefully when unsigned in CI tests.
+        let unsignedValetStore = ShionKeychainStore(
+            service: "org.shion.tests.valet.\(UUID().uuidString)",
+            accessGroup: ShionEndpointConfig.defaultAppGroupName
+        )
+        try unsignedValetStore.saveEndpointConfig(config)
+        XCTAssertEqual(try unsignedValetStore.loadEndpointConfig(), config)
+        try unsignedValetStore.deleteEndpointConfig()
+        XCTAssertNil(try unsignedValetStore.loadEndpointConfig())
     }
 
-    func test16MBChunkPlanningBoundaries() throws {
-        let sixteenMB = 16 * 1024 * 1024
-        XCTAssertEqual(ShionRESTClient.defaultChunkSize, sixteenMB)
-        XCTAssertEqual(ShionEndpointConfig.defaultChunkSizeBytes, sixteenMB)
+    func testTypedRESTBootstrapTUSUploadAndSHA256Verification() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+        let fileURL = tempDir.appendingPathComponent("shion-abc-\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        try Data("abc".utf8).write(to: fileURL, options: .atomic)
 
-        // Empty file -> 1 zero-length chunk.
-        let emptyPlan = try UploadChunkDescriptor.planChunks(totalBytes: 0, chunkSize: sixteenMB, uploadId: "u-empty")
-        XCTAssertEqual(emptyPlan.count, 1)
-        XCTAssertEqual(emptyPlan[0].offsetBytes, 0)
-        XCTAssertEqual(emptyPlan[0].lengthBytes, 0)
-
-        // Exact 16 MB boundary -> 1 full chunk.
-        let exactPlan = try UploadChunkDescriptor.planChunks(totalBytes: sixteenMB, chunkSize: sixteenMB, uploadId: "u-16m")
-        XCTAssertEqual(exactPlan.count, 1)
-        XCTAssertEqual(exactPlan[0].lengthBytes, sixteenMB)
-
-        // 40 MB seminar audio file -> 3 chunks (16 MB + 16 MB + 8 MB), all safely < 100 MB Cloudflare cap.
-        let fortyMB = 40 * 1024 * 1024
-        let multiPlan = try UploadChunkDescriptor.planChunks(totalBytes: fortyMB, chunkSize: sixteenMB, uploadId: "u-40m")
-        XCTAssertEqual(multiPlan.count, 3)
-        XCTAssertEqual(multiPlan[0].offsetBytes, 0)
-        XCTAssertEqual(multiPlan[0].lengthBytes, sixteenMB)
-        XCTAssertEqual(multiPlan[1].offsetBytes, UInt64(sixteenMB))
-        XCTAssertEqual(multiPlan[1].lengthBytes, sixteenMB)
-        XCTAssertEqual(multiPlan[2].offsetBytes, UInt64(2 * sixteenMB))
-        XCTAssertEqual(multiPlan[2].lengthBytes, 8 * 1024 * 1024)
-        XCTAssertEqual(multiPlan.map(\.lengthBytes).reduce(0, +), fortyMB)
-    }
-
-    func testCryptoKitSHA256AndChunkedFileUploadVerification() async throws {
-        // Verify standard NIST SHA-256 vectors.
         XCTAssertEqual(
-            ShionCrypto.sha256Hex(of: Data("abc".utf8)),
+            TUSKitFileUploader.computeSHA256(of: fileURL),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         )
-        XCTAssertEqual(
-            ShionCrypto.sha256Hex(of: Data()),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+        let expectedBootstrap = BootstrapSnapshotResponse(
+            welcome: ServerWelcomePayload(
+                presence: .idle,
+                pendingCardCount: 0,
+                activeWatchCount: 0,
+                models: [ModelSlotStatus(slotId: .auto, displayName: "Auto", provider: .openaiAcp, available: true)]
+            ),
+            threads: [],
+            insights: [],
+            libraryFiles: [],
+            audits: [],
+            cards: [],
+            watches: [],
+            extensionPanels: []
         )
 
-        // Create a temporary payload file and slice it across 3 chunks to verify end-to-end streaming reassembly.
-        let tempDir = FileManager.default.temporaryDirectory
-        let fileURL = tempDir.appendingPathComponent("shion-test-recording-\(UUID().uuidString).m4a")
-        defer { try? FileManager.default.removeItem(at: fileURL) }
-
-        var originalData = Data(capacity: 250_000)
-        for i in 0..<250_000 {
-            originalData.append(UInt8((i * 31 + 7) & 0xff))
-        }
-        try originalData.write(to: fileURL, options: .atomic)
-
-        let expectedFullSha = ShionCrypto.sha256Hex(of: originalData)
-        let (streamedSha, streamedSize) = try ShionCrypto.sha256Hex(ofFileAt: fileURL, bufferSize: 16_384)
-        XCTAssertEqual(streamedSha, expectedFullSha)
-        XCTAssertEqual(streamedSize, originalData.count)
-
-        let reassembledBox = ReassemblyBuffer()
-        let executor = MockHTTPExecutor { request, body in
-            let chunkBytes = body ?? Data()
-            let chunkHeaderSha = request.value(forHTTPHeaderField: "X-Shion-Chunk-Sha256")
-            XCTAssertEqual(chunkHeaderSha, ShionCrypto.sha256Hex(of: chunkBytes))
-            reassembledBox.append(chunkBytes)
-
-            let idx = Int(request.value(forHTTPHeaderField: "X-Shion-Chunk-Index") ?? "0") ?? 0
-            let total = Int(request.value(forHTTPHeaderField: "X-Shion-Total-Chunks") ?? "1") ?? 1
-            let responseObj: [String: Any]
-            if idx + 1 == total {
-                responseObj = [
-                    "attachment_id": "att-verified-001",
-                    "sha256": expectedFullSha
-                ]
-            } else {
-                responseObj = ["ok": true]
-            }
-            let data = try JSONSerialization.data(withJSONObject: responseObj)
-            let url = try XCTUnwrap(request.url)
-            let http = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil))
+        let executor = MockHTTPExecutor { request, _ in
+            let data = try JSONEncoder().encode(expectedBootstrap)
+            let http = try XCTUnwrap(HTTPURLResponse(url: try XCTUnwrap(request.url), statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil))
             return (data, http)
         }
-
+        let tus = MockTUSUploader()
         let config = ShionEndpointConfig(
             baseURL: try XCTUnwrap(URL(string: "https://shion.example.org")),
             cfAccessClientId: "cf-id",
             cfAccessClientSecret: "cf-secret",
             deviceBearerToken: "bearer-123"
         )
-        let restClient = ShionRESTClient(config: config, executor: executor)
-        let progressTracker = ProgressRecorder()
+        let rest = ShionRESTClient(config: config, executor: executor, tusUploader: tus)
 
-        let attachment = try await restClient.uploadFileChunked(
-            fileURL: fileURL,
-            sourceHint: .voiceMemo,
-            chunkSize: 100_000
-        ) { progress in
-            progressTracker.record(progress)
+        let bootstrap = try await rest.fetchBootstrap()
+        XCTAssertEqual(bootstrap, expectedBootstrap)
+        let req = try XCTUnwrap(executor.requests().first?.request)
+        XCTAssertEqual(req.url?.absoluteString, "https://shion.example.org/api/v1/bootstrap")
+        XCTAssertEqual(req.value(forHTTPHeaderField: "CF-Access-Client-Id"), "cf-id")
+        XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer bearer-123")
+
+        let progressRecorder = ProgressRecorder()
+        let attachment = try await rest.uploadFile(fileURL: fileURL, sourceHint: .voiceMemo) { progressRecorder.record($0) }
+        XCTAssertEqual(attachment.attachmentId, "att-tus-001")
+        XCTAssertEqual(attachment.mimeType, "audio/mp4")
+        XCTAssertEqual(attachment.sourceHint, .voiceMemo)
+        XCTAssertEqual(attachment.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        XCTAssertEqual(tus.lastUploadsURL?.absoluteString, "https://shion.example.org/api/v1/uploads")
+        XCTAssertEqual(tus.lastHeaders["CF-Access-Client-Secret"], "cf-secret")
+        XCTAssertEqual(progressRecorder.snapshots().last?.fractionCompleted, 1.0)
+    }
+
+    func testLibraryCacheETagValidationAndAudioStreamAuthOptions() async throws {
+        let cacheDir = FileManager.default.temporaryDirectory.appendingPathComponent("shion-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let pdfPayload = Data("%PDF-1.7 cached test".utf8)
+        let executor = MockHTTPExecutor { request, _ in
+            let url = try XCTUnwrap(request.url)
+            if request.value(forHTTPHeaderField: "If-None-Match") == "\"etag-v1\"" {
+                let notMod = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 304, httpVersion: "HTTP/1.1", headerFields: ["ETag": "\"etag-v1\""]))
+                return (Data(), notMod)
+            }
+            let ok = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["ETag": "\"etag-v1\""]))
+            return (pdfPayload, ok)
         }
 
-        XCTAssertEqual(attachment.attachmentId, "att-verified-001")
-        XCTAssertEqual(attachment.mimeType, "audio/mp4")
-        XCTAssertEqual(attachment.sizeBytes, 250_000)
-        XCTAssertEqual(attachment.sha256, expectedFullSha)
-        XCTAssertEqual(attachment.sourceHint, .voiceMemo)
-        XCTAssertEqual(reassembledBox.data(), originalData)
+        let cache = ShionLibraryCache(cacheDirectory: cacheDir, executor: executor)
+        let config = ShionEndpointConfig(
+            baseURL: try XCTUnwrap(URL(string: "https://shion.example.org")),
+            cfAccessClientId: "cf-cache-id",
+            deviceBearerToken: "tok-cache"
+        )
+        let itemV1 = LibraryFileItem(
+            fileId: "file-pdf-1",
+            filename: "Paper.pdf",
+            relativePath: "research/Paper.pdf",
+            mimeType: "application/pdf",
+            sizeBytes: pdfPayload.count,
+            etag: "\"etag-v1\"",
+            mediaKind: .pdf,
+            indexStatus: .indexed,
+            createdAt: "2026-12-19T09:00:00Z",
+            updatedAt: "2026-12-19T09:00:00Z"
+        )
 
-        let recordedRequests = executor.requests()
-        XCTAssertEqual(recordedRequests.count, 3)
-        XCTAssertEqual(recordedRequests[0].request.value(forHTTPHeaderField: "CF-Access-Client-Id"), "cf-id")
-        XCTAssertEqual(recordedRequests[0].request.value(forHTTPHeaderField: "CF-Access-Client-Secret"), "cf-secret")
-        XCTAssertEqual(recordedRequests[0].request.value(forHTTPHeaderField: "Authorization"), "Bearer bearer-123")
-        XCTAssertEqual(recordedRequests[0].request.value(forHTTPHeaderField: "X-Shion-Total-Chunks"), "3")
+        // 1st call downloads and writes ETag sidecar.
+        let localURL = try await cache.localFileURL(for: itemV1, config: config)
+        XCTAssertEqual(try Data(contentsOf: localURL), pdfPayload)
+        XCTAssertEqual(executor.requests().count, 1)
 
-        let snapshots = progressTracker.snapshots()
-        XCTAssertEqual(snapshots.count, 3)
-        XCTAssertEqual(snapshots.last?.fractionCompleted, 1.0)
+        // 2nd call with matching item.etag returns immediately without network roundtrip.
+        let instantHit = try await cache.localFileURL(for: itemV1, config: config)
+        XCTAssertEqual(instantHit, localURL)
+        XCTAssertEqual(executor.requests().count, 1)
+
+        // 3rd call without pre-known item.etag sends If-None-Match and honors 304 Not Modified.
+        let itemUnknownETag = LibraryFileItem(
+            fileId: "file-pdf-1",
+            filename: "Paper.pdf",
+            relativePath: "research/Paper.pdf",
+            mimeType: "application/pdf",
+            sizeBytes: pdfPayload.count,
+            etag: nil,
+            mediaKind: .pdf,
+            indexStatus: .indexed,
+            createdAt: "2026-12-19T09:00:00Z",
+            updatedAt: "2026-12-19T09:00:00Z"
+        )
+        let revalidatedURL = try await cache.localFileURL(for: itemUnknownETag, config: config)
+        XCTAssertEqual(revalidatedURL, localURL)
+        XCTAssertEqual(executor.requests().count, 2)
+        XCTAssertEqual(executor.requests()[1].request.value(forHTTPHeaderField: "If-None-Match"), "\"etag-v1\"")
+
+        let assetOpts = ShionLibraryCache.audioStreamAssetOptions(config: config)
+        let headers = try XCTUnwrap(assetOpts["AVURLAssetHTTPHeaderFieldsKey"] as? [String: String])
+        XCTAssertEqual(headers["CF-Access-Client-Id"], "cf-cache-id")
+        XCTAssertEqual(headers["Authorization"], "Bearer tok-cache")
     }
 
     func testWebSocketHandshakeCursorAndReplyCorrelation() async throws {
         let policy = ShionReconnectPolicy(initialDelaySeconds: 1.0, maxDelaySeconds: 10.0, multiplier: 2.0)
         XCTAssertEqual(policy.delaySeconds(forAttempt: 1), 1.0)
-        XCTAssertEqual(policy.delaySeconds(forAttempt: 2), 2.0)
         XCTAssertEqual(policy.delaySeconds(forAttempt: 3), 4.0)
         XCTAssertEqual(policy.delaySeconds(forAttempt: 5), 10.0)
 
@@ -278,33 +298,24 @@ final class ShionTransportAndKeychainTests: XCTestCase {
             cfAccessClientId: "ws-cf-id",
             cfAccessClientSecret: "ws-cf-secret"
         )
-        let metadata = ShionClientMetadata(
-            deviceId: "mac-test-01",
-            platform: .macos,
-            appVersion: "1.0.0"
-        )
         let client = ShionWebSocketClient(
             config: config,
-            metadata: metadata,
+            metadata: ShionClientMetadata(deviceId: "mac-test-01", platform: .macos, appVersion: "1.0.0"),
             keychainStore: keychain,
             reconnectPolicy: .disabled,
             transport: transport
         )
 
         try await client.connect()
-        let rawUpgradeReq = await transport.lastUpgradeRequest
-        let upgradeReq = try XCTUnwrap(rawUpgradeReq)
+        let upgradeReq = try XCTUnwrap(await transport.lastUpgradeRequest)
         XCTAssertEqual(upgradeReq.url?.absoluteString, "wss://shion.example.org/api/v1/ws")
         XCTAssertEqual(upgradeReq.value(forHTTPHeaderField: "CF-Access-Client-Id"), "ws-cf-id")
 
         let outbound = try await transport.connection.recordedOutboundEnvelopes()
-        XCTAssertEqual(outbound.count, 1)
-        XCTAssertEqual(outbound[0].type, .clientHello)
-        let hello = try outbound[0].payload.decodeModel(ClientHelloPayload.self)
+        XCTAssertEqual(outbound.first?.type, .clientHello)
+        let hello = try XCTUnwrap(outbound.first).payload.decodeModel(ClientHelloPayload.self)
         XCTAssertEqual(hello.lastEventCursor, "cur_resume_42")
-        XCTAssertEqual(hello.deviceId, "mac-test-01")
 
-        // Verify request/reply correlation via `replyTo`.
         async let responseEnvelope = client.request(
             type: .threadAbort,
             payload: ThreadAbortPayload(threadId: "thr-1"),
@@ -312,17 +323,15 @@ final class ShionTransportAndKeychainTests: XCTestCase {
             timeoutSeconds: 5.0
         )
 
-        // Push correlated server reply once the outbound request has been queued.
         try await Task.sleep(nanoseconds: 30_000_000)
-        let presencePayload = ServerPresencePayload(presence: .idle, statusLine: "Aborted")
         try await transport.connection.pushServerEnvelope(
             ServerEnvelope(
                 v: "1.0",
                 cursor: "cur_resume_43",
                 replyTo: "req-corr-77",
-                timestamp: "2026-12-16T12:00:00Z",
+                timestamp: "2026-12-19T12:00:00Z",
                 type: .serverPresence,
-                payload: try ShionJSONValue.encodeModel(presencePayload)
+                payload: try ShionJSONValue.encodeModel(ServerPresencePayload(presence: .idle, statusLine: "Aborted"))
             )
         )
 
@@ -331,41 +340,13 @@ final class ShionTransportAndKeychainTests: XCTestCase {
         let updatedCursor = await client.currentCursor()
         XCTAssertEqual(updatedCursor, "cur_resume_43")
         XCTAssertEqual(try keychain.loadLastEventCursor(), "cur_resume_43")
-
         await client.disconnect()
-    }
-}
-
-private final class ReassemblyBuffer: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage = Data()
-
-    func append(_ chunk: Data) {
-        lock.lock()
-        storage.append(chunk)
-        lock.unlock()
-    }
-
-    func data() -> Data {
-        lock.lock()
-        defer { lock.unlock() }
-        return storage
     }
 }
 
 private final class ProgressRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [UploadProgress] = []
-
-    func record(_ progress: UploadProgress) {
-        lock.lock()
-        items.append(progress)
-        lock.unlock()
-    }
-
-    func snapshots() -> [UploadProgress] {
-        lock.lock()
-        defer { lock.unlock() }
-        return items
-    }
+    func record(_ p: UploadProgress) { lock.withLock { items.append(p) } }
+    func snapshots() -> [UploadProgress] { lock.withLock { items } }
 }

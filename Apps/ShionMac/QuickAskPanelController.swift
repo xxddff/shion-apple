@@ -5,215 +5,81 @@ import ShionProtocol
 import ShionKit
 import ShionUI
 
-/// Titled full-size vibrancy `NSPanel` with hidden window chrome so macOS Chinese/Japanese IME candidate popups,
-/// `@FocusState` auto-focus, and standard `Cmd+V` / `Cmd+A` Responder Chain editing work reliably.
 @MainActor
 final class QuickAskVibrancyPanel: NSPanel {
     var onRequestHide: (@MainActor () -> Void)?
-
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
-
-    override func cancelOperation(_ sender: Any?) {
-        if let onRequestHide {
-            onRequestHide()
-        } else {
-            orderOut(nil)
-        }
-    }
-
-    override func performClose(_ sender: Any?) {
-        if let onRequestHide {
-            onRequestHide()
-        } else {
-            orderOut(nil)
-        }
-    }
-
-    override func close() {
-        if let onRequestHide {
-            onRequestHide()
-        } else {
-            orderOut(nil)
-        }
-    }
+    override func cancelOperation(_ sender: Any?) { if let h = onRequestHide { h() } else { orderOut(nil) } }
+    override func performClose(_ sender: Any?) { if let h = onRequestHide { h() } else { orderOut(nil) } }
+    override func close() { if let h = onRequestHide { h() } else { orderOut(nil) } }
 }
 
-/// Manages the macOS `Option+Space` floating vibrancy `NSPanel` hosting `QuickAskFloatingView`.
 @MainActor
 public final class QuickAskPanelController {
     private let store: ShionStore
     private let onNavigateToPinnedThread: @MainActor @Sendable (String) -> Void
-    private var openWorkspaceWindowHandler: (@MainActor () -> Void)?
+    private var openWorkspaceHandler: (@MainActor () -> Void)?
     private var panel: QuickAskVibrancyPanel?
-    nonisolated(unsafe) private var localKeyMonitor: Any?
-    private var lastShortcutToggleUptime: TimeInterval = -10.0
+    public private(set) var isVisible = false
 
-    public private(set) var isVisible: Bool = false
-
-    public init(
-        store: ShionStore,
-        onNavigateToPinnedThread: @escaping @MainActor @Sendable (String) -> Void = { _ in }
-    ) {
+    public init(store: ShionStore, onNavigateToPinnedThread: @escaping @MainActor @Sendable (String) -> Void = { _ in }) {
         self.store = store
         self.onNavigateToPinnedThread = onNavigateToPinnedThread
-        installLocalShortcutMonitor()
     }
 
-    deinit {
-        if let monitor = localKeyMonitor {
-            NSEvent.removeMonitor(monitor)
-        }
-    }
-
-    /// Registers the SwiftUI `OpenWindowAction` bridge so Quick Ask can reopen the main workspace window even after `Cmd+W`.
-    public func setOpenWorkspaceHandler(_ handler: @escaping @MainActor () -> Void) {
-        self.openWorkspaceWindowHandler = handler
-    }
-
-    public func togglePanel() {
-        if let panel, panel.isVisible {
-            hidePanel()
-        } else {
-            showPanel()
-        }
-    }
-
-    private func togglePanelFromShortcut() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastShortcutToggleUptime >= 0.12 else { return }
-        lastShortcutToggleUptime = now
-        togglePanel()
-    }
+    public func setOpenWorkspaceHandler(_ handler: @escaping @MainActor () -> Void) { openWorkspaceHandler = handler }
+    public func togglePanel() { panel?.isVisible == true ? hidePanel() : showPanel() }
+    public func hidePanel() { panel?.orderOut(nil); isVisible = false }
+    public func refreshPanelLocalization() { panel?.title = ShionL10n.string("mac.quickask.panel_title", language: ShionLocaleManager.shared.resolvedLanguage) }
 
     public func showPanel() {
-        let targetPanel = ensurePanel()
+        let p = ensurePanel()
         refreshPanelLocalization()
-        if !targetPanel.isVisible {
-            centerInUpperScreen(targetPanel)
+        if !p.isVisible, let vf = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
+            p.setFrameOrigin(NSPoint(x: vf.midX - p.frame.width / 2, y: max(vf.minY + 40, vf.minY + vf.height * 0.62 - p.frame.height / 2)))
         }
         NSApp.activate(ignoringOtherApps: true)
-        targetPanel.makeKeyAndOrderFront(nil)
+        p.makeKeyAndOrderFront(nil)
         isVisible = true
+        store.reloadContextPills(pluginPills: ShionPluginRegistry.shared.aggregatedContextPills())
         store.requestQuickAskFocus()
     }
 
-    public func hidePanel() {
-        panel?.orderOut(nil)
-        isVisible = false
-    }
-
-    public func refreshPanelLocalization() {
-        let lang = ShionLocaleManager.shared.resolvedLanguage
-        panel?.title = ShionL10n.string("mac.quickask.panel_title", language: lang)
-    }
-
     private func ensurePanel() -> QuickAskVibrancyPanel {
-        if let existing = panel {
-            return existing
-        }
+        if let panel { return panel }
+        let rect = NSRect(x: 0, y: 0, width: 660, height: 420)
+        let p = QuickAskVibrancyPanel(contentRect: rect, styleMask: [.titled, .closable, .fullSizeContentView, .resizable], backing: .buffered, defer: false)
+        p.isReleasedWhenClosed = false; p.titleVisibility = .hidden; p.titlebarAppearsTransparent = true
+        [.closeButton, .miniaturizeButton, .zoomButton].forEach { p.standardWindowButton($0)?.isHidden = true }
+        p.level = .floating; p.isFloatingPanel = true; p.hidesOnDeactivate = false
+        p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true; p.isMovableByWindowBackground = true
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.onRequestHide = { [weak self] in self?.hidePanel() }
 
-        let contentRect = NSRect(x: 0, y: 0, width: 660, height: 440)
-        let created = QuickAskVibrancyPanel(
-            contentRect: contentRect,
-            styleMask: [.titled, .closable, .fullSizeContentView, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        created.isReleasedWhenClosed = false
-        created.title = ShionL10n.string(
-            "mac.quickask.panel_title",
-            language: ShionLocaleManager.shared.resolvedLanguage
-        )
-        created.titleVisibility = .hidden
-        created.titlebarAppearsTransparent = true
-        created.standardWindowButton(.closeButton)?.isHidden = true
-        created.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        created.standardWindowButton(.zoomButton)?.isHidden = true
-        created.level = .floating
-        created.isFloatingPanel = true
-        created.hidesOnDeactivate = false
-        created.isOpaque = false
-        created.backgroundColor = .clear
-        created.hasShadow = true
-        created.isMovableByWindowBackground = true
-        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        created.onRequestHide = { [weak self] in
-            self?.hidePanel()
-        }
+        let ve = NSVisualEffectView(frame: rect)
+        ve.autoresizingMask = [.width, .height]; ve.material = .hudWindow; ve.blendingMode = .behindWindow; ve.state = .active
+        ve.wantsLayer = true; ve.layer?.cornerRadius = 18; ve.layer?.masksToBounds = true
 
-        let visualEffect = NSVisualEffectView(frame: contentRect)
-        visualEffect.autoresizingMask = [.width, .height]
-        visualEffect.material = .hudWindow
-        visualEffect.blendingMode = .behindWindow
-        visualEffect.state = .active
-        visualEffect.wantsLayer = true
-        visualEffect.layer?.cornerRadius = 16
-        visualEffect.layer?.masksToBounds = true
-
-        let quickAskView = QuickAskFloatingView(
+        let root = QuickAskFloatingView(
             store: store,
-            onPinnedToWorkspace: { [weak self] threadId in
+            onPinnedToWorkspace: { [weak self] tid in
                 guard let self else { return }
-                self.hidePanel()
-                self.store.focusThread(threadId)
-                self.openWorkspaceWindowHandler?()
-                self.onNavigateToPinnedThread(threadId)
+                self.hidePanel(); self.store.focusThread(tid); self.openWorkspaceHandler?(); self.onNavigateToPinnedThread(tid)
                 NSApp.activate(ignoringOtherApps: true)
             },
-            onClosePanel: { [weak self] in
-                self?.hidePanel()
-            },
+            onClosePanel: { [weak self] in self?.hidePanel() },
             onOpenSettings: { [weak self] in
                 guard let self else { return }
-                self.hidePanel()
-                self.store.requestOpenSettings()
-                self.openWorkspaceWindowHandler?()
+                self.hidePanel(); self.store.requestOpenSettings(); self.openWorkspaceHandler?()
                 NSApp.activate(ignoringOtherApps: true)
             }
-        )
-        .shionLocaleScope()
+        ).shionLocaleScope()
 
-        let hostingView = NSHostingView(rootView: quickAskView)
-        hostingView.frame = visualEffect.bounds
-        hostingView.autoresizingMask = [.width, .height]
-        visualEffect.addSubview(hostingView)
-
-        created.contentView = visualEffect
-        self.panel = created
-        return created
-    }
-
-    private func centerInUpperScreen(_ targetPanel: NSPanel) {
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        guard let visibleFrame = screen?.visibleFrame else { return }
-        let panelSize = targetPanel.frame.size
-        let originX = visibleFrame.midX - (panelSize.width / 2.0)
-        let originY = visibleFrame.minY + (visibleFrame.height * 0.62) - (panelSize.height / 2.0)
-        targetPanel.setFrameOrigin(NSPoint(x: originX, y: max(visibleFrame.minY + 40, originY)))
-    }
-
-    private func installLocalShortcutMonitor() {
-        guard localKeyMonitor == nil else { return }
-        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-            // Option + Space (virtual keyCode 49 = Space), ignoring Caps Lock / Function / NumPad flags.
-            if event.keyCode == 49 && modifiers == [.option] {
-                if !event.isARepeat {
-                    if Thread.isMainThread {
-                        MainActor.assumeIsolated {
-                            self?.togglePanelFromShortcut()
-                        }
-                    } else {
-                        Task { @MainActor [weak self] in
-                            self?.togglePanelFromShortcut()
-                        }
-                    }
-                }
-                return nil
-            }
-            return event
-        }
+        let host = NSHostingView(rootView: root)
+        host.frame = ve.bounds; host.autoresizingMask = [.width, .height]
+        ve.addSubview(host); p.contentView = ve; panel = p
+        return p
     }
 }
 #endif

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://shion.local/schemas/v1/shion-protocol.schema.json",
   "title": "ShionProtocolV1",
-  "description": "Shared wire protocol contract between shion-server (private TypeScript/Pi backend) and shion-apple (open-source SwiftUI macOS/iOS client). Used to generate both TypeScript types and Swift Codable models.",
+  "description": "Shared wire protocol contract between shion-server (private TypeScript/Pi backend) and shion-apple (open-source SwiftUI macOS 26+ / iOS 26+ client). Generates both TypeScript types and Swift 6 Codable/Sendable models.",
   "type": "object",
   "oneOf": [
     { "$ref": "#/$defs/ClientEnvelope" },
@@ -24,7 +24,7 @@
     },
     "ModelSlotId": {
       "type": "string",
-      "description": "Logical model slot routed via ACP subscription harnesses or Azure API.",
+      "description": "Logical model slot routed via Pi providers (OpenAI Codex, pi-claude-code, agy Gemini, or Azure API).",
       "enum": [
         "auto",
         "gpt-codex",
@@ -39,7 +39,7 @@
     },
     "AutonomyTier": {
       "type": "string",
-      "description": "4-tier autonomy classification for incoming events.",
+      "description": "Autonomy classification for incoming events (all pending tasks/decisions route directly to OmniFocus #Shion).",
       "enum": [
         "tier1_silent_reversible",
         "tier2_micro_ask",
@@ -55,7 +55,7 @@
 
     "ClientEnvelope": {
       "type": "object",
-      "description": "Frames sent from Apple native client to Shion Server over WebSocket (or REST fallback for background APNs actions).",
+      "description": "Frames sent from Apple native client to Shion Server over WebSocket (or REST fallback).",
       "required": ["v", "id", "timestamp", "type", "payload"],
       "properties": {
         "v": { "$ref": "#/$defs/ProtocolVersion" },
@@ -72,10 +72,15 @@
             "thread.fork",
             "thread.pin",
             "thread.archive",
+            "insight.update",
+            "library.delete",
             "card.resolve",
             "audit.undo",
             "watch.control",
-            "shelf.register"
+            "shelf.register",
+            "ext.command",
+            "ext.rpc",
+            "ext.consent_response"
           ]
         },
         "payload": {
@@ -88,10 +93,15 @@
             { "$ref": "#/$defs/ThreadForkPayload" },
             { "$ref": "#/$defs/ThreadPinPayload" },
             { "$ref": "#/$defs/ThreadArchivePayload" },
+            { "$ref": "#/$defs/InsightUpdatePayload" },
+            { "$ref": "#/$defs/LibraryDeletePayload" },
             { "$ref": "#/$defs/CardResolvePayload" },
             { "$ref": "#/$defs/AuditUndoPayload" },
             { "$ref": "#/$defs/WatchControlPayload" },
-            { "$ref": "#/$defs/ShelfRegisterPayload" }
+            { "$ref": "#/$defs/ShelfRegisterPayload" },
+            { "$ref": "#/$defs/ExtensionCommandInvokePayload" },
+            { "$ref": "#/$defs/ExtensionRpcPayload" },
+            { "$ref": "#/$defs/LocalConsentResponsePayload" }
           ]
         }
       },
@@ -123,8 +133,124 @@
         "sha256": { "type": "string" },
         "source_hint": {
           "type": "string",
-          "enum": ["share_sheet", "drag_drop", "voice_memo", "screenshot", "reference_shelf"]
+          "enum": ["share_sheet", "drag_drop", "voice_memo", "screenshot", "reference_shelf", "vps_library"]
         }
+      },
+      "additionalProperties": false
+    },
+
+    "ContextAttachment": {
+      "type": "object",
+      "description": "Slot 2 (Composer Context Pill): Local pre-focus window or companion snapshot attached directly to user prompt without an MCP roundtrip.",
+      "required": ["source_ext_id", "pill_id", "label", "untrusted"],
+      "properties": {
+        "source_ext_id": { "type": "string", "description": "Extension identifier, e.g. 'skysight'." },
+        "pill_id": { "type": "string" },
+        "label": { "type": "string" },
+        "icon_symbol": { "type": "string" },
+        "snapshot_id": { "type": "string", "description": "Frozen pre-focus snapshot token captured before QuickAsk stole focus." },
+        "untrusted": { "type": "boolean", "description": "When true, server wraps content in untrusted-context prompt-injection guardrails." },
+        "content_text": { "type": "string" },
+        "source_app_bundle_id": { "type": "string" },
+        "source_url": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+
+    "TimelineBlockItem": {
+      "type": "object",
+      "required": ["item_id", "timestamp_label", "title"],
+      "properties": {
+        "item_id": { "type": "string" },
+        "timestamp_label": { "type": "string" },
+        "duration_label": { "type": "string" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "icon_symbol": { "type": "string" },
+        "badge": { "type": "string" },
+        "deep_link": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+
+    "KeyValueBlockItem": {
+      "type": "object",
+      "required": ["key", "value"],
+      "properties": {
+        "key": { "type": "string" },
+        "value": { "type": "string" },
+        "monospaced": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+
+    "DataTableBlockPayload": {
+      "type": "object",
+      "required": ["columns", "rows"],
+      "properties": {
+        "columns": { "type": "array", "items": { "type": "string" } },
+        "rows": {
+          "type": "array",
+          "items": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "MetricBlockItem": {
+      "type": "object",
+      "required": ["label", "value"],
+      "properties": {
+        "label": { "type": "string" },
+        "value": { "type": "string" },
+        "delta": { "type": "string" },
+        "trend": { "type": "string", "enum": ["up", "down", "neutral"] }
+      },
+      "additionalProperties": false
+    },
+
+    "ShionUIBlock": {
+      "type": "object",
+      "description": "Slot 3 (Tier-1 Declarative Native UI): Rendered in 100% native SwiftUI across macOS 26 and iOS/iPadOS 26 with 0 WebKit overhead.",
+      "required": ["block_id", "kind"],
+      "properties": {
+        "block_id": { "type": "string" },
+        "kind": {
+          "type": "string",
+          "enum": ["timeline", "key_value_grid", "data_table", "metric_strip"]
+        },
+        "title": { "type": "string" },
+        "timeline_items": { "type": "array", "items": { "$ref": "#/$defs/TimelineBlockItem" } },
+        "key_values": { "type": "array", "items": { "$ref": "#/$defs/KeyValueBlockItem" } },
+        "data_table": { "$ref": "#/$defs/DataTableBlockPayload" },
+        "metrics": { "type": "array", "items": { "$ref": "#/$defs/MetricBlockItem" } }
+      },
+      "additionalProperties": false
+    },
+
+    "McpAppCspPolicy": {
+      "type": "object",
+      "properties": {
+        "connect_domains": { "type": "array", "items": { "type": "string" } },
+        "resource_domains": { "type": "array", "items": { "type": "string" } },
+        "frame_domains": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+
+    "McpAppResourceDescriptor": {
+      "type": "object",
+      "description": "Slot 3 (Tier-2 Dynamic UI Escape Hatch): SEP-1865 ui:// widget mounted on-demand via macOS 26 / iOS 26 native SwiftUI WebView.",
+      "required": ["resource_uri", "html_content"],
+      "properties": {
+        "resource_uri": { "type": "string" },
+        "source_ext_id": { "type": "string" },
+        "html_content": { "type": "string" },
+        "csp": { "$ref": "#/$defs/McpAppCspPolicy" },
+        "tool_name": { "type": "string" },
+        "tool_input_json": { "type": "string" },
+        "tool_result_json": { "type": "string" },
+        "preferred_height": { "type": "integer", "minimum": 80 }
       },
       "additionalProperties": false
     },
@@ -145,6 +271,10 @@
         "attachments": {
           "type": "array",
           "items": { "$ref": "#/$defs/AttachmentRef" }
+        },
+        "context_attachments": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ContextAttachment" }
         }
       },
       "additionalProperties": false
@@ -160,13 +290,17 @@
         "model_override": { "$ref": "#/$defs/ModelSlotId" },
         "compare_models": {
           "type": "array",
-          "description": "When non-empty (e.g. ['claude-opus', 'gpt-codex', 'gemini-neon']), runs parallel perspectives and synthesizes agreement/divergence.",
+          "description": "When non-empty, runs up to 3 subscription models in parallel and synthesizes agreement/divergence.",
           "items": { "$ref": "#/$defs/ModelSlotId" },
           "maxItems": 3
         },
         "attachments": {
           "type": "array",
           "items": { "$ref": "#/$defs/AttachmentRef" }
+        },
+        "context_attachments": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ContextAttachment" }
         }
       },
       "additionalProperties": false
@@ -223,16 +357,263 @@
       "additionalProperties": false
     },
 
+    "InsightItem": {
+      "type": "object",
+      "description": "First-class Problem/Gap, Research Idea, or Workflow Automation Suggestion distilled from manual recordings, lectures, chat, or Skysight summaries.",
+      "required": ["insight_id", "kind", "domain", "status", "title", "summary", "created_at", "updated_at"],
+      "properties": {
+        "insight_id": { "type": "string" },
+        "kind": {
+          "type": "string",
+          "enum": ["problem_gap", "research_idea", "workflow_suggestion"]
+        },
+        "domain": { "$ref": "#/$defs/DomainTag" },
+        "status": {
+          "type": "string",
+          "enum": ["active", "exploring", "archived", "promoted_to_extension"]
+        },
+        "pinned": { "type": "boolean" },
+        "title": { "type": "string" },
+        "summary": { "type": "string" },
+        "markdown_detail": { "type": "string" },
+        "user_note": { "type": "string" },
+        "source_thread_id": { "type": "string" },
+        "source_file_id": { "type": "string" },
+        "source_ext_id": { "type": "string" },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/EvidenceCite" }
+        },
+        "ui_blocks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ShionUIBlock" }
+        },
+        "suggested_extension_name": { "type": "string" },
+        "suggested_extension_code": { "type": "string" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+
+    "InsightUpdatePayload": {
+      "type": "object",
+      "required": ["insight_id", "operation"],
+      "properties": {
+        "insight_id": { "type": "string" },
+        "operation": {
+          "type": "string",
+          "enum": ["set_status", "set_pinned", "update_note", "promote_to_thread", "promote_to_extension"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "exploring", "archived", "promoted_to_extension"]
+        },
+        "pinned": { "type": "boolean" },
+        "user_note": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+
+    "LibraryFileItem": {
+      "type": "object",
+      "description": "Unified VPS File Library item backed by /srv/shion-library (WebDAV + HTTP Range) and indexed via shion-hindsight built-in parsers.",
+      "required": ["file_id", "filename", "relative_path", "mime_type", "size_bytes", "media_kind", "index_status", "created_at", "updated_at"],
+      "properties": {
+        "file_id": { "type": "string" },
+        "filename": { "type": "string" },
+        "relative_path": { "type": "string" },
+        "mime_type": { "type": "string" },
+        "size_bytes": { "type": "integer", "minimum": 0 },
+        "etag": { "type": "string" },
+        "media_kind": {
+          "type": "string",
+          "enum": ["pdf", "audio", "office", "markdown", "image", "other"]
+        },
+        "index_status": {
+          "type": "string",
+          "enum": ["uploading", "processing", "indexed", "failed"]
+        },
+        "page_count": { "type": "integer", "minimum": 0 },
+        "duration_seconds": { "type": "number", "minimum": 0 },
+        "summary": { "type": "string" },
+        "transcript_markdown": { "type": "string" },
+        "extracted_insights_count": { "type": "integer", "minimum": 0 },
+        "omnifocus_tasks_count": { "type": "integer", "minimum": 0 },
+        "download_path": { "type": "string", "description": "Relative authenticated API path e.g. /api/v1/library/files/{file_id}/content supporting HTTP Range & ETag." },
+        "webdav_path": { "type": "string" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+
+    "LibraryDeletePayload": {
+      "type": "object",
+      "required": ["file_id"],
+      "properties": {
+        "file_id": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+
+    "LibraryDeletedPayload": {
+      "type": "object",
+      "required": ["file_id"],
+      "properties": {
+        "file_id": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+
+    "ExtensionCommandDescriptor": {
+      "type": "object",
+      "required": ["command_id", "label"],
+      "properties": {
+        "command_id": { "type": "string" },
+        "label": { "type": "string" },
+        "icon_symbol": { "type": "string" },
+        "destructive": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+
+    "LoadedExtensionCapability": {
+      "type": "object",
+      "description": "Slot 1 & Slot 3 capability manifest advertised by loaded server-side Pi extensions (e.g. extensions/skysight/).",
+      "required": ["ext_id", "display_name", "version", "status", "has_panel"],
+      "properties": {
+        "ext_id": { "type": "string" },
+        "display_name": { "type": "string" },
+        "version": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "paused", "degraded"] },
+        "status_badge": { "type": "string" },
+        "icon_symbol": { "type": "string" },
+        "mac_sidecar_bundle_id": { "type": "string", "description": "Optional SMAppService LoginItem bundle ID managed by ShionMac, e.g. org.shion.mac.skysight-agent." },
+        "has_panel": { "type": "boolean" },
+        "efficacy_score": { "type": "number", "description": "Self-extension decay ledger score (auto-disables unused or repeatedly overridden auto-rules)." },
+        "commands": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ExtensionCommandDescriptor" }
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "ServerCapabilitiesPayload": {
+      "type": "object",
+      "required": ["extensions"],
+      "properties": {
+        "extensions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/LoadedExtensionCapability" }
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "ExtensionCommandInvokePayload": {
+      "type": "object",
+      "required": ["ext_id", "command_id"],
+      "properties": {
+        "ext_id": { "type": "string" },
+        "command_id": { "type": "string" },
+        "args_json": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+
+    "ExtensionRpcPayload": {
+      "type": "object",
+      "description": "Generic bidirectional extension envelope so new paired extensions never modify core protocol schemas.",
+      "required": ["ext_id", "method"],
+      "properties": {
+        "ext_id": { "type": "string" },
+        "method": { "type": "string" },
+        "request_id": { "type": "string" },
+        "params_json": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+
+    "ExtensionPanelStatePayload": {
+      "type": "object",
+      "description": "Declarative cross-device extension panel state (e.g. Skysight 10min/6h Activity Timeline viewable on iPhone, iPad, and Mac).",
+      "required": ["ext_id", "title", "updated_at"],
+      "properties": {
+        "ext_id": { "type": "string" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "status_badge": { "type": "string" },
+        "ui_blocks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ShionUIBlock" }
+        },
+        "mcp_app_ui": { "$ref": "#/$defs/McpAppResourceDescriptor" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+
+    "LocalConsentFilterItem": {
+      "type": "object",
+      "required": ["filter_id", "label", "default_selected"],
+      "properties": {
+        "filter_id": { "type": "string", "description": "e.g. bundle ID com.tencent.xinWeChat" },
+        "label": { "type": "string", "description": "e.g. WeChat" },
+        "icon_symbol": { "type": "string" },
+        "default_selected": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+
+    "LocalConsentRequestPayload": {
+      "type": "object",
+      "description": "Slot 4 (Local Physical-Presence Consent): Generic Mac authorization card with lock-screen auto-reject and per-App exclusion checkboxes.",
+      "required": ["request_id", "ext_id", "title", "summary", "require_unlocked_screen", "timeout_seconds"],
+      "properties": {
+        "request_id": { "type": "string" },
+        "ext_id": { "type": "string" },
+        "title": { "type": "string" },
+        "summary": { "type": "string" },
+        "time_range_label": { "type": "string" },
+        "scope_label": { "type": "string" },
+        "require_unlocked_screen": { "type": "boolean" },
+        "timeout_seconds": { "type": "integer", "minimum": 5 },
+        "selectable_filters": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/LocalConsentFilterItem" }
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "LocalConsentResponsePayload": {
+      "type": "object",
+      "required": ["request_id", "ext_id", "approved"],
+      "properties": {
+        "request_id": { "type": "string" },
+        "ext_id": { "type": "string" },
+        "approved": { "type": "boolean" },
+        "allowed_filter_ids": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "rejected_reason": {
+          "type": "string",
+          "enum": ["user_denied", "screen_locked", "timeout"]
+        }
+      },
+      "additionalProperties": false
+    },
+
     "CardResolvePayload": {
       "type": "object",
-      "description": "Identical payload used over WebSocket and over background REST POST /api/v1/cards/{card_id}/resolve from iOS/macOS APNs lock-screen actions.",
+      "description": "Used only for rare capability/sandbox grants or optional lock-screen APNs quick actions (all daily tasks flow directly to OmniFocus).",
       "required": ["card_id", "resolution"],
       "properties": {
         "card_id": { "type": "string" },
-        "pi_ui_request_id": {
-          "type": "string",
-          "description": "Optional correlation ID when resolving a suspended Pi ctx.ui extension_ui_request."
-        },
+        "pi_ui_request_id": { "type": "string" },
         "resolution": {
           "type": "string",
           "enum": ["select_option", "approve", "reject", "snooze", "upgrade_to_thread"]
@@ -242,10 +623,7 @@
           "items": { "type": "string" }
         },
         "user_note": { "type": "string" },
-        "remember_preference": {
-          "type": "boolean",
-          "description": "When true (or on rejection with reason), triggers Hindsight Retain + Reflect to update Mental Models."
-        },
+        "remember_preference": { "type": "boolean" },
         "snooze_until": { "type": "string", "format": "date-time" }
       },
       "additionalProperties": false
@@ -256,7 +634,7 @@
       "required": ["audit_id"],
       "properties": {
         "audit_id": { "type": "string" },
-        "reason": { "type": "string", "description": "Optional feedback fed into Hindsight Mental Models so Shion avoids repeating the mistake." }
+        "reason": { "type": "string", "description": "Optional feedback fed into Hindsight Mental Models so Shion calibrates future routing." }
       },
       "additionalProperties": false
     },
@@ -312,28 +690,42 @@
           "enum": [
             "server.welcome",
             "server.presence",
+            "server.capabilities",
             "server.error",
             "thread.stream",
             "thread.updated",
+            "insight.upserted",
+            "library.upserted",
+            "library.deleted",
             "card.upserted",
             "card.resolved",
             "audit.recorded",
             "audit.undone",
             "watch.upserted",
-            "shelf.indexed"
+            "shelf.indexed",
+            "ext.panel_updated",
+            "ext.event",
+            "ext.consent_request"
           ]
         },
         "payload": {
           "oneOf": [
             { "$ref": "#/$defs/ServerWelcomePayload" },
             { "$ref": "#/$defs/ServerPresencePayload" },
+            { "$ref": "#/$defs/ServerCapabilitiesPayload" },
             { "$ref": "#/$defs/ServerErrorPayload" },
             { "$ref": "#/$defs/ThreadStreamPayload" },
             { "$ref": "#/$defs/ThreadSummary" },
+            { "$ref": "#/$defs/InsightItem" },
+            { "$ref": "#/$defs/LibraryFileItem" },
+            { "$ref": "#/$defs/LibraryDeletedPayload" },
             { "$ref": "#/$defs/ShionCard" },
             { "$ref": "#/$defs/SilentAuditEntry" },
             { "$ref": "#/$defs/LongHorizonWatch" },
-            { "$ref": "#/$defs/ReferenceDocument" }
+            { "$ref": "#/$defs/ReferenceDocument" },
+            { "$ref": "#/$defs/ExtensionPanelStatePayload" },
+            { "$ref": "#/$defs/ExtensionRpcPayload" },
+            { "$ref": "#/$defs/LocalConsentRequestPayload" }
           ]
         }
       },
@@ -348,7 +740,7 @@
         "display_name": { "type": "string" },
         "provider": { "type": "string", "enum": ["openai_acp", "anthropic_acp", "google_acp", "azure_api"] },
         "available": { "type": "boolean" },
-        "quota_note": { "type": "string", "description": "Optional window usage or auth expiry warning." }
+        "quota_note": { "type": "string" }
       },
       "additionalProperties": false
     },
@@ -361,9 +753,15 @@
         "pending_card_count": { "type": "integer", "minimum": 0 },
         "active_watch_count": { "type": "integer", "minimum": 0 },
         "recent_undoable_count": { "type": "integer", "minimum": 0 },
+        "insight_count": { "type": "integer", "minimum": 0 },
+        "library_file_count": { "type": "integer", "minimum": 0 },
         "models": {
           "type": "array",
           "items": { "$ref": "#/$defs/ModelSlotStatus" }
+        },
+        "extensions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/LoadedExtensionCapability" }
         }
       },
       "additionalProperties": false
@@ -415,7 +813,12 @@
         "delta": { "type": "string" },
         "tool_name": { "type": "string" },
         "tool_summary": { "type": "string" },
-        "recalled_facts_count": { "type": "integer", "minimum": 0 }
+        "recalled_facts_count": { "type": "integer", "minimum": 0 },
+        "ui_blocks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ShionUIBlock" }
+        },
+        "mcp_app_ui": { "$ref": "#/$defs/McpAppResourceDescriptor" }
       },
       "additionalProperties": false
     },
@@ -440,14 +843,9 @@
         "mode": { "type": "string", "enum": ["scratch", "pinned"] },
         "title": { "type": "string" },
         "domain": { "$ref": "#/$defs/DomainTag" },
-        "pinned_consensus_summary": {
-          "type": "string",
-          "description": "Editable rolling consensus summary produced by Pi compaction hook."
-        },
-        "origin_card_id": {
-          "type": "string",
-          "description": "Present when this thread was instantiated by tapping 'Expand to Thread' on a ShionCard."
-        },
+        "pinned_consensus_summary": { "type": "string" },
+        "origin_card_id": { "type": "string" },
+        "origin_insight_id": { "type": "string" },
         "active_branch_id": { "type": "string" },
         "branches": {
           "type": "array",
@@ -467,7 +865,7 @@
         "label": { "type": "string" },
         "subtitle": { "type": "string" },
         "recommended": { "type": "boolean" },
-        "effect_preview": { "type": "string", "description": "Human-readable preview of the exact state mutation that will execute if selected." }
+        "effect_preview": { "type": "string" }
       },
       "additionalProperties": false
     },
@@ -478,11 +876,25 @@
       "properties": {
         "source_type": {
           "type": "string",
-          "enum": ["email", "omnifocus", "icloud_calendar", "audio_recording", "reference_shelf", "zotero", "notion", "web_research"]
+          "enum": [
+            "email",
+            "omnifocus",
+            "icloud_calendar",
+            "audio_recording",
+            "reference_shelf",
+            "vps_library",
+            "zotero",
+            "notion",
+            "skysight",
+            "web_research"
+          ]
         },
         "label": { "type": "string" },
         "snippet": { "type": "string" },
-        "timestamp_range": { "type": "string", "description": "For audio citations, e.g. '14:22-15:08 (Astra Fine-Listen Verified)'." },
+        "file_id": { "type": "string" },
+        "page_number": { "type": "integer", "minimum": 1 },
+        "seek_seconds": { "type": "number", "minimum": 0 },
+        "timestamp_range": { "type": "string" },
         "deep_link": { "type": "string" }
       },
       "additionalProperties": false
@@ -502,7 +914,7 @@
 
     "ShionCard": {
       "type": "object",
-      "description": "Unified actionable card in Shion's Inbox. Never creates a chat Thread unless the user explicitly chooses 'upgrade_to_thread'.",
+      "description": "Reserved solely for rare sandbox capability grants (extension_approval) or optional APNs lock-screen micro-choices; regular tasks go directly to OmniFocus.",
       "required": ["card_id", "kind", "domain", "status", "title", "summary", "created_at"],
       "properties": {
         "card_id": { "type": "string" },
@@ -519,7 +931,7 @@
         },
         "title": { "type": "string" },
         "summary": { "type": "string" },
-        "why_now": { "type": "string", "description": "Concise trigger explanation showing why this card surfaced now." },
+        "why_now": { "type": "string" },
         "options": {
           "type": "array",
           "items": { "$ref": "#/$defs/CardOption" }
@@ -528,10 +940,12 @@
           "type": "array",
           "items": { "$ref": "#/$defs/EvidenceCite" }
         },
-        "markdown_detail": {
-          "type": "string",
-          "description": "Optional rich breakdown, comparison table, or unified diff (for formatting checks and extension_approval)."
+        "ui_blocks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ShionUIBlock" }
         },
+        "mcp_app_ui": { "$ref": "#/$defs/McpAppResourceDescriptor" },
+        "markdown_detail": { "type": "string" },
         "extension_manifest": {
           "$ref": "#/$defs/ExtensionPermissionManifest"
         },
@@ -545,17 +959,26 @@
 
     "SilentAuditEntry": {
       "type": "object",
-      "description": "Audit log of Tier-1 silent reversible actions (strictly restricted to OmniFocus Inbox filing, #Shion task creation, and Shion sub-calendar entries).",
+      "description": "Reversible operation audit strip entry supporting 1-click Undo.",
       "required": ["audit_id", "target_system", "action_type", "summary", "undo_available", "created_at"],
       "properties": {
         "audit_id": { "type": "string" },
         "target_system": {
           "type": "string",
-          "enum": ["omnifocus", "icloud_shion_subcalendar", "watch_registry"]
+          "enum": ["omnifocus", "icloud_shion_subcalendar", "watch_registry", "notion", "vps_library", "extension"]
         },
         "action_type": {
           "type": "string",
-          "enum": ["inbox_filed", "tagged_task_created", "tentative_event_created", "watch_started"]
+          "enum": [
+            "inbox_filed",
+            "tagged_task_created",
+            "omnifocus_pending_routed",
+            "lecture_homework_extracted",
+            "direct_command_executed",
+            "tentative_event_created",
+            "watch_started",
+            "extension_rule_decayed"
+          ]
         },
         "summary": { "type": "string" },
         "target_item_id": { "type": "string" },
@@ -583,7 +1006,6 @@
 
     "LongHorizonWatch": {
       "type": "object",
-      "description": "Backed by @earendil-works/pi-durable checkpoints. Tracks multi-month sagas like academic journal submissions or monthly point tiers.",
       "required": ["watch_id", "domain", "title", "status", "stages", "wake_conditions", "updated_at"],
       "properties": {
         "watch_id": { "type": "string" },
@@ -596,7 +1018,6 @@
         },
         "wake_conditions": {
           "type": "array",
-          "description": "Human-readable event or fallback timer conditions that wake this watch.",
           "items": { "type": "string" }
         },
         "linked_omnifocus_task_id": { "type": "string" },
@@ -625,12 +1046,26 @@
         },
         "valid_from": { "type": "string", "format": "date" },
         "valid_until": { "type": "string", "format": "date" },
-        "extracted_anchors_count": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "Number of structured deadline/rule anchors extracted for Set-Diff Reconciliation."
-        },
+        "extracted_anchors_count": { "type": "integer", "minimum": 0 },
         "indexed_at": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+
+    "BootstrapSnapshotResponse": {
+      "type": "object",
+      "description": "Typed REST response returned by GET /api/v1/bootstrap on initial client sync.",
+      "required": ["welcome", "threads", "insights", "library_files", "audits", "cards", "watches", "extension_panels"],
+      "properties": {
+        "welcome": { "$ref": "#/$defs/ServerWelcomePayload" },
+        "threads": { "type": "array", "items": { "$ref": "#/$defs/ThreadSummary" } },
+        "insights": { "type": "array", "items": { "$ref": "#/$defs/InsightItem" } },
+        "library_files": { "type": "array", "items": { "$ref": "#/$defs/LibraryFileItem" } },
+        "audits": { "type": "array", "items": { "$ref": "#/$defs/SilentAuditEntry" } },
+        "cards": { "type": "array", "items": { "$ref": "#/$defs/ShionCard" } },
+        "watches": { "type": "array", "items": { "$ref": "#/$defs/LongHorizonWatch" } },
+        "documents": { "type": "array", "items": { "$ref": "#/$defs/ReferenceDocument" } },
+        "extension_panels": { "type": "array", "items": { "$ref": "#/$defs/ExtensionPanelStatePayload" } }
       },
       "additionalProperties": false
     },
@@ -681,7 +1116,6 @@
             "kind": { "type": "string", "enum": ["micro_ask", "proposal", "discussion_invite", "extension_approval"] },
             "quick_actions": {
               "type": "array",
-              "description": "Up to 3 quick options rendered dynamically by iOS Notification Service/Content Extension.",
               "maxItems": 3,
               "items": {
                 "type": "object",
