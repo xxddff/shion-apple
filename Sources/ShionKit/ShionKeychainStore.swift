@@ -77,7 +77,7 @@ public struct ShionKeychainStore: Sendable {
     public func deleteValue(account: String) throws {
         memoryFallback.removeData(forKey: scopedKey(account))
         guard !memoryOnly else { return }
-        if let sharedValet, (try? sharedValet.removeObject(forKey: account)) != nil { return }
+        _ = try? sharedValet?.removeObject(forKey: account)
         _ = try? standardValet?.removeObject(forKey: account)
     }
 
@@ -94,9 +94,7 @@ public struct ShionKeychainStore: Sendable {
         let key = scopedKey(account)
         guard !memoryOnly else { return memoryFallback.data(forKey: key) }
         for valet in [sharedValet, standardValet].compactMap({ $0 }) {
-            do { return try valet.object(forKey: account) }
-            catch let err where err == .itemNotFound { return nil }
-            catch { continue }
+            if let obj = try? valet.object(forKey: account) { return obj }
         }
         return memoryFallback.data(forKey: key)
     }

@@ -101,7 +101,7 @@ public enum ShionL10n: Sendable {
             })
             if !mapped.isEmpty { return mapped }
         }
-        return Dictionary(uniqueKeysWithValues: ShionLanguage.concreteCases.compactMap { lang in
+        let stringsMapped = Dictionary(uniqueKeysWithValues: ShionLanguage.concreteCases.compactMap { lang -> (String, [String: String])? in
             let url = Bundle.module.url(forResource: "Localizable", withExtension: "strings", subdirectory: nil, localization: lang.rawValue)
                 ?? Bundle.module.url(forResource: "Localizable", withExtension: "strings", subdirectory: "\(lang.rawValue).lproj")
                 ?? Bundle.module.url(forResource: "Localizable", withExtension: "strings", subdirectory: "Contents/Resources/\(lang.rawValue).lproj")
@@ -109,6 +109,25 @@ public enum ShionL10n: Sendable {
                   let table = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: String] else { return nil }
             return (lang.rawValue, table)
         })
+        if !stringsMapped.isEmpty { return stringsMapped }
+        if let xcURL = Bundle.module.url(forResource: "Localizable", withExtension: "xcstrings")
+            ?? Bundle.module.url(forResource: "Localizable", withExtension: "xcstrings", subdirectory: "Resources"),
+           let data = try? Data(contentsOf: xcURL),
+           let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let strings = root["strings"] as? [String: [String: Any]] {
+            var perLang: [String: [String: String]] = ["en": [:], "zh-Hans": [:], "ja": [:]]
+            for (key, entry) in strings {
+                guard let locs = entry["localizations"] as? [String: [String: Any]] else { continue }
+                for lang in ShionLanguage.concreteCases {
+                    if let unit = locs[lang.rawValue]?["stringUnit"] as? [String: Any],
+                       let val = unit["value"] as? String {
+                        perLang[lang.rawValue, default: [:]][key] = val
+                    }
+                }
+            }
+            if !(perLang["en"] ?? [:]).isEmpty { return perLang }
+        }
+        return [:]
     }()
 
     public static func catalog(for language: ShionLanguage) -> [String: String] {

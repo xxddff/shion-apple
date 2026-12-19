@@ -197,6 +197,10 @@ jobs:
             echo "Verified compiled String Catalog: $KIT_BUNDLE/Contents/Resources/Localizable.loctable"
           elif [ -f "$KIT_BUNDLE/Localizable.loctable" ]; then
             echo "Verified compiled String Catalog: $KIT_BUNDLE/Localizable.loctable"
+          elif [ -f "$KIT_BUNDLE/Contents/Resources/Localizable.xcstrings" ]; then
+            echo "Verified bundled String Catalog: $KIT_BUNDLE/Contents/Resources/Localizable.xcstrings"
+          elif [ -f "$KIT_BUNDLE/Localizable.xcstrings" ]; then
+            echo "Verified bundled String Catalog: $KIT_BUNDLE/Localizable.xcstrings"
           else
             for lang in en zh-Hans ja; do
               if [ -f "$KIT_BUNDLE/Contents/Resources/${lang}.lproj/Localizable.strings" ]; then
