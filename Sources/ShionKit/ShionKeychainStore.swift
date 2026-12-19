@@ -216,7 +216,7 @@ public struct ShionKeychainStore: Sendable {
             }
         }
         if anyValetAccessible {
-            return nil
+            return useMemoryFallbackOnMissingEntitlement ? memoryFallback.data(forKey: key) : nil
         }
         guard useMemoryFallbackOnMissingEntitlement else {
             throw lastAccessError ?? KeychainError.missingEntitlement

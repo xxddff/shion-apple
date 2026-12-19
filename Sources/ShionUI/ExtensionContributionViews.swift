@@ -243,14 +243,14 @@ public struct McpAppWebView: View {
         }
     }
 
-    private struct SandboxBootstrapConfig: Encodable {
+    private struct SandboxBootstrapConfig: Encodable, Sendable {
         let resourceUri: String
         let toolName: String
         let toolInputJson: String
         let toolResultJson: String
     }
 
-    public static func isValidCSPHostSource(_ token: String) -> Bool {
+    public nonisolated static func isValidCSPHostSource(_ token: String) -> Bool {
         guard !token.isEmpty, !token.localizedCaseInsensitiveContains("unsafe-") else {
             return false
         }
@@ -272,11 +272,11 @@ public struct McpAppWebView: View {
         }
     }
 
-    public static func sanitizeCSPDomains(_ domains: [String]?) -> [String] {
+    public nonisolated static func sanitizeCSPDomains(_ domains: [String]?) -> [String] {
         (domains ?? []).filter(isValidCSPHostSource)
     }
 
-    public static func buildSandboxedEnvelopeHTML(for d: McpAppResourceDescriptor) -> String {
+    public nonisolated static func buildSandboxedEnvelopeHTML(for d: McpAppResourceDescriptor) -> String {
         let conn = sanitizeCSPDomains(d.csp?.connectDomains).joined(separator: " ")
         let res = sanitizeCSPDomains(d.csp?.resourceDomains).joined(separator: " ")
         let frm = sanitizeCSPDomains(d.csp?.frameDomains).joined(separator: " ")
@@ -296,7 +296,9 @@ public struct McpAppWebView: View {
             toolInputJson: d.toolInputJson ?? "{}",
             toolResultJson: d.toolResultJson ?? "{}"
         )
-        let rawCfgJson = (try? JSONEncoder().encode(cfg)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let rawCfgJson = (try? encoder.encode(cfg)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         let safeCfgJson = escapeForInlineScript(rawCfgJson)
 
         let hostScript = """
@@ -332,7 +334,7 @@ public struct McpAppWebView: View {
         return "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;background:transparent;}</style></head><body><iframe id=\"mcp\" sandbox=\"allow-scripts\" srcdoc=\"\(esc(inner))\"></iframe><script>\(hostScript)</script></body></html>"
     }
 
-    private static func escapeForInlineScript(_ json: String) -> String {
+    private nonisolated static func escapeForInlineScript(_ json: String) -> String {
         json
             .replacingOccurrences(of: "<", with: "\\u003c")
             .replacingOccurrences(of: ">", with: "\\u003e")
@@ -340,10 +342,9 @@ public struct McpAppWebView: View {
             .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
     }
 
-    private static func esc(_ s: String) -> String {
+    private nonisolated static func esc(_ s: String) -> String {
         s.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "'", with: "&#39;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
     }
