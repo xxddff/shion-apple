@@ -302,7 +302,7 @@ public struct ConversationTurnCardView: View {
             if responses.isEmpty {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text(ShionL10n.string("threads.awaiting_stream", language: lang)).font(.caption).foregroundStyle(.secondary) }.padding(12)
             } else if responses.count > 1 {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: min(3, responses.count)), alignment: .top, spacing: 12) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: min(3, responses.count)), alignment: .leading, spacing: 12) {
                     ForEach(responses) { responseColumn($0) }
                 }
             } else if let single = responses.first {
