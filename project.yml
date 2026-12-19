@@ -66,8 +66,6 @@ targets:
         product: KeyboardShortcuts
       - package: Sparkle
         product: Sparkle
-        embed: true
-        codeSign: false
 
   ShionIOS:
     type: application
