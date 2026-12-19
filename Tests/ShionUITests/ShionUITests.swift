@@ -200,6 +200,7 @@ final class ShionUITests: XCTestCase {
     func testSidebarThreadFilterCompareModelSelectionAndUnifiedDiffParser() {
         let threads = [
             ThreadSummary(threadId: "t-pin", mode: .pinned, title: "Pinned", domain: .research, activeBranchId: "main", updatedAt: "2026-12-19T10:00:00Z"),
+            ThreadSummary(threadId: "t-arch", mode: .pinned, title: "Archived Pinned", domain: .research, activeBranchId: "main", updatedAt: "2026-12-19T12:00:00Z", archived: true),
             ThreadSummary(threadId: "t-ins", mode: .scratch, title: "From Insight", domain: .tooling, originInsightId: "ins-1", activeBranchId: "main", updatedAt: "2026-12-19T09:00:00Z"),
             ThreadSummary(threadId: "t-scr", mode: .scratch, title: "Hidden Scratch", domain: .general, activeBranchId: "main", updatedAt: "2026-12-19T11:00:00Z")
         ]
@@ -228,6 +229,74 @@ final class ShionUITests: XCTestCase {
         """
         let parsed = ShionUnifiedDiffLine.parse(diff)
         XCTAssertEqual(parsed.map(\.kind), [.fileHeader, .fileHeader, .hunkHeader, .context, .deletion, .addition])
+    }
+
+    func testSEP1865CSPInjectionRejectionScriptEscapeAndBidirectionalHandshake() throws {
+        XCTAssertTrue(McpAppWebView.isValidCSPHostSource("https://*.cdn.example.com:8443/assets_v1"))
+        XCTAssertFalse(McpAppWebView.isValidCSPHostSource("https://api.example.com; script-src 'unsafe-eval'"))
+        XCTAssertFalse(McpAppWebView.isValidCSPHostSource("'unsafe-inline'"))
+        XCTAssertFalse(McpAppWebView.isValidCSPHostSource("https://evil.example.com\" onload=\"alert(1)"))
+
+        let maliciousDescriptor = McpAppResourceDescriptor(
+            resourceUri: "ui://skysight/interactive",
+            sourceExtId: "skysight",
+            htmlContent: "<div id=\"root\">Widget</div>",
+            csp: McpAppCspPolicy(
+                connectDomains: ["https://api.example.com", "https://bad.example.com; script-src 'unsafe-eval'", "'unsafe-inline'"],
+                resourceDomains: ["https://cdn.example.com", "; connect-src *"],
+                frameDomains: ["https://frames.example.com", "https://evil.example.com\" onload=\"alert(1)"]
+            ),
+            toolName: "analyze_cohort",
+            toolInputJson: "{\"raw\":\"</script><script>window.pwned=1</script>\"}",
+            toolResultJson: "{\"summary\":\"</script>\\u2028\\u2029ok\"}",
+            preferredHeight: 320
+        )
+
+        let html = McpAppWebView.buildSandboxedEnvelopeHTML(for: maliciousDescriptor)
+
+        // 1. Injected CSP directives MUST be stripped while valid domains remain intact.
+        XCTAssertTrue(html.contains("connect-src https://api.example.com"))
+        XCTAssertTrue(html.contains("frame-src https://frames.example.com"))
+        XCTAssertFalse(html.contains("unsafe-eval"))
+        XCTAssertFalse(html.contains("connect-src *"))
+        XCTAssertFalse(html.contains("onload="))
+
+        // 2. `<` inside embedded JSON MUST be escaped as `\u003c` so `</script>` cannot break out of the outer `<script>`.
+        let scriptRange = try XCTUnwrap(html.range(of: "<script>"))
+        let scriptTail = String(html[scriptRange.upperBound...])
+        XCTAssertTrue(scriptTail.hasSuffix("</script></body></html>"))
+        let scriptBody = String(scriptTail.dropLast("</script></body></html>".count))
+        XCTAssertFalse(scriptBody.lowercased().contains("</script"))
+        XCTAssertTrue(scriptBody.contains("\\u003c/script\\u003e"))
+
+        // 3. SEP-1865 bidirectional host<->guest `postMessage` handshake markers MUST be present.
+        XCTAssertTrue(scriptBody.contains("window.addEventListener('message'"))
+        XCTAssertTrue(scriptBody.contains("ev.source!==f.contentWindow"))
+        XCTAssertTrue(scriptBody.contains("\"method\":\"ui/initialize\""))
+        XCTAssertTrue(scriptBody.contains("protocolVersion:'2026-01-26'"))
+        XCTAssertTrue(scriptBody.contains("ui/notifications/initialized"))
+        XCTAssertTrue(scriptBody.contains("ui/notifications/tool-input"))
+        XCTAssertTrue(scriptBody.contains("ui/notifications/tool-result"))
+    }
+
+    func testPDFCitationJumpTrackerDeduplicatesStreamingUpdates() throws {
+        var tracker = ShionPDFCitationJumpTracker()
+        let pdfA = try XCTUnwrap(URL(string: "file:///tmp/methods-a.pdf"))
+        let pdfB = try XCTUnwrap(URL(string: "file:///tmp/methods-b.pdf"))
+        let cite1 = ShionCitationTarget(fileId: "f-a", label: "Methods p.12", pageNumber: 12)
+        let cite2 = ShionCitationTarget(fileId: "f-a", label: "Methods p.18", pageNumber: 18)
+
+        XCTAssertTrue(tracker.checkDocumentReload(fileURL: pdfA))
+        XCTAssertFalse(tracker.checkDocumentReload(fileURL: pdfA))
+        XCTAssertEqual(tracker.pageToJump(for: cite1, documentPageCount: 28), 12)
+        // Repeated re-renders with the same citation target during streaming chat MUST NOT jump again.
+        XCTAssertNil(tracker.pageToJump(for: cite1, documentPageCount: 28))
+        // Clicking a new citation target jumps once.
+        XCTAssertEqual(tracker.pageToJump(for: cite2, documentPageCount: 28), 18)
+        XCTAssertNil(tracker.pageToJump(for: cite2, documentPageCount: 28))
+        // Switching PDFs reloads and resets applied citation tracking.
+        XCTAssertTrue(tracker.checkDocumentReload(fileURL: pdfB))
+        XCTAssertEqual(tracker.pageToJump(for: cite2, documentPageCount: 28), 18)
     }
 
     @MainActor

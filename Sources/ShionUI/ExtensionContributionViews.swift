@@ -223,12 +223,19 @@ public struct McpAppWebView: View {
             }
         }
         .padding(10).shionCardChrome(cornerRadius: 12)
-        .onAppear {
+        .task(id: descriptor) {
             guard !isSnapshot else { return }
-            var cfg = WebPage.Configuration(); cfg.websiteDataStore = .nonPersistent()
-            let page = WebPage(configuration: cfg)
+            let page: WebPage
+            if let existing = webPage {
+                page = existing
+            } else {
+                var cfg = WebPage.Configuration()
+                cfg.websiteDataStore = .nonPersistent()
+                let created = WebPage(configuration: cfg)
+                webPage = created
+                page = created
+            }
             _ = page.load(html: Self.buildSandboxedEnvelopeHTML(for: descriptor), baseURL: URL(string: "about:blank")!)
-            webPage = page
         }
         .onDisappear {
             if let webPage { _ = webPage.load(html: "<!doctype html><html><body></body></html>", baseURL: URL(string: "about:blank")!) }
@@ -236,10 +243,43 @@ public struct McpAppWebView: View {
         }
     }
 
+    private struct SandboxBootstrapConfig: Encodable {
+        let resourceUri: String
+        let toolName: String
+        let toolInputJson: String
+        let toolResultJson: String
+    }
+
+    public static func isValidCSPHostSource(_ token: String) -> Bool {
+        guard !token.isEmpty, !token.localizedCaseInsensitiveContains("unsafe-") else {
+            return false
+        }
+        return token.unicodeScalars.allSatisfy { scalar in
+            switch scalar.value {
+            case 0x30...0x39,
+                 0x41...0x5A,
+                 0x61...0x7A,
+                 0x2E, // .
+                 0x2A, // *
+                 0x3A, // :
+                 0x2F, // /
+                 0x5F, // _
+                 0x2D: // -
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    public static func sanitizeCSPDomains(_ domains: [String]?) -> [String] {
+        (domains ?? []).filter(isValidCSPHostSource)
+    }
+
     public static func buildSandboxedEnvelopeHTML(for d: McpAppResourceDescriptor) -> String {
-        let conn = (d.csp?.connectDomains ?? []).joined(separator: " ")
-        let res = (d.csp?.resourceDomains ?? []).joined(separator: " ")
-        let frm = (d.csp?.frameDomains ?? []).joined(separator: " ")
+        let conn = sanitizeCSPDomains(d.csp?.connectDomains).joined(separator: " ")
+        let res = sanitizeCSPDomains(d.csp?.resourceDomains).joined(separator: " ")
+        let frm = sanitizeCSPDomains(d.csp?.frameDomains).joined(separator: " ")
         let csp = [
             "default-src 'none'",
             "script-src 'unsafe-inline' \(res)".trimmingCharacters(in: .whitespaces),
@@ -250,15 +290,66 @@ public struct McpAppWebView: View {
         ].filter { !$0.isEmpty }.joined(separator: "; ")
 
         let inner = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(esc(csp))\">\(d.htmlContent)"
-        let rpc: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "ui/initialize", "params": ["resourceUri": d.resourceUri, "toolName": d.toolName ?? "", "toolInputJson": d.toolInputJson ?? "{}", "toolResultJson": d.toolResultJson ?? "{}"]]
-        let rpcJson = (try? JSONSerialization.data(withJSONObject: rpc)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-        return "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;background:transparent;}</style></head><body><iframe id=\"mcp\" sandbox=\"allow-scripts\" srcdoc=\"\(esc(inner))\"></iframe><script>const f=document.getElementById('mcp');f.addEventListener('load',()=>f.contentWindow.postMessage(\(rpcJson),'*'));</script></body></html>"
+        let cfg = SandboxBootstrapConfig(
+            resourceUri: d.resourceUri,
+            toolName: d.toolName ?? "",
+            toolInputJson: d.toolInputJson ?? "{}",
+            toolResultJson: d.toolResultJson ?? "{}"
+        )
+        let rawCfgJson = (try? JSONEncoder().encode(cfg)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        let safeCfgJson = escapeForInlineScript(rawCfgJson)
+
+        let hostScript = """
+        const f=document.getElementById('mcp');
+        const cfg=\(safeCfgJson);
+        const spec={"method":"ui/initialize","initialized":"ui/notifications/initialized","toolInput":"ui/notifications/tool-input","toolResult":"ui/notifications/tool-result"};
+        function parseObj(raw){try{const v=JSON.parse(raw);return(v&&typeof v==='object')?v:{};}catch(_){return{};}}
+        function currentTheme(){return(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}
+        let deliveredOnLoad=false;
+        function sendInitialNotifications(force){
+        if(!f||!f.contentWindow)return;
+        if(!force&&deliveredOnLoad)return;
+        deliveredOnLoad=true;
+        const inputObj=parseObj(cfg.toolInputJson);
+        const resultObj=parseObj(cfg.toolResultJson);
+        f.contentWindow.postMessage({jsonrpc:'2.0',method:spec.toolInput,params:{arguments:inputObj,toolName:cfg.toolName,resourceUri:cfg.resourceUri}},'*');
+        const resultParams=Array.isArray(resultObj.content)?resultObj:{content:[{type:'text',text:cfg.toolResultJson}],structuredContent:resultObj};
+        f.contentWindow.postMessage({jsonrpc:'2.0',method:spec.toolResult,params:resultParams},'*');
+        }
+        window.addEventListener('message',(ev)=>{
+        if(!f||ev.source!==f.contentWindow)return;
+        const msg=ev.data;
+        if(!msg||typeof msg!=='object'||msg.jsonrpc!=='2.0')return;
+        if(msg.method===spec.method){
+        f.contentWindow.postMessage({jsonrpc:'2.0',id:msg.id??null,result:{protocolVersion:'2026-01-26',hostInfo:{name:'Shion',version:'1.0.0'},hostCapabilities:{},hostContext:{theme:currentTheme()}}},'*');
+        sendInitialNotifications(true);
+        }else if(msg.method===spec.initialized){
+        sendInitialNotifications(true);
+        }
+        });
+        f.addEventListener('load',()=>{sendInitialNotifications(false);});
+        """
+        return "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;background:transparent;}</style></head><body><iframe id=\"mcp\" sandbox=\"allow-scripts\" srcdoc=\"\(esc(inner))\"></iframe><script>\(hostScript)</script></body></html>"
+    }
+
+    private static func escapeForInlineScript(_ json: String) -> String {
+        json
+            .replacingOccurrences(of: "<", with: "\\u003c")
+            .replacingOccurrences(of: ">", with: "\\u003e")
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
     }
 
     private static func esc(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+        s.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&#39;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
     }
 }
+
+public typealias McpAppSandboxWebView = McpAppWebView
 
 public struct ExtensionPanelView: View {
     public let extId: String, store: ShionStore
@@ -356,10 +447,18 @@ public struct LocalConsentSheetView: View {
             }
         }
         .padding(22).frame(minWidth: 420)
+        .id(request.requestId)
+        .interactiveDismissDisabled(true)
         .onAppear {
+            didRespond = false
             selectedIds = Set((request.selectableFilters ?? []).filter(\.defaultSelected).map(\.filterId))
             remainingSeconds = max(1, request.timeoutSeconds)
             if request.requireUnlockedScreen && Self.isMacScreenLocked() { submit(approved: false, reason: .screenLocked) }
+        }
+        .onDisappear {
+            if !didRespond && store.activeConsentRequest?.requestId == request.requestId {
+                submit(approved: false, reason: .userDenied)
+            }
         }
         .task(id: request.requestId) {
             while !Task.isCancelled && !didRespond {

@@ -81,10 +81,12 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("settings.done")) { mobileExtensionPanelId = nil } } }
             }.environment(\.shionLanguage, activeLang).environment(\.locale, activeLang.locale)
         }
-        .sheet(isPresented: Binding(get: { store.activeConsentRequest != nil }, set: { if !$0 { store.activeConsentRequest = nil } })) {
-            if let req = store.activeConsentRequest {
-                LocalConsentSheetView(request: req, store: store).environment(\.shionLanguage, activeLang).environment(\.locale, activeLang.locale)
-            }
+        .sheet(item: Binding(get: { store.activeConsentRequest.map(ConsentRequestBox.init) }, set: { _ in })) { box in
+            LocalConsentSheetView(request: box.request, store: store)
+                .id(box.request.requestId)
+                .interactiveDismissDisabled(true)
+                .environment(\.shionLanguage, activeLang)
+                .environment(\.locale, activeLang.locale)
         }
     }
 
@@ -234,3 +236,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
 }
 
 private struct ExtIdBox: Identifiable { let id: String }
+private struct ConsentRequestBox: Identifiable {
+    let request: LocalConsentRequestPayload
+    var id: String { request.requestId }
+}

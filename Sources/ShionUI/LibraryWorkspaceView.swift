@@ -228,7 +228,7 @@ public struct LibraryCitationReaderPane: View {
             switch file.mediaKind {
             case .pdf:
                 if !isSnapshot, let url = localCachedURL {
-                    NativePDFCitationView(fileURL: url, targetPageNumber: activeTarget?.pageNumber).frame(minHeight: 380).clipShape(RoundedRectangle(cornerRadius: 12))
+                    NativePDFCitationView(fileURL: url, citationTarget: activeTarget).frame(minHeight: 380).clipShape(RoundedRectangle(cornerRadius: 12))
                 } else {
                     VStack(spacing: 8) {
                         Image(systemName: "doc.richtext").font(.largeTitle).foregroundStyle(.secondary)
@@ -280,22 +280,53 @@ public struct LibraryCitationReaderPane: View {
     }
 }
 
+@MainActor
+private final class NativePDFCitationCoordinator {
+    var tracker = ShionPDFCitationJumpTracker()
+
+    func apply(to pdfView: PDFView, fileURL: URL, citationTarget: ShionCitationTarget?) {
+        if tracker.checkDocumentReload(fileURL: fileURL) || pdfView.document == nil {
+            pdfView.document = PDFDocument(url: fileURL)
+        }
+        guard let doc = pdfView.document,
+              let pageNumber = tracker.pageToJump(for: citationTarget, documentPageCount: doc.pageCount),
+              let page = doc.page(at: pageNumber - 1) else {
+            return
+        }
+        pdfView.go(to: page)
+    }
+}
+
 #if os(macOS)
 private struct NativePDFCitationView: NSViewRepresentable {
-    let fileURL: URL, targetPageNumber: Int?
-    func makeNSView(context: Context) -> PDFView { let v = PDFView(); v.autoScales = true; v.displayMode = .singlePageContinuous; return v }
+    let fileURL: URL
+    let citationTarget: ShionCitationTarget?
+
+    func makeCoordinator() -> NativePDFCitationCoordinator { NativePDFCitationCoordinator() }
+    func makeNSView(context: Context) -> PDFView {
+        let v = PDFView()
+        v.autoScales = true
+        v.displayMode = .singlePageContinuous
+        return v
+    }
     func updateNSView(_ v: PDFView, context: Context) {
-        if v.document?.documentURL != fileURL { v.document = PDFDocument(url: fileURL) }
-        if let p = targetPageNumber, let d = v.document, p >= 1, p <= d.pageCount, let page = d.page(at: p - 1) { v.go(to: page) }
+        context.coordinator.apply(to: v, fileURL: fileURL, citationTarget: citationTarget)
     }
 }
 #else
 private struct NativePDFCitationView: UIViewRepresentable {
-    let fileURL: URL, targetPageNumber: Int?
-    func makeUIView(context: Context) -> PDFView { let v = PDFView(); v.autoScales = true; v.displayMode = .singlePageContinuous; return v }
+    let fileURL: URL
+    let citationTarget: ShionCitationTarget?
+
+    func makeCoordinator() -> NativePDFCitationCoordinator { NativePDFCitationCoordinator() }
+    func makeUIView(context: Context) -> PDFView {
+        let v = PDFView()
+        v.autoScales = true
+        v.displayMode = .singlePageContinuous
+        return v
+    }
     func updateUIView(_ v: PDFView, context: Context) {
-        if v.document?.documentURL != fileURL { v.document = PDFDocument(url: fileURL) }
-        if let p = targetPageNumber, let d = v.document, p >= 1, p <= d.pageCount, let page = d.page(at: p - 1) { v.go(to: page) }
+        context.coordinator.apply(to: v, fileURL: fileURL, citationTarget: citationTarget)
     }
 }
 #endif

@@ -23,7 +23,8 @@ public actor ShionLibraryCache {
     public func localFileURL(for item: LibraryFileItem, config: ShionEndpointConfig) async throws -> URL {
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         let safeId = item.fileId.replacingOccurrences(of: "[^a-zA-Z0-9._-]", with: "_", options: .regularExpression)
-        let safeName = item.filename.replacingOccurrences(of: "/", with: "_")
+        let rawName = (item.filename as NSString).lastPathComponent
+        let safeName = rawName.isEmpty ? "file.bin" : rawName.replacingOccurrences(of: "[/\\\\:]", with: "_", options: .regularExpression)
         let targetURL = cacheDirectory.appendingPathComponent("\(safeId)-\(safeName)")
         let etagSidecarURL = targetURL.appendingPathExtension("etag")
 
@@ -46,15 +47,10 @@ public actor ShionLibraryCache {
             request.setValue(cachedETag, forHTTPHeaderField: "If-None-Match")
         }
 
-        let (data, response) = try await executor.execute(request, bodyData: nil)
+        let response = try await executor.download(request, to: targetURL)
         if response.statusCode == 304, FileManager.default.fileExists(atPath: targetURL.path) {
             return targetURL
         }
-        guard (200..<300).contains(response.statusCode) else {
-            throw ShionRESTError.httpStatus(response.statusCode, body: String(data: data, encoding: .utf8) ?? "")
-        }
-
-        try data.write(to: targetURL, options: .atomic)
         if let responseETag = response.value(forHTTPHeaderField: "ETag") ?? item.etag, !responseETag.isEmpty {
             try? responseETag.write(to: etagSidecarURL, atomically: true, encoding: .utf8)
         }

@@ -1412,8 +1412,9 @@ public struct ThreadSummary: Codable, Sendable, Equatable {
     public let branches: [ThreadBranchInfo]?
     public let autoArchiveAt: String?
     public let updatedAt: String
+    public let archived: Bool?
 
-    public init(threadId: String, mode: ThreadSummaryMode, title: String, domain: DomainTag, pinnedConsensusSummary: String? = nil, originCardId: String? = nil, originInsightId: String? = nil, activeBranchId: String, branches: [ThreadBranchInfo]? = nil, autoArchiveAt: String? = nil, updatedAt: String) {
+    public init(threadId: String, mode: ThreadSummaryMode, title: String, domain: DomainTag, pinnedConsensusSummary: String? = nil, originCardId: String? = nil, originInsightId: String? = nil, activeBranchId: String, branches: [ThreadBranchInfo]? = nil, autoArchiveAt: String? = nil, updatedAt: String, archived: Bool? = nil) {
         self.threadId = threadId
         self.mode = mode
         self.title = title
@@ -1425,6 +1426,7 @@ public struct ThreadSummary: Codable, Sendable, Equatable {
         self.branches = branches
         self.autoArchiveAt = autoArchiveAt
         self.updatedAt = updatedAt
+        self.archived = archived
     }
 
     public enum CodingKeys: String, CodingKey {
@@ -1439,6 +1441,7 @@ public struct ThreadSummary: Codable, Sendable, Equatable {
         case branches = "branches"
         case autoArchiveAt = "auto_archive_at"
         case updatedAt = "updated_at"
+        case archived = "archived"
     }
 }
 
@@ -1794,6 +1797,61 @@ public struct ReferenceDocument: Codable, Sendable, Equatable {
         case validUntil = "valid_until"
         case extractedAnchorsCount = "extracted_anchors_count"
         case indexedAt = "indexed_at"
+    }
+}
+
+public enum ThreadHistoryEntryRole: String, Codable, Sendable, Equatable, CaseIterable {
+    case user = "user"
+    case assistant = "assistant"
+}
+
+/// Persisted conversation turn entry returned by GET /api/v1/threads/{threadId}/entries.
+public struct ThreadHistoryEntry: Codable, Sendable, Equatable {
+    public let entryId: String
+    public let parentEntryId: String?
+    public let role: ThreadHistoryEntryRole
+    public let content: String
+    public let thinking: String?
+    public let modelId: ModelSlotId?
+    public let createdAt: String
+
+    public init(entryId: String, parentEntryId: String? = nil, role: ThreadHistoryEntryRole, content: String, thinking: String? = nil, modelId: ModelSlotId? = nil, createdAt: String) {
+        self.entryId = entryId
+        self.parentEntryId = parentEntryId
+        self.role = role
+        self.content = content
+        self.thinking = thinking
+        self.modelId = modelId
+        self.createdAt = createdAt
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case entryId = "entry_id"
+        case parentEntryId = "parent_entry_id"
+        case role = "role"
+        case content = "content"
+        case thinking = "thinking"
+        case modelId = "model_id"
+        case createdAt = "created_at"
+    }
+}
+
+/// Typed REST response returned by GET /api/v1/threads/{threadId}/entries.
+public struct ThreadEntriesResponse: Codable, Sendable, Equatable {
+    public let threadId: String
+    public let branchId: String
+    public let entries: [ThreadHistoryEntry]
+
+    public init(threadId: String, branchId: String, entries: [ThreadHistoryEntry]) {
+        self.threadId = threadId
+        self.branchId = branchId
+        self.entries = entries
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case threadId = "thread_id"
+        case branchId = "branch_id"
+        case entries = "entries"
     }
 }
 

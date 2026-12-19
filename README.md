@@ -48,6 +48,7 @@ shion-apple/
 │   │   └── Resources/{en,zh-Hans,ja}.lproj/Localizable.strings
 │   └── ShionUI/                          # macOS / iOS / iPadOS 跨平台共享 SwiftUI 界面组件与实时语言切换器
 ├── Apps/
+│   ├── Entitlements/                     # 正式证书签名模板 (ShionMac / ShionIOS / Share & Notification Extensions)
 │   ├── ShionMac/                         # macOS 主应用、菜单栏组件与 Option+Space 悬浮 NSPanel
 │   ├── ShionIOS/                         # iOS / iPadOS 主应用与锁屏通知后台回调代理
 │   ├── ShionShareExtension/              # iOS 系统分享面板扩展 (16 MB SHA-256 流式分片上传)
@@ -124,6 +125,22 @@ xcodebuild \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
+  build
+```
+
+### 3. 使用 Apple Developer 团队证书与 Entitlements 正式签名构建
+
+为确保开源 CI 与无证书 Ad-hoc 签名构建不会因缺少描述文件（Provisioning Profile）触发 macOS / iOS `amfid` `SIGKILL`，[`project.yml`](project.yml) 默认不挂载受限 Entitlements。正式分发构建（启用 `group.org.shion.shared` App Group、共享钥匙串 `$(AppIdentifierPrefix)org.shion.shared` 与 APNs 推送权限）时，请传入 [`Apps/Entitlements/`](Apps/Entitlements/) 下对应的 `.entitlements` 模板（或在 Xcode Target -> **Signing & Capabilities** 中指定）：
+
+```bash
+xcodebuild \
+  -project ShionApple.xcodeproj \
+  -scheme ShionMac \
+  -configuration Release \
+  DEVELOPMENT_TEAM="<YOUR_TEAM_ID>" \
+  CODE_SIGNING_ALLOWED=YES \
+  CODE_SIGN_IDENTITY="Developer ID Application" \
+  CODE_SIGN_ENTITLEMENTS="Apps/Entitlements/ShionMac.entitlements" \
   build
 ```
 

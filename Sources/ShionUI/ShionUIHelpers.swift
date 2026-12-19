@@ -3,6 +3,7 @@ import AVFoundation
 import Observation
 import SwiftUI
 import ShionProtocol
+import ShionKit
 
 /// Pure sidebar filtering and DomainTag grouping rules enforcing zero scratch-thread clutter.
 public enum ShionThreadFilter {
@@ -11,7 +12,9 @@ public enum ShionThreadFilter {
         public let domain: DomainTag, threads: [ThreadSummary]
     }
     public static func sidebarThreads(from threads: [ThreadSummary]) -> [ThreadSummary] {
-        threads.filter { $0.mode == .pinned || $0.originCardId != nil || $0.originInsightId != nil }.sorted { $0.updatedAt > $1.updatedAt }
+        threads
+            .filter { !($0.archived ?? false) && ($0.mode == .pinned || $0.originCardId != nil || $0.originInsightId != nil) }
+            .sorted { $0.updatedAt > $1.updatedAt }
     }
     public static func groupedByDomain(_ threads: [ThreadSummary]) -> [DomainGroup] {
         let eligible = sidebarThreads(from: threads)
@@ -19,6 +22,32 @@ public enum ShionThreadFilter {
             let m = eligible.filter { $0.domain == d }
             return m.isEmpty ? nil : DomainGroup(domain: d, threads: m)
         }
+    }
+}
+
+/// Deduplicates PDF citation page jumps so streaming chat updates do not snap the reader's scroll position back.
+public struct ShionPDFCitationJumpTracker: Sendable, Equatable {
+    public private(set) var loadedFileURL: URL?
+    public private(set) var lastAppliedCitationId: UUID?
+    public init() {}
+
+    public mutating func checkDocumentReload(fileURL: URL) -> Bool {
+        guard loadedFileURL != fileURL else { return false }
+        loadedFileURL = fileURL
+        lastAppliedCitationId = nil
+        return true
+    }
+
+    public mutating func pageToJump(for citationTarget: ShionCitationTarget?, documentPageCount: Int) -> Int? {
+        guard let target = citationTarget,
+              target.id != lastAppliedCitationId,
+              let page = target.pageNumber,
+              page >= 1,
+              page <= documentPageCount else {
+            return nil
+        }
+        lastAppliedCitationId = target.id
+        return page
     }
 }
 

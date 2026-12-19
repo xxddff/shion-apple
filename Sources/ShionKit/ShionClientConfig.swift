@@ -50,6 +50,7 @@ public struct ShionClientMetadata: Codable, Sendable, Equatable {
 public struct ShionEndpointConfig: Codable, Sendable, Equatable {
     public static let defaultAppGroupName = "org.shion.shared"
     public static let defaultAppGroupIdentifier = "group.org.shion.shared"
+    public static let appGroupIdentifier = defaultAppGroupIdentifier
     public static let defaultKeychainService = "org.shion.client"
     public static let defaultTusChunkSizeBytes = 4 * 1024 * 1024
 
@@ -98,14 +99,72 @@ public struct ShionEndpointConfig: Codable, Sendable, Equatable {
 
     public func bootstrapURL() -> URL { baseURL.appendingPathComponent("api/v1/bootstrap") }
     public func tusUploadsURL() -> URL { baseURL.appendingPathComponent("api/v1/uploads") }
-    public func cardResolveURL(cardId: String) -> URL { baseURL.appendingPathComponent("api/v1/cards/\(cardId)/resolve") }
-    public func auditUndoURL(auditId: String) -> URL { baseURL.appendingPathComponent("api/v1/audits/\(auditId)/undo") }
+    public func cardResolveURL(cardId: String) -> URL { baseURL.appendingPathComponent("api/v1/cards").appendingPathComponent(cardId).appendingPathComponent("resolve") }
+    public func auditUndoURL(auditId: String) -> URL { baseURL.appendingPathComponent("api/v1/audits").appendingPathComponent(auditId).appendingPathComponent("undo") }
+
+    public func threadEntriesURL(threadId: String, branchId: String? = nil) -> URL {
+        let endpoint = baseURL
+            .appendingPathComponent("api/v1/threads")
+            .appendingPathComponent(threadId)
+            .appendingPathComponent("entries")
+        guard let branchId, !branchId.isEmpty,
+              var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else {
+            return endpoint
+        }
+        var items = components.queryItems ?? []
+        items.append(URLQueryItem(name: "branch_id", value: branchId))
+        components.queryItems = items
+        return components.url ?? endpoint
+    }
 
     public func libraryFileContentURL(for item: LibraryFileItem) -> URL {
-        if let raw = item.downloadPath, !raw.isEmpty {
-            if let abs = URL(string: raw), abs.scheme != nil { return abs }
-            return baseURL.appendingPathComponent(raw.hasPrefix("/") ? String(raw.dropFirst()) : raw)
+        let fallback = baseURL
+            .appendingPathComponent("api/v1/library/files")
+            .appendingPathComponent(item.fileId)
+            .appendingPathComponent("content")
+        guard let raw = item.downloadPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return fallback
         }
-        return baseURL.appendingPathComponent("api/v1/library/files/\(item.fileId)/content")
+        if raw.hasPrefix("/"), !raw.hasPrefix("//"), !raw.hasPrefix("/\\") {
+            if let rel = URLComponents(string: raw),
+               rel.scheme == nil,
+               rel.host == nil,
+               rel.user == nil,
+               rel.password == nil,
+               var target = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) {
+                let basePath = target.path == "/" ? "" : (target.path.hasSuffix("/") ? String(target.path.dropLast()) : target.path)
+                if !basePath.isEmpty && !rel.path.hasPrefix(basePath + "/") && rel.path != basePath {
+                    target.path = basePath + rel.path
+                } else {
+                    target.path = rel.path
+                }
+                target.percentEncodedQuery = rel.percentEncodedQuery
+                if let candidate = target.url, Self.hasSameOrigin(candidate, baseURL) {
+                    return candidate
+                }
+            }
+            return fallback
+        }
+        if let candidate = URL(string: raw), Self.hasSameOrigin(candidate, baseURL) {
+            return candidate
+        }
+        return fallback
+    }
+
+    private static func hasSameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
+        guard let ls = lhs.scheme?.lowercased(),
+              let rs = rhs.scheme?.lowercased(),
+              ["http", "https"].contains(ls),
+              ls == rs,
+              let lh = lhs.host?.lowercased(), !lh.isEmpty,
+              let rh = rhs.host?.lowercased(),
+              lh == rh,
+              lhs.port == rhs.port,
+              lhs.user == nil, lhs.password == nil,
+              rhs.user == nil, rhs.password == nil else {
+            return false
+        }
+        return true
     }
 }

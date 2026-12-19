@@ -118,6 +118,13 @@ public actor ShionWebSocketClient {
     }
 
     public func currentCursor() -> String? { lastEventCursor }
+    public func updateCursor(_ cursor: String?) { lastEventCursor = cursor }
+
+    private nonisolated static func shouldPersistCursor(for env: ServerEnvelope) -> Bool {
+        guard env.type == .threadStream else { return true }
+        guard let stream = try? env.payload.decodeModel(ThreadStreamPayload.self) else { return false }
+        return stream.eventKind != .textDelta && stream.eventKind != .thinkingDelta
+    }
 
     public func updateApnsToken(_ token: String?, environment: ClientHelloPayloadApnsEnvironment? = nil) {
         clientMetadata.apnsDeviceToken = token
@@ -183,7 +190,12 @@ public actor ShionWebSocketClient {
                 let raw = try await conn.receiveText()
                 guard activeConnectionId == cid else { return }
                 if let d = raw.data(using: .utf8), let env = try? JSONDecoder().decode(ServerEnvelope.self, from: d) {
-                    if !env.cursor.isEmpty { lastEventCursor = env.cursor; try? keychainStore?.saveLastEventCursor(env.cursor) }
+                    if !env.cursor.isEmpty {
+                        lastEventCursor = env.cursor
+                        if Self.shouldPersistCursor(for: env) {
+                            try? keychainStore?.saveLastEventCursor(env.cursor)
+                        }
+                    }
                     if let r = env.replyTo, let w = pendingReplies.removeValue(forKey: r) {
                         if env.type == .serverError, let se = try? env.payload.decodeModel(ServerErrorPayload.self) { w.resume(throwing: ShionWebSocketError.serverError(se)) }
                         else { w.resume(returning: env) }

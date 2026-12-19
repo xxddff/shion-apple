@@ -107,6 +107,10 @@ public struct QuickAskFloatingView: View {
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(isSnapshot ? ShionTheme.windowBackground(for: colorScheme) : Color.clear)
+        .task(id: store.activeScratchThread.map { "\($0.threadId)::\($0.activeBranchId)" } ?? "none") {
+            guard !isSnapshot, let scratch = store.activeScratchThread else { return }
+            await store.loadThreadHistoryIfNeeded(threadId: scratch.threadId, branchId: scratch.activeBranchId)
+        }
         .onAppear { guard !isSnapshot else { return }; isPromptFocused = true }
         .onChange(of: store.quickAskFocusTrigger) { _, _ in guard !isSnapshot else { return }; isPromptFocused = true }
     }

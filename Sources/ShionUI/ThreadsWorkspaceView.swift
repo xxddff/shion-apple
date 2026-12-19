@@ -162,6 +162,10 @@ public struct ThreadsWorkspaceView: View {
             }
         }
         .navigationTitle(activeThread?.title ?? tr("workspace.section.conversation"))
+        .task(id: "\(activeThread?.threadId ?? "none")::\(branchId)") {
+            guard !isSnapshot, let thread = activeThread else { return }
+            await store.loadThreadHistoryIfNeeded(threadId: thread.threadId, branchId: branchId)
+        }
         .modifier(ThreadsLiveFileModifiers(isSnapshot: isSnapshot, showFileImporter: $showFileImporter) { uploadFile($0, hint: .dragDrop) })
         .sheet(isPresented: $showForkSheet) {
             if let thread = activeThread {
@@ -197,7 +201,10 @@ public struct ThreadsWorkspaceView: View {
                 Menu {
                     Section(tr("threads.switch_branch_section")) {
                         ForEach(branches, id: \.branchId) { b in
-                            Button { store.selectBranch(threadId: thread.threadId, branchId: b.branchId) } label: {
+                            Button {
+                                store.selectBranch(threadId: thread.threadId, branchId: b.branchId)
+                                Task { await store.loadThreadHistoryIfNeeded(threadId: thread.threadId, branchId: b.branchId) }
+                            } label: {
                                 Label(b.label, systemImage: b.branchId == branchId ? "checkmark" : "arrow.triangle.branch")
                             }
                         }

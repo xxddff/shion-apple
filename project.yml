@@ -18,6 +18,10 @@ settings:
     SWIFT_APPROACHABLE_CONCURRENCY: YES
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
+    # Default targets build unsigned / ad-hoc for open-source CI and iOS Simulator verification
+    # (embedding aps-environment / keychain-access-groups without a provisioning profile causes AMFI SIGKILL).
+    # For signed Apple Developer distribution, pass DEVELOPMENT_TEAM=<TeamID>, CODE_SIGNING_ALLOWED=YES,
+    # and CODE_SIGN_ENTITLEMENTS=Apps/Entitlements/<TargetName>.entitlements per target.
     CODE_SIGNING_ALLOWED: NO
     CODE_SIGNING_REQUIRED: NO
     CODE_SIGN_IDENTITY: ""

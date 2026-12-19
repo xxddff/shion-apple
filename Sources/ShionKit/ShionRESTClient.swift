@@ -20,6 +20,19 @@ public enum ShionRESTError: Error, Sendable, Equatable, LocalizedError {
 
 public protocol ShionHTTPExecuting: Sendable {
     func execute(_ request: URLRequest, bodyData: Data?) async throws -> (Data, HTTPURLResponse)
+    func download(_ request: URLRequest, to destinationURL: URL) async throws -> HTTPURLResponse
+}
+
+extension ShionHTTPExecuting {
+    public func download(_ request: URLRequest, to destinationURL: URL) async throws -> HTTPURLResponse {
+        let (data, response) = try await execute(request, bodyData: nil)
+        if response.statusCode == 304 { return response }
+        guard (200..<300).contains(response.statusCode) else {
+            throw ShionRESTError.httpStatus(response.statusCode, body: String(data: data, encoding: .utf8) ?? "")
+        }
+        try data.write(to: destinationURL, options: .atomic)
+        return response
+    }
 }
 
 public struct URLSessionHTTPExecutor: ShionHTTPExecuting, Sendable {
@@ -35,6 +48,21 @@ public struct URLSessionHTTPExecutor: ShionHTTPExecuting, Sendable {
         let (data, resp) = try await (bodyData != nil ? session.upload(for: request, from: bodyData!) : session.data(for: request))
         guard let http = resp as? HTTPURLResponse else { throw ShionRESTError.invalidResponse }
         return (data, http)
+    }
+    public func download(_ request: URLRequest, to destinationURL: URL) async throws -> HTTPURLResponse {
+        let (tempURL, resp) = try await session.download(for: request)
+        guard let http = resp as? HTTPURLResponse else { throw ShionRESTError.invalidResponse }
+        if http.statusCode == 304 { return http }
+        guard (200..<300).contains(http.statusCode) else {
+            let errBody = (try? String(contentsOf: tempURL, encoding: .utf8)) ?? ""
+            throw ShionRESTError.httpStatus(http.statusCode, body: errBody)
+        }
+        if FileManager.default.fileExists(atPath: destinationURL.path) {
+            _ = try FileManager.default.replaceItemAt(destinationURL, withItemAt: tempURL)
+        } else {
+            try FileManager.default.moveItem(at: tempURL, to: destinationURL)
+        }
+        return http
     }
 }
 
@@ -75,15 +103,48 @@ public struct TUSKitFileUploader: ShionTUSUploading, Sendable {
         if let sourceHint { meta["sourceHint"] = sourceHint.rawValue }
 
         let bridge = TUSDelegateBridge(totalBytes: size, onProgress: onProgress)
+        bridge.retain(client)
         client.delegate = bridge
-        let uploadedURL: URL = try await withCheckedThrowingContinuation { cont in
-            bridge.attach(cont)
-            do { bridge.setTarget(try client.uploadFileAt(filePath: fileURL, customHeaders: config.authHeaders(), context: meta)) }
-            catch { bridge.fail(error) }
+        defer {
+            bridge.releaseClient(resetting: true)
+            try? client.reset()
+            try? FileManager.default.removeItem(at: dir)
         }
-        try? client.reset(); try? FileManager.default.removeItem(at: dir)
-        let remoteId = uploadedURL.lastPathComponent.isEmpty ? "att-\(UUID().uuidString.lowercased())" : uploadedURL.lastPathComponent
+        let completed: TUSDelegateBridge.UploadCompletion = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                bridge.attach(cont)
+                do {
+                    let uploadId = try client.uploadFileAt(filePath: fileURL, customHeaders: config.authHeaders(), context: meta)
+                    bridge.setTarget(uploadId)
+                } catch {
+                    bridge.fail(error)
+                }
+            }
+        } onCancel: {
+            bridge.cancel()
+        }
+        let remoteId = Self.resolveAttachmentId(uploadedURL: completed.url, responseHeaders: completed.headers)
         return AttachmentRef(attachmentId: remoteId, filename: filename, mimeType: mimeType, sizeBytes: size, sha256: sha256, sourceHint: sourceHint)
+    }
+
+    public static func resolveAttachmentId(uploadedURL: URL, responseHeaders: [String: String]?) -> String {
+        if let headers = responseHeaders {
+            for (key, rawValue) in headers where key.caseInsensitiveCompare("x-shion-file-id") == .orderedSame {
+                let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    return trimmed
+                }
+            }
+        }
+        let rawLast = uploadedURL.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        if rawLast.hasPrefix("lib_"), rawLast.count > 4 {
+            return rawLast
+        }
+        let sanitized = rawLast.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "", options: .regularExpression)
+        if !sanitized.isEmpty {
+            return "lib_\(sanitized.prefix(16))"
+        }
+        return "att-\(UUID().uuidString.lowercased())"
     }
 
     public static func computeSHA256(of fileURL: URL) -> String? {
@@ -100,36 +161,109 @@ public struct TUSKitFileUploader: ShionTUSUploading, Sendable {
 }
 
 private final class TUSDelegateBridge: TUSClientDelegate, @unchecked Sendable {
+    typealias UploadCompletion = (url: URL, headers: [String: String]?)
+
     private let lock = NSLock()
     private let totalBytes: Int
     private let onProgress: (@Sendable (UploadProgress) -> Void)?
     private var targetId: UUID?
-    private var cont: CheckedContinuation<URL, any Error>?
+    private var retainedClient: TUSClient?
+    private var cont: CheckedContinuation<UploadCompletion, any Error>?
+    private var terminalResult: Result<UploadCompletion, any Error>?
 
-    init(totalBytes: Int, onProgress: (@Sendable (UploadProgress) -> Void)?) { self.totalBytes = totalBytes; self.onProgress = onProgress }
-    func attach(_ c: CheckedContinuation<URL, any Error>) { lock.withLock { cont = c } }
-    func setTarget(_ id: UUID) { lock.withLock { targetId = id } }
-    func fail(_ error: any Error) {
-        let c = lock.withLock { defer { cont = nil }; return cont }
-        c?.resume(throwing: ShionRESTError.uploadFailed(error.localizedDescription))
+    init(totalBytes: Int, onProgress: (@Sendable (UploadProgress) -> Void)?) {
+        self.totalBytes = totalBytes
+        self.onProgress = onProgress
     }
+
+    func retain(_ client: TUSClient) {
+        lock.withLock { retainedClient = client }
+    }
+
+    func releaseClient(resetting: Bool = true) {
+        let client = lock.withLock { () -> TUSClient? in
+            defer { retainedClient = nil }
+            return retainedClient
+        }
+        if resetting { try? client?.reset() }
+    }
+
+    func attach(_ c: CheckedContinuation<UploadCompletion, any Error>) {
+        let immediate = lock.withLock { () -> Result<UploadCompletion, any Error>? in
+            if let terminalResult {
+                return terminalResult
+            }
+            cont = c
+            return nil
+        }
+        if let immediate {
+            c.resume(with: immediate)
+        }
+    }
+
+    func setTarget(_ id: UUID) { lock.withLock { targetId = id } }
+
+    func cancel() {
+        fail(CancellationError(), resetClient: true)
+    }
+
+    func fail(_ error: any Error, resetClient: Bool = false) {
+        let mappedError: any Error = (error is CancellationError)
+            ? error
+            : ShionRESTError.uploadFailed(error.localizedDescription)
+        let (c, clientToReset) = lock.withLock { () -> (CheckedContinuation<UploadCompletion, any Error>?, TUSClient?) in
+            if terminalResult == nil {
+                terminalResult = .failure(mappedError)
+            }
+            let currentCont = cont
+            let currentClient = retainedClient
+            cont = nil
+            retainedClient = nil
+            return (currentCont, resetClient ? currentClient : nil)
+        }
+        if let clientToReset { try? clientToReset.reset() }
+        c?.resume(throwing: mappedError)
+    }
+
     func didStartUpload(id: UUID, context: [String: String]?, client: TUSClient) {}
-    func didFinishUpload(id: UUID, url: URL, context: [String: String]?, client: TUSClient) { complete(id: id, url: url) }
-    func didFinishUpload(id: UUID, url: URL, context: [String: String]?, client: TUSClient, responseHeaders: [String: String]?) { complete(id: id, url: url) }
+    func didFinishUpload(id: UUID, url: URL, context: [String: String]?, client: TUSClient) {
+        complete(id: id, url: url, responseHeaders: nil)
+    }
+    func didFinishUpload(id: UUID, url: URL, context: [String: String]?, client: TUSClient, responseHeaders: [String: String]?) {
+        complete(id: id, url: url, responseHeaders: responseHeaders)
+    }
     func uploadFailed(id: UUID, error: any Error, context: [String: String]?, client: TUSClient) { fail(error) }
     func fileError(error: TUSClientError, client: TUSClient) { fail(error) }
     func totalProgress(bytesUploaded: Int, totalBytes: Int, client: TUSClient) {}
     func progressFor(id: UUID, context: [String: String]?, bytesUploaded: Int, totalBytes: Int, client: TUSClient) {
         onProgress?(UploadProgress(uploadId: id.uuidString, bytesSent: bytesUploaded, totalBytes: max(totalBytes, self.totalBytes)))
     }
-    private func complete(id: UUID, url: URL) {
-        let c = lock.withLock { () -> CheckedContinuation<URL, any Error>? in
+
+    private func complete(id: UUID, url: URL, responseHeaders: [String: String]?) {
+        let c = lock.withLock { () -> CheckedContinuation<UploadCompletion, any Error>? in
             guard targetId == nil || targetId == id else { return nil }
-            defer { cont = nil }; return cont
+            guard terminalResult == nil else { return nil }
+            let val: UploadCompletion = (url: url, headers: responseHeaders)
+            terminalResult = .success(val)
+            let currentCont = cont
+            cont = nil
+            retainedClient = nil
+            return currentCont
         }
+        guard c != nil else { return }
         onProgress?(UploadProgress(uploadId: id.uuidString, bytesSent: totalBytes, totalBytes: totalBytes))
-        c?.resume(returning: url)
+        c?.resume(returning: (url: url, headers: responseHeaders))
     }
+}
+
+private struct CardResolveResponse: Decodable {
+    let ok: Bool?
+    let card: ShionCard?
+}
+
+private struct AuditUndoResponse: Decodable {
+    let ok: Bool?
+    let audit: SilentAuditEntry?
 }
 
 public struct ShionRESTClient: Sendable {
@@ -150,20 +284,34 @@ public struct ShionRESTClient: Sendable {
         catch { throw ShionRESTError.decodingFailed(error.localizedDescription) }
     }
 
-    public func fetchBootstrap() async throws -> BootstrapSnapshotResponse { try await request(BootstrapSnapshotResponse.self, url: config.bootstrapURL()) }
+    public func fetchBootstrap() async throws -> BootstrapSnapshotResponse {
+        try await request(BootstrapSnapshotResponse.self, url: config.bootstrapURL())
+    }
+
+    public func fetchThreadEntries(threadId: String, branchId: String? = nil) async throws -> ThreadEntriesResponse {
+        try await request(ThreadEntriesResponse.self, url: config.threadEntriesURL(threadId: threadId, branchId: branchId))
+    }
 
     @discardableResult
     public func resolveCard(_ payload: CardResolvePayload) async throws -> ShionCard? {
         let (data, resp) = try await executor.execute(config.authenticatedRequest(url: config.cardResolveURL(cardId: payload.cardId), method: "POST"), bodyData: try JSONEncoder().encode(payload))
         guard (200..<300).contains(resp.statusCode) else { throw ShionRESTError.httpStatus(resp.statusCode, body: String(data: data, encoding: .utf8) ?? "") }
-        return try? JSONDecoder().decode(ShionCard.self, from: data)
+        let decoder = JSONDecoder()
+        if let wrapped = try? decoder.decode(CardResolveResponse.self, from: data), let card = wrapped.card {
+            return card
+        }
+        return try? decoder.decode(ShionCard.self, from: data)
     }
 
     @discardableResult
     public func undoSilentAction(_ payload: AuditUndoPayload) async throws -> SilentAuditEntry? {
         let (data, resp) = try await executor.execute(config.authenticatedRequest(url: config.auditUndoURL(auditId: payload.auditId), method: "POST"), bodyData: try JSONEncoder().encode(payload))
         guard (200..<300).contains(resp.statusCode) else { throw ShionRESTError.httpStatus(resp.statusCode, body: String(data: data, encoding: .utf8) ?? "") }
-        return try? JSONDecoder().decode(SilentAuditEntry.self, from: data)
+        let decoder = JSONDecoder()
+        if let wrapped = try? decoder.decode(AuditUndoResponse.self, from: data), let audit = wrapped.audit {
+            return audit
+        }
+        return try? decoder.decode(SilentAuditEntry.self, from: data)
     }
 
     public func uploadFile(fileURL: URL, mimeType: String? = nil, sourceHint: AttachmentRefSourceHint? = nil, onProgress: (@Sendable (UploadProgress) -> Void)? = nil) async throws -> AttachmentRef {

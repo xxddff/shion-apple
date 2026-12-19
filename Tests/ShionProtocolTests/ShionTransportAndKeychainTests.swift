@@ -343,6 +343,183 @@ final class ShionTransportAndKeychainTests: XCTestCase {
         XCTAssertEqual(try keychain.loadLastEventCursor(), "cur_resume_43")
         await client.disconnect()
     }
+
+    func testRESTWrapperEnvelopesBareFallbackThreadEntriesAndTUSFileIdExtraction() async throws {
+        let sampleCard = ShionCard(
+            cardId: "card-wrap-1",
+            piUiRequestId: "ui-wrap-1",
+            kind: .extensionApproval,
+            domain: .tooling,
+            status: .resolved,
+            title: "Enable Normalizer",
+            summary: "Approved",
+            createdAt: "2026-12-19T12:00:00Z"
+        )
+        let sampleAudit = SilentAuditEntry(
+            auditId: "aud-wrap-1",
+            targetSystem: .omnifocus,
+            actionType: .inboxFiled,
+            summary: "Filed seminar task",
+            undoAvailable: false,
+            undoneAt: "2026-12-19T12:05:00Z",
+            createdAt: "2026-12-19T12:00:00Z"
+        )
+        let sampleEntries = ThreadEntriesResponse(
+            threadId: "thr-101",
+            branchId: "fork-lkj",
+            entries: [
+                ThreadHistoryEntry(entryId: "e-1", role: .user, content: "Compare priors", createdAt: "2026-12-19T11:00:00Z"),
+                ThreadHistoryEntry(entryId: "e-2", parentEntryId: "e-1", role: .assistant, content: "LKJ(2) stabilizes slopes.", thinking: "Checking N=48", modelId: .claudeOpus, createdAt: "2026-12-19T11:00:05Z")
+            ]
+        )
+
+        struct WrappedCardFixture: Encodable { let ok: Bool; let card: ShionCard }
+        struct WrappedAuditFixture: Encodable { let ok: Bool; let audit: SilentAuditEntry }
+
+        let useWrappedBox = FlagBox(true)
+        let executor = MockHTTPExecutor { request, _ in
+            let url = try XCTUnwrap(request.url)
+            let http = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil))
+            if url.path.contains("/cards/") {
+                let data = useWrappedBox.get()
+                    ? try JSONEncoder().encode(WrappedCardFixture(ok: true, card: sampleCard))
+                    : try JSONEncoder().encode(sampleCard)
+                return (data, http)
+            } else if url.path.contains("/audits/") {
+                let data = useWrappedBox.get()
+                    ? try JSONEncoder().encode(WrappedAuditFixture(ok: true, audit: sampleAudit))
+                    : try JSONEncoder().encode(sampleAudit)
+                return (data, http)
+            } else {
+                return (try JSONEncoder().encode(sampleEntries), http)
+            }
+        }
+
+        let config = ShionEndpointConfig(
+            baseURL: try XCTUnwrap(URL(string: "https://shion.example.org")),
+            deviceBearerToken: "bearer-wrap"
+        )
+        let rest = ShionRESTClient(config: config, executor: executor, tusUploader: MockTUSUploader())
+
+        // 1. Wrapped `{ ok: true, card }` and `{ ok: true, audit }` responses
+        let wrappedCard = try await rest.resolveCard(CardResolvePayload(cardId: "card-wrap-1", resolution: .approve))
+        XCTAssertEqual(wrappedCard, sampleCard)
+        let wrappedAudit = try await rest.undoSilentAction(AuditUndoPayload(auditId: "aud-wrap-1", reason: "Wrong project"))
+        XCTAssertEqual(wrappedAudit, sampleAudit)
+
+        // 2. Bare fallback responses
+        useWrappedBox.set(false)
+        let bareCard = try await rest.resolveCard(CardResolvePayload(cardId: "card-wrap-1", resolution: .approve))
+        XCTAssertEqual(bareCard, sampleCard)
+        let bareAudit = try await rest.undoSilentAction(AuditUndoPayload(auditId: "aud-wrap-1"))
+        XCTAssertEqual(bareAudit, sampleAudit)
+
+        // 3. `fetchThreadEntries` with and without `branch_id`
+        let entriesDefault = try await rest.fetchThreadEntries(threadId: "thr-101")
+        XCTAssertEqual(entriesDefault, sampleEntries)
+        let entriesBranch = try await rest.fetchThreadEntries(threadId: "thr-101", branchId: "fork-lkj")
+        XCTAssertEqual(entriesBranch, sampleEntries)
+        let recordedURLs = executor.requests().compactMap { $0.request.url?.absoluteString }
+        XCTAssertTrue(recordedURLs.contains("https://shion.example.org/api/v1/threads/thr-101/entries"))
+        XCTAssertTrue(recordedURLs.contains("https://shion.example.org/api/v1/threads/thr-101/entries?branch_id=fork-lkj"))
+
+        // 4. `TUSKitFileUploader.resolveAttachmentId` X-Shion-File-Id & deterministic `lib_<prefix16>` fallback
+        let uploadURL = try XCTUnwrap(URL(string: "https://shion.example.org/api/v1/uploads/9f8e7d6c5b4a3210ffeeddcc"))
+        XCTAssertEqual(
+            TUSKitFileUploader.resolveAttachmentId(uploadedURL: uploadURL, responseHeaders: ["x-shion-file-id": "lib_server_explicit"]),
+            "lib_server_explicit"
+        )
+        XCTAssertEqual(
+            TUSKitFileUploader.resolveAttachmentId(uploadedURL: uploadURL, responseHeaders: nil),
+            "lib_9f8e7d6c5b4a3210"
+        )
+        let alreadyPrefixedURL = try XCTUnwrap(URL(string: "https://shion.example.org/api/v1/uploads/lib_existing1234"))
+        XCTAssertEqual(
+            TUSKitFileUploader.resolveAttachmentId(uploadedURL: alreadyPrefixedURL, responseHeaders: nil),
+            "lib_existing1234"
+        )
+    }
+
+    func testLibraryFileContentURLRejectsCrossOriginDownloadPaths() throws {
+        let config = ShionEndpointConfig(
+            baseURL: try XCTUnwrap(URL(string: "https://shion.example.org")),
+            cfAccessClientId: "cf-id",
+            cfAccessClientSecret: "cf-sec",
+            deviceBearerToken: "secret-token"
+        )
+        func makeFile(downloadPath: String?) -> LibraryFileItem {
+            LibraryFileItem(
+                fileId: "file-sec-1",
+                filename: "Methods.pdf",
+                relativePath: "research/Methods.pdf",
+                mimeType: "application/pdf",
+                sizeBytes: 1024,
+                mediaKind: .pdf,
+                indexStatus: .indexed,
+                downloadPath: downloadPath,
+                createdAt: "2026-12-19T09:00:00Z",
+                updatedAt: "2026-12-19T09:00:00Z"
+            )
+        }
+
+        let expectedFallback = "https://shion.example.org/api/v1/library/files/file-sec-1/content"
+
+        XCTAssertEqual(
+            config.libraryFileContentURL(for: makeFile(downloadPath: "/api/v1/library/files/file-sec-1/content")).absoluteString,
+            expectedFallback
+        )
+        XCTAssertEqual(
+            config.libraryFileContentURL(for: makeFile(downloadPath: "https://shion.example.org/api/v1/library/custom/file-sec-1")).absoluteString,
+            "https://shion.example.org/api/v1/library/custom/file-sec-1"
+        )
+
+        // Cross-origin host, scheme-relative //, scheme downgrade, port mismatch, and userinfo MUST all be rejected!
+        for untrusted in [
+            "https://evil.example.net/steal.pdf",
+            "//evil.example.net/steal.pdf",
+            "http://shion.example.org/api/v1/library/files/file-sec-1/content",
+            "https://shion.example.org:8443/api/v1/library/files/file-sec-1/content",
+            "https://attacker:pass@shion.example.org/api/v1/library/files/file-sec-1/content",
+            "evil.example.net/steal.pdf"
+        ] {
+            let resolved = config.libraryFileContentURL(for: makeFile(downloadPath: untrusted))
+            XCTAssertEqual(resolved.absoluteString, expectedFallback, "Untrusted downloadPath '\(untrusted)' must not leak auth headers off-origin")
+        }
+    }
+
+    func testUserDefaultsCursorIsolationAndStrictEmptyKeyError() throws {
+        let storeA = ShionKeychainStore(
+            service: "org.shion.tests.cursorA.\(UUID().uuidString)",
+            accessGroup: ShionEndpointConfig.defaultAppGroupName
+        )
+        let storeB = ShionKeychainStore(
+            service: "org.shion.tests.cursorB.\(UUID().uuidString)",
+            accessGroup: ShionEndpointConfig.defaultAppGroupName
+        )
+        defer {
+            try? storeA.saveLastEventCursor(nil)
+            try? storeB.saveLastEventCursor(nil)
+        }
+
+        try storeA.saveLastEventCursor("cur_suite_A")
+        try storeB.saveLastEventCursor("cur_suite_B")
+        XCTAssertEqual(try storeA.loadLastEventCursor(), "cur_suite_A")
+        XCTAssertEqual(try storeB.loadLastEventCursor(), "cur_suite_B")
+
+        try storeA.saveLastEventCursor(nil)
+        XCTAssertNil(try storeA.loadLastEventCursor())
+        XCTAssertEqual(try storeB.loadLastEventCursor(), "cur_suite_B")
+
+        XCTAssertThrowsError(try storeA.saveString("val", account: ""))
+    }
+}
+
+private final class FlagBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Bool
+    init(_ initial: Bool) { self.value = initial }
+    func get() -> Bool { lock.withLock { value } }
+    func set(_ next: Bool) { lock.withLock { value = next } }
 }
 
 private final class ProgressRecorder: @unchecked Sendable {

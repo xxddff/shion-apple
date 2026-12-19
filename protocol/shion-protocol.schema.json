@@ -852,7 +852,8 @@
           "items": { "$ref": "#/$defs/ThreadBranchInfo" }
         },
         "auto_archive_at": { "type": "string", "format": "date-time" },
-        "updated_at": { "type": "string", "format": "date-time" }
+        "updated_at": { "type": "string", "format": "date-time" },
+        "archived": { "type": "boolean" }
       },
       "additionalProperties": false
     },
@@ -1048,6 +1049,37 @@
         "valid_until": { "type": "string", "format": "date" },
         "extracted_anchors_count": { "type": "integer", "minimum": 0 },
         "indexed_at": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+
+    "ThreadHistoryEntry": {
+      "type": "object",
+      "description": "Persisted conversation turn entry returned by GET /api/v1/threads/{threadId}/entries.",
+      "required": ["entry_id", "role", "content", "created_at"],
+      "properties": {
+        "entry_id": { "type": "string" },
+        "parent_entry_id": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string" },
+        "thinking": { "type": "string" },
+        "model_id": { "$ref": "#/$defs/ModelSlotId" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+
+    "ThreadEntriesResponse": {
+      "type": "object",
+      "description": "Typed REST response returned by GET /api/v1/threads/{threadId}/entries.",
+      "required": ["thread_id", "branch_id", "entries"],
+      "properties": {
+        "thread_id": { "type": "string" },
+        "branch_id": { "type": "string" },
+        "entries": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ThreadHistoryEntry" }
+        }
       },
       "additionalProperties": false
     },

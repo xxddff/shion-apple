@@ -289,4 +289,201 @@ final class ShionStoreReducerTests: XCTestCase {
         try await store.controlWatch(watchId: "watch-1", operation: .pause)
         XCTAssertEqual(store.watches.first?.status, .paused)
     }
+
+    @MainActor
+    func testCursorNotPersistedOnStreamDeltasAndPersistedOnTurnComplete() throws {
+        let storage = InMemoryKeychainStorage()
+        let keychain = ShionKeychainStore.inMemory(storage: storage)
+        let store = ShionStore(keychainStore: keychain)
+
+        let textDelta = ThreadStreamPayload(
+            threadId: "thr-cur",
+            branchId: "main",
+            turnId: "turn-1",
+            entryId: "e-1",
+            modelId: .claudeOpus,
+            eventKind: .textDelta,
+            delta: "Hello "
+        )
+        let thinkingDelta = ThreadStreamPayload(
+            threadId: "thr-cur",
+            branchId: "main",
+            turnId: "turn-1",
+            entryId: "e-1",
+            modelId: .claudeOpus,
+            eventKind: .thinkingDelta,
+            delta: "Reasoning..."
+        )
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_delta_1", timestamp: "2026-12-19T12:00:00Z", type: .threadStream, payload: try ShionJSONValue.encodeModel(textDelta)))
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_delta_2", timestamp: "2026-12-19T12:00:01Z", type: .threadStream, payload: try ShionJSONValue.encodeModel(thinkingDelta)))
+
+        // In-memory cursor updates on deltas, but persistent saveLastEventCursor count MUST remain 0!
+        XCTAssertEqual(store.lastEventCursor, "cur_delta_2")
+        XCTAssertEqual(storage.writeCount(forKeyContaining: ShionKeychainStore.AccountKey.lastEventCursor), 0)
+        XCTAssertNil(try keychain.loadLastEventCursor())
+
+        let turnDone = ThreadStreamPayload(
+            threadId: "thr-cur",
+            branchId: "main",
+            turnId: "turn-1",
+            entryId: "e-1",
+            modelId: .claudeOpus,
+            eventKind: .turnComplete
+        )
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_done_3", timestamp: "2026-12-19T12:00:02Z", type: .threadStream, payload: try ShionJSONValue.encodeModel(turnDone)))
+
+        XCTAssertEqual(store.lastEventCursor, "cur_done_3")
+        XCTAssertEqual(storage.writeCount(forKeyContaining: ShionKeychainStore.AccountKey.lastEventCursor), 1)
+        XCTAssertEqual(try keychain.loadLastEventCursor(), "cur_done_3")
+    }
+
+    @MainActor
+    func testArchivedThreadRemovalConsentQueueAndLiveApnsHello() async throws {
+        let store = ShionStore(keychainStore: .inMemory())
+
+        // 1. M6: `archived: true` removes thread from `allThreads`, `threads`, and `sidebarThreads`, advancing `selectedThreadId`.
+        let topicA = ThreadSummary(threadId: "thr-a", mode: .pinned, title: "Topic A", domain: .research, activeBranchId: "main", updatedAt: "2026-12-19T12:02:00Z")
+        let topicB = ThreadSummary(threadId: "thr-b", mode: .pinned, title: "Topic B", domain: .general, activeBranchId: "main", updatedAt: "2026-12-19T12:01:00Z")
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_a", timestamp: "2026-12-19T12:02:00Z", type: .threadUpdated, payload: try ShionJSONValue.encodeModel(topicA)))
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_b", timestamp: "2026-12-19T12:02:01Z", type: .threadUpdated, payload: try ShionJSONValue.encodeModel(topicB)))
+        store.focusThread("thr-a")
+        XCTAssertEqual(store.selectedThreadId, "thr-a")
+        XCTAssertEqual(store.sidebarThreads.map(\.threadId), ["thr-a", "thr-b"])
+
+        let archivedA = ThreadSummary(threadId: "thr-a", mode: .pinned, title: "Topic A", domain: .research, activeBranchId: "main", updatedAt: "2026-12-19T12:03:00Z", archived: true)
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_arch", timestamp: "2026-12-19T12:03:00Z", type: .threadUpdated, payload: try ShionJSONValue.encodeModel(archivedA)))
+        XCTAssertFalse(store.allThreads.contains { $0.threadId == "thr-a" })
+        XCTAssertEqual(store.threads.map(\.threadId), ["thr-b"])
+        XCTAssertEqual(store.sidebarThreads.map(\.threadId), ["thr-b"])
+        XCTAssertEqual(store.selectedThreadId, "thr-b")
+
+        // 2. A10: `LocalConsentRequestPayload` queueing (`consent1` active -> `consent2` queued -> resolving `consent1` promotes `consent2`).
+        let consent1 = LocalConsentRequestPayload(
+            requestId: "consent-1",
+            extId: "skysight",
+            title: "Consent 1",
+            summary: "First window snapshot",
+            requireUnlockedScreen: true,
+            timeoutSeconds: 30
+        )
+        let consent2 = LocalConsentRequestPayload(
+            requestId: "consent-2",
+            extId: "skysight",
+            title: "Consent 2",
+            summary: "Second window snapshot",
+            requireUnlockedScreen: false,
+            timeoutSeconds: 25
+        )
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_q1", timestamp: "2026-12-19T12:04:00Z", type: .extConsentRequest, payload: try ShionJSONValue.encodeModel(consent1)))
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_q2", timestamp: "2026-12-19T12:04:01Z", type: .extConsentRequest, payload: try ShionJSONValue.encodeModel(consent2)))
+        // Duplicate delivery of consent-2 must be deduplicated in queue.
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_q2_dup", timestamp: "2026-12-19T12:04:02Z", type: .extConsentRequest, payload: try ShionJSONValue.encodeModel(consent2)))
+
+        XCTAssertEqual(store.activeConsentRequest, consent1)
+        XCTAssertEqual(store.pendingConsentQueue, [consent2])
+
+        try await store.respondToLocalConsent(LocalConsentResponsePayload(requestId: "consent-1", extId: "skysight", approved: true))
+        XCTAssertEqual(store.activeConsentRequest, consent2)
+        XCTAssertTrue(store.pendingConsentQueue.isEmpty)
+
+        try await store.respondToLocalConsent(LocalConsentResponsePayload(requestId: "consent-2", extId: "skysight", approved: false, rejectedReason: .userDenied))
+        XCTAssertNil(store.activeConsentRequest)
+
+        // 3. A8: APNs token registration while `.connected` immediately emits `client.hello`.
+        store.connectionState = .connected
+        await store.registerApnsDeviceToken("deadbeefcafebabe", environment: .development)
+        let lastEmitted = try XCTUnwrap(store.emittedEnvelopes.last)
+        XCTAssertEqual(lastEmitted.type, .clientHello)
+        let helloPayload = try lastEmitted.payload.decodeModel(ClientHelloPayload.self)
+        XCTAssertEqual(helloPayload.apnsDeviceToken, "deadbeefcafebabe")
+        XCTAssertEqual(helloPayload.apnsEnvironment, .development)
+    }
+
+    @MainActor
+    func testThreadHistoryHydrationScratchOptimisticTurnAndCursorExpiredHealing() async throws {
+        let entriesFixture = ThreadEntriesResponse(
+            threadId: "thr-hist-1",
+            branchId: "main",
+            entries: [
+                ThreadHistoryEntry(entryId: "e-u1", role: .user, content: "Explain Kenward-Roger DF", createdAt: "2026-12-19T10:00:00Z"),
+                ThreadHistoryEntry(entryId: "e-a1", parentEntryId: "e-u1", role: .assistant, content: "Adjusts small-sample covariance.", thinking: "Checking REML", modelId: .claudeOpus, createdAt: "2026-12-19T10:00:04Z")
+            ]
+        )
+        let healedBootstrap = BootstrapSnapshotResponse(
+            welcome: ServerWelcomePayload(
+                presence: .idle,
+                pendingCardCount: 0,
+                activeWatchCount: 0,
+                models: [ModelSlotStatus(slotId: .auto, displayName: "Auto", provider: .openaiAcp, available: true)]
+            ),
+            threads: [
+                ThreadSummary(threadId: "thr-healed", mode: .pinned, title: "Healed Topic", domain: .research, activeBranchId: "main", updatedAt: "2026-12-19T12:10:00Z")
+            ],
+            insights: [],
+            libraryFiles: [],
+            audits: [],
+            cards: [],
+            watches: [],
+            extensionPanels: []
+        )
+
+        let executor = ReducerStubHTTPExecutor { request, _ in
+            let url = try XCTUnwrap(request.url)
+            let http = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil))
+            if url.path.hasSuffix("/bootstrap") {
+                return (try JSONEncoder().encode(healedBootstrap), http)
+            }
+            return (try JSONEncoder().encode(entriesFixture), http)
+        }
+
+        let store = ShionStore(
+            endpointConfig: ShionEndpointConfig(baseURL: try XCTUnwrap(URL(string: "https://shion.example.org"))),
+            keychainStore: .inMemory(),
+            httpExecutor: executor
+        )
+
+        // 1. Persisted transcript hydration pairs user + assistant entries into completed turns.
+        await store.loadThreadHistoryIfNeeded(threadId: "thr-hist-1", branchId: "main")
+        let hydratedTurns = store.turns(for: "thr-hist-1", branchId: "main")
+        XCTAssertEqual(hydratedTurns.count, 1)
+        XCTAssertEqual(hydratedTurns[0].userPrompt, "Explain Kenward-Roger DF")
+        XCTAssertEqual(hydratedTurns[0].responsesByModel[.claudeOpus]?.text, "Adjusts small-sample covariance.")
+        XCTAssertEqual(hydratedTurns[0].responsesByModel[.claudeOpus]?.thinkingText, "Checking REML")
+        XCTAssertTrue(hydratedTurns[0].isComplete)
+
+        // 2. QuickAsk creates an optimistic scratch user turn immediately and reconciles on `thread.updated`.
+        try await store.sendQuickAsk(prompt: "Check Friday cutoff", primaryModel: .gptCodex)
+        XCTAssertEqual(store.activeScratchTurns.first?.userPrompt, "Check Friday cutoff")
+
+        let serverScratch = ThreadSummary(
+            threadId: "thr-scr-live",
+            mode: .scratch,
+            title: "Check Friday cutoff",
+            domain: .general,
+            activeBranchId: "main",
+            updatedAt: "2026-12-19T12:05:00Z"
+        )
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_scr_1", timestamp: "2026-12-19T12:05:00Z", type: .threadUpdated, payload: try ShionJSONValue.encodeModel(serverScratch)))
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_scr_2", timestamp: "2026-12-19T12:05:01Z", type: .threadStream, payload: try ShionJSONValue.encodeModel(ThreadStreamPayload(threadId: "thr-scr-live", branchId: "main", turnId: "turn-scr-live", entryId: "e-scr-live", modelId: .gptCodex, eventKind: .textDelta, delta: "17:00 JST"))))
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_scr_3", timestamp: "2026-12-19T12:05:02Z", type: .threadStream, payload: try ShionJSONValue.encodeModel(ThreadStreamPayload(threadId: "thr-scr-live", branchId: "main", turnId: "turn-scr-live", entryId: "e-scr-live", modelId: .gptCodex, eventKind: .turnComplete))))
+
+        let reconciledScratchTurn = try XCTUnwrap(store.turns(for: "thr-scr-live").first)
+        XCTAssertEqual(reconciledScratchTurn.userPrompt, "Check Friday cutoff")
+        XCTAssertEqual(reconciledScratchTurn.responsesByModel[.gptCodex]?.text, "17:00 JST")
+        XCTAssertTrue(reconciledScratchTurn.isComplete)
+
+        // 3. `CURSOR_EXPIRED` triggers automatic `refreshBootstrap()` healing.
+        let expiredErr = ServerErrorPayload(code: "CURSOR_EXPIRED", message: "Replay window expired", recoverable: true)
+        store.apply(ServerEnvelope(v: "1.0", cursor: "", timestamp: "2026-12-19T12:10:00Z", type: .serverError, payload: try ShionJSONValue.encodeModel(expiredErr)))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(store.sidebarThreads.contains { $0.threadId == "thr-healed" })
+        XCTAssertNil(store.lastError)
+    }
+}
+
+private struct ReducerStubHTTPExecutor: ShionHTTPExecuting {
+    let handler: @Sendable (URLRequest, Data?) throws -> (Data, HTTPURLResponse)
+    func execute(_ request: URLRequest, bodyData: Data?) async throws -> (Data, HTTPURLResponse) {
+        try handler(request, bodyData)
+    }
 }
