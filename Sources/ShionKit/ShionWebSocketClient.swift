@@ -201,7 +201,9 @@ public actor ShionWebSocketClient {
 
     private func openAndHello(_ attempt: UInt64) async throws {
         try Task.checkCancellation()
-        let conn = try await transport.connect(request: endpointConfig.authenticatedRequest(url: endpointConfig.webSocketURL(), method: "GET", contentType: nil))
+        var upgrade = endpointConfig.authenticatedRequest(url: endpointConfig.webSocketURL(), method: "GET", contentType: nil)
+        upgrade.setValue(clientMetadata.platform.rawValue, forHTTPHeaderField: "X-Shion-Platform")
+        let conn = try await transport.connect(request: upgrade)
         guard attempt == generation, !isManuallyStopped, !Task.isCancelled else {
             await conn.close()
             throw CancellationError()

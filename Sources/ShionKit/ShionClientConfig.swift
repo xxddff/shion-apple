@@ -1,5 +1,8 @@
 import Foundation
 import ShionProtocol
+#if os(iOS)
+import UIKit
+#endif
 
 public enum ShionTimestamp: Sendable {
     public static func nowString() -> String { string(from: Date()) }
@@ -36,6 +39,16 @@ public struct ShionClientMetadata: Codable, Sendable, Equatable {
     ) {
         self.deviceId = deviceId; self.platform = platform; self.appVersion = appVersion
         self.apnsDeviceToken = apnsDeviceToken; self.apnsEnvironment = apnsEnvironment
+    }
+
+    /// The app resolves the device family on the main actor. Native iPad
+    /// apps compile with os(iOS) too, regardless of Split View width.
+    @MainActor public static func applicationPlatform() -> ClientPlatform {
+        #if os(iOS)
+        return UIDevice.current.userInterfaceIdiom == .pad ? .ipados : .ios
+        #else
+        return currentPlatform()
+        #endif
     }
 
     public static func currentPlatform() -> ClientPlatform {

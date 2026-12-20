@@ -413,6 +413,27 @@ final class ShionTransportAndKeychainTests: XCTestCase {
     }
     #endif
 
+    @MainActor
+    func testClientAdvertisesItsPlatformInBothTheUpgradeAndHello() async throws {
+        for platform in [ClientPlatform.macos, .ios, .ipados] {
+            let config = ShionEndpointConfig(baseURL: try XCTUnwrap(URL(string: "https://shion.example.org")))
+            let transport = MockWebSocketTransport()
+            let store = ShionStore(keychainStore: .inMemory(), clientMetadata: ShionClientMetadata(platform: platform),
+                                   reconnectPolicy: .disabled, webSocketTransport: transport,
+                                   httpExecutor: Self.bootstrapExecutor(status: 200))
+            let operation = Task { try await store.verifyAndConnect(config) }
+            try await Self.respondToHello(transport.connection)
+            try await operation.value
+            let upgrade = await transport.lastUpgradeRequest
+            let envelopes = try await transport.connection.recordedOutboundEnvelopes()
+            let hello = try XCTUnwrap(envelopes.first).payload.decodeModel(ClientHelloPayload.self)
+            XCTAssertEqual(store.clientPlatform, platform)
+            XCTAssertEqual(hello.platform, platform)
+            XCTAssertEqual(upgrade?.value(forHTTPHeaderField: "X-Shion-Platform"), platform.rawValue)
+            await store.disconnect()
+        }
+    }
+
     func testWebSocketHandshakeCursorAndReplyCorrelation() async throws {
         let policy = ShionReconnectPolicy(initialDelaySeconds: 1.0, maxDelaySeconds: 10.0, multiplier: 2.0)
         XCTAssertEqual(policy.delaySeconds(forAttempt: 1), 1.0)

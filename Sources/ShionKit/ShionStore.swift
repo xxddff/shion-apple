@@ -145,11 +145,16 @@ public final class ShionStore {
         self.httpExecutor = httpExecutor; self.tusUploader = tusUploader; self.scratchAutoHideInterval = scratchAutoHideInterval; self.clock = clock
         self.endpointConfig = endpointConfig ?? (try? keychainStore.loadEndpointConfig())
         self.lastEventCursor = try? keychainStore.loadLastEventCursor()
-        self.clientMetadata = clientMetadata ?? ShionClientMetadata(deviceId: (try? keychainStore.loadOrCreateDeviceId()) ?? "shion-\(UUID().uuidString.lowercased())", apnsDeviceToken: try? keychainStore.loadApnsDeviceToken())
+        self.clientMetadata = clientMetadata ?? ShionClientMetadata(
+            deviceId: (try? keychainStore.loadOrCreateDeviceId()) ?? "shion-\(UUID().uuidString.lowercased())",
+            platform: ShionClientMetadata.applicationPlatform(),
+            apnsDeviceToken: try? keychainStore.loadApnsDeviceToken()
+        )
     }
 
     public var locale: Locale { ShionLocaleManager.shared.locale }
     public var isConfigured: Bool { endpointConfig != nil }
+    public var clientPlatform: ClientPlatform { clientMetadata.platform }
     public var streamBuffers: [ShionBranchKey: [ShionConversationTurn]] { turnsByBranch }
     public var recentAudits: [SilentAuditEntry] { audits }
     public var undoableAudits: [SilentAuditEntry] { audits.filter { $0.undoAvailable && $0.undoneAt == nil } }

@@ -61,6 +61,7 @@ public struct ConnectionSettingsView<ExtraSection: View>: View {
                 HStack(spacing: 10) {
                     Circle().fill(indicatorColor).frame(width: 9, height: 9)
                     Text(store.connectionState.displayTitle(in: activeLang, isConfigured: store.isConfigured)).font(.headline)
+                        .accessibilityIdentifier("shion.settings.transport." + store.clientPlatform.rawValue)
                     Spacer()
                     if let cursor = store.lastEventCursor, !cursor.isEmpty {
                         Text(ShionL10n.format("settings.cursor", cursor, language: activeLang)).font(.caption.monospaced()).foregroundStyle(.secondary)

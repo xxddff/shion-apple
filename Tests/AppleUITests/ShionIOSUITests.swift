@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class ShionIOSUITests: XCTestCase {
     @MainActor
@@ -7,6 +8,11 @@ final class ShionIOSUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--shion-lang", "en", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
+        let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"]
+        let pad = model?.hasPrefix("iPad") ?? (UIDevice.current.userInterfaceIdiom == .pad)
+        let platform = pad ? "ipados" : "ios"
+        let status = app.descendants(matching: .any).matching(identifier: "shion.settings.transport." + platform).firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 20), "Expected " + platform + " in device metadata")
         let field = app.textFields["shion.settings.address"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
         field.tap()
