@@ -51,7 +51,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         .environment(\.shionLanguage, activeLang)
         .environment(\.locale, activeLang.locale)
         .onAppear {
-            ShionPluginRegistry.shared.bind(to: store)
+            if !store.isDemoPreview { ShionPluginRegistry.shared.bind(to: store) }
             guard !isSnapshot else { return }
             syncFromStore()
             if store.consumePendingSettingsRequest() || (store.requiresLiveConnection && !store.isConfigured) { showSettingsSheet = true }
@@ -138,7 +138,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                 Section(tr("workspace.status_header")) {
                     HStack(spacing: 6) {
                         Circle().fill(transportColor).frame(width: 8, height: 8)
-                        Text(store.connectionState.shortTitle(in: lang, isConfigured: store.isConfigured)).font(.caption.weight(.semibold))
+                        Text(store.isDemoPreview ? tr("demo.offline") : store.connectionState.shortTitle(in: lang, isConfigured: store.isConfigured)).font(.caption.weight(.semibold))
                     }.selectionDisabled()
                 }
             }
@@ -180,7 +180,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             Button { showSettingsSheet = true } label: {
                 HStack(spacing: 5) {
                     Circle().fill(transportColor).frame(width: 7, height: 7)
-                    Text(store.connectionState.shortTitle(in: lang, isConfigured: store.isConfigured)).font(.caption.weight(.medium))
+                    Text(store.isDemoPreview ? tr("demo.offline") : store.connectionState.shortTitle(in: lang, isConfigured: store.isConfigured)).font(.caption.weight(.medium))
                 }.padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill()
             }.buttonStyle(.plain)
         }

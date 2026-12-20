@@ -56,7 +56,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
 
         specs.append(
             SnapshotSpec(
-                filename: "22-macos-skysight-extension-panel-dark.png",
+                filename: "22-macos-methods-extension-panel-dark.png",
                 language: .en,
                 width: 1360,
                 height: 860,
@@ -64,7 +64,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 layoutMode: .desktopSplit,
                 makeView: { _ in
                     let panelStore = ShionStore.previewStore(language: .en)
-                    panelStore.focusExtensionPanel("skysight")
+                    panelStore.focusExtensionPanel("demo-methods")
                     return AnyView(ShionRootWorkspaceView(store: panelStore))
                 }
             )

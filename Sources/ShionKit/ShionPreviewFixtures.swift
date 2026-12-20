@@ -2,16 +2,15 @@ import Foundation
 import ShionProtocol
 
 extension ShionStore {
-    /// Generic public-safe localized sample store (`https://shion.example.com`) for SwiftUI Previews, Simulator demo, and CI snapshots.
+    /// Offline sample store for SwiftUI Previews, Simulator demo, and CI snapshots.
     public static func previewStore(language: ShionLanguage = .en) -> ShionStore {
         let now = "2026-12-19T09:30:00Z"
         let fixedDate = ShionTimestamp.date(from: now) ?? Date(timeIntervalSince1970: 1_797_672_600)
         let store = ShionStore(
-            endpointConfig: ShionEndpointConfig(baseURL: URL(string: "https://shion.example.com")!, deviceBearerToken: "preview-session-token"),
             keychainStore: .inMemory(),
             clock: { fixedDate }
         )
-        store.connectionState = .connected
+        store.isDemoPreview = true
         let f = ShionPreviewFixtures.build(for: language.resolved(), now: now)
         store.applyBootstrap(f.bootstrap)
         if let p = try? ShionJSONValue.encodeModel(ServerPresencePayload(presence: .idle, statusLine: f.statusLine)) {
@@ -32,24 +31,24 @@ struct ShionPreviewFixtures: Sendable {
     static func build(for lang: ShionLanguage, now: String) -> ShionPreviewFixtures {
         func tr(_ en: String, _ zh: String, _ ja: String) -> String { lang == .zhHans ? zh : (lang == .ja ? ja : en) }
 
-        let skysightExt = LoadedExtensionCapability(
-            extId: "skysight", displayName: "Skysight", version: "1.2.0", status: .active,
-            statusBadge: tr("10m Window Active", "10分钟窗口采集中", "10分ウィンドウ稼働中"), iconSymbol: "eye.circle.fill",
-            macSidecarBundleId: "org.shion.mac.skysight-agent", hasPanel: true, efficacyScore: 0.94,
-            commands: [
-                ExtensionCommandDescriptor(commandId: "flush_summary", label: tr("Distill Window Now", "立即提炼当前窗口", "今すぐ集約"), iconSymbol: "sparkles"),
-                ExtensionCommandDescriptor(commandId: "pause_1h", label: tr("Pause 1h", "暂停采集 1 小时", "1時間停止"), iconSymbol: "pause.circle")
-            ]
+        let notebook = LoadedExtensionCapability(
+            extId: "demo-methods", displayName: tr("Methods notebook", "研究笔记", "研究ノート"),
+            version: "1.0", status: .active, statusBadge: tr("Example", "示例", "サンプル"),
+            iconSymbol: "book.closed.fill", hasPanel: true, commands: []
         )
-        let timeline = ShionUIBlock(blockId: "blk-sky-tl", kind: .timeline, title: tr("6-Hour Activity Timeline", "近 6 小时视觉与科研轨迹", "直近6時間の研究履歴"), timelineItems: [
-            TimelineBlockItem(itemId: "tl-1", timestampLabel: "09:10", durationLabel: "20m", title: tr("Mixed-Effects LaTeX Derivation", "Zotero 与 TeXShop 混合效应推导", "Zotero & TeXShop 混合効果導出"), subtitle: tr("Checked Kenward-Roger DF on p.12", "核对第 12 页 Kenward-Roger 自由度修正", "p.12 Kenward-Roger 補正を照合"), iconSymbol: "doc.text.magnifyingglass", badge: "Research"),
-            TimelineBlockItem(itemId: "tl-2", timestampLabel: "08:30", durationLabel: "35m", title: tr("Repeated CSV Cohort Cleaning", "重复清洗队列缺失表 -> 生成工作流建议", "CSV 反復整形 -> 自動化提案生成"), iconSymbol: "tablecells", badge: "Pattern")
-        ])
-        let metrics = ShionUIBlock(blockId: "blk-sky-m", kind: .metricStrip, title: tr("Focus & Automation Telemetry", "专注与自扩展指标", "集中・自動化指標"), metrics: [
-            MetricBlockItem(label: tr("Deep Focus", "深度专注", "深い集中"), value: "3h 40m", delta: "+24%", trend: .up),
-            MetricBlockItem(label: tr("OmniFocus Routed", "已入 OmniFocus", "OmniFocus 直行"), value: "5", delta: "0 backlog", trend: .neutral)
-        ])
-        let panel = ExtensionPanelStatePayload(extId: "skysight", title: tr("Skysight Activity & Workflow Radar", "Skysight 视觉轨迹与工作流雷达", "Skysight アクティビティレーダー"), subtitle: tr("Zero raw screenshots uploaded · Local VLM 10m/6h digest", "零原始截图上传 · 本机 10m/6h 结构化摘要", "生スクショ送信ゼロ · 構造化要約"), statusBadge: skysightExt.statusBadge, uiBlocks: [metrics, timeline], updatedAt: now)
+        let timeline = ShionUIBlock(blockId: "methods-reading", kind: .timeline,
+            title: tr("Evidence to check", "待核对的证据", "確認する根拠"), timelineItems: [
+                TimelineBlockItem(itemId: "tl-1", timestampLabel: "p.12",
+                    title: tr("Mixed-effects assumptions", "混合效应模型的前提", "混合効果モデルの前提"),
+                    subtitle: tr("Check the degrees of freedom correction", "核对自由度修正", "自由度補正を確認"),
+                    iconSymbol: "doc.text.magnifyingglass"),
+                TimelineBlockItem(itemId: "tl-2", timestampLabel: "14:22",
+                    title: tr("Seminar notes on missing data", "研讨会中的缺失数据处理", "ゼミでの欠測値の扱い"),
+                    iconSymbol: "waveform")
+            ])
+        let panel = ExtensionPanelStatePayload(extId: notebook.extId, title: notebook.displayName,
+            subtitle: tr("Sample excerpts from a paper and a voice memo", "论文与语音备忘的示例摘录", "論文と音声メモからの抜粋例"),
+            statusBadge: notebook.statusBadge, uiBlocks: [timeline], updatedAt: now)
 
         let insights: [InsightItem] = [
             InsightItem(
@@ -73,9 +72,10 @@ struct ShionPreviewFixtures: Sendable {
             InsightItem(
                 insightId: "ins-wf-1", kind: .workflowSuggestion, domain: .tooling, status: .active, pinned: true,
                 title: tr("Automate Weekly Cohort CSV & MAR Audit Pipeline", "自动化每周队列 CSV 表头归一化与缺失率核查", "週次コホート CSV 正規化・欠損監査の自己拡張化"),
-                summary: tr("Skysight observed 3 manual Excel -> Python cleanup passes. Promote to a zero-network Pi self-extension.", "Skysight 观察到连续 3 次手动清洗相同字段，可一键生成沙箱自扩展。", "Skysight が3回の反復整形を検出。ゼロ通信の自己拡張へ昇格可能。"),
-                sourceExtId: "skysight",
-                evidence: [EvidenceCite(sourceType: .skysight, label: "Skysight 08:30", fileId: "file-xlsx-1")],
+                summary: tr("Apply the same field names to each weekly export before comparing missing values.",
+                            "先统一每周导出表的字段，再对比缺失率。", "週次ファイルの列名をそろえてから欠測率を比較します。"),
+                sourceExtId: notebook.extId,
+                evidence: [EvidenceCite(sourceType: .vpsLibrary, label: "Cohort.xlsx", fileId: "file-xlsx-1")],
                 uiBlocks: [timeline], suggestedExtensionName: "cohort-csv-normalizer",
                 suggestedExtensionCode: "export const normalizeCohort = (rows: string[][]) => validateMar(rows);",
                 createdAt: now, updatedAt: "2026-12-19T09:20:00Z"
@@ -118,9 +118,11 @@ struct ShionPreviewFixtures: Sendable {
                 provider: "openai-codex", model: "gpt-6.3-astra", items: [use], calls: 1, inputTokens: 6200, cacheReadTokens: 5100)]
         }
         let pills = [
-            ContextAttachment(sourceExtId: "skysight", pillId: "pill-win", label: "Zotero · Longitudinal_Methods.pdf", iconSymbol: "macwindow", snapshotId: "snap-01", untrusted: true, contentText: "Kenward-Roger p.12", sourceAppBundleId: "org.zotero.zotero"),
-            ContextAttachment(sourceExtId: "skysight", pillId: "pill-sky", label: "Skysight 10m Digest", iconSymbol: "eye", snapshotId: "snap-02", untrusted: false, contentText: "REML vs LKJ(2)")
+            ContextAttachment(sourceExtId: notebook.extId, pillId: "paper",
+                label: "Longitudinal_Methods.pdf · p.12", iconSymbol: "doc", untrusted: true, contentText: "Kenward-Roger p.12"),
+            ContextAttachment(sourceExtId: notebook.extId, pillId: "notes",
+                label: tr("Methods note", "方法笔记", "方法メモ"), iconSymbol: "note.text", untrusted: true, contentText: "REML vs LKJ(2)")
         ]
-        return ShionPreviewFixtures(statusLine: tr("OmniFocus Zero-Backlog · Skysight Ready", "OmniFocus 零积压直连 · Skysight 就绪", "OmniFocus 直結 · Skysight 稼働中"), bootstrap: BootstrapSnapshotResponse(welcome: ServerWelcomePayload(presence: .idle, pendingCardCount: 0, activeWatchCount: 1, recentUndoableCount: 1, insightCount: insights.count, libraryFileCount: files.count, contextRouting: true, models: models, extensions: [skysightExt]), threads: threads, insights: insights, libraryFiles: files, audits: [audit], cards: [], watches: watches, extensionPanels: [panel]), multiModelTurn: multiTurn, scratchTurn: scratchTurn, contextPills: pills)
+        return ShionPreviewFixtures(statusLine: tr("Offline preview", "离线演示", "オフラインプレビュー"), bootstrap: BootstrapSnapshotResponse(welcome: ServerWelcomePayload(presence: .idle, pendingCardCount: 0, activeWatchCount: 1, recentUndoableCount: 1, insightCount: insights.count, libraryFileCount: files.count, contextRouting: true, models: models, extensions: [notebook]), threads: threads, insights: insights, libraryFiles: files, audits: [audit], cards: [], watches: watches, extensionPanels: [panel]), multiModelTurn: multiTurn, scratchTurn: scratchTurn, contextPills: pills)
     }
 }

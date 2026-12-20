@@ -62,8 +62,8 @@ final class ShionUITests: XCTestCase {
         XCTAssertEqual(store.activeCitationTarget?.seekSeconds, 862)
 
         // 2. Extension panel navigation & return to core section.
-        store.focusExtensionPanel("skysight")
-        XCTAssertEqual(store.selectedExtensionPanelId, "skysight")
+        store.focusExtensionPanel("demo-methods")
+        XCTAssertEqual(store.selectedExtensionPanelId, "demo-methods")
         store.activeWorkspaceSection = .conversation
         XCTAssertNil(store.selectedExtensionPanelId)
 
@@ -325,7 +325,7 @@ final class ShionUITests: XCTestCase {
         }
         _ = ExtensionSlotControlsMenuContent(store: store)
         _ = ComposerContextPillBar(store: store)
-        _ = ExtensionPanelView(extId: "skysight", store: store)
+        _ = ExtensionPanelView(extId: "demo-methods", store: store)
 
         let blocks: [ShionUIBlock] = [
             ShionUIBlock(blockId: "b1", kind: .timeline, timelineItems: [TimelineBlockItem(itemId: "1", timestampLabel: "09:00", title: "Read")]),

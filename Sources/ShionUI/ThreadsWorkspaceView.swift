@@ -312,7 +312,7 @@ public struct ThreadsWorkspaceView: View {
                 Button { toggleAudio() } label: {
                     Label(audioRecorder.isRecording ? ShionL10n.format("threads.recording_live", audioRecorder.elapsedSeconds, language: lang) : tr("threads.record_audio"), systemImage: audioRecorder.isRecording ? "stop.circle.fill" : "mic.fill")
                         .font(.caption).foregroundStyle(audioRecorder.isRecording ? .red : .primary)
-                }.buttonStyle(.bordered).controlSize(.small).disabled(audioRecorder.requestingAccess)
+                }.buttonStyle(.bordered).controlSize(.small).disabled(store.isDemoPreview || audioRecorder.requestingAccess)
                 Spacer()
             }
             #if os(iOS)

@@ -1778,19 +1778,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shion distills logical gaps, research ideas, and repetitive workflow suggestions from recordings, lectures, and Skysight."
+            "value": "Shion can surface research questions and ideas from the notes and recordings you share."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "シオン会自动从手动录音、课堂文献与 Skysight 摘要中提炼逻辑漏洞、研究 Idea 与自动化建议。"
+            "value": "Shion 可以从你提供的笔记和录音中提炼研究问题与想法。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "録音・講義資料・Skysight サマリーから論理的ギャップ、研究アイデア、自動化提案が自動抽出されます。"
+            "value": "共有したノートや録音から、研究上の疑問やアイデアを整理できます。"
           }
         }
       }
@@ -8576,6 +8576,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "タイトルとメッセージを検索"
+          }
+        }
+      }
+    },
+    "demo.offline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "离线演示"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフラインプレビュー"
           }
         }
       }

@@ -111,7 +111,7 @@ public struct QuickAskFloatingView: View {
                 Button { toggleVoiceMemo() } label: {
                     Image(systemName: audioRecorder.isRecording ? "stop.circle.fill" : "mic.fill").foregroundStyle(audioRecorder.isRecording ? .red : .primary)
                 }.buttonStyle(.bordered)
-                    .disabled(sendingVoice || audioRecorder.requestingAccess || draft.resolvingRoute || draft.routeQuestion != nil)
+                    .disabled(store.isDemoPreview || sendingVoice || audioRecorder.requestingAccess || draft.resolvingRoute || draft.routeQuestion != nil)
                     .accessibilityLabel(tr(audioRecorder.isRecording ? "audio.finish" : "threads.record_audio"))
                 Button { sendQuickPrompt() } label: { Image(systemName: "arrow.up.circle.fill") }
                     .buttonStyle(.borderedProminent).disabled(sendingVoice || draft.resolvingRoute || draft.routeQuestion != nil || (draft.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.stagedAttachments.isEmpty))
@@ -155,7 +155,7 @@ public struct QuickAskFloatingView: View {
                         Button(tr("context.new")) { store.resetScratchThread(); draft.references = [] }
                             .buttonStyle(.bordered).controlSize(.small).disabled(draft.resolvingRoute)
                     }
-                    if !store.isConfigured, let onOpenSettings {
+                    if !store.isConfigured, !store.isDemoPreview, let onOpenSettings {
                         Button(tr("workspace.toolbar.settings")) { onOpenSettings() }.buttonStyle(.bordered).controlSize(.small)
                     }
                 }

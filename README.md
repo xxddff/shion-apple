@@ -30,7 +30,7 @@ Swift 6.2 与 SwiftUI 客户端，支持 macOS、iOS 和 iPadOS 26.0 及以上�
 | `ShionMac` | 在 Mac 上运行主窗口、菜单栏和随手问浮窗 |
 | `ShionIOS` | 选择 iPhone 或 iPad 模拟器，运行主应用与分享、通知扩展，按 Command + U 跑界面测试 |
 
-应用图标在 [Apps/Shared/Shion.icon](Apps/Shared/Shion.icon)，可用 Icon Composer 替换。界面预览启动参数为 `--shion-demo-preview --shion-lang zh-Hans`，也可以选择 `ja` 或 `en`。要连接真实服务请移除预览参数。
+应用图标在 [Apps/Shared/Shion.icon](Apps/Shared/Shion.icon)，可用 Icon Composer 替换。界面预览启动参数为 `--shion-demo-preview --shion-lang zh-Hans`，也可以选择 `ja` 或 `en`。预览使用内存中的示例数据，不读取设备凭证或本机扩展选择。要连接真实服务请移除预览参数。
 
 ### 后续真机签名
 

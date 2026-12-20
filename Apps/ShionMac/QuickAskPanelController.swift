@@ -36,7 +36,7 @@ public final class QuickAskPanelController {
 
     public func showPanel() {
         // Freeze extension-provided selections before Shion becomes frontmost.
-        store.reloadContextPills(pluginPills: ShionPluginRegistry.shared.aggregatedContextPills())
+        if !store.isDemoPreview { store.reloadContextPills(pluginPills: ShionPluginRegistry.shared.aggregatedContextPills()) }
         let p = ensurePanel()
         refreshPanelLocalization()
         if !p.isVisible, let vf = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {

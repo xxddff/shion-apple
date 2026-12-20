@@ -38,7 +38,9 @@ public struct ConnectionSettingsView<ExtraSection: View>: View {
         let systemName = ShionLanguage.system.resolved().displayName(in: activeLang)
 
         Form {
-            if !store.isConfigured {
+            if store.isDemoPreview {
+                Section { Label(tr("demo.offline"), systemImage: "play.rectangle") }
+            } else if !store.isConfigured {
                 Section {
                     Label(tr("settings.setup_intro"), systemImage: "link")
                         .foregroundStyle(.secondary)
@@ -117,7 +119,7 @@ public struct ConnectionSettingsView<ExtraSection: View>: View {
                 if store.isConfigured {
                     Button(role: .destructive) { clearCredentials() } label: { Label(tr("settings.clear_keychain"), systemImage: "trash") }
                 }
-            }.disabled(isBusy)
+            }.disabled(isBusy || store.isDemoPreview)
         }
         .formStyle(.grouped)
         .navigationTitle(tr("settings.nav_title"))

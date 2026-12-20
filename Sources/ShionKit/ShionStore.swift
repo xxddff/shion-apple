@@ -110,6 +110,7 @@ public final class ShionStore {
     public private(set) var quickAskFocusTrigger: Int = 0
     public private(set) var settingsOpenTrigger: Int = 0
     public private(set) var hasPendingSettingsRequest = false
+    public internal(set) var isDemoPreview = false
     public var requiresLiveConnection = false
     public private(set) var emittedEnvelopes: [ClientEnvelope] = []
 
@@ -395,6 +396,7 @@ public final class ShionStore {
     }
 
     public func saveConfiguration(_ config: ShionEndpointConfig) throws {
+        guard !isDemoPreview else { throw ShionWebSocketError.notConnected }
         guard config == endpointConfig || connectionState == .disconnected else {
             throw ShionWebSocketError.invalidFrame("Disconnect before changing the endpoint")
         }
@@ -489,6 +491,7 @@ public final class ShionStore {
     // Keep an existing session usable until the candidate passes both checks.
     // Only then may a new origin replace saved credentials and displayed data.
     private func establishConnection(_ config: ShionEndpointConfig, save: Bool) async throws {
+        guard !isDemoPreview else { throw ShionWebSocketError.notConnected }
         retryConnectionTask?.cancel()
         retryConnectionTask = nil
         connectionAttempt &+= 1
