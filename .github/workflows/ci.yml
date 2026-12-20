@@ -20,12 +20,13 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   verify-test-and-build:
     name: ${{ startsWith(github.ref, 'refs/tags/v') && 'Fast Release Packaging (Swift 6 Tests & Universal macOS DMG/ZIP)' || 'Swift 6 Tests, Release macOS Packaging & iOS Simulator Verification' }}
     runs-on: macos-26
+    timeout-minutes: 55
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -181,6 +182,7 @@ jobs:
           ARCHS_LIST="$(lipo -archs "$SHION_MAC_APP_PATH/Contents/MacOS/ShionMac")"
           echo "lipo -archs: $ARCHS_LIST"
           echo "$ARCHS_LIST" | grep -qw "arm64"
+          echo "$ARCHS_LIST" | grep -qw "x86_64"
 
           KIT_BUNDLE="$SHION_MAC_APP_PATH/Contents/Resources/ShionApple_ShionKit.bundle"
           if [ ! -d "$KIT_BUNDLE" ] && [ -d "$SHION_MAC_APP_PATH/ShionApple_ShionKit.bundle" ]; then
@@ -306,88 +308,53 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Capture live iOS Simulator screenshots (en, zh-Hans, ja)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.mode.outputs.run_screenshots == 'true' }}
+      - name: Package portable Xcode project and Swift package sources
+        if: steps.mode.outputs.run_ios_build == 'true'
+        run: bash scripts/package_xcode.sh
+
+      - name: Upload Xcode project
+        if: steps.mode.outputs.run_ios_build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShionApple-Xcode
+          path: ${{ runner.temp }}/shion-xcode/*
+          if-no-files-found: error
+
+      - name: Verify iPhone and iPad UI in Simulator
+        if: steps.mode.outputs.run_ios_build == 'true'
+        timeout-minutes: 22
         env:
-          SHION_RENDER_SNAPSHOTS_DIR: ${{ runner.temp }}/shion-ui-screenshots
-          SHION_IOS_APP_PATH: ${{ runner.temp }}/shion-ios-derived/Build/Products/Debug-iphonesimulator/ShionIOS.app
-        run: |
-          mkdir -p "$SHION_RENDER_SNAPSHOTS_DIR"
-          SIM_UDID="$(python3 -c '
-          import json, subprocess
-          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
-          candidates = []
-          for runtime_idx, runtime in enumerate(sorted(data.get("devices", {}).keys(), reverse=True)):
-              if "iOS" not in runtime:
-                  continue
-              for dev in data["devices"][runtime]:
-                  name = dev.get("name", "")
-                  if dev.get("isAvailable") and "iPhone" in name:
-                      rank = (
-                          0 if name == "iPhone 16 Pro" else
-                          1 if name == "iPhone 16" else
-                          2 if "Pro" in name else
-                          4 if "SE" in name else 3
-                      )
-                      candidates.append((rank, runtime_idx, dev["udid"]))
-          candidates.sort(key=lambda item: (item[0], item[1]))
-          print(candidates[0][2] if candidates else "")
-          ')"
+          CAPTURE_SCREENSHOTS: ${{ steps.mode.outputs.run_screenshots }}
+        run: bash scripts/verify_simulators.sh
 
-          if [ -n "$SIM_UDID" ] && [ -d "$SHION_IOS_APP_PATH" ]; then
-            echo "Booting iOS Simulator UDID: $SIM_UDID"
-            xcrun simctl boot "$SIM_UDID" || true
-            xcrun simctl bootstatus "$SIM_UDID" -b
-            xcrun simctl ui "$SIM_UDID" appearance dark || true
-            xcrun simctl status_bar "$SIM_UDID" override \
-              --time "9:41" \
-              --dataNetwork wifi \
-              --wifiMode active \
-              --wifiBars 3 \
-              --cellularMode active \
-              --cellularBars 4 \
-              --batteryState charged \
-              --batteryLevel 100 || true
-            for appex in "$SHION_IOS_APP_PATH"/PlugIns/*.appex; do
-              [ -d "$appex" ] && codesign --force --sign - --timestamp=none "$appex"
-            done
-            codesign --force --sign - --timestamp=none "$SHION_IOS_APP_PATH"
-            xcrun simctl install "$SIM_UDID" "$SHION_IOS_APP_PATH"
-
-            xcrun simctl terminate "$SIM_UDID" org.shion.ios || true
-            SIMCTL_CHILD_SHION_DEMO_PREVIEW=1 SIMCTL_CHILD_SHION_LANG=en \
-              xcrun simctl launch "$SIM_UDID" org.shion.ios --shion-demo-preview --shion-lang en -AppleLanguages "(en)" -AppleLocale "en_US"
-            sleep 4
-            xcrun simctl io "$SIM_UDID" screenshot --type=png "$SHION_RENDER_SNAPSHOTS_DIR/07-ios-simulator-live.png"
-
-            xcrun simctl terminate "$SIM_UDID" org.shion.ios || true
-            SIMCTL_CHILD_SHION_DEMO_PREVIEW=1 SIMCTL_CHILD_SHION_LANG=zh-Hans \
-              xcrun simctl launch "$SIM_UDID" org.shion.ios --shion-demo-preview --shion-lang zh-Hans -AppleLanguages "(zh-Hans)" -AppleLocale "zh_Hans_CN"
-            sleep 4
-            xcrun simctl io "$SIM_UDID" screenshot --type=png "$SHION_RENDER_SNAPSHOTS_DIR/14-ios-simulator-live-zh-Hans.png"
-
-            xcrun simctl terminate "$SIM_UDID" org.shion.ios || true
-            SIMCTL_CHILD_SHION_DEMO_PREVIEW=1 SIMCTL_CHILD_SHION_LANG=ja \
-              xcrun simctl launch "$SIM_UDID" org.shion.ios --shion-demo-preview --shion-lang ja -AppleLanguages "(ja)" -AppleLocale "ja_JP"
-            sleep 4
-            xcrun simctl io "$SIM_UDID" screenshot --type=png "$SHION_RENDER_SNAPSHOTS_DIR/21-ios-simulator-live-ja.png"
-
-            xcrun simctl shutdown "$SIM_UDID" || true
-            ls -lh "$SHION_RENDER_SNAPSHOTS_DIR"
-          else
-            echo "Skipping live Simulator capture (UDID='$SIM_UDID', app='$SHION_IOS_APP_PATH')"
-          fi
+      - name: Upload iPhone and iPad test results
+        if: always() && steps.mode.outputs.run_ios_build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShionApple-Simulator-Tests
+          path: ${{ runner.temp }}/mobile-verification
+          if-no-files-found: warn
 
       - name: Upload high-DPI UI screenshots
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.mode.outputs.run_screenshots == 'true' }}
+        if: always() && steps.mode.outputs.run_screenshots == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: shion-ui-screenshots
           path: ${{ runner.temp }}/shion-ui-screenshots/*.png
           if-no-files-found: error
 
+  publish-macos:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: verify-test-and-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ShionMac-macOS-Release
+          path: ${{ runner.temp }}/release-macos
       - name: Publish GitHub Release on v* tags
-        if: ${{ startsWith(github.ref, 'refs/tags/v') && steps.mode.outputs.is_release == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
           name: Shion for Apple ${{ github.ref_name }} (macOS)

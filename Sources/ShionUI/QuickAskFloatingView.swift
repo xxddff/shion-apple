@@ -61,10 +61,14 @@ public struct QuickAskFloatingView: View {
                 ContextChooser(store: store, thread: store.activeScratchThread, next: $references)
                 ShionModelPicker(selection: $primaryModel, models: store.models)
                 Button { showCompare.toggle() } label: {
-                    Text(compareModels.count > 1 ? ShionL10n.format("quickask.compare_count", compareModels.count, language: lang) : tr("quickask.compare")).font(.caption.weight(.semibold))
+                    Label(compareModels.count > 1 ? ShionL10n.format("quickask.compare_count", compareModels.count, language: lang) : tr("quickask.compare"), systemImage: "rectangle.split.3x1").font(.caption.weight(.semibold))
+                    #if os(iOS)
+                        .labelStyle(.iconOnly)
+                    #endif
                 }.buttonStyle(.bordered).controlSize(.small)
                 if let onClosePanel {
                     Button { onClosePanel() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain)
+                        .accessibilityLabel(tr("context.done")).accessibilityIdentifier("shion.quick.close")
                 }
             }
 
@@ -94,6 +98,7 @@ public struct QuickAskFloatingView: View {
                     ShionTextInput(tr("quickask.placeholder"), text: $promptText)
                 } else {
                     TextField(tr("quickask.placeholder"), text: $promptText).textFieldStyle(.roundedBorder).focused($isPromptFocused).onSubmit { sendQuickPrompt() }
+                        .accessibilityIdentifier("shion.quick.input")
                 }
                 Button { toggleVoiceMemo() } label: {
                     Image(systemName: audioRecorder.isRecording ? "stop.circle.fill" : "mic.fill").foregroundStyle(audioRecorder.isRecording ? .red : .primary)

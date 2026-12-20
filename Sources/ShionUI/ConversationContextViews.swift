@@ -165,6 +165,7 @@ struct ContextChooser: View {
             }
             .buttonStyle(.bordered).controlSize(.small)
             .accessibilityLabel(tr("context.manage"))
+            .accessibilityIdentifier("shion.context.manage")
             .sheet(isPresented: $showing) {
                 NavigationStack {
                     List {
@@ -213,7 +214,7 @@ struct ContextChooser: View {
                     }
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button(tr("context.done")) { showing = false }
+                            Button(tr("context.done")) { showing = false }.accessibilityIdentifier("shion.context.done")
                         }
                     }
                 }

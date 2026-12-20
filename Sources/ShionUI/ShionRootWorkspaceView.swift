@@ -69,11 +69,17 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         .onChange(of: store.settingsOpenTrigger) { _, _ in guard !isSnapshot else { return }; _ = store.consumePendingSettingsRequest(); showSettingsSheet = true }
         .sheet(isPresented: $showSettingsSheet) {
             NavigationStack { ConnectionSettingsView(store: store, onDismiss: { showSettingsSheet = false }) { macPreferencesSection } }
-                .environment(\.shionLanguage, activeLang).environment(\.locale, activeLang.locale).frame(minWidth: 480, minHeight: 520)
+                .environment(\.shionLanguage, activeLang).environment(\.locale, activeLang.locale)
+                #if os(macOS)
+                .frame(minWidth: 480, minHeight: 520)
+                #endif
         }
         .sheet(isPresented: $showQuickAskSheet) {
             QuickAskFloatingView(store: store, onPinnedToWorkspace: { store.focusThread($0); showQuickAskSheet = false }, onClosePanel: { showQuickAskSheet = false }, onOpenSettings: { showQuickAskSheet = false; showSettingsSheet = true })
-                .environment(\.shionLanguage, activeLang).environment(\.locale, activeLang.locale).frame(minWidth: 580, minHeight: 420)
+                .environment(\.shionLanguage, activeLang).environment(\.locale, activeLang.locale)
+                #if os(macOS)
+                .frame(minWidth: 580, minHeight: 420)
+                #endif
         }
         .sheet(item: Binding(get: { mobileExtensionPanelId.map(ExtIdBox.init) }, set: { mobileExtensionPanelId = $0?.id })) { box in
             NavigationStack {
@@ -169,6 +175,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
     }
 
     @ToolbarContentBuilder private var workspaceToolbarItems: some ToolbarContent {
+        #if os(macOS)
         ToolbarItem(placement: .automatic) {
             Button { showSettingsSheet = true } label: {
                 HStack(spacing: 5) {
@@ -177,6 +184,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                 }.padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill()
             }.buttonStyle(.plain)
         }
+        #endif
         if !store.extensions.isEmpty {
             ToolbarItem(placement: .automatic) {
                 Menu {
@@ -197,9 +205,11 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         }
         ToolbarItem(placement: .automatic) {
             Button { store.requestQuickAskFocus(); showQuickAskSheet = true } label: { Label(tr("workspace.toolbar.quick_ask"), systemImage: "bolt.horizontal.circle") }
+                .accessibilityIdentifier("shion.quick.open")
         }
         ToolbarItem(placement: .primaryAction) {
             Button { showSettingsSheet = true } label: { Label(tr("workspace.toolbar.settings"), systemImage: "gearshape") }
+                .accessibilityIdentifier("shion.settings.open")
         }
     }
 

@@ -62,6 +62,7 @@ public struct ConnectionSettingsView<ExtraSection: View>: View {
 
             Section {
                 TextField("https://shion.example.com", text: $serverURLString).shionTechnicalFieldStyle()
+                    .accessibilityIdentifier("shion.settings.address")
                 if let previewConfig = validatedConfig() {
                     LabeledContent(tr("settings.ws_endpoint")) {
                         Text(previewConfig.webSocketURL().absoluteString).font(.caption.monospaced()).foregroundStyle(.secondary)
@@ -109,7 +110,11 @@ public struct ConnectionSettingsView<ExtraSection: View>: View {
         .environment(\.shionLanguage, activeLang)
         .environment(\.locale, activeLang.locale)
         .toolbar {
-            if let onDismiss { ToolbarItem(placement: .confirmationAction) { Button(tr("settings.done")) { onDismiss() } } }
+            if let onDismiss {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(tr("settings.done")) { onDismiss() }.accessibilityIdentifier("shion.settings.done")
+                }
+            }
         }
         .onAppear { populateFields() }
     }

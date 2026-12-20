@@ -95,10 +95,10 @@ struct ShionPreviewFixtures: Sendable {
 
         let audit = SilentAuditEntry(auditId: "aud-preview-1", targetSystem: .omnifocus, actionType: .lectureHomeworkExtracted, summary: tr("Routed 2 seminar action items to OmniFocus #Shion", "已将组会提炼的 2 项待办直达 OmniFocus #Shion", "ゼミ抽出タスク2件を OmniFocus #Shion へ直行登録"), targetItemId: "of-task-204", undoAvailable: true, createdAt: now)
         let watches = [LongHorizonWatch(watchId: "watch-paper-204", domain: .research, title: tr("Journal Paper #204 Peer Review", "期刊论文 #204 审稿守望", "論文 #204 査読ウォッチ"), status: .watching, stages: [WatchStage(stageId: "s1", label: "Submitted", status: .completed), WatchStage(stageId: "s2", label: "Review", status: .active)], wakeConditions: ["Decision email"], updatedAt: now)]
-        let models = [ModelSlotStatus(slotId: .auto, displayName: "Shion Auto", provider: .openaiAcp, available: true), ModelSlotStatus(slotId: .claudeOpus, displayName: "Claude Opus", provider: .anthropicAcp, available: true), ModelSlotStatus(slotId: .gptCodex, displayName: "GPT Codex", provider: .openaiAcp, available: true), ModelSlotStatus(slotId: .geminiNeon, displayName: "Gemini Neon", provider: .googleAcp, available: true), ModelSlotStatus(slotId: .gpt63Astra, displayName: "GPT-6.3 Astra", provider: .openaiAcp, available: true)]
+        let models = [ModelSlotStatus(slotId: .auto, displayName: "Shion Auto", provider: .openaiCodex, available: true), ModelSlotStatus(slotId: .claudeOpus, displayName: "Claude Opus", provider: .anthropicAcp, available: true), ModelSlotStatus(slotId: .gptCodex, displayName: "GPT Codex", provider: .openaiCodex, available: true), ModelSlotStatus(slotId: .geminiNeon, displayName: "Gemini Neon", provider: .googleAcp, available: true), ModelSlotStatus(slotId: .gpt63Astra, displayName: "GPT-6.3 Astra", provider: .openaiCodex, available: true)]
 
         let kvBlock = ShionUIBlock(blockId: "blk-kv", kind: .keyValueGrid, title: "Monte Carlo Check (N=48)", keyValues: [KeyValueBlockItem(key: "REML + IPW Power", value: "0.89 (ΔAIC -11.4)", monospaced: true), KeyValueBlockItem(key: "LKJ(2) R-hat", value: "1.002", monospaced: true)])
-        let multiTurn = ShionConversationTurn(
+        var multiTurn = ShionConversationTurn(
             turnId: "turn-compare-1", threadId: "thr-preview-1", branchId: "main",
             userPrompt: tr("Compare REML random-slope LMM, Bayesian LKJ(2), and IPW-GEE under Week-8 workload attrition.", "对比第 8 周负荷冲击流失下的 REML 随机斜率 LMM、贝叶斯 LKJ(2) 与 IPW-GEE。", "第8週負荷脱落下の REML LMM、ベイズ LKJ(2)、IPW-GEE を比較せよ。"),
             requestedCompareModels: [.claudeOpus, .gptCodex, .geminiNeon], modelOrder: [.claudeOpus, .gptCodex, .geminiNeon],
@@ -110,10 +110,17 @@ struct ShionPreviewFixtures: Sendable {
             isComplete: true, createdAt: now
         )
         let scratchTurn = ShionConversationTurn(turnId: "turn-scr-1", threadId: "thr-scratch-1", branchId: "main", userPrompt: tr("Check Friday afternoon before 17:00 cutoff.", "确认周五 17:00 截止前日历无冲突。", "金曜 17:00 締切前の予定を確認。"), modelOrder: [.gpt63Astra], responsesByModel: [.gpt63Astra: ShionModelStreamResponse(turnId: "turn-scr-1", entryId: "e-scr-1", modelId: .gpt63Astra, text: tr("Friday **14:00–16:30** is open; task tracked in **OmniFocus `#Shion`**.", "周五 **14:00–16:30** 空闲，待办已入 **OmniFocus `#Shion`**。", "金曜 **14:00〜16:30** 空き、タスクは **OmniFocus `#Shion`** 登録済。"), recalledFactsCount: 2, isStreaming: false)], isComplete: true, createdAt: now)
+        if let file = files.first {
+            let source = ContextSource(kind: .library, sourceId: file.fileId)
+            let use = ContextUse(reference: ContextReference(source: source, level: .excerpt), label: file.filename,
+                                 origin: .user, lifetime: .turn, reason: "selected", state: .sent, chars: 326, resolvable: true)
+            multiTurn.contextReceipts = [ContextReceipt(turnId: multiTurn.turnId, modelId: .gptCodex,
+                provider: "openai-codex", model: "gpt-6.3-astra", items: [use], calls: 1, inputTokens: 6200, cacheReadTokens: 5100)]
+        }
         let pills = [
             ContextAttachment(sourceExtId: "skysight", pillId: "pill-win", label: "Zotero · Longitudinal_Methods.pdf", iconSymbol: "macwindow", snapshotId: "snap-01", untrusted: true, contentText: "Kenward-Roger p.12", sourceAppBundleId: "org.zotero.zotero"),
             ContextAttachment(sourceExtId: "skysight", pillId: "pill-sky", label: "Skysight 10m Digest", iconSymbol: "eye", snapshotId: "snap-02", untrusted: false, contentText: "REML vs LKJ(2)")
         ]
-        return ShionPreviewFixtures(statusLine: tr("OmniFocus Zero-Backlog · Skysight Ready", "OmniFocus 零积压直连 · Skysight 就绪", "OmniFocus 直結 · Skysight 稼働中"), bootstrap: BootstrapSnapshotResponse(welcome: ServerWelcomePayload(presence: .idle, pendingCardCount: 0, activeWatchCount: 1, recentUndoableCount: 1, insightCount: insights.count, libraryFileCount: files.count, models: models, extensions: [skysightExt]), threads: threads, insights: insights, libraryFiles: files, audits: [audit], cards: [], watches: watches, extensionPanels: [panel]), multiModelTurn: multiTurn, scratchTurn: scratchTurn, contextPills: pills)
+        return ShionPreviewFixtures(statusLine: tr("OmniFocus Zero-Backlog · Skysight Ready", "OmniFocus 零积压直连 · Skysight 就绪", "OmniFocus 直結 · Skysight 稼働中"), bootstrap: BootstrapSnapshotResponse(welcome: ServerWelcomePayload(presence: .idle, pendingCardCount: 0, activeWatchCount: 1, recentUndoableCount: 1, insightCount: insights.count, libraryFileCount: files.count, contextRouting: true, models: models, extensions: [skysightExt]), threads: threads, insights: insights, libraryFiles: files, audits: [audit], cards: [], watches: watches, extensionPanels: [panel]), multiModelTurn: multiTurn, scratchTurn: scratchTurn, contextPills: pills)
     }
 }

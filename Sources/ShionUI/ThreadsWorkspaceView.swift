@@ -88,6 +88,8 @@ public struct ThreadsWorkspaceView: View {
     @State private var uploadFraction = 0.0
     @State private var showFileImporter = false
     @State private var showForkSheet = false
+    @State private var showDiscussionPicker = false
+    @State private var showNewDiscussion = false
     @State private var forkLabel = ""
     @State private var forkFromEntryId = "head"
     @State private var reviewingCard: ShionCard?
@@ -104,6 +106,7 @@ public struct ThreadsWorkspaceView: View {
 
         VStack(spacing: 0) {
             if let thread = activeThread { threadHeaderBar(thread: thread, branchId: branchId); Divider() }
+            else if !isSnapshot { discussionActions }
             if let card = store.pendingExtensionApprovalCards.first {
                 HStack(spacing: 10) {
                     Image(systemName: "puzzlepiece.extension.fill").foregroundStyle(.purple)
@@ -168,6 +171,28 @@ public struct ThreadsWorkspaceView: View {
             }
         }
         .navigationTitle(activeThread?.title ?? tr("workspace.section.conversation"))
+        .sheet(isPresented: $showDiscussionPicker) {
+            NavigationStack {
+                List(store.threads, id: \.threadId) { item in
+                    Button {
+                        store.navigate(to: item.location)
+                        showDiscussionPicker = false
+                    } label: {
+                        Label(item.title, systemImage: item.threadId == store.selectedThreadId ? "checkmark" : "text.bubble")
+                    }.accessibilityIdentifier("shion.discussion." + item.threadId)
+                }
+                .navigationTitle(tr("threads.topics_header"))
+                .toolbar { ToolbarItem(placement: .confirmationAction) {
+                    Button(tr("context.done")) { showDiscussionPicker = false }.accessibilityIdentifier("shion.discussions.done")
+                } }
+            }
+            #if os(macOS)
+            .frame(minWidth: 420, minHeight: 360)
+            #endif
+        }
+        .sheet(isPresented: $showNewDiscussion) {
+            NewTopicComposerSheet(store: store) { showNewDiscussion = false }
+        }
         .onChange(of: activeThread?.location.threadId) { _, _ in
             references.removeAll()
             primaryModel = activeThread?.primaryModel ?? .auto
@@ -201,6 +226,20 @@ public struct ThreadsWorkspaceView: View {
         }
     }
 
+    private var discussionActions: some View {
+        HStack(spacing: 10) {
+            Button { showDiscussionPicker = true } label: {
+                Label(tr("threads.topics_header"), systemImage: "bubble.left.and.bubble.right")
+            }.accessibilityIdentifier("shion.discussions.open")
+            Button { showNewDiscussion = true } label: {
+                Label(tr("threads.new_topic"), systemImage: "square.and.pencil")
+            }.accessibilityIdentifier("shion.discussions.new")
+        }.buttonStyle(.bordered).controlSize(.small)
+        #if os(iOS)
+        .labelStyle(.iconOnly)
+        #endif
+    }
+
     private func threadHeaderBar(thread: ThreadSummary, branchId: String) -> some View {
         let branches = store.branches(for: thread.threadId)
         return HStack(spacing: 10) {
@@ -232,6 +271,9 @@ public struct ThreadsWorkspaceView: View {
                 .buttonStyle(.plain)
             }
             Spacer()
+            #if os(iOS)
+            if !isSnapshot { discussionActions }
+            #endif
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
     }
@@ -284,6 +326,9 @@ public struct ThreadsWorkspaceView: View {
                 }.buttonStyle(.bordered).controlSize(.small)
                 Spacer()
             }
+            #if os(iOS)
+            .labelStyle(.iconOnly)
+            #endif
 
             HStack(alignment: .bottom, spacing: 8) {
                 ShionTextInput(tr("threads.composer_placeholder"), text: $promptText, vertical: true, lineRange: 1...5) {
@@ -380,7 +425,7 @@ public struct ConversationTurnCardView: View {
             if responses.isEmpty {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text(ShionL10n.string("threads.awaiting_stream", language: lang)).font(.caption).foregroundStyle(.secondary) }.padding(12)
             } else if responses.count > 1 {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: min(3, responses.count)), alignment: .leading, spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 248), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
                     ForEach(responses) { responseColumn($0) }
                 }
             } else if let single = responses.first {

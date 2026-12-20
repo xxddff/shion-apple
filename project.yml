@@ -102,6 +102,21 @@ targets:
         embed: true
         codeSign: false
 
+  ShionIOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - Tests/AppleUITests
+    dependencies:
+      - target: ShionIOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.shion.ios.ui-tests
+        TEST_TARGET_NAME: ShionIOS
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+
   ShionShareExtension:
     type: app-extension
     platform: iOS
@@ -163,3 +178,7 @@ schemes:
         ShionIOS: all
         ShionShareExtension: all
         ShionNotificationExtension: all
+        ShionIOSUITests: [test]
+    test:
+      targets:
+        - ShionIOSUITests
