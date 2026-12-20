@@ -15,20 +15,18 @@ public struct QuickAskFloatingView: View {
     @Environment(\.shionSnapshotRendering) private var isSnapshot
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var isPromptFocused: Bool
-    @State private var promptText = ""
-    @State private var references: [ContextReference] = []
-    @State private var primaryModel: ModelSlotId = .auto
-    @State private var showCompare = false
-    @State private var compareModels: [ModelSlotId] = []
-    @State private var audioRecorder = ShionAudioRecorder()
+    @State private var audioRecorder: ShionAudioRecorder
+    @State private var sendingVoice = false
 
-    public init(store: ShionStore, onPinnedToWorkspace: (@MainActor (String) -> Void)? = nil, onClosePanel: (@MainActor () -> Void)? = nil, onOpenSettings: (@MainActor () -> Void)? = nil) {
+    public init(store: ShionStore, recorder: ShionAudioRecorder? = nil, onPinnedToWorkspace: (@MainActor (String) -> Void)? = nil, onClosePanel: (@MainActor () -> Void)? = nil, onOpenSettings: (@MainActor () -> Void)? = nil) {
+        _audioRecorder = State(initialValue: recorder ?? ShionAudioRecorder())
         self.store = store; self.onPinnedToWorkspace = onPinnedToWorkspace; self.onClosePanel = onClosePanel; self.onOpenSettings = onOpenSettings
     }
 
     private func tr(_ key: String) -> String { ShionL10n.string(key, language: lang) }
 
     public var body: some View {
+        @Bindable var draft = store.quickDraft
         let turns = store.activeScratchTurns
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
@@ -36,14 +34,14 @@ public struct QuickAskFloatingView: View {
                 if store.supportsRouting && !isSnapshot {
                     Menu {
                         Button(tr("context.auto")) { store.automaticQuickAsk() }
-                        Button(tr("context.new")) { store.resetScratchThread(); references = [] }
+                        Button(tr("context.new")) { store.resetScratchThread(); draft.references = [] }
                         Divider()
                         Section(tr("context.next_target")) {
                             ForEach(store.threads.filter { !$0.threadId.hasPrefix("pending-") }, id: \.threadId) { target in
                                 Button {
                                     store.navigate(to: target.location, quick: true)
-                                    references.removeAll()
-                                    primaryModel = target.primaryModel ?? .auto
+                                    draft.references.removeAll()
+                                    draft.primaryModel = target.primaryModel ?? .auto
                                 } label: {
                                     Label(target.title, systemImage: store.quickTarget?.threadId == target.threadId ? "checkmark" : "text.bubble")
                                 }
@@ -53,15 +51,15 @@ public struct QuickAskFloatingView: View {
                         Text(store.startFreshQuickAsk ? tr("context.new") : (store.activeScratchThread?.title ?? tr("mac.quickask.panel_title")))
                             .font(.headline).lineLimit(1)
                     }
-                    .disabled(store.resolvingRoute || store.routeQuestion != nil)
+                    .disabled(sendingVoice || draft.resolvingRoute || draft.routeQuestion != nil)
                 } else {
                     Text(tr("mac.quickask.panel_title")).font(.headline)
                 }
                 Spacer()
-                ContextChooser(store: store, thread: store.activeScratchThread, next: $references)
-                ShionModelPicker(selection: $primaryModel, models: store.models)
-                Button { showCompare.toggle() } label: {
-                    Label(compareModels.count > 1 ? ShionL10n.format("quickask.compare_count", compareModels.count, language: lang) : tr("quickask.compare"), systemImage: "rectangle.split.3x1").font(.caption.weight(.semibold))
+                ContextChooser(store: store, thread: store.activeScratchThread, next: $draft.references)
+                ShionModelPicker(selection: $draft.primaryModel, models: store.models)
+                Button { draft.showCompareBar.toggle() } label: {
+                    Label(draft.compareSelection.count > 1 ? ShionL10n.format("quickask.compare_count", draft.compareSelection.count, language: lang) : tr("quickask.compare"), systemImage: "rectangle.split.3x1").font(.caption.weight(.semibold))
                     #if os(iOS)
                         .labelStyle(.iconOnly)
                     #endif
@@ -72,19 +70,19 @@ public struct QuickAskFloatingView: View {
                 }
             }
 
-            ComposerContextPillBar(store: store)
-            RouteChoiceView(store: store, quick: true)
-            if store.resolvingRoute { ProgressView().controlSize(.small) }
+            ComposerContextPillBar(store: store, draft: draft)
+            RouteChoiceView(store: store, draft: draft)
+            if draft.resolvingRoute { ProgressView().controlSize(.small) }
             if let thread = store.activeScratchThread {
                 DiscussionLinks(store: store, thread: thread, quick: true)
             }
 
-            if showCompare {
+            if draft.showCompareBar {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(ModelSlotId.comparableCases, id: \.self) { slot in
-                            let selected = compareModels.contains(slot)
-                            Button { compareModels = ShionCompareModelSelection.toggle(slot, in: compareModels) } label: {
+                            let selected = draft.compareSelection.contains(slot)
+                            Button { draft.compareSelection = ShionCompareModelSelection.toggle(slot, in: draft.compareSelection) } label: {
                                 Text(slot.shortLabel(in: lang)).font(.caption2.weight(selected ? .bold : .regular)).padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill(isActive: selected)
                             }.buttonStyle(.plain)
                                 .disabled(!selected && !store.models.isEmpty && !store.models.contains { $0.slotId == slot && $0.available })
@@ -93,21 +91,33 @@ public struct QuickAskFloatingView: View {
                 }
             }
 
+            ForEach(draft.stagedAttachments, id: \.attachmentId) { ref in
+                HStack {
+                    Label(ref.filename, systemImage: "paperclip").lineLimit(1).font(.caption)
+                    Button { draft.stagedAttachments.removeAll { $0.attachmentId == ref.attachmentId } } label: {
+                        Image(systemName: "xmark.circle")
+                    }
+                }
+            }
+            if audioRecorder.isRecording { RecordingControls(recorder: audioRecorder) }
+            if sendingVoice { ProgressView().controlSize(.small) }
             HStack(spacing: 8) {
                 if isSnapshot {
-                    ShionTextInput(tr("quickask.placeholder"), text: $promptText)
+                    ShionTextInput(tr("quickask.placeholder"), text: $draft.promptText)
                 } else {
-                    TextField(tr("quickask.placeholder"), text: $promptText).textFieldStyle(.roundedBorder).focused($isPromptFocused).onSubmit { sendQuickPrompt() }
+                    TextField(tr("quickask.placeholder"), text: $draft.promptText).textFieldStyle(.roundedBorder).focused($isPromptFocused).onSubmit { sendQuickPrompt() }
                         .accessibilityIdentifier("shion.quick.input")
                 }
                 Button { toggleVoiceMemo() } label: {
                     Image(systemName: audioRecorder.isRecording ? "stop.circle.fill" : "mic.fill").foregroundStyle(audioRecorder.isRecording ? .red : .primary)
                 }.buttonStyle(.bordered)
+                    .disabled(sendingVoice || audioRecorder.requestingAccess || draft.resolvingRoute || draft.routeQuestion != nil)
+                    .accessibilityLabel(tr(audioRecorder.isRecording ? "audio.finish" : "threads.record_audio"))
                 Button { sendQuickPrompt() } label: { Image(systemName: "arrow.up.circle.fill") }
-                    .buttonStyle(.borderedProminent).disabled(store.resolvingRoute || store.routeQuestion != nil || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .buttonStyle(.borderedProminent).disabled(sendingVoice || draft.resolvingRoute || draft.routeQuestion != nil || (draft.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.stagedAttachments.isEmpty))
             }
 
-            ShionScrollArea {
+            ConversationScrollArea(turns: turns) {
                 VStack(alignment: .leading, spacing: 10) {
                     if turns.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
@@ -125,9 +135,9 @@ public struct QuickAskFloatingView: View {
 
             HStack {
                 if let scratch = store.activeScratchThread {
-                    Button { store.resetScratchThread(); references = [] } label: { Label(tr("quickask.new_scratch"), systemImage: "sparkles").font(.caption) }
+                    Button { store.resetScratchThread(); draft.references = [] } label: { Label(tr("quickask.new_scratch"), systemImage: "sparkles").font(.caption) }
                         .buttonStyle(.bordered).controlSize(.small)
-                        .disabled(store.resolvingRoute)
+                        .disabled(draft.resolvingRoute)
                     Spacer()
                     Button {
                         Task {
@@ -142,8 +152,8 @@ public struct QuickAskFloatingView: View {
                 } else {
                     Spacer()
                     if store.supportsRouting && !store.startFreshQuickAsk {
-                        Button(tr("context.new")) { store.resetScratchThread(); references = [] }
-                            .buttonStyle(.bordered).controlSize(.small).disabled(store.resolvingRoute)
+                        Button(tr("context.new")) { store.resetScratchThread(); draft.references = [] }
+                            .buttonStyle(.bordered).controlSize(.small).disabled(draft.resolvingRoute)
                     }
                     if !store.isConfigured, let onOpenSettings {
                         Button(tr("workspace.toolbar.settings")) { onOpenSettings() }.buttonStyle(.bordered).controlSize(.small)
@@ -159,39 +169,69 @@ public struct QuickAskFloatingView: View {
             await store.loadThreadHistoryIfNeeded(threadId: scratch.threadId, branchId: scratch.activeBranchId)
         }
         .onAppear { guard !isSnapshot else { return }; isPromptFocused = true }
+        .onDisappear { audioRecorder.pauseForReview() }
+        .onChange(of: store.endpointGeneration) { _, _ in audioRecorder.discard() }
         .onChange(of: store.quickAskFocusTrigger) { _, _ in guard !isSnapshot else { return }; isPromptFocused = true }
     }
 
     private func sendQuickPrompt() {
-        let content = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !content.isEmpty, !store.resolvingRoute, store.routeQuestion == nil else { return }
-        let refs = references
-        promptText = ""
-        references = []
-        let compare = compareModels.count > 1 ? compareModels : nil
+        let draft = store.quickDraft
+        let generation = store.endpointGeneration
+        let content = draft.promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty || !draft.stagedAttachments.isEmpty, !sendingVoice, !draft.resolvingRoute, draft.routeQuestion == nil else { return }
+        let refs = draft.references
+        let files = draft.stagedAttachments
+        draft.stagedAttachments = []
+        let model = draft.primaryModel
+        draft.promptText = ""
+        draft.references = []
+        let compare = draft.compareSelection.count > 1 ? draft.compareSelection : nil
         Task {
             do {
+                guard generation == store.endpointGeneration else { return }
                 try await store.submitRoutedPrompt(content: content, origin: store.startFreshQuickAsk ? .fresh : .quick,
-                    current: store.activeScratchThread, primaryModel: primaryModel, compareModels: compare,
-                    contextRefs: refs.isEmpty ? nil : refs)
+                    current: store.activeScratchThread, primaryModel: model, compareModels: compare,
+                    attachments: files.isEmpty ? nil : files, contextRefs: refs.isEmpty ? nil : refs)
             } catch {
-                if promptText.isEmpty { promptText = content; references = refs }
+                guard generation == store.endpointGeneration else { return }
+                draft.restoreAfterFailure(content: content, attachments: files, selected: refs)
                 store.recordClientError(error)
             }
         }
     }
 
     private func toggleVoiceMemo() {
+        let draft = store.quickDraft
         if audioRecorder.isRecording {
             guard let url = audioRecorder.stopRecording() else { return }
+            let generation = store.endpointGeneration
+            let current = store.activeScratchThread
+            let origin: ContextRouteRequestOrigin = store.startFreshQuickAsk ? .fresh : .quick
+            let selected = draft.primaryModel
+            let comparison = draft.compareSelection.count > 1 ? draft.compareSelection : nil
+            let content = draft.promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let refs = draft.references
+            sendingVoice = true
             Task {
+                defer { sendingVoice = false }
                 do {
+                    guard generation == store.endpointGeneration else { return }
                     let ref = try await store.uploadAttachment(fileURL: url, sourceHint: .voiceMemo)
-                    try await store.sendQuickAsk(prompt: ref.filename, primaryModel: primaryModel, attachments: [ref])
-                } catch { store.recordClientError(error) }
+                    try? FileManager.default.removeItem(at: url)
+                    guard generation == store.endpointGeneration else { return }
+                    try await store.submitRoutedPrompt(content: content.isEmpty ? tr("quickask.voice_prompt") : content,
+                        origin: origin, current: current, primaryModel: selected, compareModels: comparison,
+                        attachments: draft.stagedAttachments + [ref], contextRefs: refs.isEmpty ? nil : refs)
+                    if draft.promptText.trimmingCharacters(in: .whitespacesAndNewlines) == content { draft.promptText = "" }
+                    if draft.references == refs { draft.references = [] }
+                    draft.stagedAttachments = []
+                } catch { if generation == store.endpointGeneration { store.recordClientError(error) } }
             }
         } else {
-            do { try audioRecorder.startRecording() } catch { store.recordClientError(error) }
+            Task {
+                do { try await audioRecorder.startRecording() }
+                catch is CancellationError {} catch { store.recordClientError(error) }
+            }
         }
     }
 }

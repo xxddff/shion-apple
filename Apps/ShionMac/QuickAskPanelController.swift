@@ -18,6 +18,7 @@ final class QuickAskVibrancyPanel: NSPanel {
 @MainActor
 public final class QuickAskPanelController {
     private let store: ShionStore
+    private let voiceRecorder = ShionAudioRecorder()
     private let onNavigateToPinnedThread: @MainActor @Sendable (String) -> Void
     private var openWorkspaceHandler: (@MainActor () -> Void)?
     private var panel: QuickAskVibrancyPanel?
@@ -30,7 +31,7 @@ public final class QuickAskPanelController {
 
     public func setOpenWorkspaceHandler(_ handler: @escaping @MainActor () -> Void) { openWorkspaceHandler = handler }
     public func togglePanel() { panel?.isVisible == true ? hidePanel() : showPanel() }
-    public func hidePanel() { panel?.orderOut(nil); isVisible = false }
+    public func hidePanel() { voiceRecorder.pauseForReview(); panel?.orderOut(nil); isVisible = false }
     public func refreshPanelLocalization() { panel?.title = ShionL10n.string("mac.quickask.panel_title", language: ShionLocaleManager.shared.resolvedLanguage) }
 
     public func showPanel() {
@@ -63,7 +64,7 @@ public final class QuickAskPanelController {
         ve.wantsLayer = true; ve.layer?.cornerRadius = 18; ve.layer?.masksToBounds = true
 
         let root = QuickAskFloatingView(
-            store: store,
+            store: store, recorder: voiceRecorder,
             onPinnedToWorkspace: { [weak self] tid in
                 guard let self else { return }
                 self.hidePanel(); self.store.focusThread(tid); self.openWorkspaceHandler?(); self.onNavigateToPinnedThread(tid)

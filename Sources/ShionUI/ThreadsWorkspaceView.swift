@@ -77,15 +77,7 @@ public struct ThreadsWorkspaceView: View {
     @Environment(\.shionLanguage) private var lang
     @Environment(\.shionSnapshotRendering) private var isSnapshot
 
-    @State private var promptText = ""
-    @State private var steerText = ""
-    @State private var primaryModel: ModelSlotId = .auto
-    @State private var showCompareBar = false
-    @State private var compareSelection: [ModelSlotId] = []
-    @State private var stagedAttachments: [AttachmentRef] = []
-    @State private var references: [ContextReference] = []
-    @State private var isUploading = false
-    @State private var uploadFraction = 0.0
+    @State private var recordingDraft: ShionComposerDraft?
     @State private var showFileImporter = false
     @State private var showForkSheet = false
     @State private var showDiscussionPicker = false
@@ -100,6 +92,7 @@ public struct ThreadsWorkspaceView: View {
 
     public var body: some View {
         let activeThread = store.selectedThread
+        @Bindable var draft = store.composerDraft(for: activeThread)
         let branchId = activeThread?.activeBranchId ?? "main"
         let turns = activeThread.map { store.turns(for: $0.threadId, branchId: branchId) } ?? []
         let streaming = activeThread.map { store.isThreadStreaming($0.threadId, branchId: branchId) } ?? false
@@ -118,7 +111,7 @@ public struct ThreadsWorkspaceView: View {
                 Divider()
             }
 
-            ShionScrollArea {
+            ConversationScrollArea(turns: turns) {
                 VStack(alignment: .leading, spacing: 16) {
                     if let thread = activeThread {
                         DiscussionLinks(store: store, thread: thread, quick: false)
@@ -150,10 +143,10 @@ public struct ThreadsWorkspaceView: View {
             if streaming, let thread = activeThread {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    TextField(tr("threads.steer_placeholder"), text: $steerText).textFieldStyle(.roundedBorder)
+                    TextField(tr("threads.steer_placeholder"), text: $draft.steerText).textFieldStyle(.roundedBorder)
                     Button(tr("threads.inject")) {
-                        let ins = steerText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !ins.isEmpty else { return }; steerText = ""
+                        let ins = draft.steerText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !ins.isEmpty else { return }; draft.steerText = ""
                         Task { do { try await store.steerThread(threadId: thread.threadId, instruction: ins) } catch { store.recordClientError(error) } }
                     }.buttonStyle(.bordered).controlSize(.small)
                     Button(tr("threads.abort"), role: .destructive) { Task { try? await store.abortThread(threadId: thread.threadId) } }
@@ -171,6 +164,9 @@ public struct ThreadsWorkspaceView: View {
             }
         }
         .navigationTitle(activeThread?.title ?? tr("workspace.section.conversation"))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .sheet(isPresented: $showDiscussionPicker) {
             NavigationStack {
                 List(store.threads, id: \.threadId) { item in
@@ -193,11 +189,13 @@ public struct ThreadsWorkspaceView: View {
         .sheet(isPresented: $showNewDiscussion) {
             NewTopicComposerSheet(store: store) { showNewDiscussion = false }
         }
-        .onChange(of: activeThread?.location.threadId) { _, _ in
-            references.removeAll()
-            primaryModel = activeThread?.primaryModel ?? .auto
+        .onChange(of: store.endpointGeneration) { _, _ in
+            audioRecorder.discard()
+            recordingDraft = nil
         }
-        .onChange(of: branchId) { _, _ in references.removeAll() }
+        .onDisappear { audioRecorder.pauseForReview() }
+        .onChange(of: activeThread?.threadId) { _, _ in audioRecorder.pauseForReview() }
+        .onChange(of: branchId) { _, _ in audioRecorder.pauseForReview() }
         .task(id: "\(activeThread?.threadId ?? "none")::\(branchId)") {
             guard !isSnapshot, let thread = activeThread else { return }
             await store.loadThreadHistoryIfNeeded(threadId: thread.threadId, branchId: branchId)
@@ -279,17 +277,18 @@ public struct ThreadsWorkspaceView: View {
     }
 
     private func composerArea(activeThread: ThreadSummary?, branchId: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            RouteChoiceView(store: store, quick: false)
-            if store.resolvingRoute { ProgressView().controlSize(.small) }
-            ComposerContextPillBar(store: store)
-            if showCompareBar {
+        @Bindable var draft = store.composerDraft(for: activeThread)
+        return VStack(alignment: .leading, spacing: 8) {
+            RouteChoiceView(store: store, draft: draft)
+            if draft.resolvingRoute { ProgressView().controlSize(.small) }
+            ComposerContextPillBar(store: store, draft: draft)
+            if draft.showCompareBar {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         Text(tr("threads.select_up_to_3")).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                         ForEach(ModelSlotId.comparableCases, id: \.self) { slot in
-                            let sel = compareSelection.contains(slot)
-                            Button { compareSelection = ShionCompareModelSelection.toggle(slot, in: compareSelection) } label: {
+                            let sel = draft.compareSelection.contains(slot)
+                            Button { draft.compareSelection = ShionCompareModelSelection.toggle(slot, in: draft.compareSelection) } label: {
                                 Text(slot.shortLabel(in: lang)).font(.caption2.weight(sel ? .bold : .regular)).padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill(isActive: sel)
                             }.buttonStyle(.plain)
                                 .disabled(!sel && !store.models.isEmpty && !store.models.contains { $0.slotId == slot && $0.available })
@@ -297,33 +296,36 @@ public struct ThreadsWorkspaceView: View {
                     }
                 }
             }
-            if !stagedAttachments.isEmpty {
+            if !draft.stagedAttachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(stagedAttachments, id: \.attachmentId) { att in
+                        ForEach(draft.stagedAttachments, id: \.attachmentId) { att in
                             HStack(spacing: 4) {
                                 Image(systemName: "paperclip").font(.caption2); Text(att.filename).font(.caption2).lineLimit(1)
-                                Button { stagedAttachments.removeAll { $0.attachmentId == att.attachmentId } } label: { Image(systemName: "xmark.circle.fill").font(.caption2) }.buttonStyle(.plain)
+                                Button { draft.stagedAttachments.removeAll { $0.attachmentId == att.attachmentId } } label: { Image(systemName: "xmark.circle.fill").font(.caption2) }.buttonStyle(.plain)
                             }.padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill()
                         }
                     }
                 }
             }
-            if isUploading {
-                ProgressView(value: uploadFraction) { Text(ShionL10n.format("threads.uploading_tus", Int(uploadFraction * 100), language: lang)).font(.caption2) }
+            if audioRecorder.isRecording {
+                RecordingControls(recorder: audioRecorder)
+            }
+            if draft.isUploading {
+                ProgressView(value: draft.uploadFraction) { Text(ShionL10n.format("threads.uploading_tus", Int(draft.uploadFraction * 100), language: lang)).font(.caption2) }
             }
             HStack(spacing: 8) {
-                ShionModelPicker(selection: $primaryModel, models: store.models)
-                ContextChooser(store: store, thread: activeThread, next: $references)
-                Button { showCompareBar.toggle() } label: {
-                    Label(compareSelection.count > 1 ? ShionL10n.format("threads.comparing_count", compareSelection.count, language: lang) : tr("threads.compare_models"), systemImage: "rectangle.split.3x1").font(.caption)
+                ShionModelPicker(selection: $draft.primaryModel, models: store.models)
+                ContextChooser(store: store, thread: activeThread, next: $draft.references)
+                Button { draft.showCompareBar.toggle() } label: {
+                    Label(draft.compareSelection.count > 1 ? ShionL10n.format("threads.comparing_count", draft.compareSelection.count, language: lang) : tr("threads.compare_models"), systemImage: "rectangle.split.3x1").font(.caption)
                 }.buttonStyle(.bordered).controlSize(.small)
                 Button { showFileImporter = true } label: { Label(tr("threads.attach"), systemImage: "paperclip").font(.caption) }
                     .buttonStyle(.bordered).controlSize(.small)
                 Button { toggleAudio() } label: {
                     Label(audioRecorder.isRecording ? ShionL10n.format("threads.recording_live", audioRecorder.elapsedSeconds, language: lang) : tr("threads.record_audio"), systemImage: audioRecorder.isRecording ? "stop.circle.fill" : "mic.fill")
                         .font(.caption).foregroundStyle(audioRecorder.isRecording ? .red : .primary)
-                }.buttonStyle(.bordered).controlSize(.small)
+                }.buttonStyle(.bordered).controlSize(.small).disabled(audioRecorder.requestingAccess)
                 Spacer()
             }
             #if os(iOS)
@@ -331,48 +333,81 @@ public struct ThreadsWorkspaceView: View {
             #endif
 
             HStack(alignment: .bottom, spacing: 8) {
-                ShionTextInput(tr("threads.composer_placeholder"), text: $promptText, vertical: true, lineRange: 1...5) {
+                ShionTextInput(tr("threads.composer_placeholder"), text: $draft.promptText, vertical: true, lineRange: 1...5) {
                     submit(activeThread: activeThread, branchId: branchId)
                 }
                 Button { submit(activeThread: activeThread, branchId: branchId) } label: { Label(tr("threads.send"), systemImage: "arrow.up.circle.fill") }
                     .buttonStyle(.borderedProminent)
-                    .disabled(store.resolvingRoute || store.routeQuestion != nil ||
-                              (promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && stagedAttachments.isEmpty))
+                    .disabled(draft.isUploading || draft.resolvingRoute || draft.routeQuestion != nil ||
+                              (draft.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.stagedAttachments.isEmpty))
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
     }
 
     private func toggleAudio() {
-        if audioRecorder.isRecording { if let u = audioRecorder.stopRecording() { uploadFile(u, hint: .voiceMemo) } }
-        else { do { try audioRecorder.startRecording() } catch { store.recordClientError(error) } }
+        if audioRecorder.isRecording {
+            if let url = audioRecorder.stopRecording() { uploadFile(url, hint: .voiceMemo, destination: recordingDraft) }
+            recordingDraft = nil
+        } else {
+            let draft = store.composerDraft(for: store.selectedThread)
+            Task {
+                do {
+                    try await audioRecorder.startRecording()
+                    recordingDraft = draft
+                } catch is CancellationError {} catch { store.recordClientError(error) }
+            }
+        }
     }
-    private func uploadFile(_ url: URL, hint: AttachmentRefSourceHint) {
-        let accessed = url.startAccessingSecurityScopedResource(); isUploading = true; uploadFraction = 0
+
+    private func uploadFile(_ url: URL, hint: AttachmentRefSourceHint, destination: ShionComposerDraft? = nil) {
+        let draft = destination ?? store.composerDraft(for: store.selectedThread)
+        let generation = store.endpointGeneration
+        let accessed = url.startAccessingSecurityScopedResource()
+        draft.beginUpload()
         Task {
-            defer { if accessed { url.stopAccessingSecurityScopedResource() }; isUploading = false }
-            do { stagedAttachments.append(try await store.uploadAttachment(fileURL: url, sourceHint: hint) { p in Task { @MainActor in uploadFraction = p.fractionCompleted } }) }
-            catch { store.recordClientError(error) }
+            defer {
+                if accessed { url.stopAccessingSecurityScopedResource() }
+                draft.finishUpload()
+            }
+            do {
+                guard store.endpointGeneration == generation else { return }
+                let ref = try await store.uploadAttachment(fileURL: url, sourceHint: hint) { progress in
+                    Task { @MainActor in draft.uploadFraction = progress.fractionCompleted }
+                }
+                if hint == .voiceMemo { try? FileManager.default.removeItem(at: url) }
+                guard store.endpointGeneration == generation else { return }
+                draft.stagedAttachments.append(ref)
+            } catch {
+                if store.endpointGeneration == generation { store.recordClientError(error) }
+            }
         }
     }
     private func submit(activeThread: ThreadSummary?, branchId: String) {
-        let content = promptText.trimmingCharacters(in: .whitespacesAndNewlines), atts = stagedAttachments.isEmpty ? nil : stagedAttachments
-        guard !store.resolvingRoute, store.routeQuestion == nil, !content.isEmpty || atts != nil else { return }
-        let refs = references
-        promptText = ""; stagedAttachments = []; references = []
-        let cmp = compareSelection.count > 1 ? compareSelection : nil
+        let draft = store.composerDraft(for: activeThread)
+        let generation = store.endpointGeneration
+        let primaryModel = draft.primaryModel
+        let content = draft.promptText.trimmingCharacters(in: .whitespacesAndNewlines), atts = draft.stagedAttachments.isEmpty ? nil : draft.stagedAttachments
+        guard !draft.isUploading, !draft.resolvingRoute, draft.routeQuestion == nil, !content.isEmpty || atts != nil else { return }
+        let refs = draft.references
+        let pills = draft.pills
+        draft.promptText = ""; draft.stagedAttachments = []; draft.references = []
+        let cmp = draft.compareSelection.count > 1 ? draft.compareSelection : nil
         Task {
             do {
+                guard generation == store.endpointGeneration else { return }
                 if let t = activeThread {
                     try await store.submitRoutedPrompt(content: content, origin: .discussion, current: t, primaryModel: primaryModel,
                         compareModels: cmp, attachments: atts, contextRefs: refs.isEmpty ? nil : refs)
                 } else {
                     _ = try await store.createThread(mode: .pinned, title: String(content.prefix(42)), domain: .general,
-                        primaryModel: primaryModel, initialPrompt: content, attachments: atts, compareModels: cmp,
-                        contextRefs: refs.isEmpty ? nil : refs)
+                        primaryModel: primaryModel, initialPrompt: content, attachments: atts, contextAttachments: pills,
+                        compareModels: cmp, contextRefs: refs.isEmpty ? nil : refs)
+                    draft.consume(pills)
                 }
             } catch {
-                if promptText.isEmpty { promptText = content; stagedAttachments = atts ?? []; references = refs }
+                guard store.endpointGeneration == generation else { return }
+                draft.restoreAfterFailure(content: content, attachments: atts ?? [], selected: refs)
                 store.recordClientError(error)
             }
         }

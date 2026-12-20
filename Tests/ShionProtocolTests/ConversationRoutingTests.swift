@@ -33,6 +33,53 @@ final class ConversationRoutingTests: XCTestCase {
         return store
     }
 
+    @MainActor func testUploadsAndDraftsRemainOnTheOriginalBranchAndNeverChangeServers() throws {
+        let store = try store { _, _ in throw ShionRESTError.invalidResponse }
+        let research = try XCTUnwrap(store.threads.first { $0.threadId == Self.main.threadId })
+        let travel = try XCTUnwrap(store.threads.first { $0.threadId == Self.trip.threadId })
+        let draft = store.composerDraft(for: research)
+        draft.promptText = "Compare these papers"
+        draft.references = [ContextReference(source: ContextSource(kind: .thread, sourceId: "related"))]
+        draft.beginUpload()
+        store.navigate(to: travel.location)
+        let other = store.composerDraft(for: store.selectedThread)
+        draft.stagedAttachments.append(AttachmentRef(attachmentId: "paper", filename: "timing.md", mimeType: "text/markdown", sizeBytes: 32))
+        draft.finishUpload()
+        XCTAssertTrue(other.references.isEmpty && other.stagedAttachments.isEmpty && other.promptText.isEmpty)
+        let branch = ThreadSummary(threadId: research.threadId, mode: .pinned, title: research.title, domain: .research,
+                                   activeBranchId: "alternative", updatedAt: ShionTimestamp.nowString())
+        XCTAssertTrue(store.composerDraft(for: branch).stagedAttachments.isEmpty)
+        XCTAssertEqual(store.composerDraft(for: research).stagedAttachments.count, 1)
+        XCTAssertFalse(draft.isUploading)
+        try store.saveConfiguration(ShionEndpointConfig(baseURL: XCTUnwrap(URL(string: "https://new.example.org"))))
+        XCTAssertTrue(store.composerDraft(for: research).promptText.isEmpty)
+        XCTAssertTrue(store.composerDraft(for: research).references.isEmpty)
+    }
+
+    @MainActor func testConcurrentClarificationCanBeEditedWithoutMixingDrafts() async throws {
+        let store = try store { _, _ in
+            try JSONEncoder().encode(ContextRoute(action: .clarify, reason: "ambiguous", choices: [Self.main, Self.trip]))
+        }
+        let current = try XCTUnwrap(store.selectedThread)
+        let draft = store.composerDraft(for: current)
+        let pill = ContextAttachment(sourceExtId: "test", pillId: "one", label: "Only here", untrusted: true, contentText: "reference")
+        draft.togglePill(pill)
+        try await store.submitRoutedPrompt(content: "原讨论的问题", origin: .discussion, current: current, primaryModel: .geminiApi)
+        XCTAssertNotNil(draft.routeQuestion)
+        try await store.sendQuickAsk(prompt: "另一个问题")
+        XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+        XCTAssertEqual(store.quickDraft.routeQuestion?.content, "另一个问题")
+        XCTAssertTrue(store.quickDraft.routeQuestion?.pills.isEmpty == true)
+        store.quickDraft.editPendingQuestion()
+        XCTAssertEqual(store.quickDraft.promptText, "另一个问题")
+        XCTAssertNotNil(draft.routeQuestion)
+        draft.editPendingQuestion()
+        XCTAssertEqual(draft.promptText, "原讨论的问题")
+        XCTAssertEqual(draft.pills, [pill])
+        XCTAssertNil(store.routeQuestion)
+        XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+    }
+
     @MainActor func testClarificationDoesNotSendUntilConfirmedAndResumesCorrectBranch() async throws {
         let store = try store { request, data in
             if request.url?.path == "/api/v1/threads/resolve" {

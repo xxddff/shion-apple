@@ -80,19 +80,33 @@ public struct ShionUnifiedDiffLine: Identifiable, Sendable, Equatable {
 public final class ShionAudioRecorder {
     public private(set) var isRecording = false
     public private(set) var elapsedSeconds = 0
+    public private(set) var isPaused = false
+    public private(set) var requestingAccess = false
+    @ObservationIgnored private var startGeneration: UInt64 = 0
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var activeFileURL: URL?
     @ObservationIgnored private var timerTask: Task<Void, Never>?
     public init() {}
 
-    public func startRecording() throws {
-        guard !isRecording else { return }
+    public func startRecording() async throws {
+        guard !isRecording, !requestingAccess else { return }
+        startGeneration &+= 1
+        let generation = startGeneration
+        requestingAccess = true
+        defer { requestingAccess = false }
+        let allowed = await AVCaptureDevice.requestAccess(for: .audio)
+        guard generation == startGeneration, !Task.isCancelled else { throw CancellationError() }
+        guard allowed else {
+            throw NSError(domain: "ShionAudioRecorder", code: 2,
+                userInfo: [NSLocalizedDescriptionKey: ShionL10n.string("audio.permission")])
+        }
+        isPaused = false
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
         try session.setActive(true)
         #endif
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("shion-voice-\(Int(Date().timeIntervalSince1970)).m4a")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("shion-voice-\(UUID().uuidString).m4a")
         let settings: [String: Any] = [AVFormatIDKey: Int(kAudioFormatMPEG4AAC), AVSampleRateKey: 24_000, AVNumberOfChannelsKey: 1, AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue]
         let rec = try AVAudioRecorder(url: url, settings: settings)
         guard rec.record() else { throw NSError(domain: "ShionAudioRecorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to start audio capture."]) }
@@ -100,18 +114,53 @@ public final class ShionAudioRecorder {
         timerTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard let self, self.isRecording else { return }
+                guard let self, self.isRecording, !self.isPaused, !Task.isCancelled else { return }
                 self.elapsedSeconds += 1
             }
         }
     }
 
+    /// Closing a floating panel must not continue collecting sound.
+    /// The clip remains local until the user finishes or discards it.
+    public func pauseForReview() {
+        startGeneration &+= 1
+        guard isRecording, !isPaused else { return }
+        timerTask?.cancel()
+        recorder?.pause()
+        isPaused = true
+    }
+
+    public func discard() {
+        startGeneration &+= 1
+        guard isRecording, let url = stopRecording() else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
     public func stopRecording() -> URL? {
+        isPaused = false
         timerTask?.cancel(); timerTask = nil; recorder?.stop(); recorder = nil; isRecording = false
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(false)
         #endif
         defer { activeFileURL = nil }
         return activeFileURL
+    }
+}
+
+struct RecordingControls: View {
+    let recorder: ShionAudioRecorder
+    @Environment(\.shionLanguage) private var lang
+
+    var body: some View {
+        HStack {
+            Image(systemName: recorder.isPaused ? "pause.fill" : "record.circle").foregroundStyle(.red)
+            Text(String(format: "%d:%02d", recorder.elapsedSeconds / 60, recorder.elapsedSeconds % 60))
+                .monospacedDigit()
+            Text(ShionL10n.string(recorder.isPaused ? "audio.paused" : "audio.notice", language: lang))
+                .font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button(role: .destructive) { recorder.discard() } label: { Image(systemName: "trash") }
+                .accessibilityLabel(ShionL10n.string("audio.discard", language: lang))
+        }
     }
 }

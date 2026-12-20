@@ -95,17 +95,26 @@ private struct MacSidecarLoginItemButton: View {
 
 public struct ComposerContextPillBar: View {
     public let store: ShionStore
+    private let draft: ShionComposerDraft?
     @Environment(\.shionLanguage) private var lang
-    public init(store: ShionStore) { self.store = store }
+    public init(store: ShionStore, draft: ShionComposerDraft? = nil) {
+        self.store = store
+        self.draft = draft
+    }
 
     public var body: some View {
-        if !store.availableContextPills.isEmpty {
+        let captured = draft?.pills ?? []
+        let choices = captured + store.availableContextPills.filter { item in !captured.contains { $0.pillId == item.pillId } }
+        if !choices.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     Text(ShionL10n.string("ext.slot2.context_label", language: lang)).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    ForEach(store.availableContextPills, id: \.pillId) { pill in
-                        let active = store.activeContextPillIds.contains(pill.pillId)
-                        Button { store.toggleContextPill(pill.pillId) } label: {
+                    ForEach(choices, id: \.pillId) { pill in
+                        let active = draft == nil ? store.activeContextPillIds.contains(pill.pillId) : captured.contains(pill)
+                        Button {
+                            if let draft { draft.togglePill(pill) }
+                            else { store.toggleContextPill(pill.pillId) }
+                        } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: active ? "checkmark.circle.fill" : (pill.iconSymbol ?? "sparkle")).font(.caption2)
                                 Text(pill.label).font(.caption.weight(active ? .semibold : .regular)).lineLimit(1)

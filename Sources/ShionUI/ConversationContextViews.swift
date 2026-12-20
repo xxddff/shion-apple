@@ -5,11 +5,11 @@ import ShionProtocol
 /// Keep the request local until a target has been chosen.
 struct RouteChoiceView: View {
     let store: ShionStore
-    let quick: Bool
+    let draft: ShionComposerDraft
     @Environment(\.shionLanguage) private var lang
 
     var body: some View {
-        if let question = store.routeQuestion, (question.origin != .discussion) == quick {
+        if let question = draft.routeQuestion {
             VStack(alignment: .leading, spacing: 6) {
                 Text(ShionL10n.string("context.clarify", language: lang)).font(.headline)
                 Text(question.content).font(.caption).lineLimit(2).foregroundStyle(.secondary)
@@ -20,17 +20,20 @@ struct RouteChoiceView: View {
                         }
                     }
                 }
-                Button(ShionL10n.string("context.new", language: lang)) { choose(nil) }
+                HStack {
+                    Button(ShionL10n.string("context.new", language: lang)) { choose(nil) }
+                    Button(ShionL10n.string("context.edit_question", language: lang)) { draft.editPendingQuestion() }
+                }
             }
             .buttonStyle(.bordered).controlSize(.small)
-            .disabled(store.resolvingRoute)
+            .disabled(draft.resolvingRoute)
             .padding(10).frame(maxWidth: .infinity, alignment: .leading).shionCardChrome(cornerRadius: 12)
         }
     }
 
     private func choose(_ location: ThreadLocation?) {
         Task {
-            do { try await store.confirmRoute(location) }
+            do { try await store.confirmRoute(location, in: draft) }
             catch { store.recordClientError(error) }
         }
     }

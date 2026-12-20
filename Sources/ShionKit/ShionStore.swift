@@ -100,8 +100,9 @@ public final class ShionStore {
     public var activeScratchThreadId: String?
     public internal(set) var startFreshQuickAsk = false
     public internal(set) var quickTarget: ThreadLocation?
-    public internal(set) var routeQuestion: ShionRouteQuestion?
-    public internal(set) var resolvingRoute = false
+    public private(set) var quickDraft = ShionComposerDraft()
+    public var routeQuestion: ShionRouteQuestion? { quickDraft.routeQuestion ?? composerDraft(for: selectedThread).routeQuestion }
+    public var resolvingRoute: Bool { quickDraft.resolvingRoute || composerDraft(for: selectedThread).resolvingRoute }
     public var selectedInsightId: String?
     public var selectedLibraryFileId: String?
     public var activeCitationTarget: ShionCitationTarget?
@@ -134,7 +135,8 @@ public final class ShionStore {
     @ObservationIgnored private var pendingConnection: ShionWebSocketClient?
     @ObservationIgnored private var connectionAttempt: UInt64 = 0
     @ObservationIgnored private var retryConnectionTask: Task<Void, Never>?
-    @ObservationIgnored internal private(set) var endpointGeneration: UInt64 = 0
+    public private(set) var endpointGeneration: UInt64 = 0
+    @ObservationIgnored private var drafts: [ShionBranchKey: ShionComposerDraft] = [:]
 
     public init(endpointConfig: ShionEndpointConfig? = nil, keychainStore: ShionKeychainStore = ShionKeychainStore(), clientMetadata: ShionClientMetadata? = nil, reconnectPolicy: ShionReconnectPolicy = ShionReconnectPolicy(), webSocketTransport: any ShionWebSocketTransport = URLSessionWebSocketTransport(), httpExecutor: any ShionHTTPExecuting = URLSessionHTTPExecutor(), tusUploader: any ShionTUSUploading = TUSKitFileUploader(), scratchAutoHideInterval: TimeInterval = 12 * 3600, clock: @escaping @Sendable () -> Date = { Date() }) {
         self.keychainStore = keychainStore; self.reconnectPolicy = reconnectPolicy; self.webSocketTransport = webSocketTransport
@@ -205,6 +207,14 @@ public final class ShionStore {
             }) == true
         }) { return false }
         return true
+    }
+
+    public func composerDraft(for thread: ThreadSummary?) -> ShionComposerDraft {
+        let key = ShionBranchKey(threadId: thread?.threadId ?? "", branchId: thread?.activeBranchId ?? "main")
+        if let draft = drafts[key] { return draft }
+        let draft = ShionComposerDraft(primaryModel: thread?.primaryModel ?? .auto)
+        drafts[key] = draft
+        return draft
     }
 
     public func turns(for threadId: String, branchId: String? = nil) -> [ShionConversationTurn] {
@@ -382,16 +392,17 @@ public final class ShionStore {
 
     private func resetServerState() {
         endpointGeneration &+= 1
+        drafts.removeAll()
         loadingHistoryBranches.removeAll()
         activeConsentRequest = nil; pendingConsentQueue = []; activeCitationTarget = nil; selectedExtensionPanelId = nil
         presence = .idle; presenceStatusLine = nil; focusUntil = nil
         availableContextPills = []; emittedEnvelopes = []
-        startFreshQuickAsk = false; resolvingRoute = false
+        startFreshQuickAsk = false; quickDraft = ShionComposerDraft()
         allThreads = []; turnsByBranch = [:]; cards = []; audits = []; insights = []; libraryFiles = []
         watches = []; referenceShelf = []; extensions = []; extensionPanels = [:]; models = []
         pendingCreates = [:]; pendingPinnedThreadIds = []; pendingScratchThreadIds = []
         activeScratchThreadId = nil; selectedThreadId = nil; selectedInsightId = nil; selectedLibraryFileId = nil
-        routeQuestion = nil; quickTarget = nil; activeContextPillIds = []
+        quickTarget = nil; activeContextPillIds = []
         serverWelcomeSummary = nil; lastEventCursor = nil; lastError = nil
         try? keychainStore.saveLastEventCursor(nil)
     }
@@ -786,7 +797,13 @@ public final class ShionStore {
         activeScratchThreadId = nil
         quickTarget = nil
         startFreshQuickAsk = true
-        if routeQuestion?.origin != .discussion { routeQuestion = nil }
+        quickDraft.editPendingQuestion()
+        quickDraft.references = []
+        quickDraft.consume(quickDraft.pills)
+        quickDraft.stagedAttachments = []
+        quickDraft.primaryModel = .auto
+        quickDraft.compareSelection = []
+        quickDraft.showCompareBar = false
     }
     public func steerThread(threadId: String, instruction: String) async throws { try await emit(type: .threadSteer, payload: ThreadSteerPayload(threadId: threadId, instruction: instruction)) }
     public func abortThread(threadId: String) async throws {
@@ -950,6 +967,7 @@ public final class ShionStore {
 
     func upsertThread(_ s: ThreadSummary, replyTo: String? = nil) {
         if s.archived == true {
+            drafts = drafts.filter { $0.key.threadId != s.threadId }
             if quickTarget?.threadId == s.threadId { quickTarget = nil }
             allThreads.removeAll { $0.threadId == s.threadId }
             if activeScratchThreadId == s.threadId { activeScratchThreadId = nil }
@@ -981,7 +999,11 @@ public final class ShionStore {
     }
 
     private func migrateOptimisticTurns(fromThreadId pid: String, toThread s: ThreadSummary) {
-        guard let old = turnsByBranch.removeValue(forKey: ShionBranchKey(threadId: pid, branchId: "main")), !old.isEmpty else {
+        let pendingKey = ShionBranchKey(threadId: pid, branchId: "main")
+        if let draft = drafts.removeValue(forKey: pendingKey) {
+            drafts[ShionBranchKey(threadId: s.threadId, branchId: s.activeBranchId)] = draft
+        }
+        guard let old = turnsByBranch.removeValue(forKey: pendingKey), !old.isEmpty else {
             return
         }
         let migrated = old.map {

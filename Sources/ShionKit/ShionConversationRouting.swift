@@ -75,11 +75,12 @@ extension ShionStore {
         primaryModel: ModelSlotId, compareModels: [ModelSlotId]? = nil,
         attachments: [AttachmentRef]? = nil, contextRefs: [ContextReference]? = nil
     ) async throws {
-        guard !resolvingRoute, routeQuestion == nil else { throw ShionRESTError.invalidResponse }
+        let draft = origin == .discussion ? composerDraft(for: current) : quickDraft
+        guard !draft.resolvingRoute, draft.routeQuestion == nil else { throw ShionRESTError.invalidResponse }
         let generation = endpointGeneration
-        resolvingRoute = true
-        defer { if generation == endpointGeneration { resolvingRoute = false } }
-        let selected = selectedContextAttachments
+        draft.resolvingRoute = true
+        defer { draft.resolvingRoute = false }
+        let selected = draft.pills.isEmpty ? selectedContextAttachments : draft.pills
         let route: ContextRoute
         if origin == .fresh {
             route = ContextRoute(action: .create, reason: "explicit_new", skipRecall: true)
@@ -107,22 +108,25 @@ extension ShionStore {
             pills: selected, references: contextRefs
         )
         if route.action == .clarify {
-            routeQuestion = question
+            draft.routeQuestion = question
+            draft.consume(selected)
             return
         }
         try await deliver(question, route: route)
+        draft.consume(selected)
     }
 
-    public func confirmRoute(_ location: ThreadLocation?) async throws {
-        guard let question = routeQuestion, !resolvingRoute else { return }
+    public func confirmRoute(_ location: ThreadLocation?, in source: ShionComposerDraft? = nil) async throws {
+        let draft = source ?? (quickDraft.routeQuestion != nil ? quickDraft : composerDraft(for: selectedThread))
+        guard draft === quickDraft || draft === composerDraft(for: selectedThread),
+              let question = draft.routeQuestion, !draft.resolvingRoute else { return }
         guard location == nil || question.choices.contains(where: { $0 == location }) else { throw ShionRESTError.invalidResponse }
-        let generation = endpointGeneration
-        resolvingRoute = true
-        defer { if generation == endpointGeneration { resolvingRoute = false } }
+        draft.resolvingRoute = true
+        defer { draft.resolvingRoute = false }
         let route = ContextRoute(action: location == nil ? .create : .resume, reason: "manual",
                                  target: location, skipRecall: location == nil ? true : nil)
         try await deliver(question, route: route)
-        routeQuestion = nil
+        draft.routeQuestion = nil
     }
 
     private func deliver(_ message: ShionRouteQuestion, route: ContextRoute) async throws {

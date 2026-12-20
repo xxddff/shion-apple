@@ -67,7 +67,7 @@ public struct ShionMarkdownView: View {
         if isSnapshot {
             ShionTheme.inlineMarkdownText(markdown).font(.callout)
         } else {
-            StructuredText(markdown: markdown, syntaxExtensions: [.math])
+            StructuredText(markdown: ConversationText.markdown(markdown), syntaxExtensions: [.math])
                 .textual.structuredTextStyle(.gitHub)
                 .textual.overflowMode(.wrap)
                 .textual.textSelection(.enabled)
@@ -200,12 +200,30 @@ public struct ShionModelPicker: View {
             Label(selection.shortLabel(in: lang), systemImage: "cpu").font(.caption.weight(.semibold))
                 .padding(.horizontal, 10).padding(.vertical, 5).shionGlassPill()
         } else {
-            Picker("", selection: $selection) {
-                ForEach(ModelSlotId.interactiveCases, id: \.self) { slot in
-                    Text(slot.shortLabel(in: lang)).tag(slot)
-                        .disabled(!models.isEmpty && !models.contains { $0.slotId == slot && $0.available })
-                }
-            }.labelsHidden().frame(maxWidth: 150)
+            #if os(iOS)
+            Menu {
+                Picker(ShionL10n.string("model.choose", language: lang), selection: $selection) { choices }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(selection.shortLabel(in: lang)).font(.caption.weight(.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.82)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+                }.frame(minWidth: 48, maxWidth: 110).padding(.vertical, 7)
+            }
+            .accessibilityLabel(ShionL10n.string("model.choose", language: lang))
+            .accessibilityValue(selection.shortLabel(in: lang))
+            .accessibilityIdentifier("shion.model.choose")
+            #else
+            Picker(ShionL10n.string("model.choose", language: lang), selection: $selection) { choices }
+                .labelsHidden().frame(maxWidth: 170)
+            #endif
+        }
+    }
+
+    @ViewBuilder private var choices: some View {
+        ForEach(ModelSlotId.interactiveCases, id: \.self) { slot in
+            Text(slot.shortLabel(in: lang)).tag(slot)
+                .disabled(!models.isEmpty && !models.contains { $0.slotId == slot && $0.available })
         }
     }
 }
