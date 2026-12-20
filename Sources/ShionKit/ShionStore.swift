@@ -131,6 +131,10 @@ public final class ShionStore {
     @ObservationIgnored private var pendingCreates: [String: String] = [:]
     @ObservationIgnored private var loadingHistoryBranches: Set<ShionBranchKey> = []
     @ObservationIgnored private var connectGeneration: UInt64 = 0
+    @ObservationIgnored private var pendingConnection: ShionWebSocketClient?
+    @ObservationIgnored private var connectionAttempt: UInt64 = 0
+    @ObservationIgnored private var retryConnectionTask: Task<Void, Never>?
+    @ObservationIgnored internal private(set) var endpointGeneration: UInt64 = 0
 
     public init(endpointConfig: ShionEndpointConfig? = nil, keychainStore: ShionKeychainStore = ShionKeychainStore(), clientMetadata: ShionClientMetadata? = nil, reconnectPolicy: ShionReconnectPolicy = ShionReconnectPolicy(), webSocketTransport: any ShionWebSocketTransport = URLSessionWebSocketTransport(), httpExecutor: any ShionHTTPExecuting = URLSessionHTTPExecutor(), tusUploader: any ShionTUSUploading = TUSKitFileUploader(), scratchAutoHideInterval: TimeInterval = 12 * 3600, clock: @escaping @Sendable () -> Date = { Date() }) {
         self.keychainStore = keychainStore; self.reconnectPolicy = reconnectPolicy; self.webSocketTransport = webSocketTransport
@@ -367,58 +371,178 @@ public final class ShionStore {
         if activeContextPillIds.contains(pillId) { activeContextPillIds.remove(pillId) } else { activeContextPillIds.insert(pillId) }
     }
 
-    public func saveConfiguration(_ config: ShionEndpointConfig) throws { try keychainStore.saveEndpointConfig(config); endpointConfig = config }
-    public func loadSavedConfiguration() throws -> ShionEndpointConfig? { let c = try keychainStore.loadEndpointConfig(); if let c { endpointConfig = c }; return c }
-    public func configureAndConnect(_ config: ShionEndpointConfig, persistToKeychain: Bool = true) async {
-        if persistToKeychain { try? keychainStore.saveEndpointConfig(config) }
-        endpointConfig = config; await disconnect(); await connect()
+    public func saveConfiguration(_ config: ShionEndpointConfig) throws {
+        guard config == endpointConfig || connectionState == .disconnected else {
+            throw ShionWebSocketError.invalidFrame("Disconnect before changing the endpoint")
+        }
+        try keychainStore.saveEndpointConfig(config)
+        if config != endpointConfig { resetServerState() }
+        endpointConfig = config
     }
-    public func clearConfiguration() async throws { await disconnect(); try keychainStore.deleteEndpointConfig(); endpointConfig = nil }
+
+    private func resetServerState() {
+        endpointGeneration &+= 1
+        loadingHistoryBranches.removeAll()
+        activeConsentRequest = nil; pendingConsentQueue = []; activeCitationTarget = nil; selectedExtensionPanelId = nil
+        presence = .idle; presenceStatusLine = nil; focusUntil = nil
+        availableContextPills = []; emittedEnvelopes = []
+        startFreshQuickAsk = false; resolvingRoute = false
+        allThreads = []; turnsByBranch = [:]; cards = []; audits = []; insights = []; libraryFiles = []
+        watches = []; referenceShelf = []; extensions = []; extensionPanels = [:]; models = []
+        pendingCreates = [:]; pendingPinnedThreadIds = []; pendingScratchThreadIds = []
+        activeScratchThreadId = nil; selectedThreadId = nil; selectedInsightId = nil; selectedLibraryFileId = nil
+        routeQuestion = nil; quickTarget = nil; activeContextPillIds = []
+        serverWelcomeSummary = nil; lastEventCursor = nil; lastError = nil
+        try? keychainStore.saveLastEventCursor(nil)
+    }
+    public func loadSavedConfiguration() throws -> ShionEndpointConfig? {
+        let saved = try keychainStore.loadEndpointConfig()
+        if let saved, saved != endpointConfig, connectionState == .disconnected {
+            resetServerState()
+            endpointConfig = saved
+        }
+        return saved
+    }
+
+    public func configureAndConnect(_ config: ShionEndpointConfig, persistToKeychain: Bool = true) async {
+        do { try await establishConnection(config, save: persistToKeychain) }
+        catch is CancellationError {}
+        catch { recordClientError(error, code: "CONNECT_FAILED") }
+    }
+
+    public func clearConfiguration() async throws {
+        await disconnect()
+        try keychainStore.deleteEndpointConfig()
+        endpointConfig = nil
+        resetServerState()
+    }
 
     public func refreshBootstrap() async throws {
         guard let rest = makeRESTClient() else { return }
+        let generation = endpointGeneration
         let snap = try await rest.fetchBootstrap()
+        guard generation == endpointGeneration else { throw CancellationError() }
         applyBootstrap(snap)
     }
 
     public func connect() async {
-        guard endpointConfig != nil else { return }
-        await disconnect()
-        connectGeneration &+= 1
-        let generation = connectGeneration
-        reloadContextPills()
-        try? await refreshBootstrap()
-        guard !Task.isCancelled, connectGeneration == generation, let config = endpointConfig else { return }
-        let client = ShionWebSocketClient(
-            config: config,
-            metadata: clientMetadata,
-            initialCursor: lastEventCursor,
-            keychainStore: nil,
-            reconnectPolicy: reconnectPolicy,
-            transport: webSocketTransport
-        )
-        webSocketClient = client
-        let states = await client.connectionStates()
-        stateStreamTask = Task { [weak self] in
-            for await s in states {
-                guard let self else { return }
-                self.connectionState = s
-                if s == .connected, ["NOT_CONNECTED", "NOT_CONFIGURED"].contains(self.lastError?.code) { self.lastError = nil }
+        guard let config = endpointConfig else { return }
+        await connectSaved(config, retry: 0)
+    }
+
+    private func connectSaved(_ config: ShionEndpointConfig, retry: Int) async {
+        do {
+            try await establishConnection(config, save: false)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, endpointConfig == config, webSocketClient == nil else { return }
+            recordClientError(error, code: "CONNECT_FAILED")
+            let transient: Bool
+            switch error {
+            case ShionRESTError.httpStatus(let status, _): transient = status == 429 || status >= 500
+            case is URLError, ShionWebSocketError.timeout, ShionWebSocketError.connectionClosed: transient = true
+            default: transient = false
+            }
+            guard transient, reconnectPolicy.enabled, retry < (reconnectPolicy.maxAttempts ?? Int.max) else { return }
+            let attempt = connectionAttempt
+            let delay = reconnectPolicy.delaySeconds(forAttempt: retry + 1)
+            connectionState = .reconnecting
+            retryConnectionTask = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard let self, self.connectionAttempt == attempt else { return }
+                self.retryConnectionTask = nil
+                await self.connectSaved(config, retry: retry + 1)
             }
         }
-        let envs = await client.envelopes()
-        envelopeStreamTask = Task { [weak self] in for await e in envs { self?.apply(e) } }
-        await client.start()
+    }
+
+    public func verifyAndConnect(_ config: ShionEndpointConfig) async throws {
+        try await establishConnection(config, save: true)
+    }
+
+    // Keep an existing session usable until the candidate passes both checks.
+    // Only then may a new origin replace saved credentials and displayed data.
+    private func establishConnection(_ config: ShionEndpointConfig, save: Bool) async throws {
+        retryConnectionTask?.cancel()
+        retryConnectionTask = nil
+        connectionAttempt &+= 1
+        let attempt = connectionAttempt
+        let previousCandidate = pendingConnection
+        pendingConnection = nil
+        if webSocketClient == nil { connectionState = .connecting }
+        await previousCandidate?.disconnect()
+        guard attempt == connectionAttempt else { throw CancellationError() }
+        let client = ShionWebSocketClient(
+            config: config, metadata: clientMetadata,
+            initialCursor: config == endpointConfig ? lastEventCursor : nil,
+            keychainStore: nil, reconnectPolicy: reconnectPolicy, transport: webSocketTransport
+        )
+        pendingConnection = client
+        do {
+            let snapshot = try await ShionRESTClient(config: config, executor: httpExecutor, tusUploader: tusUploader).fetchBootstrap()
+            try Task.checkCancellation()
+            guard attempt == connectionAttempt else { throw CancellationError() }
+            let envs = await client.envelopes()
+            guard attempt == connectionAttempt else { throw CancellationError() }
+            try await client.connect()
+            let states = await client.connectionStates()
+            guard await client.connectionState == .connected else { throw ShionWebSocketError.connectionClosed }
+            guard attempt == connectionAttempt, !Task.isCancelled else { throw CancellationError() }
+            if save { try keychainStore.saveEndpointConfig(config) }
+            let previous = webSocketClient
+            connectGeneration &+= 1
+            let generation = connectGeneration
+            stateStreamTask?.cancel()
+            envelopeStreamTask?.cancel()
+            if config != endpointConfig { resetServerState() }
+            endpointConfig = config
+            webSocketClient = client
+            pendingConnection = nil
+            reloadContextPills()
+            applyBootstrap(snapshot)
+            connectionState = .connected
+            lastError = nil
+            stateStreamTask = Task { [weak self] in
+                for await state in states {
+                    guard let self, self.connectGeneration == generation else { return }
+                    self.connectionState = state
+                    if state == .connected, ["CONNECT_FAILED", "NOT_CONNECTED", "NOT_CONFIGURED"].contains(self.lastError?.code) {
+                        self.lastError = nil
+                    }
+                }
+            }
+            envelopeStreamTask = Task { [weak self] in
+                for await envelope in envs {
+                    guard let self, self.connectGeneration == generation else { return }
+                    self.apply(envelope)
+                }
+            }
+            await previous?.disconnect()
+        } catch {
+            if attempt == connectionAttempt {
+                pendingConnection = nil
+                if webSocketClient == nil { connectionState = .disconnected }
+            }
+            await client.disconnect()
+            guard attempt == connectionAttempt else { throw CancellationError() }
+            throw error
+        }
     }
 
     public func disconnect() async {
+        connectionAttempt &+= 1
         connectGeneration &+= 1
+        retryConnectionTask?.cancel(); retryConnectionTask = nil
         envelopeStreamTask?.cancel(); envelopeStreamTask = nil
         stateStreamTask?.cancel(); stateStreamTask = nil
         let existing = webSocketClient
+        let candidate = pendingConnection
         webSocketClient = nil
-        await existing?.disconnect()
+        pendingConnection = nil
         connectionState = .disconnected
+        await candidate?.disconnect()
+        await existing?.disconnect()
     }
 
     public func registerApnsDeviceToken(_ hex: String, environment: ClientHelloPayloadApnsEnvironment = .production) async {
@@ -445,9 +569,11 @@ public final class ShionStore {
               let rest = makeRESTClient() else {
             return
         }
+        let generation = endpointGeneration
         loadingHistoryBranches.insert(key)
-        defer { loadingHistoryBranches.remove(key) }
-        guard let response = try? await rest.fetchThreadEntries(threadId: threadId, branchId: resolvedBranchId) else {
+        defer { if endpointGeneration == generation { loadingHistoryBranches.remove(key) } }
+        guard let response = try? await rest.fetchThreadEntries(threadId: threadId, branchId: resolvedBranchId),
+              generation == endpointGeneration else {
             return
         }
         let targetBranchId = response.branchId.isEmpty ? resolvedBranchId : response.branchId

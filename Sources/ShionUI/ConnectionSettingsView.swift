@@ -38,6 +38,12 @@ public struct ConnectionSettingsView<ExtraSection: View>: View {
         let systemName = ShionLanguage.system.resolved().displayName(in: activeLang)
 
         Form {
+            if !store.isConfigured {
+                Section {
+                    Label(tr("settings.setup_intro"), systemImage: "link")
+                        .foregroundStyle(.secondary)
+                }
+            }
             Section {
                 Picker(tr("language.picker_label"), selection: $bindableLocale.selectedLanguage) {
                     Text(ShionL10n.format("language.follow_system_resolved", systemName, language: activeLang)).tag(ShionLanguage.system)
@@ -63,7 +69,10 @@ public struct ConnectionSettingsView<ExtraSection: View>: View {
             Section {
                 TextField("https://shion.example.com", text: $serverURLString).shionTechnicalFieldStyle()
                     .accessibilityIdentifier("shion.settings.address")
-                if let previewConfig = validatedConfig() {
+                if !serverURLString.isEmpty, ShionEndpointConfig.serverURL(serverURLString) == nil {
+                    Text(tr("settings.feedback.invalid_url")).font(.caption).foregroundStyle(.red)
+                        .accessibilityIdentifier("shion.settings.invalid")
+                } else if let previewConfig = validatedConfig() {
                     LabeledContent(tr("settings.ws_endpoint")) {
                         Text(previewConfig.webSocketURL().absoluteString).font(.caption.monospaced()).foregroundStyle(.secondary)
                     }
@@ -73,37 +82,42 @@ public struct ConnectionSettingsView<ExtraSection: View>: View {
             Section {
                 TextField("CF-Access-Client-Id", text: $cfAccessClientId).shionTechnicalFieldStyle()
                 SecureField("CF-Access-Client-Secret", text: $cfAccessClientSecret).shionTechnicalFieldStyle()
+                if incompletePair { Text(tr("settings.incomplete_pair")).font(.caption).foregroundStyle(.red) }
             } header: { Text(tr("settings.cf_header")) } footer: {
+                #if os(macOS)
+                Text(tr("settings.mac_cf_footer"))
+                #else
                 Text(ShionL10n.format("settings.cf_footer", ShionEndpointConfig.defaultAppGroupIdentifier, language: activeLang))
+                #endif
             }
 
             Section {
                 SecureField(tr("settings.bearer_placeholder"), text: $deviceBearerToken).shionTechnicalFieldStyle()
+                    .accessibilityIdentifier("shion.settings.token")
             } header: { Text(tr("settings.bearer_header")) } footer: { Text(tr("settings.bearer_footer")) }
 
             if let statusBannerMessage {
                 Section {
                     Label(statusBannerMessage, systemImage: isErrorBanner ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(isErrorBanner ? .red : .green).font(.subheadline)
+                        .accessibilityIdentifier(isErrorBanner ? "shion.settings.failure" : "shion.settings.success")
                 }
             }
 
             Section {
-                HStack(spacing: 10) {
-                    Button { saveAndConnect() } label: { Label(tr("settings.save_and_connect"), systemImage: "bolt.horizontal.circle.fill") }
-                        .buttonStyle(.borderedProminent).disabled(isBusy || validatedConfig() == nil)
-                    Button(tr("settings.save_only")) { saveOnly() }.buttonStyle(.bordered).disabled(isBusy || validatedConfig() == nil)
-                    if store.connectionState != .disconnected {
-                        Button(tr("settings.disconnect")) {
-                            Task { isBusy = true; await store.disconnect(); isBusy = false; showFeedback(tr("settings.feedback.disconnected"), isError: false) }
-                        }.buttonStyle(.bordered)
-                    }
-                    Spacer()
-                    if store.isConfigured {
-                        Button(role: .destructive) { clearCredentials() } label: { Label(tr("settings.clear_keychain"), systemImage: "trash") }.buttonStyle(.bordered)
+                Button { saveAndConnect() } label: { Label(tr("settings.save_and_connect"), systemImage: "bolt.horizontal.circle.fill") }
+                    .buttonStyle(.borderedProminent).disabled(validatedConfig() == nil)
+                    .accessibilityIdentifier("shion.settings.connect")
+                Button(tr("settings.save_only")) { saveOnly() }.disabled(validatedConfig() == nil)
+                if store.connectionState != .disconnected {
+                    Button(tr("settings.disconnect")) {
+                        Task { isBusy = true; await store.disconnect(); isBusy = false; showFeedback(tr("settings.feedback.disconnected"), isError: false) }
                     }
                 }
-            }
+                if store.isConfigured {
+                    Button(role: .destructive) { clearCredentials() } label: { Label(tr("settings.clear_keychain"), systemImage: "trash") }
+                }
+            }.disabled(isBusy)
         }
         .formStyle(.grouped)
         .navigationTitle(tr("settings.nav_title"))
@@ -131,9 +145,13 @@ public struct ConnectionSettingsView<ExtraSection: View>: View {
         deviceBearerToken = existing.deviceBearerToken ?? ""
     }
 
+    private var incompletePair: Bool {
+        cfAccessClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty !=
+            cfAccessClientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private func validatedConfig() -> ShionEndpointConfig? {
-        let trimmed = serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), ["http", "https"].contains(url.scheme?.lowercased()), url.host != nil else { return nil }
+        guard let url = ShionEndpointConfig.serverURL(serverURLString), !incompletePair else { return nil }
         let id = cfAccessClientId.trimmingCharacters(in: .whitespacesAndNewlines)
         let sec = cfAccessClientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
         let tok = deviceBearerToken.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -142,16 +160,30 @@ public struct ConnectionSettingsView<ExtraSection: View>: View {
 
     private func saveOnly() {
         guard let cfg = validatedConfig() else { showFeedback(tr("settings.feedback.invalid_url"), isError: true); return }
-        do { try store.saveConfiguration(cfg); showFeedback(tr("settings.feedback.saved_only"), isError: false) }
-        catch { showFeedback(error.localizedDescription, isError: true) }
+        isBusy = true
+        Task {
+            defer { isBusy = false }
+            await store.disconnect()
+            do { try store.saveConfiguration(cfg); showFeedback(tr("settings.feedback.saved_only"), isError: false) }
+            catch { showFeedback(error.localizedDescription, isError: true) }
+        }
     }
 
     private func saveAndConnect() {
         guard let cfg = validatedConfig() else { showFeedback(tr("settings.feedback.invalid_url"), isError: true); return }
         isBusy = true
         Task {
-            do { try store.saveConfiguration(cfg); await store.configureAndConnect(cfg, persistToKeychain: false); isBusy = false; showFeedback(tr("settings.feedback.saved_connected"), isError: false) }
-            catch { isBusy = false; showFeedback(error.localizedDescription, isError: true) }
+            defer { isBusy = false }
+            do {
+                try await store.verifyAndConnect(cfg)
+                showFeedback(tr("settings.feedback.saved_connected"), isError: false)
+            } catch ShionRESTError.httpStatus(let status, _) {
+                let key = status == 401 ? "settings.device_rejected" :
+                    (status == 403 || (300..<400).contains(status) ? "settings.access_rejected" : "settings.connect_failed")
+                showFeedback(tr(key) + " (HTTP \(status))", isError: true)
+            } catch {
+                showFeedback(tr("settings.connect_failed") + " " + error.localizedDescription, isError: true)
+            }
         }
     }
 

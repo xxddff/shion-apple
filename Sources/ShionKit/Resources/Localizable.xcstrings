@@ -3986,19 +3986,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stored in shared App Group Keychain via Valet ({0}) for non-interactive Share & Notification extensions."
+            "value": "Optional. The app and its extensions can share credentials when signed with the same App Group ({0})."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "通过 Valet 安全存储于共享 App Group 钥匙串（{0}），供分享与通知扩展后台免交互鉴权。"
+            "value": "可选。应用与扩展使用同一 App Group（{0}）签名后可以共享凭据。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Valet 経由で共有 App Group キーチェーン（{0}）に保存され、共有・通知拡張の自動認証に使われます。"
+            "value": "任意です。同じ App Group（{0}）で署名するとアプリと拡張機能が認証情報を共有できます。"
           }
         }
       }
@@ -4170,19 +4170,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter a valid http:// or https:// URL."
+            "value": "Use HTTPS, or HTTP on localhost. Leave out paths, credentials and query parameters."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请输入合法的 http:// 或 https:// 地址。"
+            "value": "请使用 HTTPS 或本机回环地址，不包含路径、账号或查询参数。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "有効な http:// または https:// URL を入力してください。"
+            "value": "HTTPS またはローカルの HTTP を指定してください。パス、認証情報、クエリは含めないでください。"
           }
         }
       }
@@ -4193,19 +4193,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Saved configuration and connected."
+            "value": "Connected to Shion and saved the settings."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已保存配置并发起连接。"
+            "value": "已连接到 Shion 并保存设置。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "設定を保存し接続を開始しました。"
+            "value": "Shion に接続し、設定を保存しました。"
           }
         }
       }
@@ -4354,19 +4354,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter your Cloudflare Tunnel HTTPS URL (e.g. https://shion.example.com)."
+            "value": "Enter the HTTPS origin without a path. For an SSH tunnel, use http://127.0.0.1 with the local port."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "填写 Cloudflare Tunnel HTTPS 域名（例如 https://shion.example.com）。"
+            "value": "填写 HTTPS 域名，无需路径。使用 SSH 隧道时可填写 http://127.0.0.1 和本机端口。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloudflare Tunnel の HTTPS URL（例: https://shion.example.com）を入力します。"
+            "value": "パスを含まない HTTPS アドレスを入力します。SSH トンネルでは http://127.0.0.1 にローカルポートを指定できます。"
           }
         }
       }
@@ -8185,6 +8185,144 @@
           "stringUnit": {
             "state": "translated",
             "value": "保存"
+          }
+        }
+      }
+    },
+    "settings.device_rejected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the Shion device token."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查 Shion 设备令牌。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shion の端末トークンを確認してください。"
+          }
+        }
+      }
+    },
+    "settings.access_rejected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access requires authorization. Check the Cloudflare credentials or server policy."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "入口要求授权，请检查 Cloudflare 凭据或服务端访问策略。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アクセスには認証が必要です。Cloudflare の認証情報とアクセス設定を確認してください。"
+          }
+        }
+      }
+    },
+    "settings.connect_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not verify the connection."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能验证连接。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続を確認できませんでした。"
+          }
+        }
+      }
+    },
+    "settings.setup_intro": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter your Shion server and device token. Fill in the Cloudflare fields only if your server uses Access."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "填写 Shion 服务器地址和设备令牌。只有启用 Cloudflare Access 时才需要填写下方的服务凭据。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shion サーバーとデバイストークンを入力します。Cloudflare Access を使用する場合のみサービスの認証情報が必要です。"
+          }
+        }
+      }
+    },
+    "settings.mac_cf_footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional. The server address and credentials are stored in the macOS login keychain."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可选。服务器地址和凭据保存在 Mac 的登录钥匙串。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任意です。サーバーアドレスと認証情報は Mac のログインキーチェーンに保存されます。"
+          }
+        }
+      }
+    },
+    "settings.incomplete_pair": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter both Cloudflare fields or leave both empty."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloudflare 的两项凭据请一并填写或全部留空。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloudflare の認証情報を両方とも入力するか、どちらも空欄にしてください。"
           }
         }
       }

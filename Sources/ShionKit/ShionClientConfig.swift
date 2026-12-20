@@ -66,6 +66,21 @@ public struct ShionEndpointConfig: Codable, Sendable, Equatable {
         self.deviceBearerToken = deviceBearerToken
     }
 
+    /// The app sends its credentials only to an HTTPS origin or a loopback tunnel.
+    public static func serverURL(_ input: String) -> URL? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var parts = URLComponents(string: trimmed),
+              let scheme = parts.scheme?.lowercased(), let host = parts.host?.lowercased(), !host.isEmpty,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              parts.path.isEmpty || parts.path == "/",
+              parts.port.map({ 1...65535 ~= $0 }) ?? true,
+              scheme == "https" || (scheme == "http" && ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host))
+        else { return nil }
+        parts.scheme = scheme
+        parts.path = ""
+        return parts.url
+    }
+
     public static func sharedContainerURL() -> URL {
         if let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: defaultAppGroupIdentifier) {
             return groupURL
@@ -75,7 +90,7 @@ public struct ShionEndpointConfig: Codable, Sendable, Equatable {
     }
 
     public func authHeaders() -> [String: String] {
-        var headers: [String: String] = [:]
+        var headers: [String: String] = ["User-Agent": "Shion/1.0 (Apple client)"]
         if let id = cfAccessClientId, !id.isEmpty { headers["CF-Access-Client-Id"] = id }
         if let sec = cfAccessClientSecret, !sec.isEmpty { headers["CF-Access-Client-Secret"] = sec }
         if let tok = deviceBearerToken, !tok.isEmpty { headers["Authorization"] = "Bearer \(tok)" }
@@ -85,14 +100,16 @@ public struct ShionEndpointConfig: Codable, Sendable, Equatable {
     public func authenticatedRequest(url: URL, method: String = "GET", contentType: String? = "application/json") -> URLRequest {
         var req = URLRequest(url: url)
         req.httpMethod = method
-        for (k, v) in authHeaders() { req.setValue(v, forHTTPHeaderField: k) }
+        if Self.hasSameOrigin(url, baseURL) || url == webSocketURL() {
+            for (key, value) in authHeaders() { req.setValue(value, forHTTPHeaderField: key) }
+        }
         if let ct = contentType, !ct.isEmpty { req.setValue(ct, forHTTPHeaderField: "Content-Type") }
         return req
     }
 
     public func webSocketURL() -> URL {
         var c = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        if c?.scheme == "https" { c?.scheme = "wss" } else if c?.scheme == "http" { c?.scheme = "ws" }
+        if c?.scheme?.lowercased() == "https" { c?.scheme = "wss" } else if c?.scheme?.lowercased() == "http" { c?.scheme = "ws" }
         c?.path = "/api/v1/ws"
         return c?.url ?? baseURL
     }

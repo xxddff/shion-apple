@@ -2,6 +2,24 @@ import XCTest
 
 final class ShionIOSUITests: XCTestCase {
     @MainActor
+    func testFreshInstallOpensSetupAndRejectsAnInsecureOrigin() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--shion-lang", "en", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let field = app.textFields["shion.settings.address"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
+        field.tap()
+        field.typeText("http://shion.invalid")
+        XCTAssertTrue(app.staticTexts["shion.settings.invalid"].waitForExistence(timeout: 8))
+        let setup = XCTAttachment(screenshot: app.screenshot())
+        setup.name = "First launch and URL validation"
+        setup.lifetime = .keepAlways
+        add(setup)
+        app.terminate()
+    }
+
+    @MainActor
     func testDiscussionContextAndSettings() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -18,7 +36,12 @@ final class ShionIOSUITests: XCTestCase {
         button("shion.discussions.open").tap()
         button("shion.discussion.thr-scratch-1").tap()
         button("shion.context.manage").tap()
-        button("shion.context.done").tap()
+        let done = button("shion.context.done")
+        let manager = XCTAttachment(screenshot: app.screenshot())
+        manager.name = "Context manager"
+        manager.lifetime = .keepAlways
+        add(manager)
+        done.tap()
         button("shion.settings.open").tap()
         button("shion.settings.done").tap()
         button("shion.quick.open").tap()

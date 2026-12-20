@@ -9,6 +9,8 @@ shots="$temp/shion-ui-screenshots"
 evidence="$temp/mobile-verification"
 mkdir -p "$shots" "$evidence"
 test -x "$app/ShionIOS"
+test -s "$app/Assets.car"
+plutil -p "$app/Info.plist" | grep CFBundleIcon
 test -d "$app/PlugIns/ShionShareExtension.appex"
 test -d "$app/PlugIns/ShionNotificationExtension.appex"
 plutil -extract UIDeviceFamily json -o - "$app/Info.plist" | python3 -c 'import json,sys; assert {1,2} <= set(json.load(sys.stdin))'
@@ -44,7 +46,7 @@ cleanup() {
   if [[ -n "$active" ]]; then xcrun simctl shutdown "$active" || true; fi
 }
 trap cleanup EXIT
-while IFS='|' read -r family udid name runtime; do
+while IFS='|' read -r family udid name runtime <&3; do
   echo "Testing $name on iOS $runtime"
   active="$udid"
   xcrun simctl bootstatus "$udid" -b
@@ -77,6 +79,20 @@ while IFS='|' read -r family udid name runtime; do
     ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
     test </dev/null | tee "$evidence/$family.log" | tail -n 55
   grep -q 'testDiscussionContextAndSettings.*passed' "$evidence/$family.log"
+  grep -q 'testFreshInstallOpensSetupAndRejectsAnInsecureOrigin.*passed' "$evidence/$family.log"
   xcrun simctl shutdown "$udid"
   active=""
-done < "$evidence/devices.txt"
+done 3< "$evidence/devices.txt"
+for family in iPhone iPad; do
+  test -s "$evidence/$family.log"
+  test -d "$evidence/$family.xcresult"
+  grep -Fq '** TEST SUCCEEDED **' "$evidence/$family.log"
+  xcrun xcresulttool get test-results summary --path "$evidence/$family.xcresult" > "$evidence/$family.json"
+  python3 - "$evidence/$family.json" <<'PY_RESULT'
+import json,sys
+report=json.load(open(sys.argv[1]))
+assert report["result"] == "Passed", report
+assert report["passedTests"] >= 2 and report["failedTests"] == 0, report
+print("Verified", sys.argv[1], report["passedTests"], "test(s) passed.")
+PY_RESULT
+done

@@ -17,7 +17,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/v') }}
 
 permissions:
   contents: read
@@ -177,6 +177,9 @@ jobs:
           test -d "$SHION_MAC_APP_PATH"
           test -x "$SHION_MAC_APP_PATH/Contents/MacOS/ShionMac"
           test -f "$SHION_MAC_APP_PATH/Contents/Info.plist"
+          test -s "$SHION_MAC_APP_PATH/Contents/Resources/Assets.car"
+          plutil -p "$SHION_MAC_APP_PATH/Contents/Info.plist" | grep 'CFBundleIcon'
+
 
           echo "Mach-O binary architectures:"
           file "$SHION_MAC_APP_PATH/Contents/MacOS/ShionMac"
@@ -275,6 +278,18 @@ jobs:
           # Verify extracted zip preserves valid ad-hoc signature
           ditto -x -k "${{ runner.temp }}/release-macos/ShionMac-macOS.zip" "$ZIP_VERIFY_DIR"
           codesign --verify --deep --strict --verbose=2 "$ZIP_VERIFY_DIR/ShionMac.app"
+          # Exercise the actual archive after extraction on a clean runner.
+          "$ZIP_VERIFY_DIR/ShionMac.app/Contents/MacOS/ShionMac" --shion-lang zh-Hans > "$RUNNER_TEMP/shion-launch.log" 2>&1 &
+          APP_PID=$!
+          sleep 6
+          if ! kill -0 "$APP_PID" 2>/dev/null; then
+            echo "ShionMac closed unexpectedly during launch"
+            tail -n 40 "$RUNNER_TEMP/shion-launch.log"
+            exit 1
+          fi
+          kill -TERM "$APP_PID"
+          wait "$APP_PID" || true
+          echo "Verified launch of the archived macOS app"
           rm -rf "$ZIP_VERIFY_DIR"
 
           # Generate and verify SHA-256 checksums
@@ -374,10 +389,7 @@ jobs:
             ### 下载与直接安装（无需本地编译）
             1. 下载下方 **`ShionMac.dmg`**（推荐）或 `ShionMac-macOS.zip`。
             2. 双击打开 `ShionMac.dmg`，将 **`ShionMac.app`** 拖拽至 **`Applications`（应用程序）** 文件夹。
-            3. 由于开源预编译版本采用 Ad-hoc 签名（未附加付费 Apple Developer ID 公证），首次启动前请在系统「终端（Terminal）」执行一次以下命令以清除 macOS Gatekeeper 隔离标记：
-               ```bash
-               xattr -cr /Applications/ShionMac.app
-               ```
+            3. 本包采用 Ad Hoc 本机签名，未公证。先核对 SHA-256。若系统拦截，请在确认来源可信后，在「系统设置 → 隐私与安全性」中针对该应用选择「仍要打开」。
             4. 从「应用程序」启动 **ShionMac**，即可通过菜单栏或主工作区配置服务端连接，并随时按下 `Option + Space` 呼出随手问浮窗。
 
             ### SHA-256 完整性校验

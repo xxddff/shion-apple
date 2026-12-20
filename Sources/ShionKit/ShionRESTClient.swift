@@ -1,6 +1,23 @@
 import Foundation
 import TUSKit
 import ShionProtocol
+
+// Service credentials must remain on the configured origin. In particular,
+// return a Cloudflare login redirect to the UI rather than following it.
+final class ShionRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
+    static let sharedSession = session()
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    static func session() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 300
+        return URLSession(configuration: configuration, delegate: ShionRedirectPolicy(), delegateQueue: nil)
+    }
+}
 #if canImport(CryptoKit)
 import CryptoKit
 #endif
@@ -10,7 +27,7 @@ public enum ShionRESTError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidResponse: "Received non-HTTP response."
-        case .httpStatus(let c, let b): "HTTP \(c): \(b)"
+        case .httpStatus(let c, _): "HTTP \(c)"
         case .fileNotFound(let p): "File not found: \(p)"
         case .uploadFailed(let d): "TUS upload failed: \(d)"
         case .decodingFailed(let d): "Decode failed: \(d)"
@@ -38,11 +55,7 @@ extension ShionHTTPExecuting {
 public struct URLSessionHTTPExecutor: ShionHTTPExecuting, Sendable {
     private let session: URLSession
     public init(session: URLSession? = nil) {
-        if let session { self.session = session } else {
-            let cfg = URLSessionConfiguration.ephemeral
-            cfg.timeoutIntervalForRequest = 60; cfg.timeoutIntervalForResource = 300
-            self.session = URLSession(configuration: cfg)
-        }
+        self.session = session ?? ShionRedirectPolicy.sharedSession
     }
     public func execute(_ request: URLRequest, bodyData: Data?) async throws -> (Data, HTTPURLResponse) {
         let (data, resp) = try await (bodyData != nil ? session.upload(for: request, from: bodyData!) : session.data(for: request))
@@ -97,7 +110,7 @@ public struct TUSKitFileUploader: ShionTUSUploading, Sendable {
             .appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        let client = try TUSClient(server: config.tusUploadsURL(), storageDirectory: dir, session: URLSession(configuration: .ephemeral), chunkSize: chunkSize)
+        let client = try TUSClient(server: config.tusUploadsURL(), storageDirectory: dir, session: ShionRedirectPolicy.session(), chunkSize: chunkSize)
         var meta: [String: String] = ["filename": filename, "mimeType": mimeType]
         if let sha256 { meta["sha256"] = sha256 }
         if let sourceHint { meta["sourceHint"] = sourceHint.rawValue }

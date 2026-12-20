@@ -54,7 +54,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             ShionPluginRegistry.shared.bind(to: store)
             guard !isSnapshot else { return }
             syncFromStore()
-            if store.consumePendingSettingsRequest() { showSettingsSheet = true }
+            if store.consumePendingSettingsRequest() || (store.requiresLiveConnection && !store.isConfigured) { showSettingsSheet = true }
         }
         .onChange(of: store.activeWorkspaceSectionId) { _, _ in if !isSnapshot { syncFromStore() } }
         .onChange(of: store.selectedExtensionPanelId) { _, id in if !isSnapshot { selectedDestination = id.map(ShionSidebarDestination.extensionPanel) ?? .core(store.activeWorkspaceSection) } }

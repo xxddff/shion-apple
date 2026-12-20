@@ -43,6 +43,12 @@ public struct ShionKeychainStore: Sendable {
     private let standardValet: Valet?
     private let memoryFallback: InMemoryKeychainStorage
     private let memoryOnly: Bool
+    #if os(macOS)
+    private var loginKeychain: MacLoginKeychain? {
+        guard !memoryOnly, Bundle.main.bundleIdentifier == "org.shion.mac" else { return nil }
+        return MacLoginKeychain(service: service)
+    }
+    #endif
 
     public init(
         service: String = ShionEndpointConfig.defaultKeychainService,
@@ -145,6 +151,9 @@ public struct ShionKeychainStore: Sendable {
         guard !account.isEmpty else { throw KeychainError.emptyKey }
         memoryFallback.removeData(forKey: scopedKey(account))
         guard !memoryOnly else { return }
+        #if os(macOS)
+        if let loginKeychain { try loginKeychain.delete(account); return }
+        #endif
         var anyValetAccessible = false
         var lastAccessError: (any Error)?
         for valet in [sharedValet, standardValet].compactMap({ $0 }) {
@@ -174,6 +183,9 @@ public struct ShionKeychainStore: Sendable {
             memoryFallback.setData(data, forKey: key)
             return
         }
+        #if os(macOS)
+        if let loginKeychain { try loginKeychain.write(data, account: account); return }
+        #endif
         var lastAccessError: (any Error)?
         for valet in [sharedValet, standardValet].compactMap({ $0 }) {
             do {
@@ -200,6 +212,9 @@ public struct ShionKeychainStore: Sendable {
         if memoryOnly {
             return memoryFallback.data(forKey: key)
         }
+        #if os(macOS)
+        if let loginKeychain { return try loginKeychain.read(account) }
+        #endif
         var anyValetAccessible = false
         var lastAccessError: (any Error)?
         for valet in [sharedValet, standardValet].compactMap({ $0 }) {

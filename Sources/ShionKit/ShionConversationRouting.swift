@@ -63,7 +63,9 @@ extension ShionStore {
     public func changeContext(threadId: String, branchId: String, source: ContextSource, action: ContextChangeAction) async throws {
         guard let rest = makeRESTClient() else { throw ShionWebSocketError.notConnected }
         let change = ContextChange(branchId: branchId, source: source, action: action)
+        let generation = endpointGeneration
         let updated = try await rest.updateContext(threadId: threadId, change: change)
+        guard generation == endpointGeneration else { throw CancellationError() }
         guard updated.threadId == threadId else { throw ShionRESTError.invalidResponse }
         upsertThread(updated)
     }
@@ -74,8 +76,9 @@ extension ShionStore {
         attachments: [AttachmentRef]? = nil, contextRefs: [ContextReference]? = nil
     ) async throws {
         guard !resolvingRoute, routeQuestion == nil else { throw ShionRESTError.invalidResponse }
+        let generation = endpointGeneration
         resolvingRoute = true
-        defer { resolvingRoute = false }
+        defer { if generation == endpointGeneration { resolvingRoute = false } }
         let selected = selectedContextAttachments
         let route: ContextRoute
         if origin == .fresh {
@@ -97,6 +100,7 @@ extension ShionStore {
         } else {
             route = ContextRoute(action: .create, reason: "legacy")
         }
+        guard generation == endpointGeneration else { throw CancellationError() }
         let question = ShionRouteQuestion(
             origin: origin, content: content, choices: route.choices ?? [],
             model: primaryModel, comparison: compareModels, attachments: attachments,
@@ -112,8 +116,9 @@ extension ShionStore {
     public func confirmRoute(_ location: ThreadLocation?) async throws {
         guard let question = routeQuestion, !resolvingRoute else { return }
         guard location == nil || question.choices.contains(where: { $0 == location }) else { throw ShionRESTError.invalidResponse }
+        let generation = endpointGeneration
         resolvingRoute = true
-        defer { resolvingRoute = false }
+        defer { if generation == endpointGeneration { resolvingRoute = false } }
         let route = ContextRoute(action: location == nil ? .create : .resume, reason: "manual",
                                  target: location, skipRecall: location == nil ? true : nil)
         try await deliver(question, route: route)
@@ -127,8 +132,10 @@ extension ShionStore {
             guard let target = route.target, threads.contains(where: { $0.threadId == target.threadId }) else {
                 throw ShionRESTError.invalidResponse
             }
+            let generation = endpointGeneration
             navigate(to: target, quick: quick)
             await loadThreadHistoryIfNeeded(threadId: target.threadId, branchId: target.branchId)
+            guard generation == endpointGeneration else { throw CancellationError() }
             try await sendPrompt(
                 threadId: target.threadId, content: message.content, branchId: target.branchId,
                 modelOverride: message.model == .auto ? nil : message.model,

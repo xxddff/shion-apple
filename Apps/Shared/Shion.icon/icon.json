@@ -1,0 +1,22 @@
+{
+  "fill": { "solid": "srgb:0.05490,0.02353,0.25882,1.00000" },
+  "groups": [
+    {
+      "name": "Shion",
+      "layers": [
+        {
+          "name": "Aster",
+          "image-name": "Aster.png",
+          "glass": false,
+          "hidden": false,
+          "opacity": 1,
+          "position": { "scale": 0.82, "translation-in-points": [0, 0] }
+        }
+      ],
+      "lighting": "combined",
+      "specular": false,
+      "translucency": { "enabled": false, "value": 0 }
+    }
+  ],
+  "supported-platforms": { "squares": "shared" }
+}
