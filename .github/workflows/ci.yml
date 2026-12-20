@@ -29,9 +29,10 @@ jobs:
     timeout-minutes: 55
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Determine CI execution mode
         id: mode
@@ -285,7 +286,7 @@ jobs:
           )
 
       - name: Upload macOS Release packages (DMG, ZIP, SHA256SUMS)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ShionMac-macOS-Release
           path: ${{ runner.temp }}/release-macos/*
@@ -314,7 +315,7 @@ jobs:
 
       - name: Upload Xcode project
         if: steps.mode.outputs.run_ios_build == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ShionApple-Xcode
           path: ${{ runner.temp }}/shion-xcode/*
@@ -329,7 +330,7 @@ jobs:
 
       - name: Upload iPhone and iPad test results
         if: always() && steps.mode.outputs.run_ios_build == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ShionApple-Simulator-Tests
           path: ${{ runner.temp }}/mobile-verification
@@ -337,7 +338,7 @@ jobs:
 
       - name: Upload high-DPI UI screenshots
         if: always() && steps.mode.outputs.run_screenshots == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: shion-ui-screenshots
           path: ${{ runner.temp }}/shion-ui-screenshots/*.png
@@ -350,7 +351,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: ShionMac-macOS-Release
           path: ${{ runner.temp }}/release-macos

@@ -69,7 +69,7 @@ final class ShionUITests: XCTestCase {
 
         // 3. Creating a pinned topic immediately navigates to `.conversation` and reconciles on `thread.updated`.
         let initialSidebarCount = store.sidebarThreads.count
-        _ = try await store.createThread(
+        let creationRequestId = try await store.createThread(
             mode: .pinned,
             title: "新纵向队列敏感性分析",
             domain: .research,
@@ -90,10 +90,18 @@ final class ShionUITests: XCTestCase {
             activeBranchId: "main",
             updatedAt: "2026-12-19T10:30:00Z"
         )
+        // A broadcast for a different client must leave this pending draft alone.
+        let remote = ThreadSummary(threadId: "thr-other-device", mode: .pinned, title: "Other", domain: .research,
+                                   activeBranchId: "main", updatedAt: "2026-12-19T10:29:59Z")
+        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_remote", timestamp: remote.updatedAt, type: .threadUpdated,
+                                   payload: try ShionJSONValue.encodeModel(remote)))
+        XCTAssertEqual(store.selectedThreadId, optimisticId)
+        XCTAssertTrue(store.turns(for: remote.threadId).isEmpty)
         store.apply(
             ServerEnvelope(
                 v: "1.0",
                 cursor: "cur_new_topic_1",
+                replyTo: creationRequestId,
                 timestamp: "2026-12-19T10:30:00Z",
                 type: .threadUpdated,
                 payload: try ShionJSONValue.encodeModel(serverConfirmed)
