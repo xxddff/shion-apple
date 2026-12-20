@@ -8,6 +8,9 @@ app="$ios/Build/Products/Debug-iphonesimulator/ShionIOS.app"
 shots="$temp/shion-ui-screenshots"
 evidence="$temp/mobile-verification"
 mkdir -p "$shots" "$evidence"
+if [[ "$CAPTURE_SCREENSHOTS" == true ]]; then
+  xcrun --sdk macosx swiftc scripts/verify_frame.swift -o "$temp/verify_frame"
+fi
 test -x "$app/ShionIOS"
 test -s "$app/Assets.car"
 plutil -p "$app/Info.plist" | grep CFBundleIcon
@@ -64,8 +67,20 @@ while IFS='|' read -r family udid name runtime <&3; do
       if [[ "$family" == iPad ]]; then image="ipad-live-$lang"; fi
       SIMCTL_CHILD_SHION_DEMO_PREVIEW=1 SIMCTL_CHILD_SHION_LANG="$lang" \
         xcrun simctl launch "$udid" org.shion.ios --shion-demo-preview --shion-lang "$lang" -AppleLanguages "($lang)" -AppleLocale "$locale"
-      sleep 4
-      xcrun simctl io "$udid" screenshot --type=png "$shots/$image.png"
+      frame="$temp/$image.png"
+      for attempt in {1..20}; do
+        sleep 2
+        xcrun simctl io "$udid" screenshot --type=png "$frame"
+        if "$temp/verify_frame" "$frame"; then
+          # Let the first layout and text attachments settle.
+          sleep 1
+          xcrun simctl io "$udid" screenshot --type=png "$frame"
+          if "$temp/verify_frame" "$frame"; then
+            cp "$frame" "$shots/$image.png"
+            break
+          fi
+        fi
+      done
       test -s "$shots/$image.png"
     done
   fi

@@ -67,7 +67,8 @@ public struct ShionMarkdownView: View {
         if isSnapshot {
             ShionTheme.inlineMarkdownText(markdown).font(.callout)
         } else {
-            StructuredText(markdown: ConversationText.markdown(markdown), syntaxExtensions: [.math])
+            let prepared = ConversationText.prepare(markdown)
+            StructuredText(markdown: prepared.source, syntaxExtensions: prepared.hasMath ? [.math] : [])
                 .textual.structuredTextStyle(.gitHub)
                 .textual.overflowMode(.wrap)
                 .textual.textSelection(.enabled)

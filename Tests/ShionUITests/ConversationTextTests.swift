@@ -7,8 +7,21 @@ final class ConversationTextTests: XCTestCase {
         let input = #"Adjust $\mathbf{X}_i\boldsymbol{\beta} + \mathbf{Z}_i\mathbf{b}_i$ for $W_{i,8}$."#
         let prepared = ConversationText.markdown(input)
         let parsed = try AttributedString(markdown: prepared)
-        XCTAssertEqual(String(parsed.characters), input)
+        XCTAssertEqual(String(parsed.characters), input.replacingOccurrences(of: #"\boldsymbol"#, with: #"\bm"#))
         XCTAssertEqual(parsed.runs.count, 1)
+    }
+
+    func testResearchFormulaHasVisibleBoundsAndUnknownSyntaxKeepsReadableSource() throws {
+        let latex = #"$\mathbf{y}_i = \mathbf{X}_i\boldsymbol{\beta} + \mathbf{Z}_i\mathbf{b}_i + \boldsymbol{\varepsilon}_i$"#
+        let prepared = ConversationText.prepare(latex)
+        XCTAssertTrue(prepared.hasMath)
+        let parsed = try AttributedString(markdown: prepared.source)
+        XCTAssertEqual(parsed.runs.count, 1)
+        XCTAssertEqual(String(parsed.characters), latex.replacingOccurrences(of: #"\boldsymbol"#, with: #"\bm"#))
+        let unsupported = ConversationText.prepare(#"$\unknownshioncommand{y}$"#)
+        XCTAssertFalse(unsupported.hasMath)
+        XCTAssertTrue(unsupported.source.contains(#"\unknownshioncommand{y}"#))
+        XCTAssertFalse(ConversationText.prepare("It costs $5 and $7.").hasMath)
     }
 
     func testOtherMathDelimitersAndCodeExamples() throws {
