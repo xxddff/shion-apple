@@ -5,6 +5,9 @@ stage="$RUNNER_TEMP/shion-source"
 output="$RUNNER_TEMP/shion-xcode"
 mkdir -p "$stage/ShionApple" "$output"
 git archive HEAD | tar -xf - -C "$stage/ShionApple"
+if [[ -f Package.resolved ]]; then
+  cp Package.resolved "$stage/ShionApple/Package.resolved"
+fi
 project="ShionApple.xcodeproj"
 ditto "$project" "$stage/ShionApple/$project"
 find "$stage/ShionApple/$project" -type d -name xcuserdata -prune -exec rm -rf {} +
@@ -24,6 +27,7 @@ ditto -x -k "$output/ShionApple-Xcode.zip" "$verify"
 (
   cd "$verify/ShionApple"
   test -f Package.swift
+  test -f Apps/Shared/Shion.icon/Assets/Aster.png
   test -f Sources/ShionKit/ShionStore.swift
   test -f Tests/AppleUITests/ShionIOSUITests.swift
   xcodebuild -list -project "$project" -json > "$RUNNER_TEMP/shion-schemes.json"

@@ -148,6 +148,8 @@ struct ContextChooser: View {
     @State private var showing = false
     @State private var search = ""
     @State private var matches: [ContextPreview] = []
+    @State private var personal: [PersonalFact] = []
+    @State private var isSearching = false
     @State private var showMemory = false
 
     private var sources: [SourceRow] {
@@ -156,7 +158,15 @@ struct ContextChooser: View {
         }
         let files = store.libraryFiles.map { SourceRow(source: ContextSource(kind: .library, sourceId: $0.fileId), label: $0.filename) }
         let ideas = store.insights.map { SourceRow(source: ContextSource(kind: .insight, sourceId: $0.insightId), label: $0.title) }
-        return (chats + files + ideas).filter { search.isEmpty || $0.label.localizedCaseInsensitiveContains(search) }
+        let facts = personal.compactMap { fact -> SourceRow? in
+            guard fact.effective != nil else { return nil }
+            return SourceRow(source: ContextSource(kind: .memory, sourceId: fact.factId), label: fact.subject)
+        }
+        let rows = chats + facts + files + ideas
+        return rows.filter { item in
+            !matches.contains(where: { $0.reference.source == item.source }) &&
+                (search.isEmpty || item.label.localizedCaseInsensitiveContains(search))
+        }
     }
 
     var body: some View {
@@ -176,14 +186,17 @@ struct ContextChooser: View {
                         Button { showMemory = true } label: {
                             Label(tr("memory.title"), systemImage: "brain")
                         }.accessibilityIdentifier("shion.memory.open")
+                        if isSearching { ProgressView().controlSize(.small) }
                         if !matches.isEmpty {
                             Section(tr("context.matches")) {
                                 ForEach(matches.indices, id: \.self) { i in
                                     let item = matches[i]
                                     let ref = item.reference
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(item.body).lineLimit(3)
-                                        if let entryId = ref.entryId {
+                                        let binding = thread?.activeBindings.first { $0.source == ref.source }
+                                        row(SourceRow(source: ref.source, label: item.label), binding: binding)
+                                        Text(item.body).lineLimit(3).font(.caption).foregroundStyle(.secondary)
+                                        if let entryId = ref.entryId, binding?.blocked != true {
                                             Button(tr("context.use_excerpt")) {
                                                 next.removeAll { $0.source == ref.source }
                                                 next.append(ContextReference(source: ref.source, level: .excerpt, entryId: entryId))
@@ -209,14 +222,24 @@ struct ContextChooser: View {
                     }
                     .navigationTitle(tr("context.manage"))
                     .sheet(isPresented: $showMemory) { PersonalMemoryView(store: store, selectedSource: nil) }
-                    .searchable(text: $search)
+                    .searchable(text: $search, prompt: Text(tr("context.search_all")))
+                    .task(id: showMemory) {
+                        guard !showMemory, store.requiresLiveConnection, let client = store.makeRESTClient() else { return }
+                        do {
+                            let latest = try await client.facts()
+                            if !Task.isCancelled { personal = latest }
+                        } catch { if !Task.isCancelled { store.recordClientError(error) } }
+                    }
                     .task(id: search) {
                         matches = []
                         let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard term.count >= 2, let thread, let rest = store.makeRESTClient() else { return }
+                        isSearching = false
+                        guard term.count >= 2, let rest = store.makeRESTClient(), store.requiresLiveConnection else { return }
                         do {
                             try await Task.sleep(for: .milliseconds(350))
-                            let results = try await rest.findDiscussions(in: thread.location, query: String(term.prefix(512)))
+                            isSearching = true
+                            defer { if !Task.isCancelled { isSearching = false } }
+                            let results = try await rest.discover(query: String(term.prefix(512)), current: thread?.location)
                             if !Task.isCancelled { matches = results }
                         } catch { if !Task.isCancelled { store.recordClientError(error) } }
                     }

@@ -361,6 +361,17 @@
       },
       "additionalProperties": false
     },
+    "ContextDiscoveryRequest": {
+      "type": "object",
+      "description": "User-initiated discovery before or during a discussion. The current branch supplies exclusions.",
+      "required": ["query"],
+      "properties": {
+        "query": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "current": { "$ref": "#/$defs/ThreadLocation" },
+        "discussions_only": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
     "ContextSearchRequest": {
       "type": "object",
       "required": ["branch_id", "query"],
@@ -1314,6 +1325,7 @@
       "description": "Typed REST response returned by GET /api/v1/bootstrap on initial client sync.",
       "required": ["welcome", "threads", "insights", "library_files", "audits", "cards", "watches", "extension_panels"],
       "properties": {
+        "event_cursor": { "type": "string", "description": "Resume the WebSocket after this REST snapshot." },
         "welcome": { "$ref": "#/$defs/ServerWelcomePayload" },
         "threads": { "type": "array", "items": { "$ref": "#/$defs/ThreadSummary" } },
         "insights": { "type": "array", "items": { "$ref": "#/$defs/InsightItem" } },

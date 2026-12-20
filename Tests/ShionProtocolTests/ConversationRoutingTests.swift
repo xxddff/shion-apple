@@ -80,6 +80,26 @@ final class ConversationRoutingTests: XCTestCase {
         XCTAssertTrue(store.emittedEnvelopes.isEmpty)
     }
 
+    @MainActor func testSecondDeviceCannotConsumeALocalPendingPrompt() async throws {
+        let store = try store { _, _ in throw ShionRESTError.invalidResponse }
+        try await store.sendPrompt(threadId: "research", content: "local question")
+        let local = try XCTUnwrap(store.emittedEnvelopes.first?.id)
+        func complete(_ replyTo: String, _ id: String, _ answer: String) throws {
+            let frame = ThreadStreamPayload(threadId: "research", branchId: "main", turnId: id,
+                entryId: "entry-" + id, modelId: .geminiApi, eventKind: .turnComplete, delta: answer)
+            store.apply(ServerEnvelope(v: "1.0", cursor: id, replyTo: replyTo, timestamp: ShionTimestamp.nowString(),
+                type: .threadStream, payload: try ShionJSONValue.encodeModel(frame)))
+        }
+        try complete("another-request", "remote", "other answer")
+        XCTAssertTrue(store.turns(for: "research")[0].responsesByModel.isEmpty)
+        try complete(local, "local", "my answer")
+        try complete(local, "local", "my answer")
+        let turns = store.turns(for: "research")
+        XCTAssertEqual(turns.count, 2)
+        XCTAssertEqual(turns.first { $0.userPrompt == "local question" }?.responsesByModel[.geminiApi]?.text, "my answer")
+        XCTAssertEqual(turns.first { $0.turnId == "remote" }?.responsesByModel[.geminiApi]?.text, "other answer")
+    }
+
     @MainActor func testClarificationDoesNotSendUntilConfirmedAndResumesCorrectBranch() async throws {
         let store = try store { request, data in
             if request.url?.path == "/api/v1/threads/resolve" {
@@ -138,6 +158,20 @@ final class ConversationRoutingTests: XCTestCase {
         let prompt = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadPromptPayload.self)
         XCTAssertEqual(prompt.threadId, Self.main.threadId)
         XCTAssertNil(store.quickTarget)
+    }
+
+    @MainActor func testDiscoveryBeforeAThreadAndWithinABranch() async throws {
+        let client = try store { request, data in
+            XCTAssertEqual(request.url?.path, "/api/v1/threads/discover")
+            let input = try JSONDecoder().decode(ContextDiscoveryRequest.self, from: XCTUnwrap(data))
+            if input.discussionsOnly == true { XCTAssertNil(input.current) }
+            else { XCTAssertEqual(input.current, Self.trip) }
+            return Data("[]".utf8)
+        }
+        let api = try XCTUnwrap(client.makeRESTClient())
+        _ = try await api.discover(query: "旧话题", discussionsOnly: true)
+        _ = try await api.discover(query: "水彩画教室", current: Self.trip)
+        XCTAssertTrue(client.emittedEnvelopes.isEmpty)
     }
 
     @MainActor func testPreviewAndSearchOnlyLoadRequestedEvidence() async throws {

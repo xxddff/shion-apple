@@ -104,6 +104,7 @@ struct PersonalMemoryView: View {
     }
 
     private func reload() async {
+        guard store.requiresLiveConnection || store.isConfigured else { return }
         busy = true
         defer { busy = false }
         do {
@@ -143,6 +144,7 @@ private struct FactEditor: View {
         NavigationStack {
             Form {
                 TextField(tr("memory.subject"), text: $subject)
+                    .accessibilityIdentifier("shion.memory.subject")
                     .disabled(draft.record != nil)
                 Picker(tr("memory.type"), selection: $kind) {
                     ForEach(FactKind.allCases, id: \.self) { k in Text(tr("memory." + k.rawValue)).tag(k) }
@@ -159,9 +161,12 @@ private struct FactEditor: View {
             .onChange(of: start) { _, date in if end < date { end = date } }
             .navigationTitle(tr(draft.record == nil ? "memory.add" : "memory.update"))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(tr("memory.cancel")) { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(tr("memory.cancel")) { dismiss() }.accessibilityIdentifier("shion.memory.cancel")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(tr("memory.save")) { save() }
+                        .accessibilityIdentifier("shion.memory.save")
                         .disabled(saving || subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                             value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }

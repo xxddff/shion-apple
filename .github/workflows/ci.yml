@@ -221,6 +221,10 @@ jobs:
             done
           fi
 
+          # Give the signed bundle a traceable identity, including inside the DMG.
+          plutil -insert ShionBuildRevision -string "$GITHUB_SHA" "$SHION_MAC_APP_PATH/Contents/Info.plist"
+          plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" "$SHION_MAC_APP_PATH/Contents/Info.plist"
+
           # Strip any extended attributes / Finder detritus before ad-hoc code signing
           xattr -cr "$SHION_MAC_APP_PATH"
 
@@ -271,6 +275,17 @@ jobs:
             echo "Retrying hdiutil verify after transient file lock (attempt $attempt)..."
             sleep 2
           done
+
+          MOUNT_POINT="$RUNNER_TEMP/shion-dmg-verify"
+          mkdir -p "$MOUNT_POINT"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT_POINT" "$RELEASE_DIR/ShionMac.dmg"
+          trap 'hdiutil detach "$MOUNT_POINT" || true' EXIT
+          codesign --verify --deep --strict --verbose=2 "$MOUNT_POINT/ShionMac.app"
+          cmp "$SHION_MAC_APP_PATH/Contents/MacOS/ShionMac" "$MOUNT_POINT/ShionMac.app/Contents/MacOS/ShionMac"
+          test "$(readlink "$MOUNT_POINT/Applications")" = /Applications
+          test "$(plutil -extract ShionBuildRevision raw -o - "$MOUNT_POINT/ShionMac.app/Contents/Info.plist")" = "$GITHUB_SHA"
+          hdiutil detach "$MOUNT_POINT"
+          trap - EXIT
 
           # Create macOS bundle-preserving zip archive via ditto (never zip)
           ditto -c -k --sequesterRsrc --keepParent "$SHION_MAC_APP_PATH" "${{ runner.temp }}/release-macos/ShionMac-macOS.zip"

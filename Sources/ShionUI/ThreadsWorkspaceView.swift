@@ -168,20 +168,7 @@ public struct ThreadsWorkspaceView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .sheet(isPresented: $showDiscussionPicker) {
-            NavigationStack {
-                List(store.threads, id: \.threadId) { item in
-                    Button {
-                        store.navigate(to: item.location)
-                        showDiscussionPicker = false
-                    } label: {
-                        Label(item.title, systemImage: item.threadId == store.selectedThreadId ? "checkmark" : "text.bubble")
-                    }.accessibilityIdentifier("shion.discussion." + item.threadId)
-                }
-                .navigationTitle(tr("threads.topics_header"))
-                .toolbar { ToolbarItem(placement: .confirmationAction) {
-                    Button(tr("context.done")) { showDiscussionPicker = false }.accessibilityIdentifier("shion.discussions.done")
-                } }
-            }
+            DiscussionPicker(store: store) { showDiscussionPicker = false }
             #if os(macOS)
             .frame(minWidth: 420, minHeight: 360)
             #endif

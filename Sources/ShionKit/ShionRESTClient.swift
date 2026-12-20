@@ -316,6 +316,12 @@ public struct ShionRESTClient: Sendable {
         return try await request(ThreadSummary.self, url: url, method: "POST", body: change)
     }
 
+    public func discover(query: String, current: ThreadLocation? = nil, discussionsOnly: Bool = false) async throws -> [ContextPreview] {
+        let url = config.baseURL.appendingPathComponent("api/v1/threads/discover")
+        return try await request([ContextPreview].self, url: url, method: "POST",
+            body: ContextDiscoveryRequest(query: query, current: current, discussionsOnly: discussionsOnly))
+    }
+
     public func findDiscussions(in location: ThreadLocation, query: String) async throws -> [ContextPreview] {
         let url = config.baseURL.appendingPathComponent("api/v1/threads")
             .appendingPathComponent(location.threadId).appendingPathComponent("context/search")

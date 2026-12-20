@@ -131,6 +131,7 @@ public final class ShionStore {
     @ObservationIgnored private var pendingScratchThreadIds: [String] = []
     @ObservationIgnored private var pendingCreates: [String: String] = [:]
     @ObservationIgnored private var loadingHistoryBranches: Set<ShionBranchKey> = []
+    @ObservationIgnored private var dirtyBranches: Set<ShionBranchKey> = []
     @ObservationIgnored private var connectGeneration: UInt64 = 0
     @ObservationIgnored private var pendingConnection: ShionWebSocketClient?
     @ObservationIgnored private var connectionAttempt: UInt64 = 0
@@ -229,6 +230,18 @@ public final class ShionStore {
     }
 
     public func applyBootstrap(_ s: BootstrapSnapshotResponse) {
+        if requiresLiveConnection {
+            for incoming in s.threads {
+                guard let old = allThreads.first(where: { $0.threadId == incoming.threadId }) else { continue }
+                for branch in incoming.branches ?? [] {
+                    let before = old.branches?.first { $0.branchId == branch.branchId }
+                    let key = ShionBranchKey(threadId: incoming.threadId, branchId: branch.branchId)
+                    if before?.headEntryId != branch.headEntryId, turnsByBranch[key] != nil {
+                        requestHistoryRefresh(key)
+                    }
+                }
+            }
+        }
         serverWelcomeSummary = s.welcome; presence = s.welcome.presence; models = s.welcome.models
         if let exts = s.welcome.extensions { extensions = exts }
         allThreads = s.threads.filter { !($0.archived ?? false) }.sorted { $0.updatedAt > $1.updatedAt }
@@ -283,16 +296,16 @@ public final class ShionStore {
             guard let p = try? envelope.payload.decodeModel(ServerErrorPayload.self) else { return }
             lastError = p
             if !p.recoverable { presence = .degraded }
-            if p.code == "CURSOR_EXPIRED" {
+            if p.code == "CURSOR_EXPIRED" || p.code == "DUPLICATE_REQUEST" {
                 Task { [weak self] in
                     guard let self else { return }
-                    if (try? await self.refreshBootstrap()) != nil, self.lastError?.code == "CURSOR_EXPIRED" {
+                    if (try? await self.refreshBootstrap()) != nil, self.lastError?.code == p.code {
                         self.lastError = nil
                     }
                 }
             }
         case .threadStream:
-            if let p = decodedStream { applyThreadStream(p, timestamp: envelope.timestamp) }
+            if let p = decodedStream { applyThreadStream(p, timestamp: envelope.timestamp, replyTo: envelope.replyTo) }
         case .threadUpdated:
             if let t = try? envelope.payload.decodeModel(ThreadSummary.self) { upsertThread(t, replyTo: envelope.replyTo) }
         case .insightUpserted:
@@ -394,6 +407,7 @@ public final class ShionStore {
         endpointGeneration &+= 1
         drafts.removeAll()
         loadingHistoryBranches.removeAll()
+        dirtyBranches.removeAll()
         activeConsentRequest = nil; pendingConsentQueue = []; activeCitationTarget = nil; selectedExtensionPanelId = nil
         presence = .idle; presenceStatusLine = nil; focusUntil = nil
         availableContextPills = []; emittedEnvelopes = []
@@ -494,6 +508,7 @@ public final class ShionStore {
             let snapshot = try await ShionRESTClient(config: config, executor: httpExecutor, tusUploader: tusUploader).fetchBootstrap()
             try Task.checkCancellation()
             guard attempt == connectionAttempt else { throw CancellationError() }
+            if let cursor = snapshot.eventCursor { await client.updateCursor(cursor) }
             let envs = await client.envelopes()
             guard attempt == connectionAttempt else { throw CancellationError() }
             try await client.connect()
@@ -572,31 +587,61 @@ public final class ShionStore {
         }
     }
 
-    public func loadThreadHistoryIfNeeded(threadId: String, branchId: String? = nil) async {
-        let resolvedBranchId = branchId ?? allThreads.first(where: { $0.threadId == threadId })?.activeBranchId ?? "main"
-        let key = ShionBranchKey(threadId: threadId, branchId: resolvedBranchId)
-        guard (turnsByBranch[key]?.isEmpty ?? true),
-              !loadingHistoryBranches.contains(key),
-              let rest = makeRESTClient() else {
-            return
+    private func requestHistoryRefresh(_ key: ShionBranchKey) {
+        guard requiresLiveConnection, endpointConfig != nil else { return }
+        dirtyBranches.insert(key)
+        let generation = endpointGeneration
+        Task { [weak self] in
+            guard let self, generation == self.endpointGeneration else { return }
+            await self.loadThreadHistoryIfNeeded(threadId: key.threadId, branchId: key.branchId)
         }
+    }
+
+    public func loadThreadHistoryIfNeeded(threadId: String, branchId: String? = nil) async {
+        let branch = branchId ?? allThreads.first(where: { $0.threadId == threadId })?.activeBranchId ?? "main"
+        let key = ShionBranchKey(threadId: threadId, branchId: branch)
+        guard !threadId.hasPrefix("pending-"), (turnsByBranch[key]?.isEmpty ?? true) || dirtyBranches.contains(key),
+              !loadingHistoryBranches.contains(key), let rest = makeRESTClient() else { return }
         let generation = endpointGeneration
         loadingHistoryBranches.insert(key)
+        dirtyBranches.remove(key)
         defer { if endpointGeneration == generation { loadingHistoryBranches.remove(key) } }
-        guard let response = try? await rest.fetchThreadEntries(threadId: threadId, branchId: resolvedBranchId),
-              generation == endpointGeneration else {
+        guard let response = try? await rest.fetchThreadEntries(threadId: threadId, branchId: branch),
+              generation == endpointGeneration, response.threadId == threadId,
+              response.branchId.isEmpty || response.branchId == branch else {
+            if generation == endpointGeneration { dirtyBranches.insert(key) }
             return
         }
-        let targetBranchId = response.branchId.isEmpty ? resolvedBranchId : response.branchId
-        let hydrated = Self.buildTurnsFromHistoryEntries(response.entries, threadId: threadId, branchId: targetBranchId)
-        guard !hydrated.isEmpty else { return }
-        if turnsByBranch[key]?.isEmpty ?? true {
-            turnsByBranch[key] = hydrated
+        if dirtyBranches.contains(key) {
+            // Another completion arrived while the snapshot was in flight.
+            requestHistoryRefresh(key)
+            return
         }
-        let responseKey = ShionBranchKey(threadId: threadId, branchId: targetBranchId)
-        if responseKey != key && (turnsByBranch[responseKey]?.isEmpty ?? true) {
-            turnsByBranch[responseKey] = hydrated
+        var restored = Self.buildTurnsFromHistoryEntries(response.entries, threadId: threadId, branchId: branch)
+        guard !restored.isEmpty else { return }
+        let existing = turnsByBranch[key] ?? []
+        let ids = Set(restored.flatMap { $0.responsesByModel.values.compactMap(\.entryId) })
+        var byEntry: [String: ShionConversationTurn] = [:]
+        for turn in existing {
+            for entry in turn.responsesByModel.values.compactMap(\.entryId) { byEntry[entry] = turn }
         }
+        for index in restored.indices {
+            guard let entry = restored[index].responsesByModel.values.compactMap(\.entryId).first,
+                  let live = byEntry[entry] else { continue }
+            // The persisted answer can be more complete after disconnection.
+            // Keep only client-local UI metadata from a matching live turn.
+            if restored[index].attachments.isEmpty { restored[index].attachments = live.attachments }
+            restored[index].contextAttachments = live.contextAttachments
+            for (model, response) in live.responsesByModel {
+                restored[index].responsesByModel[model]?.uiBlocks = response.uiBlocks
+                restored[index].responsesByModel[model]?.mcpAppUi = response.mcpAppUi
+            }
+        }
+        restored.append(contentsOf: existing.filter { turn in
+            let entries = turn.responsesByModel.values.compactMap(\.entryId)
+            return !turn.turnId.hasPrefix("hist-") && ids.isDisjoint(with: entries)
+        })
+        turnsByBranch[key] = restored
     }
 
     public static func buildTurnsFromHistoryEntries(_ entries: [ThreadHistoryEntry], threadId: String, branchId: String) -> [ShionConversationTurn] {
@@ -683,6 +728,7 @@ public final class ShionStore {
 
     @discardableResult
     public func createThread(mode: ThreadCreatePayloadMode, title: String? = nil, domain: DomainTag? = .general, primaryModel: ModelSlotId? = .auto, initialPrompt: String? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil, compareModels: [ModelSlotId]? = nil, returnTo: ThreadLocation? = nil, contextRefs: [ContextReference]? = nil, skipRecall: Bool? = nil) async throws -> String {
+        let request = "req-\(UUID().uuidString.lowercased())"
         let ctx = contextAttachments ?? (initialPrompt == nil || selectedContextAttachments.isEmpty ? nil : selectedContextAttachments)
         let cmp = (compareModels?.isEmpty == true) ? nil : compareModels
         let trimmedPrompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -700,7 +746,7 @@ public final class ShionStore {
             if hasInitialTurn {
                 turnsByBranch[ShionBranchKey(threadId: lid, branchId: "main")] = [
                     ShionConversationTurn(
-                        turnId: "local-turn-\(UUID().uuidString.lowercased())",
+                        turnId: "local-turn-" + request,
                         threadId: lid,
                         branchId: "main",
                         userPrompt: (trimmedPrompt?.isEmpty == false) ? trimmedPrompt : nil,
@@ -725,7 +771,7 @@ public final class ShionStore {
             optId = lid
             turnsByBranch[ShionBranchKey(threadId: lid, branchId: "main")] = [
                 ShionConversationTurn(
-                    turnId: "local-turn-\(UUID().uuidString.lowercased())",
+                    turnId: "local-turn-" + request,
                     threadId: lid,
                     branchId: "main",
                     userPrompt: (trimmedPrompt?.isEmpty == false) ? trimmedPrompt : nil,
@@ -738,7 +784,6 @@ public final class ShionStore {
                 )
             ]
         }
-        let request = "req-\(UUID().uuidString.lowercased())"
         if let optId { pendingCreates[request] = optId }
         do {
             try await emit(type: .threadCreate, payload: ThreadCreatePayload(
@@ -765,15 +810,16 @@ public final class ShionStore {
     public func sendPrompt(threadId: String, content: String, branchId: String? = nil, modelOverride: ModelSlotId? = nil, compareModels: [ModelSlotId]? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil, contextRefs: [ContextReference]? = nil, skipRecall: Bool? = nil) async throws {
         let branch = branchId ?? allThreads.first(where: { $0.threadId == threadId })?.activeBranchId ?? "main"
         let cmp = (compareModels?.isEmpty == true) ? nil : compareModels
+        let request = "req-\(UUID().uuidString.lowercased())"
         let ctx = contextAttachments ?? (selectedContextAttachments.isEmpty ? nil : selectedContextAttachments)
-        let turn = ShionConversationTurn(turnId: "local-turn-\(UUID().uuidString.lowercased())", threadId: threadId, branchId: branch, userPrompt: content, attachments: attachments ?? [], contextAttachments: ctx ?? [], requestedCompareModels: cmp ?? [], modelOrder: cmp ?? [], isComplete: false, createdAt: ShionTimestamp.string(from: clock()))
+        let turn = ShionConversationTurn(turnId: "local-turn-" + request, threadId: threadId, branchId: branch, userPrompt: content, attachments: attachments ?? [], contextAttachments: ctx ?? [], requestedCompareModels: cmp ?? [], modelOrder: cmp ?? [], isComplete: false, createdAt: ShionTimestamp.string(from: clock()))
         let key = ShionBranchKey(threadId: threadId, branchId: branch)
         turnsByBranch[key, default: []].append(turn)
         do {
             try await emit(type: .threadPrompt, payload: ThreadPromptPayload(
                 threadId: threadId, branchId: branch, content: content, modelOverride: modelOverride,
                 contextRefs: contextRefs, skipRecall: skipRecall, compareModels: cmp, attachments: attachments, contextAttachments: ctx
-            ))
+            ), id: request)
             activeContextPillIds.subtract(ctx?.map(\.pillId) ?? [])
         } catch {
             turnsByBranch[key]?.removeAll { $0.turnId == turn.turnId }
@@ -1034,7 +1080,7 @@ public final class ShionStore {
         }
     }
 
-    private func applyThreadStream(_ p: ThreadStreamPayload, timestamp: String) {
+    private func applyThreadStream(_ p: ThreadStreamPayload, timestamp: String, replyTo: String?) {
         if p.eventKind == .compactionUpdated {
             if let text = p.delta, let i = allThreads.firstIndex(where: { $0.threadId == p.threadId }) {
                 let c = allThreads[i]
@@ -1045,9 +1091,21 @@ public final class ShionStore {
         let key = ShionBranchKey(threadId: p.threadId, branchId: p.branchId)
         var turns = turnsByBranch[key] ?? []
         let idx: Int
-        if let hit = turns.firstIndex(where: { $0.turnId == p.turnId }) { idx = hit }
-        else if let opt = turns.firstIndex(where: { $0.turnId.hasPrefix("local-turn-") && $0.responsesByModel.isEmpty && !$0.isComplete }) { turns[opt].turnId = p.turnId; idx = opt }
-        else { turns.append(ShionConversationTurn(turnId: p.turnId, threadId: p.threadId, branchId: p.branchId, isComplete: false, createdAt: timestamp)); idx = turns.count - 1 }
+        if let hit = turns.firstIndex(where: { $0.turnId == p.turnId }) {
+            idx = hit
+        } else if let id = p.entryId, let loaded = turns.firstIndex(where: { $0.responsesByModel[p.modelId]?.entryId == id }) {
+            idx = loaded
+        } else if let opt = turns.firstIndex(where: { pending in
+            guard pending.turnId.hasPrefix("local-turn-"), pending.responsesByModel.isEmpty, !pending.isComplete else { return false }
+            return replyTo.map { pending.turnId == "local-turn-" + $0 } ?? true
+        }) {
+            turns[opt].turnId = p.turnId
+            idx = opt
+        } else {
+            turns.append(ShionConversationTurn(turnId: p.turnId, threadId: p.threadId, branchId: p.branchId,
+                                               isComplete: false, createdAt: timestamp))
+            idx = turns.count - 1
+        }
 
         var turn = turns[idx]
         if !turn.modelOrder.contains(p.modelId) { turn.modelOrder.append(p.modelId) }
@@ -1088,6 +1146,7 @@ public final class ShionStore {
             turn.isComplete = expectedModels.allSatisfy { turn.responsesByModel[$0]?.isStreaming == false }
         }
         turns[idx] = turn; turnsByBranch[key] = turns
+        if p.eventKind == .turnComplete, turn.userPrompt == nil { requestHistoryRefresh(key) }
     }
 
     private static func parseSeconds(_ range: String?) -> Double? {

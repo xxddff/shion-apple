@@ -41,6 +41,14 @@ final class ShionIOSUITests: XCTestCase {
         manager.name = "Context manager"
         manager.lifetime = .keepAlways
         add(manager)
+        button("shion.memory.open").tap()
+        button("shion.memory.add").tap()
+        XCTAssertTrue(app.textFields["shion.memory.subject"].waitForExistence(timeout: 15))
+        let save = app.buttons["shion.memory.save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 15))
+        XCTAssertFalse(save.isEnabled)
+        button("shion.memory.cancel").tap()
+        button("shion.memory.done").tap()
         done.tap()
         button("shion.settings.open").tap()
         button("shion.settings.done").tap()

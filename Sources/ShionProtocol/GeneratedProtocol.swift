@@ -664,6 +664,25 @@ public struct ContextReadRequest: Codable, Sendable, Equatable {
     }
 }
 
+/// User-initiated discovery before or during a discussion. The current branch supplies exclusions.
+public struct ContextDiscoveryRequest: Codable, Sendable, Equatable {
+    public let query: String
+    public let current: ThreadLocation?
+    public let discussionsOnly: Bool?
+
+    public init(query: String, current: ThreadLocation? = nil, discussionsOnly: Bool? = nil) {
+        self.query = query
+        self.current = current
+        self.discussionsOnly = discussionsOnly
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case query = "query"
+        case current = "current"
+        case discussionsOnly = "discussions_only"
+    }
+}
+
 public struct ContextSearchRequest: Codable, Sendable, Equatable {
     public let branchId: String
     public let query: String
@@ -2378,6 +2397,8 @@ public struct ThreadEntriesResponse: Codable, Sendable, Equatable {
 
 /// Typed REST response returned by GET /api/v1/bootstrap on initial client sync.
 public struct BootstrapSnapshotResponse: Codable, Sendable, Equatable {
+    /// Resume the WebSocket after this REST snapshot.
+    public let eventCursor: String?
     public let welcome: ServerWelcomePayload
     public let threads: [ThreadSummary]
     public let insights: [InsightItem]
@@ -2388,7 +2409,8 @@ public struct BootstrapSnapshotResponse: Codable, Sendable, Equatable {
     public let documents: [ReferenceDocument]?
     public let extensionPanels: [ExtensionPanelStatePayload]
 
-    public init(welcome: ServerWelcomePayload, threads: [ThreadSummary], insights: [InsightItem], libraryFiles: [LibraryFileItem], audits: [SilentAuditEntry], cards: [ShionCard], watches: [LongHorizonWatch], documents: [ReferenceDocument]? = nil, extensionPanels: [ExtensionPanelStatePayload]) {
+    public init(eventCursor: String? = nil, welcome: ServerWelcomePayload, threads: [ThreadSummary], insights: [InsightItem], libraryFiles: [LibraryFileItem], audits: [SilentAuditEntry], cards: [ShionCard], watches: [LongHorizonWatch], documents: [ReferenceDocument]? = nil, extensionPanels: [ExtensionPanelStatePayload]) {
+        self.eventCursor = eventCursor
         self.welcome = welcome
         self.threads = threads
         self.insights = insights
@@ -2401,6 +2423,7 @@ public struct BootstrapSnapshotResponse: Codable, Sendable, Equatable {
     }
 
     public enum CodingKeys: String, CodingKey {
+        case eventCursor = "event_cursor"
         case welcome = "welcome"
         case threads = "threads"
         case insights = "insights"
