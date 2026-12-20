@@ -1,0 +1,195 @@
+import Foundation
+import XCTest
+@testable import ShionProtocol
+@testable import ShionKit
+
+private struct ContextHTTP: ShionHTTPExecuting {
+    let dispatch: @Sendable (URLRequest, Data?) throws -> Data
+    func execute(_ request: URLRequest, bodyData: Data?) async throws -> (Data, HTTPURLResponse) {
+        let response = try XCTUnwrap(HTTPURLResponse(url: try XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil))
+        return (try dispatch(request, bodyData), response)
+    }
+}
+
+final class ConversationRoutingTests: XCTestCase {
+    private static let main = ThreadLocation(threadId: "research", branchId: "main")
+    private static let trip = ThreadLocation(threadId: "travel", branchId: "kyoto")
+
+    @MainActor private func store(dispatch: @escaping @Sendable (URLRequest, Data?) throws -> Data) throws -> ShionStore {
+        let store = ShionStore(
+            endpointConfig: ShionEndpointConfig(baseURL: try XCTUnwrap(URL(string: "https://shion.example.org"))),
+            keychainStore: .inMemory(), httpExecutor: ContextHTTP(dispatch: dispatch)
+        )
+        let summaries = [Self.main, Self.trip].map { target in
+            ThreadSummary(threadId: target.threadId, mode: .pinned, title: target.threadId, domain: .research,
+                          returnTo: target == Self.trip ? Self.main : nil, primaryModel: .geminiApi,
+                          activeBranchId: target.branchId,
+                          branches: [ThreadBranchInfo(branchId: target.branchId, label: "Entry", headEntryId: "head")],
+                          updatedAt: ShionTimestamp.nowString())
+        }
+        let welcome = ServerWelcomePayload(presence: .idle, pendingCardCount: 0, activeWatchCount: 0, contextRouting: true, models: [])
+        store.applyBootstrap(BootstrapSnapshotResponse(welcome: welcome, threads: summaries, insights: [], libraryFiles: [],
+                                                       audits: [], cards: [], watches: [], extensionPanels: []))
+        return store
+    }
+
+    @MainActor func testClarificationDoesNotSendUntilConfirmedAndResumesCorrectBranch() async throws {
+        let store = try store { request, data in
+            if request.url?.path == "/api/v1/threads/resolve" {
+                let input = try JSONDecoder().decode(ContextRouteRequest.self, from: XCTUnwrap(data))
+                XCTAssertEqual(input.origin, .quick)
+                XCTAssertEqual(input.content, "那第二种呢？")
+                XCTAssertNil(input.current)
+                return try JSONEncoder().encode(ContextRoute(action: .clarify, reason: "ambiguous", choices: [Self.main, Self.trip]))
+            }
+            XCTAssertEqual(request.url?.path, "/api/v1/threads/travel/entries")
+            return try JSONEncoder().encode(ThreadEntriesResponse(threadId: "travel", branchId: "kyoto", entries: [
+                ThreadHistoryEntry(entryId: "h", role: .user, content: "京都", createdAt: ShionTimestamp.nowString())
+            ]))
+        }
+        try await store.sendQuickAsk(prompt: "那第二种呢？")
+        XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+        XCTAssertEqual(store.routeQuestion?.choices, [Self.main, Self.trip])
+        try await store.confirmRoute(Self.trip)
+        XCTAssertNil(store.routeQuestion)
+        XCTAssertEqual(store.activeScratchThread?.threadId, "travel")
+        XCTAssertEqual(store.activeScratchTurns.map(\.userPrompt), ["京都", "那第二种呢？"])
+        let input = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadPromptPayload.self)
+        XCTAssertEqual(input.branchId, "kyoto")
+        XCTAssertEqual(input.threadId, "travel")
+        XCTAssertNil(input.modelOverride)
+        try await store.confirmRoute(Self.trip)
+        XCTAssertEqual(store.emittedEnvelopes.count, 1)
+    }
+
+    @MainActor func testManualNewDoesNotSilentlyReuseRecentDiscussionOrCallPlanner() async throws {
+        let store = try store { _, _ in
+            XCTFail("No route request expected")
+            throw ShionRESTError.invalidResponse
+        }
+        store.navigate(to: Self.trip, quick: true)
+        store.resetScratchThread()
+        XCTAssertNil(store.activeScratchThread)
+        try await store.sendQuickAsk(prompt: "新问题", compareModels: [.gptCodex, .geminiApi])
+        let event = try XCTUnwrap(store.emittedEnvelopes.last)
+        XCTAssertEqual(event.type, .threadCreate)
+        let created = try event.payload.decodeModel(ThreadCreatePayload.self)
+        XCTAssertNil(created.returnTo)
+        XCTAssertEqual(created.skipRecall, true)
+        XCTAssertEqual(created.compareModels, [.gptCodex, .geminiApi])
+        XCTAssertEqual(store.activeScratchTurns.first?.userPrompt, "新问题")
+        XCTAssertFalse(store.startFreshQuickAsk)
+    }
+
+    @MainActor func testExplicitQuickTargetSkipsRoutingOnceAndHydratesBeforeSend() async throws {
+        let store = try store { request, _ in
+            XCTAssertEqual(request.url?.path, "/api/v1/threads/research/entries")
+            return try JSONEncoder().encode(ThreadEntriesResponse(threadId: "research", branchId: "main", entries: []))
+        }
+        store.navigate(to: Self.main, quick: true)
+        try await store.sendQuickAsk(prompt: "Continue from here")
+        let prompt = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadPromptPayload.self)
+        XCTAssertEqual(prompt.threadId, Self.main.threadId)
+        XCTAssertNil(store.quickTarget)
+    }
+
+    @MainActor func testPreviewAndSearchOnlyLoadRequestedEvidence() async throws {
+        let result = ContextPreview(reference: ContextReference(source: ContextSource(kind: .thread, sourceId: "travel", branchId: "kyoto"),
+            level: .summary, entryId: "entry"), label: "Japan", body: "A brief overview", resolvable: true)
+        let store = try store { request, data in
+            if request.url?.path.hasSuffix("/search") == true {
+                let input = try JSONDecoder().decode(ContextSearchRequest.self, from: XCTUnwrap(data))
+                XCTAssertEqual(input.query, "Japan")
+                return try JSONEncoder().encode([result])
+            }
+            XCTAssertEqual(request.url?.path, "/api/v1/threads/research/context/read")
+            let input = try JSONDecoder().decode(ContextReadRequest.self, from: XCTUnwrap(data))
+            XCTAssertEqual(input.reference.level, .excerpt)
+            XCTAssertEqual(input.reference.entryId, "entry")
+            return try JSONEncoder().encode(ContextPreview(reference: input.reference, label: "Japan", body: "source", resolvable: true))
+        }
+        let api = try XCTUnwrap(store.makeRESTClient())
+        let matches = try await api.findDiscussions(in: Self.main, query: "Japan")
+        XCTAssertEqual(matches, [result])
+        let read = try await api.readContext(in: Self.main, reference: ContextReference(source: result.reference.source, level: .excerpt, entryId: result.reference.entryId))
+        XCTAssertEqual(read.body, "source")
+        XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+    }
+
+    @MainActor func testAsidesAndBacklinksDoNotCopyMessages() async throws {
+        let store = try store { request, _ in
+            XCTAssertEqual(request.httpMethod, "POST")
+            return try JSONEncoder().encode(ContextRoute(action: .aside, reason: "independent_question", target: Self.main, skipRecall: true))
+        }
+        let main = try XCTUnwrap(store.allThreads.first { $0.threadId == "research" })
+        XCTAssertEqual(store.asides(of: main).map(\.threadId), ["travel"])
+        try await store.submitRoutedPrompt(content: "顺便问一下天气", origin: .discussion, current: main, primaryModel: .gptCodex)
+        let create = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadCreatePayload.self)
+        XCTAssertEqual(create.returnTo, Self.main)
+        XCTAssertEqual(create.skipRecall, true)
+        XCTAssertTrue(store.turns(for: "research").isEmpty)
+        store.navigate(to: Self.main)
+        XCTAssertEqual(store.selectedThread?.threadId, "research")
+    }
+
+    @MainActor func testRemoteCreationAndOutOfOrderAcknowledgementsRespectLocalRequestIDs() async throws {
+        let store = try store { _, _ in throw ShionRESTError.invalidResponse }
+        let one = try await store.createThread(mode: .scratch, initialPrompt: "Local first")
+        let two = try await store.createThread(mode: .scratch, initialPrompt: "Local second")
+        for (id, reply) in [("someone-else", "unrelated"), ("second", two), ("first", one)] {
+            let summary = ThreadSummary(threadId: id, mode: .scratch, title: id, domain: .general,
+                                        activeBranchId: "main", updatedAt: ShionTimestamp.nowString())
+            store.apply(ServerEnvelope(v: "1.0", cursor: id, replyTo: reply, timestamp: summary.updatedAt,
+                type: .threadUpdated, payload: try ShionJSONValue.encodeModel(summary)))
+        }
+        XCTAssertTrue(store.turns(for: "someone-else").isEmpty)
+        XCTAssertEqual(store.turns(for: "first").first?.userPrompt, "Local first")
+        XCTAssertEqual(store.turns(for: "second").first?.userPrompt, "Local second")
+        XCTAssertEqual(store.activeScratchThreadId, "second")
+    }
+
+    @MainActor func testContextReceiptParityOnReconnectionAndLinkUpdate() async throws {
+        let source = ContextSource(kind: .library, sourceId: "report")
+        let store = try store { request, body in
+            XCTAssertEqual(request.url?.path, "/api/v1/threads/research/context")
+            let change = try JSONDecoder().decode(ContextChange.self, from: XCTUnwrap(body))
+            XCTAssertEqual(change, ContextChange(branchId: "main", source: source, action: .link))
+            let item = ContextBinding(source: source, label: "Report", linkedBy: .user)
+            let branch = ThreadBranchInfo(branchId: "main", label: "main", headEntryId: "e", bindings: [item])
+            return try JSONEncoder().encode(ThreadSummary(threadId: "research", mode: .pinned, title: "Test", domain: .general,
+                                                           activeBranchId: "main", branches: [branch], updatedAt: ShionTimestamp.nowString()))
+        }
+        let use = ContextUse(reference: ContextReference(source: source), label: "Report", origin: .automatic, lifetime: .turn,
+                             reason: "follow_up", state: .sent, chars: 100)
+        let receipt = ContextReceipt(turnId: "t", modelId: .geminiApi, provider: "google", model: "gemini-4-neon", items: [use], calls: 1)
+        let response = ThreadStreamPayload(threadId: "research", branchId: "main", turnId: "t", entryId: "e", modelId: .geminiApi,
+                                           eventKind: .turnComplete, delta: "Result", contextReceipt: receipt)
+        let event = ServerEnvelope(v: "1.0", cursor: "1", timestamp: ShionTimestamp.nowString(), type: .threadStream,
+                                   payload: try ShionJSONValue.encodeModel(response))
+        store.apply(event)
+        store.apply(event)
+        let live = try XCTUnwrap(store.turns(for: "research").last)
+        XCTAssertEqual(live.contextReceipts, [receipt])
+        XCTAssertEqual(live.orderedResponses.first?.text, "Result")
+        let history = ThreadHistoryEntry(entryId: "e", role: .assistant, content: "Result", contextReceipts: [receipt],
+                                         modelId: .geminiApi, createdAt: ShionTimestamp.nowString())
+        let replayed = ShionStore.buildTurnsFromHistoryEntries([history], threadId: "research", branchId: "main")
+        XCTAssertEqual(live.contextReceipts, replayed.first?.contextReceipts)
+        try await store.changeContext(threadId: "research", branchId: "main", source: source, action: .link)
+        XCTAssertEqual(store.linkedDiscussions(for: source), [Self.main])
+    }
+
+    @MainActor func testComparisonRestoresEachModelColumn() {
+        let history = [
+            ThreadHistoryEntry(entryId: "u", role: .user, content: "Question", createdAt: "t"),
+            ThreadHistoryEntry(entryId: "a", role: .assistant, content: "Combined", comparison: [
+                ThreadModelAnswer(modelId: .gpt63Astra, text: "First answer"),
+                ThreadModelAnswer(modelId: .geminiApi, text: "Second answer"),
+            ], modelId: .gpt63Astra, createdAt: "t")
+        ]
+        let turns = ShionStore.buildTurnsFromHistoryEntries(history, threadId: "research", branchId: "main")
+        XCTAssertEqual(turns.count, 1)
+        XCTAssertEqual(turns[0].orderedResponses.map(\.text), ["First answer", "Second answer"])
+        XCTAssertTrue(turns[0].isMultiModelComparison)
+    }
+}

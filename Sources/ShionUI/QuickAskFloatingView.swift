@@ -16,6 +16,7 @@ public struct QuickAskFloatingView: View {
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var isPromptFocused: Bool
     @State private var promptText = ""
+    @State private var references: [ContextReference] = []
     @State private var primaryModel: ModelSlotId = .auto
     @State private var showCompare = false
     @State private var compareModels: [ModelSlotId] = []
@@ -32,9 +33,33 @@ public struct QuickAskFloatingView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Image(systemName: "bolt.horizontal.circle.fill").font(.title3).foregroundStyle(Color.accentColor)
-                Text(tr("mac.quickask.panel_title")).font(.headline)
+                if store.supportsRouting && !isSnapshot {
+                    Menu {
+                        Button(tr("context.auto")) { store.automaticQuickAsk() }
+                        Button(tr("context.new")) { store.resetScratchThread(); references = [] }
+                        Divider()
+                        Section(tr("context.next_target")) {
+                            ForEach(store.threads.filter { !$0.threadId.hasPrefix("pending-") }, id: \.threadId) { target in
+                                Button {
+                                    store.navigate(to: target.location, quick: true)
+                                    references.removeAll()
+                                    primaryModel = target.primaryModel ?? .auto
+                                } label: {
+                                    Label(target.title, systemImage: store.quickTarget?.threadId == target.threadId ? "checkmark" : "text.bubble")
+                                }
+                            }
+                        }
+                    } label: {
+                        Text(store.startFreshQuickAsk ? tr("context.new") : (store.activeScratchThread?.title ?? tr("mac.quickask.panel_title")))
+                            .font(.headline).lineLimit(1)
+                    }
+                    .disabled(store.resolvingRoute || store.routeQuestion != nil)
+                } else {
+                    Text(tr("mac.quickask.panel_title")).font(.headline)
+                }
                 Spacer()
-                ShionModelPicker(selection: $primaryModel)
+                ContextChooser(store: store, thread: store.activeScratchThread, next: $references)
+                ShionModelPicker(selection: $primaryModel, models: store.models)
                 Button { showCompare.toggle() } label: {
                     Text(compareModels.count > 1 ? ShionL10n.format("quickask.compare_count", compareModels.count, language: lang) : tr("quickask.compare")).font(.caption.weight(.semibold))
                 }.buttonStyle(.bordered).controlSize(.small)
@@ -44,6 +69,11 @@ public struct QuickAskFloatingView: View {
             }
 
             ComposerContextPillBar(store: store)
+            RouteChoiceView(store: store, quick: true)
+            if store.resolvingRoute { ProgressView().controlSize(.small) }
+            if let thread = store.activeScratchThread {
+                DiscussionLinks(store: store, thread: thread, quick: true)
+            }
 
             if showCompare {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -53,6 +83,7 @@ public struct QuickAskFloatingView: View {
                             Button { compareModels = ShionCompareModelSelection.toggle(slot, in: compareModels) } label: {
                                 Text(slot.shortLabel(in: lang)).font(.caption2.weight(selected ? .bold : .regular)).padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill(isActive: selected)
                             }.buttonStyle(.plain)
+                                .disabled(!selected && !store.models.isEmpty && !store.models.contains { $0.slotId == slot && $0.available })
                         }
                     }
                 }
@@ -68,7 +99,7 @@ public struct QuickAskFloatingView: View {
                     Image(systemName: audioRecorder.isRecording ? "stop.circle.fill" : "mic.fill").foregroundStyle(audioRecorder.isRecording ? .red : .primary)
                 }.buttonStyle(.bordered)
                 Button { sendQuickPrompt() } label: { Image(systemName: "arrow.up.circle.fill") }
-                    .buttonStyle(.borderedProminent).disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .buttonStyle(.borderedProminent).disabled(store.resolvingRoute || store.routeQuestion != nil || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
             ScrollView {
@@ -79,25 +110,36 @@ public struct QuickAskFloatingView: View {
                             Text(tr("quickask.empty_desc")).font(.caption).foregroundStyle(.secondary)
                         }.padding(12).frame(maxWidth: .infinity, alignment: .leading).shionCardChrome(cornerRadius: 12)
                     } else {
-                        ForEach(turns) { ConversationTurnCardView(turn: $0) }
+                        ForEach(turns) { turn in
+                            ConversationTurnCardView(turn: turn)
+                            ContextTrail(store: store, turn: turn)
+                        }
                     }
                 }
             }
 
             HStack {
                 if let scratch = store.activeScratchThread {
-                    Button { store.resetScratchThread() } label: { Label(tr("quickask.new_scratch"), systemImage: "sparkles").font(.caption) }
+                    Button { store.resetScratchThread(); references = [] } label: { Label(tr("quickask.new_scratch"), systemImage: "sparkles").font(.caption) }
                         .buttonStyle(.bordered).controlSize(.small)
+                        .disabled(store.resolvingRoute)
                     Spacer()
                     Button {
                         Task {
-                            do { try await store.pinThread(threadId: scratch.threadId, pinned: true, title: scratch.title); onPinnedToWorkspace?(scratch.threadId) }
+                            do {
+                                if scratch.mode == .scratch { try await store.pinThread(threadId: scratch.threadId, pinned: true, title: scratch.title) }
+                                onPinnedToWorkspace?(scratch.threadId)
+                            }
                             catch { store.recordClientError(error) }
                         }
-                    } label: { Label(tr("quickask.pin_as_topic"), systemImage: "pin.fill").font(.caption.weight(.semibold)) }
+                    } label: { Label(tr(scratch.mode == .pinned ? "context.open_thread" : "quickask.pin_as_topic"), systemImage: scratch.mode == .pinned ? "arrow.up.right.square" : "pin.fill").font(.caption.weight(.semibold)) }
                     .buttonStyle(.borderedProminent).controlSize(.small)
                 } else {
                     Spacer()
+                    if store.supportsRouting && !store.startFreshQuickAsk {
+                        Button(tr("context.new")) { store.resetScratchThread(); references = [] }
+                            .buttonStyle(.bordered).controlSize(.small).disabled(store.resolvingRoute)
+                    }
                     if !store.isConfigured, let onOpenSettings {
                         Button(tr("workspace.toolbar.settings")) { onOpenSettings() }.buttonStyle(.bordered).controlSize(.small)
                     }
@@ -117,10 +159,21 @@ public struct QuickAskFloatingView: View {
 
     private func sendQuickPrompt() {
         let content = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !content.isEmpty else { return }
+        guard !content.isEmpty, !store.resolvingRoute, store.routeQuestion == nil else { return }
+        let refs = references
         promptText = ""
+        references = []
         let compare = compareModels.count > 1 ? compareModels : nil
-        Task { do { try await store.sendQuickAsk(prompt: content, primaryModel: primaryModel, compareModels: compare) } catch { store.recordClientError(error) } }
+        Task {
+            do {
+                try await store.submitRoutedPrompt(content: content, origin: store.startFreshQuickAsk ? .fresh : .quick,
+                    current: store.activeScratchThread, primaryModel: primaryModel, compareModels: compare,
+                    contextRefs: refs.isEmpty ? nil : refs)
+            } catch {
+                if promptText.isEmpty { promptText = content; references = refs }
+                store.recordClientError(error)
+            }
+        }
     }
 
     private func toggleVoiceMemo() {

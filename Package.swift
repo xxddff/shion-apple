@@ -47,7 +47,8 @@ let package = Package(
         .testTarget(
             name: "ShionProtocolTests",
             dependencies: ["ShionProtocol", "ShionKit"],
-            path: "Tests/ShionProtocolTests"
+            path: "Tests/ShionProtocolTests",
+            resources: [.copy("Fixtures")]
         ),
         .testTarget(
             name: "ShionUITests",

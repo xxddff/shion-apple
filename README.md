@@ -1,19 +1,25 @@
 # Shion for Apple (`shion-apple`)
 
-面向 **Shion Agent Protocol (`v1.0`)** 的 **Swift 6 + SwiftUI 全平台原生客户端**（支持 macOS 14+ 与 iOS / iPadOS 17+）。
+基于 Swift 6.2 和 SwiftUI 的 macOS、iOS 与 iPadOS 原生客户端。当前 [Package.swift](Package.swift) 和 [工程配置](project.yml) 的部署目标均为 26.0。
 
-本项目定位为轻量级、零 Electron 依赖的纯原生协议渲染器与系统级交互终端（常驻内存 `< 60 MB`），严格遵循 Swift 6 并发安全模型（`Sendable`、`actor`、`@MainActor @Observable`）：
+## 会话与上下文
 
-- **macOS 原生桌面体验**：菜单栏状态驻留（`MenuBarExtra`）、`Option+Space` 全局快捷键呼出的毛玻璃无边框随手问浮窗（`NSPanel` + `NSVisualEffectView`），以及三栏式 `NavigationSplitView` 主工作区（**收件箱卡片与一键撤回**、**多分支会话与多模型并排对比**、**长周期盯梢与参考资料架**）。
-- **iOS / iPadOS 全功能移动终端**：与桌面端共享核心 SwiftUI 视图层（紧凑屏幕自动适配三标签 `TabView`，iPadOS 保持三栏分屏），内置系统级分享扩展（**Share Extension**，支持语音录音、文档与链接的 `16 MB` 流式分片上传）与可交互远程推送通知扩展（**APNs Notification Service Extension** + `UNNotificationCategory`），借助 App Group 共享钥匙串（`group.org.shion.shared`）在锁屏后台直连 REST 接口完成卡片审批或静默操作撤回。
-- **契约驱动强类型通信**：所有网络信封与业务状态模型均由权威契约 [`protocol/shion-protocol.schema.json`](protocol/shion-protocol.schema.json)（JSON Schema Draft 2020-12）零依赖自动生成为 `Codable, Sendable, Equatable` Swift 类型，支持基于单调递增游标（`last_event_cursor`）的 WebSocket 断线自动追帧回放。
-- **原生多语言国际化（`zh-Hans` / `ja` / `en`）**：内置标准 `.lproj/Localizable.strings` 资源包（**简体中文 `zh-Hans`**、**日本語 `ja`**、**English `en`**），开箱自动识别 macOS / iOS 系统语言偏好（`跟随系统`），同时支持在连接设置页、顶部工具栏地球仪菜单及 macOS 菜单栏中**零重启实时切换界面语言**，并通过共享 App Group `UserDefaults` 同步至 Share Extension 与 Notification Service Extension。
+在 Mac 上按 Option + Space 即可提问。浮窗标题菜单可以选择下一条消息的目标，也能手动新建。工作区支持插问返回、分支切换和多模型对比。需要确认归属时，问题先留在本机，选择讨论后才写入该讨论。
+
+- 在撰写区打开「管理上下文」，为下一轮选择讨论摘要、指定的消息原文、文件或洞察。固定来源在后续轮次持续可用，关联只增加导航入口。
+- 展开每轮的来源详情，查看实际接入模型、引入原因、加载范围、有效期和缓存用量。需要时可以预览来源的当前版本。屏蔽只约束当前分支的后续读取。
+- 从资料与洞察的关联讨论进入对应分支。Mac 浮窗在激活前读取扩展提供的上下文候选，用户选中后才随消息发送。
+- 与同一版本的服务端配套使用。新增模型和事件使用共享的枚举类型，旧客户端可能无法解码新版欢迎信息。服务端通过 `context_routing` 声明路由和来源管理能力。
+
+相关代码位于 [路由与关联状态](Sources/ShionKit/ShionConversationRouting.swift)、[上下文界面](Sources/ShionUI/ConversationContextViews.swift) 和 [共享协议](protocol/shion-protocol.schema.json)。简体中文、日语和英语文案由 [String Catalog](Sources/ShionKit/Resources/Localizable.xcstrings) 维护。
+
+通过 `swift test --filter ConversationWireTests` 可离线回放服务端生成的合成样本，检查插问返回、来源记录、对比分栏和历史恢复。
 
 ---
 
 ## 下载与直接安装（无需本地编译）
 
-macOS 用户（支持 **macOS 14.0 Sonoma 及更高版本**，原生兼容 **Apple Silicon M1/M2/M3/M4** 与 Intel 架构）无需安装 Xcode，可直接下载预编译好的原生安装包开箱使用：
+macOS 用户（支持 **macOS 26.0 及更高版本**，原生兼容 **Apple Silicon M1/M2/M3/M4** 与 Intel 架构）无需安装 Xcode，可直接下载预编译好的原生安装包开箱使用：
 
 1. **下载安装包**：前往 **[GitHub Releases](https://github.com/xxddff/shion-apple/releases)** 页面，下载最新版本的 **`ShionMac.dmg`**（推荐拖拽镜像包）或 **`ShionMac-macOS.zip`**（便携压缩包）。
 2. **安装至应用程序目录**：双击打开 `ShionMac.dmg`，将窗口中的 **`ShionMac.app`** 拖拽至右侧 **`Applications`（应用程序）** 文件夹（若下载 `ShionMac-macOS.zip`，双击解压后将 `ShionMac.app` 拖入 `/Applications`）。
@@ -40,12 +46,12 @@ shion-apple/
 │   └── shion-protocol.schema.json        # 权威通信协议契约 (JSON Schema Draft 2020-12, v1.0)
 ├── scripts/
 │   └── codegen_swift.py                  # 零第三方依赖 Swift 6 Codable/Sendable 代码生成器
-├── Package.swift                         # Swift 6.0 Package 定义 (库与测试 Target)
+├── Package.swift                         # Swift 6.2 Package 定义 (库与测试 Target)
 ├── project.yml                           # XcodeGen 多平台应用与扩展工程规范
 ├── Sources/
 │   ├── ShionProtocol/                    # 自动生成的强类型协议模型 (GeneratedProtocol.swift)
 │   ├── ShionKit/                         # WebSocket/REST 传输层、App Group 钥匙串、状态归约器、多语言引擎与扩展支撑层
-│   │   └── Resources/{en,zh-Hans,ja}.lproj/Localizable.strings
+│   │   └── Resources/Localizable.xcstrings
 │   └── ShionUI/                          # macOS / iOS / iPadOS 跨平台共享 SwiftUI 界面组件与实时语言切换器
 ├── Apps/
 │   ├── Entitlements/                     # 正式证书签名模板 (ShionMac / ShionIOS / Share & Notification Extensions)
@@ -77,7 +83,7 @@ python3 scripts/codegen_swift.py --check
 
 ## 本地构建与测试指南
 
-环境要求：**macOS 14.0+**、**Xcode 16.0+**（Swift 6.0 工具链）以及可选的 **[XcodeGen](https://github.com/yonaskolb/XcodeGen)**（用于生成多 Target `.xcodeproj`）。
+环境要求：**macOS 26.0+**、**Xcode 26.0+**（Swift 6.2 工具链）以及可选的 **[XcodeGen](https://github.com/yonaskolb/XcodeGen)**（用于生成多 Target `.xcodeproj`）。
 
 ### 1. Swift Package 编译与单元测试
 

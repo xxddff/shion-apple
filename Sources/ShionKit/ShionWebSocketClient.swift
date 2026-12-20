@@ -123,7 +123,8 @@ public actor ShionWebSocketClient {
     private nonisolated static func shouldPersistCursor(for env: ServerEnvelope) -> Bool {
         guard env.type == .threadStream else { return true }
         guard let stream = try? env.payload.decodeModel(ThreadStreamPayload.self) else { return false }
-        return stream.eventKind != .textDelta && stream.eventKind != .thinkingDelta
+        return stream.eventKind != .textDelta && stream.eventKind != .thinkingDelta &&
+            stream.eventKind != .contextUpdated && stream.eventKind != .turnFailed
     }
 
     public func updateApnsToken(_ token: String?, environment: ClientHelloPayloadApnsEnvironment? = nil) {

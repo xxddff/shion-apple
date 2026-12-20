@@ -1,0 +1,693 @@
+{
+  "bootstrap": {
+    "welcome": {
+      "presence": "idle",
+      "pending_card_count": 0,
+      "active_watch_count": 0,
+      "recent_undoable_count": 0,
+      "insight_count": 0,
+      "library_file_count": 0,
+      "context_routing": true,
+      "models": [
+        {
+          "slot_id": "auto",
+          "display_name": "Auto",
+          "provider": "openai_codex",
+          "available": true
+        },
+        {
+          "slot_id": "gpt-codex",
+          "display_name": "GPT Codex (OpenAI Subscription)",
+          "provider": "openai_codex",
+          "available": true
+        },
+        {
+          "slot_id": "gpt-6.3-astra",
+          "display_name": "GPT 6.3 Astra (OpenAI Subscription)",
+          "provider": "openai_codex",
+          "available": true
+        },
+        {
+          "slot_id": "gemini-api",
+          "display_name": "Gemini 4 Neon (Google API)",
+          "provider": "google_api",
+          "available": true
+        },
+        {
+          "slot_id": "claude-opus",
+          "display_name": "Claude Opus (Claude Code Subscription)",
+          "provider": "anthropic_acp",
+          "available": true
+        },
+        {
+          "slot_id": "claude-sonnet",
+          "display_name": "Claude Sonnet (Claude Code Subscription)",
+          "provider": "anthropic_acp",
+          "available": true
+        },
+        {
+          "slot_id": "gemini-neon",
+          "display_name": "Gemini 4 Neon (Antigravity ACP)",
+          "provider": "google_acp",
+          "available": true
+        },
+        {
+          "slot_id": "gemini-carbon",
+          "display_name": "Gemini 4 Carbon (Antigravity ACP)",
+          "provider": "google_acp",
+          "available": true
+        },
+        {
+          "slot_id": "gemini-hydrogen",
+          "display_name": "Gemini 4 Hydrogen (Antigravity ACP)",
+          "provider": "google_acp",
+          "available": true
+        },
+        {
+          "slot_id": "azure-triage",
+          "display_name": "Azure OpenAI Triage",
+          "provider": "azure_api",
+          "available": true
+        }
+      ],
+      "extensions": []
+    },
+    "threads": [
+      {
+        "thread_id": "thr_fbd35511-60c",
+        "mode": "pinned",
+        "primary_model": "gpt-6.3-astra",
+        "title": "Research",
+        "domain": "general",
+        "active_branch_id": "main",
+        "branches": [
+          {
+            "branch_id": "main",
+            "label": "main",
+            "head_entry_id": "dab2f3f2",
+            "abstract": "Stable question"
+          }
+        ],
+        "updated_at": "2026-12-20T16:15:58.153Z"
+      }
+    ],
+    "insights": [],
+    "library_files": [],
+    "audits": [],
+    "cards": [],
+    "watches": [],
+    "documents": [],
+    "extension_panels": []
+  },
+  "events": [
+    {
+      "v": "1.0",
+      "cursor": "9",
+      "timestamp": "2026-12-20T16:15:58.154Z",
+      "type": "thread.updated",
+      "payload": {
+        "thread_id": "thr_a7572fc3-830",
+        "mode": "pinned",
+        "return_to": {
+          "thread_id": "thr_fbd35511-60c",
+          "branch_id": "main",
+          "entry_id": "dab2f3f2"
+        },
+        "primary_model": "gemini-api",
+        "title": "Travel",
+        "domain": "general",
+        "active_branch_id": "main",
+        "branches": [
+          {
+            "branch_id": "main",
+            "label": "main",
+            "head_entry_id": "root"
+          }
+        ],
+        "updated_at": "2026-12-20T16:15:58.154Z"
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "10",
+      "timestamp": "2026-12-20T16:15:58.154Z",
+      "type": "server.presence",
+      "payload": {
+        "presence": "working",
+        "status_line": "Running gemini-api"
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "11",
+      "timestamp": "2026-12-20T16:15:58.157Z",
+      "type": "thread.stream",
+      "payload": {
+        "thread_id": "thr_a7572fc3-830",
+        "branch_id": "main",
+        "turn_id": "turn_7f9fea59-7ffc-4dc6-990c-2c3413936888",
+        "model_id": "gemini-api",
+        "event_kind": "context_updated",
+        "context_receipt": {
+          "turn_id": "turn_7f9fea59-7ffc-4dc6-990c-2c3413936888",
+          "model_id": "gemini-api",
+          "provider": "shion-mock",
+          "model": "gemini-api",
+          "calls": 1,
+          "items": []
+        }
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "12",
+      "timestamp": "2026-12-20T16:15:58.157Z",
+      "type": "thread.stream",
+      "payload": {
+        "thread_id": "thr_a7572fc3-830",
+        "branch_id": "main",
+        "turn_id": "turn_7f9fea59-7ffc-4dc6-990c-2c3413936888",
+        "model_id": "gemini-api",
+        "event_kind": "text_delta",
+        "delta": "Result via gemin"
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "13",
+      "timestamp": "2026-12-20T16:15:58.157Z",
+      "type": "thread.stream",
+      "payload": {
+        "thread_id": "thr_a7572fc3-830",
+        "branch_id": "main",
+        "turn_id": "turn_7f9fea59-7ffc-4dc6-990c-2c3413936888",
+        "model_id": "gemini-api",
+        "event_kind": "text_delta",
+        "delta": "i-api"
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "14",
+      "timestamp": "2026-12-20T16:15:58.157Z",
+      "type": "thread.stream",
+      "payload": {
+        "thread_id": "thr_a7572fc3-830",
+        "branch_id": "main",
+        "turn_id": "turn_7f9fea59-7ffc-4dc6-990c-2c3413936888",
+        "model_id": "gemini-api",
+        "event_kind": "turn_complete",
+        "delta": "Result via gemini-api",
+        "entry_id": "6116228a",
+        "context_receipt": {
+          "turn_id": "turn_7f9fea59-7ffc-4dc6-990c-2c3413936888",
+          "model_id": "gemini-api",
+          "provider": "shion-mock",
+          "model": "gemini-api",
+          "calls": 1,
+          "items": [],
+          "input_tokens": 1741,
+          "output_tokens": 6,
+          "cache_read_tokens": 0,
+          "elapsed_ms": 2
+        }
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "15",
+      "timestamp": "2026-12-20T16:15:58.157Z",
+      "type": "thread.updated",
+      "payload": {
+        "thread_id": "thr_a7572fc3-830",
+        "mode": "pinned",
+        "return_to": {
+          "thread_id": "thr_fbd35511-60c",
+          "branch_id": "main",
+          "entry_id": "dab2f3f2"
+        },
+        "primary_model": "gemini-api",
+        "title": "Travel",
+        "domain": "general",
+        "active_branch_id": "main",
+        "branches": [
+          {
+            "branch_id": "main",
+            "label": "main",
+            "head_entry_id": "6116228a",
+            "abstract": "Talk separately"
+          }
+        ],
+        "updated_at": "2026-12-20T16:15:58.157Z"
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "16",
+      "timestamp": "2026-12-20T16:15:58.157Z",
+      "type": "server.presence",
+      "payload": {
+        "presence": "idle"
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "17",
+      "timestamp": "2026-12-20T16:15:58.160Z",
+      "type": "thread.updated",
+      "payload": {
+        "thread_id": "thr_fbd35511-60c",
+        "mode": "pinned",
+        "primary_model": "gpt-6.3-astra",
+        "title": "Research",
+        "domain": "general",
+        "active_branch_id": "main",
+        "branches": [
+          {
+            "branch_id": "main",
+            "label": "main",
+            "head_entry_id": "dab2f3f2",
+            "abstract": "Stable question",
+            "bindings": [
+              {
+                "source": {
+                  "kind": "thread",
+                  "source_id": "thr_a7572fc3-830",
+                  "branch_id": "main"
+                },
+                "label": "Travel",
+                "linked_by": "user"
+              }
+            ]
+          }
+        ],
+        "updated_at": "2026-12-20T16:15:58.153Z"
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "18",
+      "timestamp": "2026-12-20T16:15:58.160Z",
+      "type": "server.presence",
+      "payload": {
+        "presence": "working",
+        "status_line": "Running gpt-6.3-astra, gemini-api"
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "19",
+      "timestamp": "2026-12-20T16:15:58.165Z",
+      "type": "thread.stream",
+      "payload": {
+        "thread_id": "thr_fbd35511-60c",
+        "branch_id": "main",
+        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
+        "model_id": "gpt-6.3-astra",
+        "event_kind": "context_updated",
+        "context_receipt": {
+          "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
+          "model_id": "gpt-6.3-astra",
+          "provider": "shion-mock",
+          "model": "gpt-6.3-astra",
+          "calls": 1,
+          "items": [
+            {
+              "reference": {
+                "source": {
+                  "kind": "snapshot",
+                  "source_id": "mac:x"
+                },
+                "level": "excerpt"
+              },
+              "label": "Article",
+              "reason": "snapshot",
+              "origin": "user",
+              "lifetime": "turn",
+              "state": "sent",
+              "chars": 15,
+              "resolvable": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "20",
+      "timestamp": "2026-12-20T16:15:58.166Z",
+      "type": "thread.stream",
+      "payload": {
+        "thread_id": "thr_fbd35511-60c",
+        "branch_id": "main",
+        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
+        "model_id": "gemini-api",
+        "event_kind": "context_updated",
+        "context_receipt": {
+          "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
+          "model_id": "gemini-api",
+          "provider": "shion-mock",
+          "model": "gemini-api",
+          "calls": 1,
+          "items": [
+            {
+              "reference": {
+                "source": {
+                  "kind": "snapshot",
+                  "source_id": "mac:x"
+                },
+                "level": "excerpt"
+              },
+              "label": "Article",
+              "reason": "snapshot",
+              "origin": "user",
+              "lifetime": "turn",
+              "state": "sent",
+              "chars": 15,
+              "resolvable": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "21",
+      "timestamp": "2026-12-20T16:15:58.166Z",
+      "type": "thread.stream",
+      "payload": {
+        "thread_id": "thr_fbd35511-60c",
+        "branch_id": "main",
+        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
+        "model_id": "gpt-6.3-astra",
+        "event_kind": "text_delta",
+        "delta": "Result via g"
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "22",
+      "timestamp": "2026-12-20T16:15:58.166Z",
+      "type": "thread.stream",
+      "payload": {
+        "thread_id": "thr_fbd35511-60c",
+        "branch_id": "main",
+        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
+        "model_id": "gemini-api",
+        "event_kind": "text_delta",
+        "delta": "Result via gemini-ap"
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "23",
+      "timestamp": "2026-12-20T16:15:58.166Z",
+      "type": "thread.stream",
+      "payload": {
+        "thread_id": "thr_fbd35511-60c",
+        "branch_id": "main",
+        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
+        "model_id": "gpt-6.3-astra",
+        "event_kind": "text_delta",
+        "delta": "pt-6.3-astra"
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "24",
+      "timestamp": "2026-12-20T16:15:58.166Z",
+      "type": "thread.stream",
+      "payload": {
+        "thread_id": "thr_fbd35511-60c",
+        "branch_id": "main",
+        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
+        "model_id": "gemini-api",
+        "event_kind": "text_delta",
+        "delta": "i"
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "25",
+      "timestamp": "2026-12-20T16:15:58.167Z",
+      "type": "thread.stream",
+      "payload": {
+        "thread_id": "thr_fbd35511-60c",
+        "branch_id": "main",
+        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
+        "model_id": "gpt-6.3-astra",
+        "event_kind": "turn_complete",
+        "delta": "Result via gpt-6.3-astra",
+        "entry_id": "7bf39630",
+        "context_receipt": {
+          "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
+          "model_id": "gpt-6.3-astra",
+          "provider": "shion-mock",
+          "model": "gpt-6.3-astra",
+          "calls": 1,
+          "items": [
+            {
+              "reference": {
+                "source": {
+                  "kind": "snapshot",
+                  "source_id": "mac:x"
+                },
+                "level": "excerpt"
+              },
+              "label": "Article",
+              "reason": "snapshot",
+              "origin": "user",
+              "lifetime": "turn",
+              "state": "sent",
+              "chars": 15,
+              "resolvable": false
+            }
+          ],
+          "input_tokens": 481,
+          "output_tokens": 6,
+          "cache_read_tokens": 0,
+          "elapsed_ms": 2
+        }
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "26",
+      "timestamp": "2026-12-20T16:15:58.167Z",
+      "type": "thread.stream",
+      "payload": {
+        "thread_id": "thr_fbd35511-60c",
+        "branch_id": "main",
+        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
+        "model_id": "gemini-api",
+        "event_kind": "turn_complete",
+        "delta": "Result via gemini-api",
+        "entry_id": "7bf39630",
+        "context_receipt": {
+          "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
+          "model_id": "gemini-api",
+          "provider": "shion-mock",
+          "model": "gemini-api",
+          "calls": 1,
+          "items": [
+            {
+              "reference": {
+                "source": {
+                  "kind": "snapshot",
+                  "source_id": "mac:x"
+                },
+                "level": "excerpt"
+              },
+              "label": "Article",
+              "reason": "snapshot",
+              "origin": "user",
+              "lifetime": "turn",
+              "state": "sent",
+              "chars": 15,
+              "resolvable": false
+            }
+          ],
+          "input_tokens": 478,
+          "output_tokens": 6,
+          "cache_read_tokens": 0,
+          "elapsed_ms": 2
+        }
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "27",
+      "timestamp": "2026-12-20T16:15:58.167Z",
+      "type": "thread.updated",
+      "payload": {
+        "thread_id": "thr_fbd35511-60c",
+        "mode": "pinned",
+        "primary_model": "gpt-6.3-astra",
+        "title": "Research",
+        "domain": "general",
+        "active_branch_id": "main",
+        "branches": [
+          {
+            "branch_id": "main",
+            "label": "main",
+            "head_entry_id": "7bf39630",
+            "abstract": "Compare",
+            "bindings": [
+              {
+                "source": {
+                  "kind": "thread",
+                  "source_id": "thr_a7572fc3-830",
+                  "branch_id": "main"
+                },
+                "label": "Travel",
+                "linked_by": "user"
+              }
+            ]
+          }
+        ],
+        "updated_at": "2026-12-20T16:15:58.167Z",
+        "pinned_consensus_summary": "### Multi-Model Comparison (gpt-6.3-astra vs gemini-api)\n- **gpt-6.3-astra**: Result via gpt-6.3-astra\n- **gemini-api**: Result via gemini-api"
+      }
+    },
+    {
+      "v": "1.0",
+      "cursor": "28",
+      "timestamp": "2026-12-20T16:15:58.167Z",
+      "type": "server.presence",
+      "payload": {
+        "presence": "idle"
+      }
+    }
+  ],
+  "entries": {
+    "thread_id": "thr_fbd35511-60c",
+    "branch_id": "main",
+    "entries": [
+      {
+        "entry_id": "35e23886",
+        "parent_entry_id": "00d2ec17",
+        "role": "user",
+        "content": "Stable question",
+        "created_at": "2026-12-20T16:15:58.148Z"
+      },
+      {
+        "entry_id": "dab2f3f2",
+        "parent_entry_id": "35e23886",
+        "role": "assistant",
+        "content": "Result via gpt-6.3-astra",
+        "model_id": "gpt-6.3-astra",
+        "context_receipts": [
+          {
+            "turn_id": "turn_110a0e66-8508-4977-b601-a9b58ac68a80",
+            "model_id": "gpt-6.3-astra",
+            "provider": "shion-mock",
+            "model": "gpt-6.3-astra",
+            "calls": 1,
+            "items": [],
+            "input_tokens": 1744,
+            "output_tokens": 6,
+            "cache_read_tokens": 0,
+            "elapsed_ms": 7
+          }
+        ],
+        "created_at": "2026-12-20T16:15:58.152Z"
+      },
+      {
+        "entry_id": "cb5330e7",
+        "parent_entry_id": "dab2f3f2",
+        "role": "user",
+        "content": "Compare",
+        "created_at": "2026-12-20T16:15:58.167Z"
+      },
+      {
+        "entry_id": "7bf39630",
+        "parent_entry_id": "cb5330e7",
+        "role": "assistant",
+        "content": "### Multi-Model Comparison (gpt-6.3-astra vs gemini-api)\n- **gpt-6.3-astra**: Result via gpt-6.3-astra\n- **gemini-api**: Result via gemini-api",
+        "model_id": "gpt-6.3-astra",
+        "context_receipts": [
+          {
+            "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
+            "model_id": "gpt-6.3-astra",
+            "provider": "shion-mock",
+            "model": "gpt-6.3-astra",
+            "calls": 1,
+            "items": [
+              {
+                "reference": {
+                  "source": {
+                    "kind": "snapshot",
+                    "source_id": "mac:x"
+                  },
+                  "level": "excerpt"
+                },
+                "label": "Article",
+                "reason": "snapshot",
+                "origin": "user",
+                "lifetime": "turn",
+                "state": "sent",
+                "chars": 15,
+                "resolvable": false
+              }
+            ],
+            "input_tokens": 481,
+            "output_tokens": 6,
+            "cache_read_tokens": 0,
+            "elapsed_ms": 2
+          },
+          {
+            "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
+            "model_id": "gemini-api",
+            "provider": "shion-mock",
+            "model": "gemini-api",
+            "calls": 1,
+            "items": [
+              {
+                "reference": {
+                  "source": {
+                    "kind": "snapshot",
+                    "source_id": "mac:x"
+                  },
+                  "level": "excerpt"
+                },
+                "label": "Article",
+                "reason": "snapshot",
+                "origin": "user",
+                "lifetime": "turn",
+                "state": "sent",
+                "chars": 15,
+                "resolvable": false
+              }
+            ],
+            "input_tokens": 478,
+            "output_tokens": 6,
+            "cache_read_tokens": 0,
+            "elapsed_ms": 2
+          }
+        ],
+        "comparison": [
+          {
+            "model_id": "gpt-6.3-astra",
+            "text": "Result via gpt-6.3-astra"
+          },
+          {
+            "model_id": "gemini-api",
+            "text": "Result via gemini-api"
+          }
+        ],
+        "created_at": "2026-12-20T16:15:58.167Z"
+      }
+    ]
+  },
+  "route": {
+    "action": "resume",
+    "target": {
+      "thread_id": "thr_fbd35511-60c",
+      "branch_id": "main",
+      "entry_id": "7bf39630"
+    },
+    "reason": "return_to_parent"
+  },
+  "a": "thr_fbd35511-60c",
+  "b": "thr_a7572fc3-830"
+}

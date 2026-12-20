@@ -34,6 +34,8 @@ public final class QuickAskPanelController {
     public func refreshPanelLocalization() { panel?.title = ShionL10n.string("mac.quickask.panel_title", language: ShionLocaleManager.shared.resolvedLanguage) }
 
     public func showPanel() {
+        // Freeze extension-provided selections before Shion becomes frontmost.
+        store.reloadContextPills(pluginPills: ShionPluginRegistry.shared.aggregatedContextPills())
         let p = ensurePanel()
         refreshPanelLocalization()
         if !p.isVisible, let vf = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
@@ -42,7 +44,6 @@ public final class QuickAskPanelController {
         NSApp.activate(ignoringOtherApps: true)
         p.makeKeyAndOrderFront(nil)
         isVisible = true
-        store.reloadContextPills(pluginPills: ShionPluginRegistry.shared.aggregatedContextPills())
         store.requestQuickAskFocus()
     }
 

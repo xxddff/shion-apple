@@ -292,6 +292,31 @@ public struct ShionRESTClient: Sendable {
         try await request(ThreadEntriesResponse.self, url: config.threadEntriesURL(threadId: threadId, branchId: branchId))
     }
 
+    public func resolveContext(_ input: ContextRouteRequest) async throws -> ContextRoute {
+        let url = config.baseURL.appendingPathComponent("api/v1/threads/resolve")
+        return try await request(ContextRoute.self, url: url, method: "POST", body: input)
+    }
+
+    public func updateContext(threadId: String, change: ContextChange) async throws -> ThreadSummary {
+        let url = config.baseURL.appendingPathComponent("api/v1/threads")
+            .appendingPathComponent(threadId).appendingPathComponent("context")
+        return try await request(ThreadSummary.self, url: url, method: "POST", body: change)
+    }
+
+    public func findDiscussions(in location: ThreadLocation, query: String) async throws -> [ContextPreview] {
+        let url = config.baseURL.appendingPathComponent("api/v1/threads")
+            .appendingPathComponent(location.threadId).appendingPathComponent("context/search")
+        return try await request([ContextPreview].self, url: url, method: "POST",
+                                 body: ContextSearchRequest(branchId: location.branchId, query: query))
+    }
+
+    public func readContext(in location: ThreadLocation, reference: ContextReference) async throws -> ContextPreview {
+        let url = config.baseURL.appendingPathComponent("api/v1/threads")
+            .appendingPathComponent(location.threadId).appendingPathComponent("context/read")
+        return try await request(ContextPreview.self, url: url, method: "POST",
+                                 body: ContextReadRequest(branchId: location.branchId, reference: reference))
+    }
+
     @discardableResult
     public func resolveCard(_ payload: CardResolvePayload) async throws -> ShionCard? {
         let (data, resp) = try await executor.execute(config.authenticatedRequest(url: config.cardResolveURL(cardId: payload.cardId), method: "POST"), bodyData: try JSONEncoder().encode(payload))

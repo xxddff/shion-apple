@@ -83,6 +83,7 @@ public struct ThreadsWorkspaceView: View {
     @State private var showCompareBar = false
     @State private var compareSelection: [ModelSlotId] = []
     @State private var stagedAttachments: [AttachmentRef] = []
+    @State private var references: [ContextReference] = []
     @State private var isUploading = false
     @State private var uploadFraction = 0.0
     @State private var showFileImporter = false
@@ -116,6 +117,10 @@ public struct ThreadsWorkspaceView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if let thread = activeThread {
+                        DiscussionLinks(store: store, thread: thread, quick: false)
+                        ObjectDiscussions(store: store, source: ContextSource(kind: .thread, sourceId: thread.threadId, branchId: branchId))
+                    }
                     if let consensus = activeThread?.pinnedConsensusSummary, !consensus.isEmpty {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "pin.circle.fill").foregroundStyle(.indigo)
@@ -132,6 +137,7 @@ public struct ThreadsWorkspaceView: View {
                     } else {
                         ForEach(turns) { turn in
                             ConversationTurnCardView(turn: turn) { eid in forkFromEntryId = eid; showForkSheet = true }
+                            ContextTrail(store: store, turn: turn)
                         }
                     }
                 }
@@ -162,6 +168,11 @@ public struct ThreadsWorkspaceView: View {
             }
         }
         .navigationTitle(activeThread?.title ?? tr("workspace.section.conversation"))
+        .onChange(of: activeThread?.location.threadId) { _, _ in
+            references.removeAll()
+            primaryModel = activeThread?.primaryModel ?? .auto
+        }
+        .onChange(of: branchId) { _, _ in references.removeAll() }
         .task(id: "\(activeThread?.threadId ?? "none")::\(branchId)") {
             guard !isSnapshot, let thread = activeThread else { return }
             await store.loadThreadHistoryIfNeeded(threadId: thread.threadId, branchId: branchId)
@@ -227,6 +238,8 @@ public struct ThreadsWorkspaceView: View {
 
     private func composerArea(activeThread: ThreadSummary?, branchId: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            RouteChoiceView(store: store, quick: false)
+            if store.resolvingRoute { ProgressView().controlSize(.small) }
             ComposerContextPillBar(store: store)
             if showCompareBar {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -237,6 +250,7 @@ public struct ThreadsWorkspaceView: View {
                             Button { compareSelection = ShionCompareModelSelection.toggle(slot, in: compareSelection) } label: {
                                 Text(slot.shortLabel(in: lang)).font(.caption2.weight(sel ? .bold : .regular)).padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill(isActive: sel)
                             }.buttonStyle(.plain)
+                                .disabled(!sel && !store.models.isEmpty && !store.models.contains { $0.slotId == slot && $0.available })
                         }
                     }
                 }
@@ -257,7 +271,8 @@ public struct ThreadsWorkspaceView: View {
                 ProgressView(value: uploadFraction) { Text(ShionL10n.format("threads.uploading_tus", Int(uploadFraction * 100), language: lang)).font(.caption2) }
             }
             HStack(spacing: 8) {
-                ShionModelPicker(selection: $primaryModel)
+                ShionModelPicker(selection: $primaryModel, models: store.models)
+                ContextChooser(store: store, thread: activeThread, next: $references)
                 Button { showCompareBar.toggle() } label: {
                     Label(compareSelection.count > 1 ? ShionL10n.format("threads.comparing_count", compareSelection.count, language: lang) : tr("threads.compare_models"), systemImage: "rectangle.split.3x1").font(.caption)
                 }.buttonStyle(.bordered).controlSize(.small)
@@ -276,7 +291,8 @@ public struct ThreadsWorkspaceView: View {
                 }
                 Button { submit(activeThread: activeThread, branchId: branchId) } label: { Label(tr("threads.send"), systemImage: "arrow.up.circle.fill") }
                     .buttonStyle(.borderedProminent)
-                    .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && stagedAttachments.isEmpty)
+                    .disabled(store.resolvingRoute || store.routeQuestion != nil ||
+                              (promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && stagedAttachments.isEmpty))
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
@@ -296,14 +312,24 @@ public struct ThreadsWorkspaceView: View {
     }
     private func submit(activeThread: ThreadSummary?, branchId: String) {
         let content = promptText.trimmingCharacters(in: .whitespacesAndNewlines), atts = stagedAttachments.isEmpty ? nil : stagedAttachments
-        guard !content.isEmpty || atts != nil else { return }
-        promptText = ""; stagedAttachments = []
+        guard !store.resolvingRoute, store.routeQuestion == nil, !content.isEmpty || atts != nil else { return }
+        let refs = references
+        promptText = ""; stagedAttachments = []; references = []
         let cmp = compareSelection.count > 1 ? compareSelection : nil
         Task {
             do {
-                if let t = activeThread { try await store.sendPrompt(threadId: t.threadId, content: content, branchId: branchId, modelOverride: primaryModel, compareModels: cmp, attachments: atts) }
-                else { _ = try await store.createThread(mode: .pinned, title: String(content.prefix(42)), domain: .general, primaryModel: primaryModel, initialPrompt: content, attachments: atts) }
-            } catch { store.recordClientError(error) }
+                if let t = activeThread {
+                    try await store.submitRoutedPrompt(content: content, origin: .discussion, current: t, primaryModel: primaryModel,
+                        compareModels: cmp, attachments: atts, contextRefs: refs.isEmpty ? nil : refs)
+                } else {
+                    _ = try await store.createThread(mode: .pinned, title: String(content.prefix(42)), domain: .general,
+                        primaryModel: primaryModel, initialPrompt: content, attachments: atts, compareModels: cmp,
+                        contextRefs: refs.isEmpty ? nil : refs)
+                }
+            } catch {
+                if promptText.isEmpty { promptText = content; stagedAttachments = atts ?? []; references = refs }
+                store.recordClientError(error)
+            }
         }
     }
 }
@@ -481,7 +507,7 @@ public struct NewTopicComposerSheet: View {
                         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
                         let p = openingPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
                         onFinish()
-                        Task { do { _ = try await store.createThread(mode: .pinned, title: t.isEmpty ? nil : t, domain: domain, initialPrompt: p.isEmpty ? nil : p) } catch { store.recordClientError(error) } }
+                        Task { do { _ = try await store.createThread(mode: .pinned, title: t.isEmpty ? nil : t, domain: domain, initialPrompt: p.isEmpty ? nil : p, skipRecall: true) } catch { store.recordClientError(error) } }
                     }
                 }
             }

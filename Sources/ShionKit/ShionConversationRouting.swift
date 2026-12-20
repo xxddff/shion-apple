@@ -1,0 +1,151 @@
+import Foundation
+import ShionProtocol
+
+/// Held locally while a routing choice is unresolved. No chat message has been sent yet.
+public struct ShionRouteQuestion: Equatable, Sendable {
+    public let origin: ContextRouteRequestOrigin
+    public let content: String
+    public let choices: [ThreadLocation]
+    let model: ModelSlotId
+    let comparison: [ModelSlotId]?
+    let attachments: [AttachmentRef]?
+    let pills: [ContextAttachment]
+    let references: [ContextReference]?
+}
+
+extension ThreadSummary {
+    public var location: ThreadLocation {
+        let branch = branches?.first { $0.branchId == activeBranchId }
+        return ThreadLocation(threadId: threadId, branchId: activeBranchId, entryId: branch?.headEntryId)
+    }
+
+    public var activeBindings: [ContextBinding] {
+        branches?.first { $0.branchId == activeBranchId }?.bindings ?? []
+    }
+}
+
+extension ShionStore {
+    public var supportsRouting: Bool { serverWelcomeSummary?.contextRouting == true }
+
+    public func bindings(threadId: String, branchId: String) -> [ContextBinding] {
+        branches(for: threadId).first { $0.branchId == branchId }?.bindings ?? []
+    }
+
+    public func asides(of thread: ThreadSummary) -> [ThreadSummary] {
+        threads.filter { $0.returnTo?.threadId == thread.threadId && $0.returnTo?.branchId == thread.activeBranchId }
+    }
+
+    public func linkedDiscussions(for source: ContextSource) -> [ThreadLocation] {
+        threads.flatMap { thread in
+            (thread.branches ?? []).compactMap { branch -> ThreadLocation? in
+                guard branch.bindings?.contains(where: { $0.source == source && $0.linkedBy != nil }) == true else { return nil }
+                return ThreadLocation(threadId: thread.threadId, branchId: branch.branchId)
+            }
+        }
+    }
+
+    public func navigate(to location: ThreadLocation, quick: Bool = false) {
+        selectBranch(threadId: location.threadId, branchId: location.branchId)
+        if quick {
+            startFreshQuickAsk = false
+            activeScratchThreadId = location.threadId
+            quickTarget = location
+        } else {
+            focusThread(location.threadId)
+        }
+    }
+
+    public func automaticQuickAsk() {
+        startFreshQuickAsk = false
+        quickTarget = nil
+    }
+
+    public func changeContext(threadId: String, branchId: String, source: ContextSource, action: ContextChangeAction) async throws {
+        guard let rest = makeRESTClient() else { throw ShionWebSocketError.notConnected }
+        let change = ContextChange(branchId: branchId, source: source, action: action)
+        let updated = try await rest.updateContext(threadId: threadId, change: change)
+        guard updated.threadId == threadId else { throw ShionRESTError.invalidResponse }
+        upsertThread(updated)
+    }
+
+    public func submitRoutedPrompt(
+        content: String, origin: ContextRouteRequestOrigin, current: ThreadSummary?,
+        primaryModel: ModelSlotId, compareModels: [ModelSlotId]? = nil,
+        attachments: [AttachmentRef]? = nil, contextRefs: [ContextReference]? = nil
+    ) async throws {
+        guard !resolvingRoute, routeQuestion == nil else { throw ShionRESTError.invalidResponse }
+        resolvingRoute = true
+        defer { resolvingRoute = false }
+        let selected = selectedContextAttachments
+        let route: ContextRoute
+        if origin == .fresh {
+            route = ContextRoute(action: .create, reason: "explicit_new", skipRecall: true)
+        } else if origin == .quick, let quickTarget {
+            route = ContextRoute(action: .resume, reason: "manual", target: quickTarget)
+        } else if supportsRouting, let rest = makeRESTClient() {
+            if current?.threadId.hasPrefix("pending-") == true { throw ShionRESTError.invalidResponse }
+            // Only object IDs and the question go to the planner. Never send pill bodies.
+            let fileIds = (attachments?.map(\.attachmentId) ?? []) + (contextRefs ?? []).compactMap {
+                $0.source.kind == .library ? $0.source.sourceId : nil
+            }
+            route = try await rest.resolveContext(ContextRouteRequest(
+                origin: origin, content: content, current: current?.location,
+                fileIds: fileIds.isEmpty ? nil : Array(fileIds.prefix(12)), model: primaryModel
+            ))
+        } else if let current {
+            route = ContextRoute(action: .resume, reason: "legacy", target: current.location)
+        } else {
+            route = ContextRoute(action: .create, reason: "legacy")
+        }
+        let question = ShionRouteQuestion(
+            origin: origin, content: content, choices: route.choices ?? [],
+            model: primaryModel, comparison: compareModels, attachments: attachments,
+            pills: selected, references: contextRefs
+        )
+        if route.action == .clarify {
+            routeQuestion = question
+            return
+        }
+        try await deliver(question, route: route)
+    }
+
+    public func confirmRoute(_ location: ThreadLocation?) async throws {
+        guard let question = routeQuestion, !resolvingRoute else { return }
+        guard location == nil || question.choices.contains(where: { $0 == location }) else { throw ShionRESTError.invalidResponse }
+        resolvingRoute = true
+        defer { resolvingRoute = false }
+        let route = ContextRoute(action: location == nil ? .create : .resume, reason: "manual",
+                                 target: location, skipRecall: location == nil ? true : nil)
+        try await deliver(question, route: route)
+        routeQuestion = nil
+    }
+
+    private func deliver(_ message: ShionRouteQuestion, route: ContextRoute) async throws {
+        let quick = message.origin != .discussion
+        switch route.action {
+        case .resume:
+            guard let target = route.target, threads.contains(where: { $0.threadId == target.threadId }) else {
+                throw ShionRESTError.invalidResponse
+            }
+            navigate(to: target, quick: quick)
+            await loadThreadHistoryIfNeeded(threadId: target.threadId, branchId: target.branchId)
+            try await sendPrompt(
+                threadId: target.threadId, content: message.content, branchId: target.branchId,
+                modelOverride: message.model == .auto ? nil : message.model,
+                compareModels: message.comparison, attachments: message.attachments,
+                contextAttachments: message.pills, contextRefs: message.references, skipRecall: route.skipRecall
+            )
+            if quick { quickTarget = nil }
+        case .create, .aside:
+            _ = try await createThread(
+                mode: quick ? .scratch : .pinned, title: quick ? nil : String(message.content.prefix(48)),
+                primaryModel: message.model, initialPrompt: message.content, attachments: message.attachments,
+                contextAttachments: message.pills, compareModels: message.comparison,
+                returnTo: route.action == .aside ? route.target : nil,
+                contextRefs: message.references, skipRecall: route.skipRecall
+            )
+            if quick { startFreshQuickAsk = false }
+        case .clarify: throw ShionRESTError.invalidResponse
+        }
+    }
+}

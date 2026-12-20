@@ -122,6 +122,11 @@ final class ShionStoreReducerTests: XCTestCase {
         try await store.sendPrompt(threadId: "thr-pinned-topic", content: "With context")
         let onPrompt = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadPromptPayload.self)
         XCTAssertEqual(onPrompt.contextAttachments, [pill])
+        XCTAssertTrue(store.activeContextPillIds.isEmpty)
+        XCTAssertNil(store.turns(for: "thr-pinned-topic").last?.contextAttachments.first?.contentText)
+        try await store.sendPrompt(threadId: "thr-pinned-topic", content: "Next turn")
+        let nextPrompt = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadPromptPayload.self)
+        XCTAssertNil(nextPrompt.contextAttachments)
     }
 
     @MainActor

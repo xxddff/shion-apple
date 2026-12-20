@@ -118,6 +118,7 @@ public struct InsightsWorkspaceView: View {
                 }
             }
 
+            ObjectDiscussions(store: store, source: ContextSource(kind: .insight, sourceId: insight.insightId))
             Text(insight.summary).font(.body).foregroundStyle(.secondary)
             if let detail = insight.markdownDetail, !detail.isEmpty {
                 ShionMarkdownView(detail).padding(14).frame(maxWidth: .infinity, alignment: .leading).shionCardChrome(cornerRadius: 12)

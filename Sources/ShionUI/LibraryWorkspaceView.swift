@@ -218,6 +218,7 @@ public struct LibraryCitationReaderPane: View {
                 Button(role: .destructive) { Task { try? await store.deleteLibraryFile(fileId: file.fileId) } } label: { Image(systemName: "trash") }.buttonStyle(.bordered).controlSize(.small)
             }
 
+            ObjectDiscussions(store: store, source: ContextSource(kind: .library, sourceId: file.fileId))
             if let summary = file.summary, !summary.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(ShionL10n.string("library.summary_header", language: lang)).font(.caption2.weight(.bold)).foregroundStyle(.secondary)
