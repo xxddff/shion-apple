@@ -48,7 +48,7 @@ public struct InsightsWorkspaceView: View {
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 0) {
-                        ScrollView {
+                        ShionScrollArea {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(filteredInsights, id: \.insightId) { item in
                                     Button { store.selectedInsightId = item.insightId } label: { insightRow(item, isSelected: item.insightId == activeInsight?.insightId) }.buttonStyle(.plain)
@@ -56,9 +56,9 @@ public struct InsightsWorkspaceView: View {
                             }.padding(12)
                         }.frame(width: 310)
                         Divider()
-                        if let insight = activeInsight { ScrollView { insightDetailContent(insight).padding(20) } }
+                        if let insight = activeInsight { ShionScrollArea { insightDetailContent(insight).padding(20) } }
                     }
-                    ScrollView {
+                    ShionScrollArea {
                         VStack(alignment: .leading, spacing: 14) {
                             ForEach(filteredInsights, id: \.insightId) { item in
                                 Button { store.selectedInsightId = item.insightId } label: { insightRow(item, isSelected: item.insightId == activeInsight?.insightId) }.buttonStyle(.plain)

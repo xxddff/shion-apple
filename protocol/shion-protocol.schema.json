@@ -256,6 +256,56 @@
       "additionalProperties": false
     },
 
+    "FactKind": { "type": "string", "enum": ["standing", "exception", "proposal"] },
+    "FactVersion": {
+      "type": "object",
+      "required": ["revision", "kind", "value", "starts_on", "recorded_at"],
+      "properties": {
+        "revision": { "type": "integer" },
+        "kind": { "$ref": "#/$defs/FactKind" },
+        "value": { "type": "string" },
+        "starts_on": { "type": "string", "format": "date" },
+        "ends_on": { "type": "string", "format": "date" },
+        "recorded_at": { "type": "string" },
+        "source": { "$ref": "#/$defs/ThreadLocation" }
+      },
+      "additionalProperties": false
+    },
+    "PersonalFact": {
+      "type": "object",
+      "required": ["fact_id", "subject", "revision", "versions"],
+      "properties": {
+        "fact_id": { "type": "string" },
+        "subject": { "type": "string" },
+        "revision": { "type": "integer" },
+        "effective": { "$ref": "#/$defs/FactVersion" },
+        "versions": { "type": "array", "items": { "$ref": "#/$defs/FactVersion" } }
+      },
+      "additionalProperties": false
+    },
+    "FactUpdate": {
+      "type": "object",
+      "required": ["subject", "value", "kind", "expected_revision"],
+      "properties": {
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "value": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "kind": { "$ref": "#/$defs/FactKind" },
+        "expected_revision": { "type": "integer", "minimum": 0 },
+        "starts_on": { "type": "string", "format": "date" },
+        "ends_on": { "type": "string", "format": "date" },
+        "source": { "$ref": "#/$defs/ThreadLocation" },
+        "replaces_memory_id": { "type": "string", "maxLength": 1024 }
+      },
+      "additionalProperties": false
+    },
+    "MemoryExclusion": {
+      "type": "object",
+      "required": ["memory_id"],
+      "properties": {
+        "memory_id": { "type": "string", "maxLength": 1024 }
+      },
+      "additionalProperties": false
+    },
     "ThreadLocation": {
       "type": "object",
       "required": ["thread_id", "branch_id"],
@@ -371,6 +421,7 @@
         "model": { "type": "string" },
         "items": { "type": "array", "items": { "$ref": "#/$defs/ContextUse" } },
         "calls": { "type": "integer" },
+        "saved_subjects": { "type": "array", "items": { "type": "string" } },
         "input_tokens": { "type": "integer" },
         "cache_read_tokens": { "type": "integer" },
         "output_tokens": { "type": "integer" },

@@ -75,6 +75,26 @@ public struct ShionMarkdownView: View {
     }
 }
 
+/// ImageRenderer does not rasterize AppKit scroll content. Draw the same
+/// children in a clipped, top-aligned viewport during snapshot tests.
+struct ShionScrollArea<Content: View>: View {
+    @Environment(\.shionSnapshotRendering) private var isSnapshot
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        if isSnapshot {
+            GeometryReader { proxy in
+                content()
+                    .frame(width: proxy.size.width, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                    .clipped()
+            }
+        } else {
+            ScrollView { content() }
+        }
+    }
+}
+
 public enum ShionTheme {
     public static var cardSurface: Color { Color.primary.opacity(0.05) }
     public static var subtleBorder: Color { Color.primary.opacity(0.11) }

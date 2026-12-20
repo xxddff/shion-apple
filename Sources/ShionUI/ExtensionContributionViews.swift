@@ -359,7 +359,7 @@ public struct ExtensionPanelView: View {
     public var body: some View {
         let cap = store.extensions.first { $0.extId == extId }
         let panel = store.extensionPanels[extId]
-        ScrollView {
+        ShionScrollArea {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: cap?.iconSymbol ?? "puzzlepiece.extension.fill").font(.title2).foregroundStyle(Color.accentColor)

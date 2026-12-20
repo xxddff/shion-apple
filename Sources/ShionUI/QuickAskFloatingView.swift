@@ -107,7 +107,7 @@ public struct QuickAskFloatingView: View {
                     .buttonStyle(.borderedProminent).disabled(store.resolvingRoute || store.routeQuestion != nil || promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
-            ScrollView {
+            ShionScrollArea {
                 VStack(alignment: .leading, spacing: 10) {
                     if turns.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {

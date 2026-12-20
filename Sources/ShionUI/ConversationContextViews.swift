@@ -145,6 +145,7 @@ struct ContextChooser: View {
     @State private var showing = false
     @State private var search = ""
     @State private var matches: [ContextPreview] = []
+    @State private var showMemory = false
 
     private var sources: [SourceRow] {
         let chats = store.threads.filter { $0.threadId != thread?.threadId && !$0.threadId.hasPrefix("pending-") }.map {
@@ -169,6 +170,9 @@ struct ContextChooser: View {
             .sheet(isPresented: $showing) {
                 NavigationStack {
                     List {
+                        Button { showMemory = true } label: {
+                            Label(tr("memory.title"), systemImage: "brain")
+                        }.accessibilityIdentifier("shion.memory.open")
                         if !matches.isEmpty {
                             Section(tr("context.matches")) {
                                 ForEach(matches.indices, id: \.self) { i in
@@ -201,6 +205,7 @@ struct ContextChooser: View {
                         }
                     }
                     .navigationTitle(tr("context.manage"))
+                    .sheet(isPresented: $showMemory) { PersonalMemoryView(store: store, selectedSource: nil) }
                     .searchable(text: $search)
                     .task(id: search) {
                         matches = []
@@ -270,6 +275,7 @@ struct ContextTrail: View {
     let turn: ShionConversationTurn
     @Environment(\.shionLanguage) private var lang
     @State private var preview: ContextPreview?
+    @State private var memorySource: ContextSource?
     @State private var versionChanged = false
 
     var body: some View {
@@ -285,12 +291,18 @@ struct ContextTrail: View {
                         if receipt.recallUnavailable == true {
                             Label(tr("context.recall_unavailable"), systemImage: "exclamationmark.triangle")
                         }
+                        if let subjects = receipt.savedSubjects, !subjects.isEmpty {
+                            Text(ShionL10n.format("memory.saved", subjects.joined(separator: " · "), language: lang))
+                        }
                         ForEach(receipt.items.indices, id: \.self) { i in
                             detail(receipt.items[i])
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
             }.font(.caption)
+            .sheet(isPresented: Binding(get: { memorySource != nil }, set: { if !$0 { memorySource = nil } })) {
+                PersonalMemoryView(store: store, selectedSource: memorySource)
+            }
             .sheet(isPresented: Binding(get: { preview != nil }, set: { if !$0 { preview = nil } })) {
                 if let preview {
                     NavigationStack {
@@ -330,6 +342,9 @@ struct ContextTrail: View {
             }
             Spacer()
             Menu {
+                if item.reference.source.kind == .memory {
+                    Button(tr("memory.title")) { memorySource = item.reference.source }
+                }
                 if item.resolvable == true && item.state != .blocked {
                     Button(tr("context.preview")) {
                         guard let rest = store.makeRESTClient() else { return }

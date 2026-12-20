@@ -317,6 +317,30 @@ public struct ShionRESTClient: Sendable {
                                  body: ContextReadRequest(branchId: location.branchId, reference: reference))
     }
 
+    public func facts(on day: String? = nil) async throws -> [PersonalFact] {
+        var url = config.baseURL.appendingPathComponent("api/v1/facts")
+        if let day { url.append(queryItems: [URLQueryItem(name: "on", value: day)]) }
+        return try await request([PersonalFact].self, url: url)
+    }
+
+    public func saveFact(_ update: FactUpdate) async throws -> PersonalFact {
+        try await request(PersonalFact.self, url: config.baseURL.appendingPathComponent("api/v1/facts"), method: "POST", body: update)
+    }
+
+    private struct MemoryAcknowledgement: Decodable { let ok: Bool }
+
+    public func removeFact(_ fact: PersonalFact) async throws {
+        var url = config.baseURL.appendingPathComponent("api/v1/facts").appendingPathComponent(fact.factId)
+        url.append(queryItems: [URLQueryItem(name: "revision", value: String(fact.revision))])
+        guard try await request(MemoryAcknowledgement.self, url: url, method: "DELETE").ok else { throw ShionRESTError.invalidResponse }
+    }
+
+    public func excludeMemory(_ id: String) async throws {
+        let url = config.baseURL.appendingPathComponent("api/v1/facts/exclude")
+        guard try await request(MemoryAcknowledgement.self, url: url, method: "POST",
+                                body: MemoryExclusion(memoryId: id)).ok else { throw ShionRESTError.invalidResponse }
+    }
+
     @discardableResult
     public func resolveCard(_ payload: CardResolvePayload) async throws -> ShionCard? {
         let (data, resp) = try await executor.execute(config.authenticatedRequest(url: config.cardResolveURL(cardId: payload.cardId), method: "POST"), bodyData: try JSONEncoder().encode(payload))

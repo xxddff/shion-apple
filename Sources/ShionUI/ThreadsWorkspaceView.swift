@@ -13,7 +13,7 @@ public struct ThreadsSidebarColumnView: View {
 
     public var body: some View {
         if isSnapshot {
-            ScrollView {
+            ShionScrollArea {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(ShionThreadFilter.groupedByDomain(store.allThreads)) { group in
                         VStack(alignment: .leading, spacing: 6) {
@@ -118,7 +118,7 @@ public struct ThreadsWorkspaceView: View {
                 Divider()
             }
 
-            ScrollView {
+            ShionScrollArea {
                 VStack(alignment: .leading, spacing: 16) {
                     if let thread = activeThread {
                         DiscussionLinks(store: store, thread: thread, quick: false)
@@ -490,7 +490,7 @@ public struct ExtensionCapabilityReviewSheet: View {
 
     public var body: some View {
         NavigationStack {
-            ScrollView {
+            ShionScrollArea {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(card.title).font(.headline)
                     Text(card.summary).font(.subheadline).foregroundStyle(.secondary)

@@ -192,4 +192,34 @@ final class ConversationRoutingTests: XCTestCase {
         XCTAssertEqual(turns[0].orderedResponses.map(\.text), ["First answer", "Second answer"])
         XCTAssertTrue(turns[0].isMultiModelComparison)
     }
+
+    @MainActor func testVersionedMemoryUsesExplicitDateAndRevisionForCorrections() async throws {
+        let version = FactVersion(revision: 1, kind: .exception, value: "R-26", startsOn: "2026-08-16",
+                                  endsOn: "2026-08-16", recordedAt: "2026-08-01T10:00:00Z")
+        let item = PersonalFact(factId: "fact_a", subject: "読書会", revision: 1, effective: version, versions: [version])
+        let store = try store { request, data in
+            let url = try XCTUnwrap(request.url)
+            switch request.httpMethod {
+            case "GET":
+                XCTAssertEqual(url.query, "on=2026-08-16")
+                return try JSONEncoder().encode([item])
+            case "POST":
+                let draft = try JSONDecoder().decode(FactUpdate.self, from: XCTUnwrap(data))
+                XCTAssertEqual(draft.kind, .exception)
+                XCTAssertEqual(draft.expectedRevision, 0)
+                return try JSONEncoder().encode(item)
+            case "DELETE":
+                XCTAssertEqual(url.query, "revision=1")
+                XCTAssertEqual(url.lastPathComponent, item.factId)
+                return Data(#"{"ok":true}"#.utf8)
+            default: throw ShionRESTError.invalidResponse
+            }
+        }
+        let client = try XCTUnwrap(store.makeRESTClient())
+        let created = try await client.saveFact(FactUpdate(subject: item.subject, value: version.value,
+            kind: .exception, expectedRevision: 0, startsOn: version.startsOn, endsOn: version.endsOn))
+        let atDate = try await client.facts(on: version.startsOn)
+        XCTAssertEqual(atDate, [created])
+        try await client.removeFact(created)
+    }
 }

@@ -442,6 +442,111 @@ public struct McpAppResourceDescriptor: Codable, Sendable, Equatable {
     }
 }
 
+public enum FactKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case standing = "standing"
+    case exception = "exception"
+    case proposal = "proposal"
+}
+
+public struct FactVersion: Codable, Sendable, Equatable {
+    public let revision: Int
+    public let kind: FactKind
+    public let value: String
+    public let startsOn: String
+    public let endsOn: String?
+    public let recordedAt: String
+    public let source: ThreadLocation?
+
+    public init(revision: Int, kind: FactKind, value: String, startsOn: String, endsOn: String? = nil, recordedAt: String, source: ThreadLocation? = nil) {
+        self.revision = revision
+        self.kind = kind
+        self.value = value
+        self.startsOn = startsOn
+        self.endsOn = endsOn
+        self.recordedAt = recordedAt
+        self.source = source
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case revision = "revision"
+        case kind = "kind"
+        case value = "value"
+        case startsOn = "starts_on"
+        case endsOn = "ends_on"
+        case recordedAt = "recorded_at"
+        case source = "source"
+    }
+}
+
+public struct PersonalFact: Codable, Sendable, Equatable {
+    public let factId: String
+    public let subject: String
+    public let revision: Int
+    public let effective: FactVersion?
+    public let versions: [FactVersion]
+
+    public init(factId: String, subject: String, revision: Int, effective: FactVersion? = nil, versions: [FactVersion]) {
+        self.factId = factId
+        self.subject = subject
+        self.revision = revision
+        self.effective = effective
+        self.versions = versions
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case factId = "fact_id"
+        case subject = "subject"
+        case revision = "revision"
+        case effective = "effective"
+        case versions = "versions"
+    }
+}
+
+public struct FactUpdate: Codable, Sendable, Equatable {
+    public let subject: String
+    public let value: String
+    public let kind: FactKind
+    public let expectedRevision: Int
+    public let startsOn: String?
+    public let endsOn: String?
+    public let source: ThreadLocation?
+    public let replacesMemoryId: String?
+
+    public init(subject: String, value: String, kind: FactKind, expectedRevision: Int, startsOn: String? = nil, endsOn: String? = nil, source: ThreadLocation? = nil, replacesMemoryId: String? = nil) {
+        self.subject = subject
+        self.value = value
+        self.kind = kind
+        self.expectedRevision = expectedRevision
+        self.startsOn = startsOn
+        self.endsOn = endsOn
+        self.source = source
+        self.replacesMemoryId = replacesMemoryId
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case subject = "subject"
+        case value = "value"
+        case kind = "kind"
+        case expectedRevision = "expected_revision"
+        case startsOn = "starts_on"
+        case endsOn = "ends_on"
+        case source = "source"
+        case replacesMemoryId = "replaces_memory_id"
+    }
+}
+
+public struct MemoryExclusion: Codable, Sendable, Equatable {
+    public let memoryId: String
+
+    public init(memoryId: String) {
+        self.memoryId = memoryId
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case memoryId = "memory_id"
+    }
+}
+
 public struct ThreadLocation: Codable, Sendable, Equatable {
     public let threadId: String
     public let branchId: String
@@ -696,19 +801,21 @@ public struct ContextReceipt: Codable, Sendable, Equatable {
     public let model: String
     public let items: [ContextUse]
     public let calls: Int
+    public let savedSubjects: [String]?
     public let inputTokens: Int?
     public let cacheReadTokens: Int?
     public let outputTokens: Int?
     public let elapsedMs: Int?
     public let recallUnavailable: Bool?
 
-    public init(turnId: String, modelId: ModelSlotId, provider: String, model: String, items: [ContextUse], calls: Int, inputTokens: Int? = nil, cacheReadTokens: Int? = nil, outputTokens: Int? = nil, elapsedMs: Int? = nil, recallUnavailable: Bool? = nil) {
+    public init(turnId: String, modelId: ModelSlotId, provider: String, model: String, items: [ContextUse], calls: Int, savedSubjects: [String]? = nil, inputTokens: Int? = nil, cacheReadTokens: Int? = nil, outputTokens: Int? = nil, elapsedMs: Int? = nil, recallUnavailable: Bool? = nil) {
         self.turnId = turnId
         self.modelId = modelId
         self.provider = provider
         self.model = model
         self.items = items
         self.calls = calls
+        self.savedSubjects = savedSubjects
         self.inputTokens = inputTokens
         self.cacheReadTokens = cacheReadTokens
         self.outputTokens = outputTokens
@@ -723,6 +830,7 @@ public struct ContextReceipt: Codable, Sendable, Equatable {
         case model = "model"
         case items = "items"
         case calls = "calls"
+        case savedSubjects = "saved_subjects"
         case inputTokens = "input_tokens"
         case cacheReadTokens = "cache_read_tokens"
         case outputTokens = "output_tokens"

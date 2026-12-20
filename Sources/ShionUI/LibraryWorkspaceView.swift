@@ -49,7 +49,7 @@ public struct LibraryWorkspaceView: View {
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 0) {
-                        ScrollView {
+                        ShionScrollArea {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(filteredFiles, id: \.fileId) { f in
                                     Button { store.selectedLibraryFileId = f.fileId } label: { fileRow(f, isSelected: f.fileId == selectedFile?.fileId) }.buttonStyle(.plain)
@@ -61,7 +61,7 @@ public struct LibraryWorkspaceView: View {
                             LibraryCitationReaderPane(file: file, store: store) { quickLookURL = $0 }
                         }
                     }
-                    ScrollView {
+                    ShionScrollArea {
                         VStack(alignment: .leading, spacing: 12) {
                             ForEach(filteredFiles, id: \.fileId) { f in
                                 Button { store.selectedLibraryFileId = f.fileId } label: { fileRow(f, isSelected: f.fileId == selectedFile?.fileId) }.buttonStyle(.plain)
@@ -240,7 +240,7 @@ public struct LibraryCitationReaderPane: View {
             case .audio:
                 if !isSnapshot, let player { VideoPlayer(player: player).frame(height: 110).clipShape(RoundedRectangle(cornerRadius: 12)) }
                 if let transcript = file.transcriptMarkdown, !transcript.isEmpty {
-                    ScrollView {
+                    ShionScrollArea {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(ShionL10n.string("library.transcript_header", language: lang)).font(.caption.weight(.bold)).foregroundStyle(.secondary)
                             ShionMarkdownView(transcript)
@@ -250,7 +250,7 @@ public struct LibraryCitationReaderPane: View {
             default:
                 if isLoading { ProgressView(ShionL10n.string("library.loading_file", language: lang)) }
                 if let transcript = file.transcriptMarkdown, !transcript.isEmpty {
-                    ScrollView { ShionMarkdownView(transcript).padding(12) }.shionCardChrome(cornerRadius: 12)
+                    ShionScrollArea { ShionMarkdownView(transcript).padding(12) }.shionCardChrome(cornerRadius: 12)
                 } else if let url = localCachedURL {
                     Button { onOpenQuickLook(url) } label: { Label(ShionL10n.string("library.open_quicklook", language: lang), systemImage: "doc.viewfinder") }.buttonStyle(.borderedProminent)
                 }
