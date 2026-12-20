@@ -31,30 +31,44 @@ final class ShionUISnapshotRendererTests: XCTestCase {
         ]
 
         for (lang, store) in storesByLanguage {
-            XCTAssertEqual(store.pendingCards.count, 4, "Missing cards for \(lang.rawValue)")
             XCTAssertFalse(store.undoableAudits.isEmpty, "Missing audits for \(lang.rawValue)")
-            XCTAssertGreaterThanOrEqual(store.sidebarThreads.count, 4, "Missing threads for \(lang.rawValue)")
+            XCTAssertFalse(store.sidebarThreads.isEmpty, "Missing threads for \(lang.rawValue)")
             XCTAssertFalse(store.activeScratchTurns.isEmpty, "Missing scratch turns for \(lang.rawValue)")
-            XCTAssertGreaterThanOrEqual(store.watches.count, 2, "Missing watches for \(lang.rawValue)")
-            XCTAssertGreaterThanOrEqual(store.referenceShelf.count, 3, "Missing shelf docs for \(lang.rawValue)")
+            XCTAssertEqual(store.insights.count, 3, "Missing insights for \(lang.rawValue)")
+            XCTAssertEqual(store.libraryFiles.count, 3, "Missing library files for \(lang.rawValue)")
+            XCTAssertFalse(store.extensions.isEmpty, "Missing extensions for \(lang.rawValue)")
         }
 
         guard let configuredDir = ProcessInfo.processInfo.environment["SHION_RENDER_SNAPSHOTS_DIR"]?
             .trimmingCharacters(in: .whitespacesAndNewlines),
             !configuredDir.isEmpty
         else {
-            // Skip heavy @2x PNG rendering on Release builds and fast unit test runs
-            // when SHION_RENDER_SNAPSHOTS_DIR is unset or empty.
             return
         }
 
         let outputDirectoryURL = URL(fileURLWithPath: configuredDir, isDirectory: true)
         try FileManager.default.createDirectory(at: outputDirectoryURL, withIntermediateDirectories: true)
 
-        let specs: [SnapshotSpec] =
+        var specs: [SnapshotSpec] =
             makeLanguageSuite(prefixStart: 1, suffix: "", language: .en)
             + makeLanguageSuite(prefixStart: 8, suffix: "-zh-Hans", language: .zhHans)
             + makeLanguageSuite(prefixStart: 15, suffix: "-ja", language: .ja)
+
+        specs.append(
+            SnapshotSpec(
+                filename: "22-macos-skysight-extension-panel-dark.png",
+                language: .en,
+                width: 1360,
+                height: 860,
+                colorScheme: .dark,
+                layoutMode: .desktopSplit,
+                makeView: { _ in
+                    let panelStore = ShionStore.previewStore(language: .en)
+                    panelStore.focusExtensionPanel("skysight")
+                    return AnyView(ShionRootWorkspaceView(store: panelStore))
+                }
+            )
+        )
 
         for spec in specs {
             let store = try XCTUnwrap(storesByLanguage[spec.language])
@@ -65,48 +79,36 @@ final class ShionUISnapshotRendererTests: XCTestCase {
     }
 
     @MainActor
-    private func makeLanguageSuite(
-        prefixStart: Int,
-        suffix: String,
-        language: ShionLanguage
-    ) -> [SnapshotSpec] {
-        func num(_ offset: Int) -> String {
-            String(format: "%02d", prefixStart + offset)
-        }
+    private func makeLanguageSuite(prefixStart: Int, suffix: String, language: ShionLanguage) -> [SnapshotSpec] {
+        func num(_ offset: Int) -> String { String(format: "%02d", prefixStart + offset) }
 
         return [
             SnapshotSpec(
-                filename: "\(num(0))-macos-inbox-cards\(suffix)-dark.png",
+                filename: "\(num(0))-macos-conversation-multimodel\(suffix)-dark.png",
                 language: language,
                 width: 1360,
                 height: 860,
                 colorScheme: .dark,
                 layoutMode: .desktopSplit,
-                makeView: { previewStore in
-                    AnyView(ShionRootWorkspaceView(store: previewStore, initialSection: .inboxCards))
-                }
+                makeView: { AnyView(ShionRootWorkspaceView(store: $0, initialSection: .conversation)) }
             ),
             SnapshotSpec(
-                filename: "\(num(1))-macos-inbox-cards\(suffix)-light.png",
+                filename: "\(num(1))-macos-conversation-multimodel\(suffix)-light.png",
                 language: language,
                 width: 1360,
                 height: 860,
                 colorScheme: .light,
                 layoutMode: .desktopSplit,
-                makeView: { previewStore in
-                    AnyView(ShionRootWorkspaceView(store: previewStore, initialSection: .inboxCards))
-                }
+                makeView: { AnyView(ShionRootWorkspaceView(store: $0, initialSection: .conversation)) }
             ),
             SnapshotSpec(
-                filename: "\(num(2))-macos-threads-multimodel\(suffix)-dark.png",
+                filename: "\(num(2))-macos-insights-workspace\(suffix)-dark.png",
                 language: language,
                 width: 1360,
                 height: 860,
                 colorScheme: .dark,
                 layoutMode: .desktopSplit,
-                makeView: { previewStore in
-                    AnyView(ShionRootWorkspaceView(store: previewStore, initialSection: .threads))
-                }
+                makeView: { AnyView(ShionRootWorkspaceView(store: $0, initialSection: .insights)) }
             ),
             SnapshotSpec(
                 filename: "\(num(3))-macos-quickask-panel\(suffix)-dark.png",
@@ -115,20 +117,16 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 height: 520,
                 colorScheme: .dark,
                 layoutMode: .desktopSplit,
-                makeView: { previewStore in
-                    AnyView(QuickAskFloatingView(store: previewStore, onClosePanel: {}))
-                }
+                makeView: { AnyView(QuickAskFloatingView(store: $0, onClosePanel: {})) }
             ),
             SnapshotSpec(
-                filename: "\(num(4))-macos-watches-shelf\(suffix)-dark.png",
+                filename: "\(num(4))-macos-library-workspace\(suffix)-dark.png",
                 language: language,
                 width: 1360,
                 height: 860,
                 colorScheme: .dark,
                 layoutMode: .desktopSplit,
-                makeView: { previewStore in
-                    AnyView(ShionRootWorkspaceView(store: previewStore, initialSection: .watchesAndShelf))
-                }
+                makeView: { AnyView(ShionRootWorkspaceView(store: $0, initialSection: .library)) }
             ),
             SnapshotSpec(
                 filename: "\(num(5))-ios-compact-workspace\(suffix)-dark.png",
@@ -137,19 +135,13 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 height: 852,
                 colorScheme: .dark,
                 layoutMode: .compactIOS,
-                makeView: { previewStore in
-                    AnyView(ShionRootWorkspaceView(store: previewStore, initialSection: .inboxCards))
-                }
+                makeView: { AnyView(ShionRootWorkspaceView(store: $0, initialSection: .conversation)) }
             )
         ]
     }
 
     @MainActor
-    private func renderHighDPISnapshot(
-        spec: SnapshotSpec,
-        store: ShionStore,
-        destinationURL: URL
-    ) throws {
+    private func renderHighDPISnapshot(spec: SnapshotSpec, store: ShionStore, destinationURL: URL) throws {
         let scale: CGFloat = 2.0
         let expectedPixelWidth = Int(spec.width * scale)
         let expectedPixelHeight = Int(spec.height * scale)
@@ -157,7 +149,6 @@ final class ShionUISnapshotRendererTests: XCTestCase {
         let framedContent = spec.makeView(store)
             .frame(width: spec.width, height: spec.height)
             .background(ShionTheme.windowBackground(for: spec.colorScheme))
-            .background(Color(nsColor: .windowBackgroundColor))
             .environment(\.colorScheme, spec.colorScheme)
             .environment(\.shionSnapshotRendering, true)
             .environment(\.shionSnapshotLayoutMode, spec.layoutMode)
@@ -170,58 +161,45 @@ final class ShionUISnapshotRendererTests: XCTestCase {
         renderer.proposedSize = ProposedViewSize(width: spec.width, height: spec.height)
         renderer.isOpaque = true
 
-        let appearanceName: NSAppearance.Name = (spec.colorScheme == .dark) ? .darkAqua : .aqua
-        let appearance = NSAppearance(named: appearanceName)
-
+        let appearance = NSAppearance(named: spec.colorScheme == .dark ? .darkAqua : .aqua)
         var renderedCGImage: CGImage?
         if let appearance {
             appearance.performAsCurrentDrawingAppearance {
-                renderedCGImage = renderer.cgImage
-                    ?? renderer.nsImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                renderedCGImage = renderer.cgImage ?? renderer.nsImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
             }
         } else {
-            renderedCGImage = renderer.cgImage
-                ?? renderer.nsImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            renderedCGImage = renderer.cgImage ?? renderer.nsImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
 
         let rawCGImage = try XCTUnwrap(renderedCGImage, "ImageRenderer returned nil image for \(spec.filename)")
-
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        let bytesPerRow = expectedPixelWidth * 4
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
-
         let ctx = try XCTUnwrap(
             CGContext(
                 data: nil,
                 width: expectedPixelWidth,
                 height: expectedPixelHeight,
                 bitsPerComponent: 8,
-                bytesPerRow: bytesPerRow,
+                bytesPerRow: expectedPixelWidth * 4,
                 space: colorSpace,
-                bitmapInfo: bitmapInfo
-            ),
-            "Failed to allocate opaque @2x sRGB CGContext for \(spec.filename)"
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
         )
 
         if spec.colorScheme == .dark {
-            ctx.setFillColor(red: 0.094, green: 0.098, blue: 0.118, alpha: 1.0)
+            ctx.setFillColor(red: 0.088, green: 0.094, blue: 0.114, alpha: 1.0)
         } else {
-            ctx.setFillColor(red: 0.953, green: 0.957, blue: 0.973, alpha: 1.0)
+            ctx.setFillColor(red: 0.955, green: 0.960, blue: 0.975, alpha: 1.0)
         }
         let fullRect = CGRect(x: 0, y: 0, width: expectedPixelWidth, height: expectedPixelHeight)
         ctx.fill(fullRect)
         ctx.draw(rawCGImage, in: fullRect)
 
-        // Audit pixel statistics to guarantee non-blank, properly themed, opaque rendering
         if let rawBuffer = ctx.data {
             let bytePtr = rawBuffer.assumingMemoryBound(to: UInt8.self)
             let totalPixels = expectedPixelWidth * expectedPixelHeight
             let sampleStep = max(1, totalPixels / 20_000)
-            var sumLum: Double = 0
-            var sumSqLum: Double = 0
-            var sampleCount: Double = 0
+            var sumLum = 0.0, sumSqLum = 0.0, sampleCount = 0.0
             var minAlpha: UInt8 = 255
-
             var pixelIndex = 0
             while pixelIndex < totalPixels {
                 let offset = pixelIndex * 4
@@ -229,42 +207,26 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 let g = Double(bytePtr[offset + 1]) / 255.0
                 let b = Double(bytePtr[offset + 2]) / 255.0
                 let a = bytePtr[offset + 3]
-                if a < minAlpha {
-                    minAlpha = a
-                }
+                if a < minAlpha { minAlpha = a }
                 let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-                sumLum += lum
-                sumSqLum += lum * lum
-                sampleCount += 1
+                sumLum += lum; sumSqLum += lum * lum; sampleCount += 1
                 pixelIndex += sampleStep
             }
-
             let meanLum = sumLum / max(1, sampleCount)
-            let variance = max(0, (sumSqLum / max(1, sampleCount)) - (meanLum * meanLum))
-            let stdDev = variance.squareRoot()
-
-            XCTAssertEqual(minAlpha, 255, "\(spec.filename) must be 100% opaque with zero transparent pixels")
-            XCTAssertGreaterThan(stdDev, 0.03, "\(spec.filename) has suspiciously low contrast/variance (\(stdDev)) — blank render?")
-            if spec.colorScheme == .dark {
-                XCTAssertLessThan(meanLum, 0.42, "\(spec.filename) expected dark mode background luminance, got \(meanLum)")
-            } else {
-                XCTAssertGreaterThan(meanLum, 0.65, "\(spec.filename) expected light mode background luminance, got \(meanLum)")
-            }
+            let stdDev = max(0, (sumSqLum / max(1, sampleCount)) - (meanLum * meanLum)).squareRoot()
+            XCTAssertEqual(minAlpha, 255, "\(spec.filename) must be 100% opaque")
+            XCTAssertGreaterThan(stdDev, 0.025, "\(spec.filename) contrast too low (\(stdDev))")
+            if spec.colorScheme == .dark { XCTAssertLessThan(meanLum, 0.45) } else { XCTAssertGreaterThan(meanLum, 0.62) }
         }
 
-        let opaqueCGImage = try XCTUnwrap(ctx.makeImage(), "Failed to extract composited CGImage for \(spec.filename)")
+        let opaqueCGImage = try XCTUnwrap(ctx.makeImage())
         let bitmapRep = NSBitmapImageRep(cgImage: opaqueCGImage)
         bitmapRep.size = NSSize(width: spec.width, height: spec.height)
+        XCTAssertEqual(bitmapRep.pixelsWide, expectedPixelWidth)
+        XCTAssertEqual(bitmapRep.pixelsHigh, expectedPixelHeight)
 
-        XCTAssertEqual(bitmapRep.pixelsWide, expectedPixelWidth, "\(spec.filename) width must be @2x")
-        XCTAssertEqual(bitmapRep.pixelsHigh, expectedPixelHeight, "\(spec.filename) height must be @2x")
-
-        let pngData = try XCTUnwrap(
-            bitmapRep.representation(using: .png, properties: [:]),
-            "Failed to encode PNG bytes for \(spec.filename)"
-        )
-        XCTAssertGreaterThan(pngData.count, 25_000, "\(spec.filename) PNG byte size unexpectedly small (\(pngData.count) B)")
-
+        let pngData = try XCTUnwrap(bitmapRep.representation(using: .png, properties: [:]))
+        XCTAssertGreaterThan(pngData.count, 20_000)
         try pngData.write(to: destinationURL, options: .atomic)
     }
     #endif

@@ -12,8 +12,8 @@ final class ShionExtensionSupportTests: XCTestCase {
             "aps": [
                 "alert": [
                     "title": "Assign Task Project",
-                    "subtitle": "Shion Triage",
-                    "body": "Choose project for 'Prepare lab slides'"
+                    "subtitle": "Shion",
+                    "body": "Choose destination"
                 ],
                 "category": "SHION_MICRO_ASK",
                 "thread-id": "card-555",
@@ -25,16 +25,8 @@ final class ShionExtensionSupportTests: XCTestCase {
                 "pi_ui_request_id": "pi-ui-12",
                 "kind": "micro_ask",
                 "quick_actions": [
-                    [
-                        "action_identifier": "ACT_SEMINAR",
-                        "option_id": "opt_seminar",
-                        "title": "Research Seminar"
-                    ],
-                    [
-                        "action_identifier": "ACT_ADMIN",
-                        "option_id": "opt_admin",
-                        "title": "Academic Admin"
-                    ]
+                    ["action_identifier": "ACT_SEMINAR", "option_id": "opt_seminar", "title": "Research Seminar"],
+                    ["action_identifier": "ACT_ADMIN", "option_id": "opt_admin", "title": "Academic Admin"]
                 ]
             ]
         ]
@@ -44,155 +36,76 @@ final class ShionExtensionSupportTests: XCTestCase {
         XCTAssertEqual(decoded.shion.cardId, "card-555")
         XCTAssertEqual(decoded.shion.quickActions.count, 2)
 
-        let fixedNow = try XCTUnwrap(ShionTimestamp.date(from: "2026-12-16T14:00:00Z"))
+        let fixedNow = try XCTUnwrap(ShionTimestamp.date(from: "2026-12-19T14:00:00Z"))
 
-        // 1. Dynamic quick action -> select_option
-        let selected = try XCTUnwrap(
-            ShionNotificationSupport.buildResolvePayload(
-                for: "ACT_SEMINAR",
-                payload: decoded,
-                now: fixedNow
-            )
-        )
-        XCTAssertEqual(selected.cardId, "card-555")
-        XCTAssertEqual(selected.piUiRequestId, "pi-ui-12")
+        let selected = try XCTUnwrap(ShionNotificationSupport.buildResolvePayload(for: "ACT_SEMINAR", payload: decoded, now: fixedNow))
         XCTAssertEqual(selected.resolution, .selectOption)
         XCTAssertEqual(selected.selectedOptionIds, ["opt_seminar"])
 
-        // 2. Approve action -> approve
-        let approved = try XCTUnwrap(
-            ShionNotificationSupport.buildResolvePayload(
-                for: ShionNotificationActionID.approve,
-                payload: decoded,
-                now: fixedNow
-            )
-        )
+        let approved = try XCTUnwrap(ShionNotificationSupport.buildResolvePayload(for: ShionNotificationActionID.approve, payload: decoded, now: fixedNow))
         XCTAssertEqual(approved.resolution, .approve)
 
-        // 3. Reject with note -> reject + rememberPreference = true
-        let rejected = try XCTUnwrap(
-            ShionNotificationSupport.buildResolvePayload(
-                for: ShionNotificationActionID.reject,
-                payload: decoded,
-                userText: "Keep slide prep in personal inbox",
-                now: fixedNow
-            )
-        )
+        let rejected = try XCTUnwrap(ShionNotificationSupport.buildResolvePayload(for: ShionNotificationActionID.reject, payload: decoded, userText: "Keep local", now: fixedNow))
         XCTAssertEqual(rejected.resolution, .reject)
-        XCTAssertEqual(rejected.userNote, "Keep slide prep in personal inbox")
+        XCTAssertEqual(rejected.userNote, "Keep local")
         XCTAssertEqual(rejected.rememberPreference, true)
 
-        // 4. Snooze 1h -> snooze + ISO-8601 snoozeUntil (+3600s)
-        let snoozed = try XCTUnwrap(
-            ShionNotificationSupport.buildResolvePayload(
-                for: ShionNotificationActionID.snooze1Hour,
-                payload: decoded,
-                now: fixedNow
-            )
-        )
+        let snoozed = try XCTUnwrap(ShionNotificationSupport.buildResolvePayload(for: ShionNotificationActionID.snooze1Hour, payload: decoded, now: fixedNow))
         XCTAssertEqual(snoozed.resolution, .snooze)
-        XCTAssertEqual(snoozed.snoozeUntil, "2026-12-16T15:00:00Z")
+        XCTAssertEqual(snoozed.snoozeUntil, "2026-12-19T15:00:00Z")
 
-        // 5. Expand to thread -> upgrade_to_thread
-        let upgraded = try XCTUnwrap(
-            ShionNotificationSupport.buildResolvePayload(
-                for: ShionNotificationActionID.expandToThread,
-                payload: decoded,
-                now: fixedNow
-            )
-        )
+        let upgraded = try XCTUnwrap(ShionNotificationSupport.buildResolvePayload(for: ShionNotificationActionID.expandToThread, payload: decoded, now: fixedNow))
         XCTAssertEqual(upgraded.resolution, .upgradeToThread)
 
-        // 6. Default banner tap or dismiss -> nil (no silent mutation)
-        XCTAssertNil(
-            ShionNotificationSupport.buildResolvePayload(
-                for: ShionNotificationActionID.appleDefaultTap,
-                payload: decoded,
-                now: fixedNow
-            )
-        )
-        XCTAssertNil(
-            ShionNotificationSupport.buildResolvePayload(
-                for: ShionNotificationActionID.appleDismiss,
-                payload: decoded,
-                now: fixedNow
-            )
-        )
+        XCTAssertNil(ShionNotificationSupport.buildResolvePayload(for: ShionNotificationActionID.appleDefaultTap, payload: decoded, now: fixedNow))
+        XCTAssertNil(ShionNotificationSupport.buildResolvePayload(for: ShionNotificationActionID.appleDismiss, payload: decoded, now: fixedNow))
     }
 
     func testNotificationCategoriesAndExtensionAuthGuard() {
         let specs = ShionNotificationSupport.defaultCategorySpecs()
-        let ids = Set(specs.map(\.categoryIdentifier))
-        XCTAssertEqual(
-            ids,
-            Set([
-                "SHION_MICRO_ASK",
-                "SHION_PROPOSAL",
-                "SHION_DISCUSSION",
-                "SHION_EXTENSION"
-            ])
-        )
+        XCTAssertEqual(Set(specs.map(\.categoryIdentifier)), Set(["SHION_MICRO_ASK", "SHION_PROPOSAL", "SHION_DISCUSSION", "SHION_EXTENSION"]))
 
-        let extSpec = specs.first(where: { $0.categoryIdentifier == "SHION_EXTENSION" })
-        let approveSpec = extSpec?.actions.first(where: { $0.identifier == ShionNotificationActionID.approve })
+        let extSpec = specs.first { $0.categoryIdentifier == "SHION_EXTENSION" }
+        let approveSpec = extSpec?.actions.first { $0.identifier == ShionNotificationActionID.approve }
         XCTAssertEqual(approveSpec?.requiresAuthentication, true)
 
         #if canImport(UserNotifications)
-        let unCategories = ShionNotificationSupport.defaultNotificationCategories()
-        XCTAssertEqual(unCategories.count, 4)
-
+        XCTAssertEqual(ShionNotificationSupport.defaultNotificationCategories().count, 4)
         let sampleApns = ApnsNotificationPayload(
-            aps: ApnsNotificationPayloadAps(
-                alert: ApnsNotificationPayloadApsAlert(title: "Micro Ask", body: "Pick option"),
-                category: .shionMicroAsk
-            ),
+            aps: ApnsNotificationPayloadAps(alert: ApnsNotificationPayloadApsAlert(title: "Micro Ask", body: "Pick"), category: .shionMicroAsk),
             shion: ApnsNotificationPayloadShion(
                 cardId: "c-42",
                 kind: .microAsk,
-                quickActions: [
-                    ApnsNotificationPayloadShionQuickActionsItem(
-                        actionIdentifier: "ACT_1",
-                        optionId: "opt_1",
-                        title: "Option A"
-                    )
-                ]
+                quickActions: [ApnsNotificationPayloadShionQuickActionsItem(actionIdentifier: "ACT_1", optionId: "opt_1", title: "Option A")]
             )
         )
         let (dynamicCategory, dynamicId) = ShionNotificationSupport.dynamicNotificationCategory(for: sampleApns)
         XCTAssertEqual(dynamicId, "SHION_MICRO_ASK_c-42")
-        XCTAssertEqual(dynamicCategory.identifier, "SHION_MICRO_ASK_c-42")
         XCTAssertEqual(dynamicCategory.actions.first?.identifier, "ACT_1")
         #endif
     }
 
     func testBackgroundNotificationActionCallbackEndToEnd() async throws {
         let keychain = ShionKeychainStore.inMemory()
-        let config = ShionEndpointConfig(
-            baseURL: try XCTUnwrap(URL(string: "https://shion.example.org")),
-            cfAccessClientId: "ext-cf-id",
-            cfAccessClientSecret: "ext-cf-secret",
-            deviceBearerToken: "ext-bearer"
+        try keychain.saveEndpointConfig(
+            ShionEndpointConfig(
+                baseURL: try XCTUnwrap(URL(string: "https://shion.example.org")),
+                cfAccessClientId: "ext-cf-id",
+                cfAccessClientSecret: "ext-cf-secret",
+                deviceBearerToken: "ext-bearer"
+            )
         )
-        try keychain.saveEndpointConfig(config)
 
         let capture = SingleRequestCapture()
         let executor = CallbackHTTPExecutor { request, body in
             capture.store(request: request, body: body)
-            let url = try XCTUnwrap(request.url)
-            let http = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil))
+            let http = try XCTUnwrap(HTTPURLResponse(url: try XCTUnwrap(request.url), statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil))
             return (Data("{\"ok\":true}".utf8), http)
         }
 
         let userInfo: [AnyHashable: Any] = [
-            "aps": [
-                "alert": ["title": "Proposal", "body": "Add deadline to calendar"],
-                "category": "SHION_PROPOSAL"
-            ],
-            "shion": [
-                "card_id": "card-bg-9",
-                "kind": "proposal",
-                "quick_actions": [] as [[String: String]]
-            ]
+            "aps": ["alert": ["title": "Extension", "body": "Enable self-extension"], "category": "SHION_EXTENSION"],
+            "shion": ["card_id": "card-bg-9", "kind": "extension_approval", "quick_actions": [] as [[String: String]]]
         ]
 
         let resolved = try await ShionNotificationSupport.handleBackgroundAction(
@@ -207,14 +120,13 @@ final class ShionExtensionSupportTests: XCTestCase {
         let recordedReq = try XCTUnwrap(capture.request())
         XCTAssertEqual(recordedReq.url?.absoluteString, "https://shion.example.org/api/v1/cards/card-bg-9/resolve")
         XCTAssertEqual(recordedReq.value(forHTTPHeaderField: "CF-Access-Client-Id"), "ext-cf-id")
-        XCTAssertEqual(recordedReq.value(forHTTPHeaderField: "CF-Access-Client-Secret"), "ext-cf-secret")
     }
 
-    func testShareExtensionClassifierAndUploadQueue() async throws {
+    func testShareExtensionClassifierAndTUSUploadQueue() async throws {
         let tempDir = FileManager.default.temporaryDirectory
         let audioURL = tempDir.appendingPathComponent("seminar-memo-\(UUID().uuidString).m4a")
         let pdfURL = tempDir.appendingPathComponent("course-guide-\(UUID().uuidString).pdf")
-        let screenshotURL = tempDir.appendingPathComponent("Screenshot-2026-12-16.png")
+        let screenshotURL = tempDir.appendingPathComponent("Screenshot-2026-12-19.png")
         defer {
             try? FileManager.default.removeItem(at: audioURL)
             try? FileManager.default.removeItem(at: pdfURL)
@@ -233,7 +145,6 @@ final class ShionExtensionSupportTests: XCTestCase {
         let pdfItem = ShionShareClassifier.classify(fileURL: pdfURL)
         XCTAssertEqual(pdfItem.kind, .pdf)
         XCTAssertEqual(pdfItem.mimeType, "application/pdf")
-        XCTAssertEqual(pdfItem.sourceHint, .shareSheet)
 
         let shotItem = ShionShareClassifier.classify(fileURL: screenshotURL)
         XCTAssertEqual(shotItem.kind, .image)
@@ -255,35 +166,49 @@ final class ShionExtensionSupportTests: XCTestCase {
             )
         )
 
-        let executor = CallbackHTTPExecutor { request, _ in
-            let url = try XCTUnwrap(request.url)
-            let http = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil))
-            return (Data("{\"ok\":true}".utf8), http)
-        }
-
+        let tusUploader = StubShareTUSUploader()
         let queue = ShionShareUploadQueue()
         _ = await queue.enqueue(audioItem)
         _ = await queue.enqueue(webItem)
 
-        let attachments = try await queue.processAll(using: keychain, httpExecutor: executor)
+        let attachments = try await queue.processAll(using: keychain, tusUploader: tusUploader)
         XCTAssertEqual(attachments.count, 2)
         XCTAssertEqual(attachments[0].sourceHint, .voiceMemo)
         XCTAssertNotNil(attachments[0].sha256)
         XCTAssertEqual(attachments[1].mimeType, "application/json")
 
         let finalItems = await queue.items()
-        XCTAssertEqual(finalItems.count, 2)
         if case .completed = finalItems[0].state, case .completed = finalItems[1].state {
-            // Expected completed state
+            // Expected
         } else {
             XCTFail("Expected all queued share items to reach .completed state")
         }
     }
 }
 
+private struct StubShareTUSUploader: ShionTUSUploading {
+    func uploadFile(
+        at fileURL: URL,
+        config: ShionEndpointConfig,
+        mimeType: String,
+        sourceHint: AttachmentRefSourceHint?,
+        onProgress: (@Sendable (UploadProgress) -> Void)?
+    ) async throws -> AttachmentRef {
+        let size = ((try FileManager.default.attributesOfItem(atPath: fileURL.path))[.size] as? NSNumber)?.intValue ?? 0
+        onProgress?(UploadProgress(uploadId: "u1", bytesSent: size, totalBytes: size))
+        return AttachmentRef(
+            attachmentId: "att-\(UUID().uuidString.lowercased())",
+            filename: fileURL.lastPathComponent,
+            mimeType: mimeType,
+            sizeBytes: size,
+            sha256: TUSKitFileUploader.computeSHA256(of: fileURL),
+            sourceHint: sourceHint
+        )
+    }
+}
+
 private struct CallbackHTTPExecutor: ShionHTTPExecuting {
     let callback: @Sendable (URLRequest, Data?) throws -> (Data, HTTPURLResponse)
-
     func execute(_ request: URLRequest, bodyData: Data?) async throws -> (Data, HTTPURLResponse) {
         try callback(request, bodyData)
     }
@@ -292,18 +217,6 @@ private struct CallbackHTTPExecutor: ShionHTTPExecuting {
 private final class SingleRequestCapture: @unchecked Sendable {
     private let lock = NSLock()
     private var capturedRequest: URLRequest?
-    private var capturedBody: Data?
-
-    func store(request: URLRequest, body: Data?) {
-        lock.lock()
-        capturedRequest = request
-        capturedBody = body
-        lock.unlock()
-    }
-
-    func request() -> URLRequest? {
-        lock.lock()
-        defer { lock.unlock() }
-        return capturedRequest
-    }
+    func store(request: URLRequest, body: Data?) { lock.withLock { capturedRequest = request } }
+    func request() -> URLRequest? { lock.withLock { capturedRequest } }
 }

@@ -1,17 +1,22 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 import PackageDescription
 
 let package = Package(
     name: "ShionApple",
     defaultLocalization: "en",
     platforms: [
-        .macOS(.v14),
-        .iOS(.v17)
+        .macOS(.v26),
+        .iOS(.v26)
     ],
     products: [
         .library(name: "ShionProtocol", targets: ["ShionProtocol"]),
         .library(name: "ShionKit", targets: ["ShionKit"]),
         .library(name: "ShionUI", targets: ["ShionUI"])
+    ],
+    dependencies: [
+        .package(url: "https://github.com/square/Valet.git", from: "5.1.1"),
+        .package(url: "https://github.com/tus/TUSKit.git", from: "3.7.0"),
+        .package(url: "https://github.com/gonzalezreal/textual.git", from: "0.5.0")
     ],
     targets: [
         .target(
@@ -20,7 +25,11 @@ let package = Package(
         ),
         .target(
             name: "ShionKit",
-            dependencies: ["ShionProtocol"],
+            dependencies: [
+                "ShionProtocol",
+                .product(name: "Valet", package: "Valet"),
+                .product(name: "TUSKit", package: "TUSKit")
+            ],
             path: "Sources/ShionKit",
             resources: [
                 .process("Resources")
@@ -28,7 +37,11 @@ let package = Package(
         ),
         .target(
             name: "ShionUI",
-            dependencies: ["ShionProtocol", "ShionKit"],
+            dependencies: [
+                "ShionProtocol",
+                "ShionKit",
+                .product(name: "Textual", package: "textual")
+            ],
             path: "Sources/ShionUI"
         ),
         .testTarget(

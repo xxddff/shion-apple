@@ -7,16 +7,21 @@ options:
     - zh-Hans
     - ja
   deploymentTarget:
-    macOS: "14.0"
-    iOS: "17.0"
-  xcodeVersion: "16.0"
+    macOS: "26.0"
+    iOS: "26.0"
+  xcodeVersion: "26.0"
   createIntermediateGroups: true
 
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
+    # Default targets build unsigned / ad-hoc for open-source CI and iOS Simulator verification
+    # (embedding aps-environment / keychain-access-groups without a provisioning profile causes AMFI SIGKILL).
+    # For signed Apple Developer distribution, pass DEVELOPMENT_TEAM=<TeamID>, CODE_SIGNING_ALLOWED=YES,
+    # and CODE_SIGN_ENTITLEMENTS=Apps/Entitlements/<TargetName>.entitlements per target.
     CODE_SIGNING_ALLOWED: NO
     CODE_SIGNING_REQUIRED: NO
     CODE_SIGN_IDENTITY: ""
@@ -26,12 +31,18 @@ settings:
 packages:
   ShionApple:
     path: .
+  KeyboardShortcuts:
+    url: https://github.com/sindresorhus/KeyboardShortcuts.git
+    from: 3.1.0
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle.git
+    from: 2.11.0
 
 targets:
   ShionMac:
     type: application
     platform: macOS
-    deploymentTarget: "14.0"
+    deploymentTarget: "26.0"
     sources:
       - path: Apps/ShionMac
         excludes:
@@ -45,6 +56,9 @@ targets:
         PRODUCT_NAME: ShionMac
         GENERATE_INFOPLIST_FILE: NO
         COMBINE_HIDPI_IMAGES: YES
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
     dependencies:
       - package: ShionApple
         product: ShionProtocol
@@ -52,11 +66,15 @@ targets:
         product: ShionKit
       - package: ShionApple
         product: ShionUI
+      - package: KeyboardShortcuts
+        product: KeyboardShortcuts
+      - package: Sparkle
+        product: Sparkle
 
   ShionIOS:
     type: application
     platform: iOS
-    deploymentTarget: "17.0"
+    deploymentTarget: "26.0"
     sources:
       - path: Apps/ShionIOS
         excludes:
@@ -87,7 +105,7 @@ targets:
   ShionShareExtension:
     type: app-extension
     platform: iOS
-    deploymentTarget: "17.0"
+    deploymentTarget: "26.0"
     sources:
       - path: Apps/ShionShareExtension
         excludes:
@@ -112,7 +130,7 @@ targets:
   ShionNotificationExtension:
     type: app-extension
     platform: iOS
-    deploymentTarget: "17.0"
+    deploymentTarget: "26.0"
     sources:
       - path: Apps/ShionNotificationExtension
         excludes:

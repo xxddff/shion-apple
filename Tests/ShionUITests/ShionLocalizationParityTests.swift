@@ -11,7 +11,7 @@ final class ShionLocalizationParityTests: XCTestCase {
         let zhCatalog = ShionL10n.catalog(for: .zhHans)
         let jaCatalog = ShionL10n.catalog(for: .ja)
 
-        XCTAssertGreaterThan(enCatalog.count, 150, "Expected comprehensive Localizable.strings catalog, got \(enCatalog.count)")
+        XCTAssertGreaterThan(enCatalog.count, 200, "Expected comprehensive Localizable.xcstrings catalog, got \(enCatalog.count)")
         XCTAssertEqual(Set(enCatalog.keys), Set(zhCatalog.keys), "zh-Hans key set must match en 100%")
         XCTAssertEqual(Set(enCatalog.keys), Set(jaCatalog.keys), "ja key set must match en 100%")
 
@@ -24,7 +24,6 @@ final class ShionLocalizationParityTests: XCTestCase {
             XCTAssertFalse(zhValue.isEmpty, "Empty zh-Hans translation for key '\(key)'")
             XCTAssertFalse(jaValue.isEmpty, "Empty ja translation for key '\(key)'")
 
-            // Verify `{0}`, `{1}`, ... positional placeholder parity across all 3 languages.
             let enTokens = extractPlaceholderTokens(in: enValue)
             let zhTokens = extractPlaceholderTokens(in: zhValue)
             let jaTokens = extractPlaceholderTokens(in: jaValue)
@@ -35,46 +34,22 @@ final class ShionLocalizationParityTests: XCTestCase {
     }
 
     func testSystemLocaleResolutionAndLaunchArgumentParsing() {
-        XCTAssertEqual(
-            ShionLanguage.system.resolved(preferredLanguages: ["zh-Hans-CN", "en-US"]),
-            .zhHans
-        )
-        XCTAssertEqual(
-            ShionLanguage.system.resolved(preferredLanguages: ["zh_CN"]),
-            .zhHans
-        )
-        XCTAssertEqual(
-            ShionLanguage.system.resolved(preferredLanguages: ["ja-JP", "en-US"]),
-            .ja
-        )
-        XCTAssertEqual(
-            ShionLanguage.system.resolved(preferredLanguages: ["en-US", "ja-JP"]),
-            .en
-        )
-        XCTAssertEqual(
-            ShionLanguage.system.resolved(preferredLanguages: ["de-DE", "fr-FR"]),
-            .en
-        )
+        XCTAssertEqual(ShionLanguage.system.resolved(preferredLanguages: ["zh-Hans-CN", "en-US"]), .zhHans)
+        XCTAssertEqual(ShionLanguage.system.resolved(preferredLanguages: ["zh_CN"]), .zhHans)
+        XCTAssertEqual(ShionLanguage.system.resolved(preferredLanguages: ["ja-JP", "en-US"]), .ja)
+        XCTAssertEqual(ShionLanguage.system.resolved(preferredLanguages: ["en-US", "ja-JP"]), .en)
+        XCTAssertEqual(ShionLanguage.system.resolved(preferredLanguages: ["de-DE", "fr-FR"]), .en)
 
         XCTAssertEqual(
-            ShionLanguage.detectLaunchOverride(
-                arguments: ["/Applications/ShionIOS.app/ShionIOS", "--shion-demo-preview", "--shion-lang", "zh-Hans"],
-                environment: [:]
-            ),
+            ShionLanguage.detectLaunchOverride(arguments: ["/Applications/ShionIOS.app/ShionIOS", "--shion-demo-preview", "--shion-lang", "zh-Hans"], environment: [:]),
             .zhHans
         )
         XCTAssertEqual(
-            ShionLanguage.detectLaunchOverride(
-                arguments: ["/Applications/ShionIOS.app/ShionIOS", "--shion-lang=ja"],
-                environment: [:]
-            ),
+            ShionLanguage.detectLaunchOverride(arguments: ["/Applications/ShionIOS.app/ShionIOS", "--shion-lang=ja"], environment: [:]),
             .ja
         )
         XCTAssertEqual(
-            ShionLanguage.detectLaunchOverride(
-                arguments: ["/Applications/ShionIOS.app/ShionIOS"],
-                environment: ["SHION_LANG": "zh_CN"]
-            ),
+            ShionLanguage.detectLaunchOverride(arguments: ["/Applications/ShionIOS.app/ShionIOS"], environment: ["SHION_LANG": "zh_CN"]),
             .zhHans
         )
     }
@@ -83,9 +58,7 @@ final class ShionLocalizationParityTests: XCTestCase {
     func testLocaleManagerPersistenceAndLiveSwitching() throws {
         let suiteName = "org.shion.tests.locale.\(UUID().uuidString)"
         let customDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer {
-            customDefaults.removePersistentDomain(forName: suiteName)
-        }
+        defer { customDefaults.removePersistentDomain(forName: suiteName) }
 
         let manager = ShionLocaleManager(
             userDefaults: customDefaults,
@@ -100,7 +73,6 @@ final class ShionLocalizationParityTests: XCTestCase {
         XCTAssertEqual(manager.resolvedLanguage, .zhHans)
         XCTAssertEqual(customDefaults.string(forKey: ShionLocaleManager.userDefaultsKey), "zh-Hans")
 
-        // Reloading a second manager from the same UserDefaults suite restores `zh-Hans`.
         let reloaded = ShionLocaleManager(
             userDefaults: customDefaults,
             preferredLanguagesProvider: { ["en-US"] },
@@ -111,86 +83,67 @@ final class ShionLocalizationParityTests: XCTestCase {
     }
 
     func testIdiomaticTerminologyAndEnumDisplayTitlesAcrossAllLanguages() {
-        XCTAssertEqual(ShionWorkspaceSection.inboxCards.title(in: .zhHans), "收件匣卡片")
-        XCTAssertEqual(ShionWorkspaceSection.threads.title(in: .zhHans), "话题会话")
-        XCTAssertEqual(ShionWorkspaceSection.watchesAndShelf.title(in: .zhHans), "守望与资料架")
+        XCTAssertEqual(ShionWorkspaceSection.conversation.title(in: .zhHans), "对话与速记")
+        XCTAssertEqual(ShionWorkspaceSection.insights.title(in: .zhHans), "问题与洞见")
+        XCTAssertEqual(ShionWorkspaceSection.library.title(in: .zhHans), "文件知识库")
 
-        XCTAssertEqual(ShionWorkspaceSection.inboxCards.title(in: .ja), "受信カード")
-        XCTAssertEqual(ShionWorkspaceSection.threads.title(in: .ja), "スレッド")
-        XCTAssertEqual(ShionWorkspaceSection.watchesAndShelf.title(in: .ja), "ウォッチ & 資料棚")
+        XCTAssertEqual(ShionWorkspaceSection.conversation.title(in: .ja), "対話・キャプチャ")
+        XCTAssertEqual(ShionWorkspaceSection.insights.title(in: .ja), "課題・アイデア")
+        XCTAssertEqual(ShionWorkspaceSection.library.title(in: .ja), "ファイル書庫")
 
-        XCTAssertEqual(ShionL10n.string("card.why_now", language: .zhHans), "为什么是现在")
-        XCTAssertEqual(ShionL10n.string("card.why_now", language: .ja), "今通知する理由")
-        XCTAssertEqual(ShionL10n.string("card.action.discuss_with_shion", language: .zhHans), "与シオン探讨")
-        XCTAssertEqual(ShionL10n.string("card.action.discuss_with_shion", language: .ja), "シオンと議論する")
-        XCTAssertEqual(ShionL10n.string("quickask.pin_as_topic", language: .zhHans), "钉为正式话题")
-        XCTAssertEqual(ShionL10n.string("quickask.pin_as_topic", language: .ja), "トピックとして固定")
+        XCTAssertEqual(ShionL10n.string("insights.promote_to_thread", language: .zhHans), "展开专题对话")
+        XCTAssertEqual(ShionL10n.string("insights.promote_to_extension", language: .zhHans), "生成自扩展")
+        XCTAssertEqual(ShionL10n.string("quickask.pin_as_topic", language: .ja), "トピック固定")
 
         for lang in ShionLanguage.concreteCases {
-            for tag in DomainTag.allCases {
-                XCTAssertFalse(tag.displayTitle(in: lang).isEmpty)
+            for sec in ShionWorkspaceSection.allCases {
+                XCTAssertFalse(sec.title(in: lang).isEmpty)
+                XCTAssertFalse(sec.subtitle(in: lang).isEmpty)
             }
-            for kind in ShionCardKind.allCases {
-                XCTAssertFalse(kind.displayTitle(in: lang).isEmpty)
-            }
-            for priority in ShionCardPriority.allCases {
-                XCTAssertFalse(priority.displayTitle(in: lang).isEmpty)
-            }
-            for status in ShionCardStatus.allCases {
-                XCTAssertFalse(status.displayTitle(in: lang).isEmpty)
-            }
-            for presence in ShionPresenceState.allCases {
-                XCTAssertFalse(presence.displayTitle(in: lang).isEmpty)
-            }
-            for stageStatus in WatchStageStatus.allCases {
-                XCTAssertFalse(stageStatus.displayTitle(in: lang).isEmpty)
-            }
-            for watchStatus in LongHorizonWatchStatus.allCases {
-                XCTAssertFalse(watchStatus.displayTitle(in: lang).isEmpty)
-            }
-            for docCat in ReferenceDocumentCategory.allCases {
-                XCTAssertFalse(docCat.displayTitle(in: lang).isEmpty)
-            }
+            for tag in DomainTag.allCases { XCTAssertFalse(tag.displayTitle(in: lang).isEmpty) }
+            for kind in InsightItemKind.allCases { XCTAssertFalse(kind.displayTitle(in: lang).isEmpty) }
+            for st in InsightItemStatus.allCases { XCTAssertFalse(st.displayTitle(in: lang).isEmpty) }
+            for media in LibraryFileItemMediaKind.allCases { XCTAssertFalse(media.displayTitle(in: lang).isEmpty) }
+            for idxSt in LibraryFileItemIndexStatus.allCases { XCTAssertFalse(idxSt.displayTitle(in: lang).isEmpty) }
+            for src in EvidenceCiteSourceType.allCases { XCTAssertFalse(src.displayTitle(in: lang).isEmpty) }
+            for target in SilentAuditEntryTargetSystem.allCases { XCTAssertFalse(target.displayTitle(in: lang).isEmpty) }
+            for kind in ShionCardKind.allCases { XCTAssertFalse(kind.displayTitle(in: lang).isEmpty) }
+            for priority in ShionCardPriority.allCases { XCTAssertFalse(priority.displayTitle(in: lang).isEmpty) }
+            for status in ShionCardStatus.allCases { XCTAssertFalse(status.displayTitle(in: lang).isEmpty) }
+            for presence in ShionPresenceState.allCases { XCTAssertFalse(presence.displayTitle(in: lang).isEmpty) }
+            for stageStatus in WatchStageStatus.allCases { XCTAssertFalse(stageStatus.displayTitle(in: lang).isEmpty) }
+            for watchStatus in LongHorizonWatchStatus.allCases { XCTAssertFalse(watchStatus.displayTitle(in: lang).isEmpty) }
             for connState in [ShionConnectionState.connected, .connecting, .reconnecting, .disconnected] {
                 XCTAssertFalse(connState.shortTitle(in: lang, isConfigured: true).isEmpty)
                 XCTAssertFalse(connState.displayTitle(in: lang, isConfigured: false).isEmpty)
             }
-
-            let notifSpecs = ShionNotificationSupport.defaultCategorySpecs(language: lang)
-            XCTAssertEqual(notifSpecs.count, 4)
-            for spec in notifSpecs {
-                for action in spec.actions {
-                    XCTAssertFalse(action.title.isEmpty)
-                }
+            for spec in ShionNotificationSupport.defaultCategorySpecs(language: lang) {
+                for action in spec.actions { XCTAssertFalse(action.title.isEmpty) }
             }
         }
     }
 
     @MainActor
-    func testLocalizedPreviewStoresAreCohesiveAndComplete() {
+    func testLocalizedPreviewStoresShowcase3ViewsAndExtensionSlots() {
         for lang in ShionLanguage.concreteCases {
             let store = ShionStore.previewStore(language: lang)
-            XCTAssertEqual(store.pendingCards.count, 4, "previewStore(\(lang.rawValue)) must have 4 pending cards")
+            XCTAssertTrue(store.pendingCards.isEmpty, "Zero duplicate GTD task-approval backlog in \(lang.rawValue)")
             XCTAssertEqual(store.undoableAudits.count, 1)
-            XCTAssertEqual(store.sidebarThreads.count, 4)
+            XCTAssertEqual(store.sidebarThreads.count, 1)
             XCTAssertFalse(store.activeScratchTurns.isEmpty)
-            XCTAssertEqual(store.watches.count, 2)
-            XCTAssertEqual(store.referenceShelf.count, 3)
+            XCTAssertEqual(store.insights.count, 3)
+            XCTAssertEqual(store.libraryFiles.count, 3)
+            XCTAssertEqual(store.watches.count, 1)
+            XCTAssertEqual(store.extensions.map(\.extId), ["skysight"])
+            XCTAssertNotNil(store.extensionPanels["skysight"])
+            XCTAssertEqual(store.availableContextPills.count, 2)
+            XCTAssertTrue(store.activeContextPillIds.isEmpty)
         }
     }
 
     private func extractPlaceholderTokens(in template: String) -> Set<String> {
-        guard let regex = try? NSRegularExpression(pattern: "\\{[0-9]+\\}") else {
-            return []
-        }
-        let range = NSRange(template.startIndex..<template.endIndex, in: template)
-        let matches = regex.matches(in: template, range: range)
-        var tokens: Set<String> = []
-        for match in matches {
-            if let swiftRange = Range(match.range, in: template) {
-                tokens.insert(String(template[swiftRange]))
-            }
-        }
-        return tokens
+        guard let regex = try? NSRegularExpression(pattern: "\\{[0-9]+\\}") else { return [] }
+        let matches = regex.matches(in: template, range: NSRange(template.startIndex..<template.endIndex, in: template))
+        return Set(matches.compactMap { Range($0.range, in: template).map { String(template[$0]) } })
     }
 }
