@@ -15,11 +15,40 @@ final class ShionIOSUITests: XCTestCase {
         XCTAssertTrue(status.waitForExistence(timeout: 20), "Expected " + platform + " in device metadata")
         let field = app.textFields["shion.settings.address"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(field.placeholderValue, "Enter server address")
+        XCTAssertFalse(app.links["https://shion.example.com"].exists)
         field.tap()
         field.typeText("http://shion.invalid")
         XCTAssertTrue(app.staticTexts["shion.settings.invalid"].waitForExistence(timeout: 8))
         let setup = XCTAttachment(screenshot: app.screenshot())
         setup.name = "First launch and URL validation"
+        setup.lifetime = .keepAlways
+        add(setup)
+        app.terminate()
+    }
+
+    @MainActor
+    func testEnteredServerShowsItsWebSocketPreviewWithoutALink() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--shion-lang", "zh-Hans"]
+        app.launch()
+        let field = app.textFields["shion.settings.address"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(field.placeholderValue, "输入服务器地址")
+        let endpoint = app.descendants(matching: .any).matching(identifier: "shion.settings.websocket").firstMatch
+        XCTAssertFalse(endpoint.exists)
+        field.tap()
+        let address = "https://lab.invalid:8443"
+        field.typeText(address)
+        XCTAssertEqual(field.value as? String, address)
+        XCTAssertTrue(endpoint.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(endpoint.value as? String, "wss://lab.invalid:8443/api/v1/ws")
+        XCTAssertFalse(app.links["https://shion.example.com"].exists)
+        XCTAssertFalse(app.links[address].exists)
+        XCTAssertFalse(app.links["wss://lab.invalid:8443/api/v1/ws"].exists)
+        let setup = XCTAttachment(screenshot: app.screenshot())
+        setup.name = "Server address and WebSocket preview"
         setup.lifetime = .keepAlways
         add(setup)
         app.terminate()

@@ -70,17 +70,30 @@ public struct ConnectionSettingsView<ExtraSection: View>: View {
             }
 
             Section {
-                TextField("https://shion.example.com", text: $serverURLString).shionTechnicalFieldStyle()
-                    .accessibilityIdentifier("shion.settings.address")
+                // The section already names the field. A Form can show the title
+                // as a separate label even after an address has been entered.
+                TextField(text: $serverURLString, prompt: Text(verbatim: tr("settings.server_prompt"))) {
+                    Text(verbatim: tr("settings.server_header"))
+                }
+                .labelsHidden()
+                .multilineTextAlignment(.leading)
+                .shionTechnicalFieldStyle()
+                .accessibilityIdentifier("shion.settings.address")
                 if !serverURLString.isEmpty, ShionEndpointConfig.serverURL(serverURLString) == nil {
                     Text(tr("settings.feedback.invalid_url")).font(.caption).foregroundStyle(.red)
                         .accessibilityIdentifier("shion.settings.invalid")
                 } else if let previewConfig = validatedConfig() {
+                    let endpoint = previewConfig.webSocketURL().absoluteString
                     LabeledContent(tr("settings.ws_endpoint")) {
-                        Text(previewConfig.webSocketURL().absoluteString).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        Text(verbatim: endpoint)
+                            .font(.caption.monospaced()).foregroundStyle(.secondary)
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(Text(verbatim: tr("settings.ws_endpoint")))
+                    .accessibilityValue(Text(verbatim: endpoint))
+                    .accessibilityIdentifier("shion.settings.websocket")
                 }
-            } header: { Text(tr("settings.server_header")) } footer: { Text(tr("settings.server_footer")) }
+            } header: { Text(tr("settings.server_header")) } footer: { Text(verbatim: tr("settings.server_footer")) }
 
             Section {
                 TextField("CF-Access-Client-Id", text: $cfAccessClientId).shionTechnicalFieldStyle()

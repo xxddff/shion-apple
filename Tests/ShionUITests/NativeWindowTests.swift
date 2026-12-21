@@ -90,6 +90,37 @@ final class NativeWindowTests: XCTestCase {
         }
     }
 
+    func testConnectionSettingsSeparateThePromptFromTheSavedAddress() async throws {
+        let address = "https://lab.invalid:8443"
+        let config = ShionEndpointConfig(baseURL: try XCTUnwrap(URL(string: address)))
+        for saved in [false, true] {
+            let store = ShionStore(endpointConfig: saved ? config : nil, keychainStore: .inMemory())
+            let name = saved ? "48-settings-saved" : "47-settings-empty"
+            try await windowCapture(ConnectionSettingsView(store: store), size: CGSize(width: 540, height: 760),
+                                    name: name) { host in
+                var visited = Set<ObjectIdentifier>()
+                var values: [String] = []
+                @MainActor func inspect(_ object: Any) {
+                    guard let node = object as? any NSAccessibility,
+                          visited.insert(ObjectIdentifier(node as AnyObject)).inserted else { return }
+                    XCTAssertNotEqual(node.accessibilityRole(), .link, "Unexpected link in settings")
+                    if let label = node.accessibilityLabel() { values.append(label) }
+                    if let value = node.accessibilityValue() as? String { values.append(value) }
+                    for child in node.accessibilityChildren() ?? [] { inspect(child) }
+                }
+                inspect(host)
+                XCTAssertFalse(values.contains { $0.contains("shion.example.com") })
+                if saved {
+                    XCTAssertTrue(values.contains(address), "The saved address must still be editable")
+                    XCTAssertTrue(values.contains(config.webSocketURL().absoluteString))
+                } else {
+                    XCTAssertFalse(values.contains { $0.hasPrefix("wss://") })
+                }
+                XCTAssertEqual(store.endpointConfig?.baseURL, saved ? config.baseURL : nil)
+            }
+        }
+    }
+
     func testLibraryAndInsightsKeepTheirHeadersWithAndWithoutResults() async throws {
         let empty = ShionStore(keychainStore: .inMemory())
         let loaded = ShionStore.previewStore(language: .zhHans)
