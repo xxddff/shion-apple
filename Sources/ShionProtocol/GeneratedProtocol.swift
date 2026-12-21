@@ -1875,9 +1875,11 @@ public struct ServerWelcomePayload: Codable, Sendable, Equatable {
     public let insightCount: Int?
     public let libraryFileCount: Int?
     public let modelCatalog: ModelCatalog
+    /// Only an explicit false allows automatic submissions to skip discussion resolution.
+    public let autoRouting: Bool?
     public let extensions: [LoadedExtensionCapability]?
 
-    public init(presence: ShionPresenceState, pendingCardCount: Int, activeWatchCount: Int, recentUndoableCount: Int? = nil, insightCount: Int? = nil, libraryFileCount: Int? = nil, modelCatalog: ModelCatalog, extensions: [LoadedExtensionCapability]? = nil) {
+    public init(presence: ShionPresenceState, pendingCardCount: Int, activeWatchCount: Int, recentUndoableCount: Int? = nil, insightCount: Int? = nil, libraryFileCount: Int? = nil, modelCatalog: ModelCatalog, autoRouting: Bool? = nil, extensions: [LoadedExtensionCapability]? = nil) {
         self.presence = presence
         self.pendingCardCount = pendingCardCount
         self.activeWatchCount = activeWatchCount
@@ -1885,6 +1887,7 @@ public struct ServerWelcomePayload: Codable, Sendable, Equatable {
         self.insightCount = insightCount
         self.libraryFileCount = libraryFileCount
         self.modelCatalog = modelCatalog
+        self.autoRouting = autoRouting
         self.extensions = extensions
     }
 
@@ -1896,6 +1899,7 @@ public struct ServerWelcomePayload: Codable, Sendable, Equatable {
         case insightCount = "insight_count"
         case libraryFileCount = "library_file_count"
         case modelCatalog = "model_catalog"
+        case autoRouting = "auto_routing"
         case extensions = "extensions"
     }
 }

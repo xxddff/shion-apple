@@ -81,10 +81,10 @@ extension ShionStore {
         attachments: [AttachmentRef]? = nil, contextRefs: [ContextReference]? = nil
     ) async throws {
         let draft = origin == .discussion ? composerDraft(for: current) : quickDraft
-        guard !draft.resolvingRoute, draft.routeQuestion == nil else { throw ShionRESTError.invalidResponse }
+        guard !draft.isSubmitting, draft.routeQuestion == nil else { throw ShionRESTError.invalidResponse }
         let generation = endpointGeneration
-        draft.resolvingRoute = true
-        defer { draft.resolvingRoute = false }
+        draft.submission = .sending
+        defer { draft.submission = .idle }
         let selected = draft.pills.isEmpty ? selectedContextAttachments : draft.pills
         let route: ContextRoute
         if origin == .fresh || draft.destination == .independent {
@@ -99,6 +99,10 @@ extension ShionStore {
             route = ContextRoute(action: .create, reason: "explicit_new", skipRecall: true)
         } else if origin == .quick, let quickTarget {
             route = ContextRoute(action: .resume, reason: "manual", target: quickTarget)
+        } else if !autoRoutingEnabled {
+            // A new automatic Quick Ask still permits recall, unlike an explicit fresh start.
+            route = ContextRoute(action: current == nil ? .create : .resume,
+                                 reason: "auto_routing_disabled", target: current?.location)
         } else {
             guard let rest = makeRESTClient() else { throw ShionWebSocketError.notConnected }
             if current?.threadId.hasPrefix("pending-") == true { throw ShionRESTError.invalidResponse }
@@ -106,10 +110,12 @@ extension ShionStore {
             var fileIds = attachments?.map(\.attachmentId) ?? []
             for ref in contextRefs ?? [] where ref.source.kind == .library { fileIds.append(ref.source.sourceId) }
             for pill in selected where pill.sourceExtId == "shion.reader" { fileIds.append(pill.pillId) }
+            draft.submission = .resolving
             route = try await rest.resolveContext(ContextRouteRequest(
                 origin: origin, content: content, current: current?.location,
                 fileIds: fileIds.isEmpty ? nil : Array(fileIds.prefix(12)), model: primaryModel
             ))
+            draft.submission = .sending
         }
         guard generation == endpointGeneration else { throw CancellationError() }
         let overrides = (compareModels ?? []).compactMap { id -> ModelEffort? in
@@ -135,10 +141,10 @@ extension ShionStore {
     public func confirmRoute(_ location: ThreadLocation?, in source: ShionComposerDraft? = nil) async throws {
         let draft = source ?? (quickDraft.routeQuestion != nil ? quickDraft : composerDraft(for: selectedThread))
         guard draft === quickDraft || draft === composerDraft(for: selectedThread),
-              let question = draft.routeQuestion, !draft.resolvingRoute else { return }
+              let question = draft.routeQuestion, !draft.isSubmitting else { return }
         guard location == nil || question.choices.contains(where: { $0 == location }) else { throw ShionRESTError.invalidResponse }
-        draft.resolvingRoute = true
-        defer { draft.resolvingRoute = false }
+        draft.submission = .sending
+        defer { draft.submission = .idle }
         let route = ContextRoute(action: location == nil ? .create : .resume, reason: "manual",
                                  target: location, skipRecall: location == nil ? true : nil)
         try await deliver(question, route: route)
@@ -149,19 +155,27 @@ extension ShionStore {
         let quick = message.origin != .discussion
         switch route.action {
         case .resume:
-            guard let target = route.target, threads.contains(where: { $0.threadId == target.threadId }) else {
+            guard let target = route.target, !target.threadId.hasPrefix("pending-"),
+                  let thread = allThreads.first(where: { $0.threadId == target.threadId }),
+                  thread.archived != true, !isScratchThreadExpired(thread),
+                  branches(for: target.threadId).contains(where: { $0.branchId == target.branchId }) else {
                 throw ShionRESTError.invalidResponse
             }
-            let generation = endpointGeneration
-            navigate(to: target, quick: quick)
-            await loadThreadHistoryIfNeeded(threadId: target.threadId, branchId: target.branchId)
-            guard generation == endpointGeneration else { throw CancellationError() }
+            let sameBranch = message.originalLocation?.threadId == target.threadId &&
+                message.originalLocation?.branchId == target.branchId
+            // Both views already load the visible branch's history independently.
+            if autoRoutingEnabled || !sameBranch {
+                let generation = endpointGeneration
+                navigate(to: target, quick: quick)
+                await loadThreadHistoryIfNeeded(threadId: target.threadId, branchId: target.branchId)
+                guard generation == endpointGeneration else { throw CancellationError() }
+            }
             try await sendPrompt(
                 threadId: target.threadId, content: message.content, branchId: target.branchId,
                 modelOverride: message.model == .auto && !message.explicitModel ? nil : message.model,
                 compareModels: message.comparison, attachments: message.attachments,
                 contextAttachments: message.pills, contextRefs: message.references, skipRecall: route.skipRecall,
-                selection: message.originalLocation?.threadId == target.threadId && message.originalLocation?.branchId == target.branchId ? message.selection : nil,
+                selection: sameBranch ? message.selection : nil,
                 thinkingLevel: message.thinkingLevel, compareEfforts: message.compareEfforts
             )
             if quick {

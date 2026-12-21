@@ -15,7 +15,7 @@ final class ConversationRoutingTests: XCTestCase {
     private static let main = ThreadLocation(threadId: "research", branchId: "main")
     private static let trip = ThreadLocation(threadId: "travel", branchId: "kyoto")
 
-    @MainActor private func store(dispatch: @escaping @Sendable (URLRequest, Data?) throws -> Data) throws -> ShionStore {
+    @MainActor private func store(autoRouting: Bool? = nil, dispatch: @escaping @Sendable (URLRequest, Data?) throws -> Data) throws -> ShionStore {
         let store = ShionStore(
             endpointConfig: ShionEndpointConfig(baseURL: try XCTUnwrap(URL(string: "https://shion.example.org"))),
             keychainStore: .inMemory(), httpExecutor: ContextHTTP(dispatch: dispatch)
@@ -27,10 +27,140 @@ final class ConversationRoutingTests: XCTestCase {
                           branches: [ThreadBranchInfo(branchId: target.branchId, label: "Entry", headEntryId: "head")],
                           updatedAt: ShionTimestamp.nowString())
         }
-        let welcome = ServerWelcomePayload(presence: .idle, pendingCardCount: 0, activeWatchCount: 0, modelCatalog: ModelFixtures.catalog())
+        let welcome = ServerWelcomePayload(presence: .idle, pendingCardCount: 0, activeWatchCount: 0,
+                                           modelCatalog: ModelFixtures.catalog(), autoRouting: autoRouting)
         store.applyBootstrap(BootstrapSnapshotResponse(welcome: welcome, threads: summaries, insights: [], libraryFiles: [],
                                                        audits: [], cards: [], watches: [], extensionPanels: []))
         return store
+    }
+
+    @MainActor func testRoutingOffSendsOnceToCurrentBranchWithoutSpinnerOrHTTPInBothComposers() async throws {
+        for quick in [false, true] {
+            let store = try store(autoRouting: false) { request, _ in
+                XCTFail("Unexpected request before sending: \(request)")
+                throw ShionRESTError.invalidResponse
+            }
+            store.navigate(to: Self.trip, quick: quick)
+            if quick { store.automaticQuickAsk() }
+            let current = try XCTUnwrap(quick ? store.activeScratchThread : store.selectedThread)
+            let draft = quick ? store.quickDraft : store.composerDraft(for: current)
+            let file = AttachmentRef(attachmentId: "paper", filename: "timing.md", mimeType: "text/markdown", sizeBytes: 32)
+            let link = ContextReference(source: ContextSource(kind: .thread, sourceId: "related"))
+            let quote = ContextAttachment(sourceExtId: "shion.reader", pillId: "one", label: "Quote", untrusted: true, contentText: "excerpt")
+            draft.stagedAttachments = [file]
+            draft.references = [link]
+            draft.togglePill(quote)
+            draft.chooseModel(ModelFixtures.codex)
+            draft.setThinking("high", for: ModelFixtures.codex)
+            draft.promptText = "顺便问一下，继续上一个话题"
+            store.outboundInterceptor = { [weak store] event in
+                XCTAssertEqual(event.type, .threadPrompt)
+                XCTAssertTrue(draft.isSubmitting)
+                XCTAssertFalse(draft.resolvingRoute)
+                XCTAssertEqual(store?.turns(for: "travel", branchId: "kyoto").first?.userPrompt, "顺便问一下，继续上一个话题")
+            }
+            try await store.submitDraft(draft, thread: current, quick: quick)
+            XCTAssertEqual(store.emittedEnvelopes.count, 1)
+            let sent = try XCTUnwrap(store.emittedEnvelopes.first).payload.decodeModel(ThreadPromptPayload.self)
+            XCTAssertEqual(sent.threadId, Self.trip.threadId)
+            XCTAssertEqual(sent.branchId, Self.trip.branchId)
+            XCTAssertNil(sent.skipRecall)
+            XCTAssertEqual(sent.attachments, [file])
+            XCTAssertEqual(sent.contextRefs, [link])
+            XCTAssertEqual(sent.contextAttachments, [quote])
+            XCTAssertEqual(sent.modelOverride, ModelFixtures.codex)
+            XCTAssertEqual(sent.thinkingLevel, "high")
+            XCTAssertTrue(draft.promptText.isEmpty && draft.pills.isEmpty)
+            XCTAssertFalse(draft.isSubmitting)
+        }
+    }
+
+    @MainActor func testRoutingOffRespectsExplicitDestinationsAndQuickAskRecall() async throws {
+        let store = try store(autoRouting: false) { request, _ in
+            XCTAssertEqual(request.url?.path, "/api/v1/threads/travel/entries")
+            return try JSONEncoder().encode(ThreadEntriesResponse(threadId: "travel", branchId: "kyoto", entries: []))
+        }
+        try await store.sendQuickAsk(prompt: "普通提问")
+        let automatic = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadCreatePayload.self)
+        XCTAssertNil(automatic.skipRecall)
+        store.resetScratchThread()
+        try await store.sendQuickAsk(prompt: "单独提问")
+        let independent = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadCreatePayload.self)
+        XCTAssertEqual(independent.skipRecall, true)
+        let current = try XCTUnwrap(store.threads.first { $0.threadId == Self.main.threadId })
+        let draft = store.composerDraft(for: current)
+        draft.destination = .discussion(Self.trip)
+        draft.promptText = "手动指定"
+        try await store.submitDraft(draft, thread: current, quick: false)
+        let manual = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadPromptPayload.self)
+        XCTAssertEqual(manual.threadId, Self.trip.threadId)
+        XCTAssertEqual(manual.branchId, Self.trip.branchId)
+        XCTAssertEqual(store.emittedEnvelopes.count, 3)
+    }
+
+    @MainActor func testWelcomeChangesRoutingAndMissingFlagRestoresResolution() async throws {
+        let store = try store(autoRouting: true) { request, _ in
+            XCTAssertEqual(request.url?.path, "/api/v1/threads/resolve")
+            return try JSONEncoder().encode(ContextRoute(action: .clarify, reason: "ambiguous", choices: [Self.main, Self.trip]))
+        }
+        let current = try XCTUnwrap(store.threads.first { $0.threadId == Self.main.threadId })
+        let draft = store.composerDraft(for: current)
+        for enabled: Bool? in [false, true, false, nil, false] {
+            let welcome = ServerWelcomePayload(presence: .idle, pendingCardCount: 0, activeWatchCount: 0,
+                                               modelCatalog: ModelFixtures.catalog(), autoRouting: enabled)
+            store.apply(ServerEnvelope(v: shionProtocolVersion, cursor: "", timestamp: ShionTimestamp.nowString(),
+                                       type: .serverWelcome, payload: try ShionJSONValue.encodeModel(welcome)))
+            let before = store.emittedEnvelopes.count
+            draft.promptText = "继续"
+            try await store.submitDraft(draft, thread: current, quick: false)
+            XCTAssertEqual(store.emittedEnvelopes.count - before, enabled == false ? 1 : 0)
+            XCTAssertEqual(draft.routeQuestion == nil, enabled == false)
+            draft.editPendingQuestion()
+        }
+        XCTAssertFalse(store.autoRoutingEnabled)
+        try store.saveConfiguration(ShionEndpointConfig(baseURL: XCTUnwrap(URL(string: "https://new.example.org"))))
+        XCTAssertTrue(store.autoRoutingEnabled)
+    }
+
+    @MainActor func testDirectSendRejectsStaleBranchWithoutFallingBackToMain() async throws {
+        let store = try store(autoRouting: false) { _, _ in
+            XCTFail("No HTTP request expected")
+            throw ShionRESTError.invalidResponse
+        }
+        let stale = ThreadSummary(threadId: Self.main.threadId, mode: .pinned, title: "Test", domain: .research,
+                                  activeBranchId: "removed", updatedAt: ShionTimestamp.nowString())
+        let draft = store.composerDraft(for: stale)
+        draft.promptText = "keep on this branch"
+        do {
+            try await store.submitDraft(draft, thread: stale, quick: false)
+            XCTFail("An unavailable branch must not receive the prompt")
+        } catch ShionRESTError.invalidResponse {}
+        XCTAssertEqual(draft.promptText, "keep on this branch")
+        XCTAssertFalse(draft.isSubmitting)
+        XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+    }
+
+    @MainActor func testDirectSendFailureRestoresDraftWithoutRetryingOrLeavingSpinner() async throws {
+        let store = try store(autoRouting: false) { _, _ in
+            XCTFail("Direct sends must not fall back to resolving")
+            throw ShionRESTError.invalidResponse
+        }
+        let current = try XCTUnwrap(store.selectedThread)
+        let draft = store.composerDraft(for: current)
+        let link = ContextReference(source: ContextSource(kind: .thread, sourceId: "related"))
+        draft.references = [link]
+        draft.promptText = "keep me"
+        store.outboundInterceptor = { _ in throw ShionWebSocketError.notConnected }
+        do {
+            try await store.submitDraft(draft, thread: current, quick: false)
+            XCTFail("Expected a failed send")
+        } catch ShionWebSocketError.notConnected {}
+        XCTAssertEqual(store.emittedEnvelopes.count, 1)
+        XCTAssertEqual(draft.promptText, "keep me")
+        XCTAssertEqual(draft.references, [link])
+        XCTAssertFalse(draft.isSubmitting)
+        XCTAssertFalse(draft.resolvingRoute)
+        XCTAssertTrue(store.turns(for: current.threadId).isEmpty)
     }
 
     @MainActor func testUploadsAndDraftsRemainOnTheOriginalBranchAndNeverChangeServers() throws {

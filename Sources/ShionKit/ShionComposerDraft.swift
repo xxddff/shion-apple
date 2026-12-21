@@ -7,7 +7,10 @@ import ShionProtocol
 @MainActor @Observable
 public final class ShionComposerDraft {
     public internal(set) var routeQuestion: ShionRouteQuestion?
-    public internal(set) var resolvingRoute = false
+    enum Submission { case idle, resolving, sending }
+    var submission: Submission = .idle
+    public var isSubmitting: Bool { submission != .idle }
+    public var resolvingRoute: Bool { submission == .resolving }
     public enum Destination: Equatable { case automatic, independent, aside, discussion(ThreadLocation) }
     public var destination: Destination = .automatic
     public var choice: AnswerSelection?
@@ -16,7 +19,7 @@ public final class ShionComposerDraft {
     public var promptText = ""
     public var hasContent: Bool {
         !promptText.isEmpty || !stagedAttachments.isEmpty || !references.isEmpty || !pills.isEmpty ||
-        routeQuestion != nil || choice != nil || resolvingRoute || isUploading || destination != .automatic
+        routeQuestion != nil || choice != nil || isSubmitting || isUploading || destination != .automatic
     }
 
     public func clearChoice() { choice = nil; choiceLabel = nil }
@@ -76,7 +79,7 @@ public final class ShionComposerDraft {
     }
 
     public func editPendingQuestion() {
-        guard let question = routeQuestion, !resolvingRoute else { return }
+        guard let question = routeQuestion, !isSubmitting else { return }
         routeQuestion = nil
         choice = question.selection; choiceLabel = question.choiceLabel
         pills = question.pills

@@ -30,7 +30,7 @@ struct MessageComposer: View {
         guard let thread else { return false }
         return store.isThreadStreaming(thread.threadId, branchId: thread.activeBranchId)
     }
-    private var busy: Bool { sending || draft.resolvingRoute || draft.routeQuestion != nil }
+    private var busy: Bool { sending || draft.isSubmitting || draft.routeQuestion != nil }
     private var modelIssue: ShionModelIssue? { store.modelIssue(in: draft) }
     private var enabled: Bool {
         !busy && !draft.isUploading && !dictation.isActive && !streaming && !store.isDemoPreview && modelIssue == nil &&
