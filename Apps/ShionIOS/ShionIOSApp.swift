@@ -69,9 +69,10 @@ struct ShionIOSApp: App {
         if let lang = ShionLanguage.detectLaunchOverride(arguments: info.arguments, environment: info.environment) {
             ShionLocaleManager.shared.selectedLanguage = lang
         }
-        let demo = info.arguments.contains("--shion-demo-preview") || info.environment["SHION_DEMO_PREVIEW"] == "1"
+        let interactive = info.arguments.contains("--shion-openui-preview")
+        let demo = interactive || info.arguments.contains("--shion-demo-preview") || info.environment["SHION_DEMO_PREVIEW"] == "1"
         self.isDemoPreviewMode = demo
-        let initialStore = demo ? ShionStore.previewStore(language: ShionLocaleManager.shared.resolvedLanguage) : ShionStore(keychainStore: ShionKeychainStore())
+        let initialStore = demo ? ShionStore.previewStore(language: ShionLocaleManager.shared.resolvedLanguage, interactive: interactive) : ShionStore(keychainStore: ShionKeychainStore())
         if !demo { initialStore.requiresLiveConnection = true }
         _store = State(initialValue: initialStore)
     }

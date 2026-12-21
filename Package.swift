@@ -59,7 +59,12 @@ let package = Package(
         ),
         .testTarget(
             name: "ShionUITests",
-            dependencies: ["ShionProtocol", "ShionKit", "ShionUI"],
+            dependencies: [
+                "ShionProtocol", "ShionKit", "ShionUI",
+                .product(name: "OpenUI", package: "openui"),
+                .product(name: "OpenUILang", package: "openui"),
+                .product(name: "OpenUIIntelligentUI", package: "openui")
+            ],
             path: "Tests/ShionUITests"
         )
     ]

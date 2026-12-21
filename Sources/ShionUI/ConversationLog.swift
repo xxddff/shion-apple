@@ -189,13 +189,21 @@ private struct ConversationAnswerView: View {
             }
             let tools = response.toolActivities.filter { $0.toolName != "shion_present" }
             if !tools.isEmpty { AnswerToolCalls(activities: tools) }
-            ForEach(response.orderedContent) { part in
+            let segments = response.orderedContent
+            let scope = ShionInteractiveReply.scope(for: turn, model: response.modelId)
+            ForEach(segments) { part in
                 switch part {
                 case .markdown(let previous, let text):
-                    ShionMarkdownView(text).font(.system(size: quick ? 14 : 15)).lineSpacing(4)
-                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("shion.answer.prose." + (previous.isEmpty ? "first" : previous))
+                    if let scope {
+                        InteractiveReplyView(store: store, thread: thread, scope: scope,
+                            model: response.modelId, after: previous, text: text,
+                            streaming: response.isStreaming && part.id == segments.last?.id, quick: quick)
+                    } else {
+                        ShionMarkdownView(text).font(.system(size: quick ? 14 : 15)).lineSpacing(4)
+                            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("shion.answer.prose." + (previous.isEmpty ? "first" : previous))
+                    }
                 case .block(let block):
                     if !AnswerOption.choices(block).isEmpty {
                         InteractiveAnswer(store: store, thread: thread, turn: turn, block: block, entry: response.entryId ?? "", quick: quick)

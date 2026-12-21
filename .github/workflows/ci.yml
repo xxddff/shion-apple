@@ -132,6 +132,11 @@ jobs:
       - name: Show the failing XCTest stack
         if: failure()
         run: |
+          if grep -Fq 'unexpected signal code' "$RUNNER_TEMP/swift-tests.log" && grep -Fq 'testMicrophoneFramesBecomeFiniteSpeechAnalyzerInput' "$RUNNER_TEMP/swift-tests.log"; then
+            xcrun lldb --batch -o run -k 'thread backtrace' -- "$(xcrun --find xctest)" \
+              -XCTest ShionUITests.DictationAudioTests/testMicrophoneFramesBecomeFiniteSpeechAnalyzerInput \
+              "$(swift build --show-bin-path)/ShionUITests.xctest" || true
+          fi
           python3 - <<'PY'
           import json, pathlib
           for report in sorted((pathlib.Path.home() / "Library/Logs/DiagnosticReports").glob("xctest*.ips"))[-3:]:

@@ -151,6 +151,7 @@ public final class ShionStore {
     @ObservationIgnored private var connectionAttempt: UInt64 = 0
     @ObservationIgnored private var retryConnectionTask: Task<Void, Never>?
     public private(set) var endpointGeneration: UInt64 = 0
+    @ObservationIgnored public let interactiveEdits = ShionInteractiveEdits()
     @ObservationIgnored private var drafts: [ShionBranchKey: ShionComposerDraft] = [:]
 
     public init(endpointConfig: ShionEndpointConfig? = nil, keychainStore: ShionKeychainStore = ShionKeychainStore(), clientMetadata: ShionClientMetadata? = nil, reconnectPolicy: ShionReconnectPolicy = ShionReconnectPolicy(), webSocketTransport: any ShionWebSocketTransport = URLSessionWebSocketTransport(), httpExecutor: any ShionHTTPExecuting = URLSessionHTTPExecutor(), tusUploader: any ShionTUSUploading = TUSKitFileUploader(), scratchAutoHideInterval: TimeInterval = 12 * 3600, clock: @escaping @Sendable () -> Date = { Date() }) {
@@ -430,6 +431,7 @@ public final class ShionStore {
 
     private func resetServerState() {
         endpointGeneration &+= 1
+        interactiveEdits.clear()
         drafts.removeAll()
         loadingHistoryBranches.removeAll()
         dirtyBranches.removeAll()

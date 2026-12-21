@@ -238,8 +238,13 @@ struct MessageComposer: View {
     }
 
     private var liveMenu: some View {
-        Menu {
+        let format = draft.pills.first(where: ShionInteractiveReply.matches)
+        return Menu {
             Button { importFile = true } label: { Label(tr("desk.addfile"), systemImage: "paperclip") }
+            Button { draft.togglePill(format ?? ShionInteractiveReply.attachment(language: lang)) } label: {
+                Label(tr("reply.interactive"), systemImage: format == nil ? "slider.horizontal.3" : "checkmark")
+            }
+            .accessibilityIdentifier("shion.composer.interactive")
             Button { memo = true } label: { Label(tr("memo.title"), systemImage: "waveform") }
                 .disabled(dictation.isActive).accessibilityIdentifier("shion.memo.open")
             Menu(tr("dictation.language")) {
