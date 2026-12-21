@@ -1,6 +1,11 @@
 import Foundation
 import ShionProtocol
 
+private let previewAPI = ModelSlotId(rawValue: "pi/google/gemini-4-neon")
+private let previewACP = ModelSlotId(rawValue: "pi/antigravity-acp-cli/gemini-4-neon")
+private let previewOpus = ModelSlotId(rawValue: "pi/antigravity-acp-cli/claude-opus-5-5")
+private let previewCodex = ModelSlotId(rawValue: "pi/openai-codex/gpt-6.3-astra")
+
 extension ShionStore {
     /// Offline sample store for SwiftUI Previews, Simulator demo, and CI snapshots.
     public static func previewStore(language: ShionLanguage = .en) -> ShionStore {
@@ -14,26 +19,10 @@ extension ShionStore {
         let f = ShionPreviewFixtures.build(for: language.resolved(), now: now)
         store.applyBootstrap(f.bootstrap)
         if let p = try? ShionJSONValue.encodeModel(ServerPresencePayload(presence: .idle, statusLine: f.statusLine)) {
-            store.apply(ServerEnvelope(v: "1.0", cursor: "cur_preview_1", timestamp: now, type: .serverPresence, payload: p))
+            store.apply(ServerEnvelope(v: shionProtocolVersion, cursor: "cur_preview_1", timestamp: now, type: .serverPresence, payload: p))
         }
         store.turnsByBranch[ShionBranchKey(threadId: "thr-preview-1", branchId: "main")] = [f.multiModelTurn]
         store.turnsByBranch[ShionBranchKey(threadId: "thr-scratch-1", branchId: "main")] = [f.scratchTurn]
-        let available = ["low", "medium", "high"]
-        let picks = [
-            ModelSlotStatus(slotId: .auto, displayName: "Auto", provider: .googleApi, available: true,
-                            thinkingLevels: available, defaultThinking: "medium"),
-            ModelSlotStatus(slotId: .geminiApi, displayName: "Gemini Neon", provider: .googleApi, available: true,
-                            providerId: "google", modelIdentifier: "gemini-4-neon", thinkingLevels: available + ["xhigh"], defaultThinking: "medium"),
-            ModelSlotStatus(slotId: ModelSlotId(rawValue: "pi/antigravity-acp-cli/claude-opus-5-5"), displayName: "Claude Opus 5.5",
-                            provider: .googleAcp, available: true, providerId: "antigravity-acp-cli",
-                            modelIdentifier: "claude-opus-5-5", thinkingLevels: available, defaultThinking: "medium"),
-            ModelSlotStatus(slotId: ModelSlotId(rawValue: "pi/antigravity-acp-cli/claude-sonnet-5-5"), displayName: "Claude Sonnet 5.5",
-                            provider: .googleAcp, available: true, providerId: "antigravity-acp-cli",
-                            modelIdentifier: "claude-sonnet-5-5", thinkingLevels: available, defaultThinking: "medium"),
-            ModelSlotStatus(slotId: .geminiNeon, displayName: "Gemini Neon", provider: .googleAcp, available: true,
-                            providerId: "antigravity-acp-cli", modelIdentifier: "gemini-4-neon", thinkingLevels: available + ["xhigh"], defaultThinking: "medium"),
-        ]
-        store.catalog = ModelCatalog(models: picks, staleSources: [])
         store.setContextPills(f.contextPills)
         store.installStudyPreview(language.resolved(), time: now)
         store.selectedThreadId = "thr-study"
@@ -63,20 +52,18 @@ extension ShionStore {
             bindings: [ContextBinding(source: source, label: name, linkedBy: .user)],
             selection: AnswerSelection(entryId: "a1", blockId: block.blockId, itemId: "1"), optionLabels: [first, second])
         let summary = ThreadSummary(threadId: "thr-study", mode: .scratch, title: loc("后测间隔怎么定","Timing the follow-up test","遅延テストの間隔"),
-            domain: .research, inWorkspace: true, primaryModel: .geminiApi, activeBranchId: "main", branches: [branch], updatedAt: time)
+            domain: .research, inWorkspace: true, primaryModel: previewAPI, activeBranchId: "main", branches: [branch], updatedAt: time)
         upsertThread(summary)
         let lead = loc("可以把后测放在结课后一周或两周。", "You can test one or two weeks after the last class.", "最終授業の1週間後と2週間後が候補です。")
         let conclusion = loc("如果重点是长期保持，**我会选 4 月 22 日。**", "For longer-term retention, **I’d choose April 22.**", "長期的な定着を調べるなら、**4月22日をおすすめします。**")
-        let answer = ShionModelStreamResponse(turnId: "t1", entryId: "a1", modelId: .geminiApi,
-            text: lead + "\n\n" + conclusion, uiBlocks: [block], answerParts: [
-                .init(kind: .text, text: lead), .init(kind: .block, blockId: block.blockId), .init(kind: .text, text: conclusion)
-            ], isStreaming: false)
+        let answer = ShionModelStreamResponse(turnId: "t1", entryId: "a1", modelId: previewAPI,
+            text: lead + "\n\n" + conclusion, answerParts: [.text(lead), .block(block), .text(conclusion)], isStreaming: false)
         var turn = ShionConversationTurn(turnId: "t1", threadId: summary.threadId, branchId: "main",
             userPrompt: loc("4 月 8 日结课，后测放在哪天好？给我两个方案。","Class ends April 8. Give me two dates for a follow-up test.","4月8日に授業終了。遅延テストの日程を2つ提案して。"),
-            modelOrder: [.geminiApi], responsesByModel: [.geminiApi: answer], isComplete: true, createdAt: time)
+            modelOrder: [previewAPI], responsesByModel: [previewAPI: answer], isComplete: true, createdAt: time)
         let use = ContextUse(reference: ContextReference(source: source, level: .excerpt), label: name, origin: .user,
             lifetime: .turn, reason: "selected", state: .sent, chars: 112, resolvable: true)
-        turn.contextReceipts = [ContextReceipt(turnId: "t1", modelId: .geminiApi, provider: "google", model: "Gemini", items: [use], calls: 2)]
+        turn.contextReceipts = [ContextReceipt(turnId: "t1", modelId: previewAPI, provider: "google", model: "Gemini", items: [use], calls: 2)]
         turnsByBranch[ShionBranchKey(threadId: summary.threadId, branchId: "main")] = [turn]
     }
 }
@@ -151,26 +138,42 @@ struct ShionPreviewFixtures: Sendable {
 
         let audit = SilentAuditEntry(auditId: "aud-preview-1", targetSystem: .omnifocus, actionType: .lectureHomeworkExtracted, summary: tr("Routed 2 seminar action items to OmniFocus #Shion", "已将组会提炼的 2 项待办直达 OmniFocus #Shion", "ゼミ抽出タスク2件を OmniFocus #Shion へ直行登録"), targetItemId: "of-task-204", undoAvailable: true, createdAt: now)
         let watches = [LongHorizonWatch(watchId: "watch-paper-204", domain: .research, title: tr("Journal Paper #204 Peer Review", "期刊论文 #204 审稿守望", "論文 #204 査読ウォッチ"), status: .watching, stages: [WatchStage(stageId: "s1", label: "Submitted", status: .completed), WatchStage(stageId: "s2", label: "Review", status: .active)], wakeConditions: ["Decision email"], updatedAt: now)]
-        let models = [ModelSlotStatus(slotId: .auto, displayName: "Shion Auto", provider: .openaiCodex, available: true), ModelSlotStatus(slotId: .claudeOpus, displayName: "Claude Opus", provider: .anthropicAcp, available: true), ModelSlotStatus(slotId: .gptCodex, displayName: "GPT Codex", provider: .openaiCodex, available: true), ModelSlotStatus(slotId: .geminiNeon, displayName: "Gemini Neon", provider: .googleAcp, available: true), ModelSlotStatus(slotId: .gpt63Astra, displayName: "GPT-6.3 Astra", provider: .openaiCodex, available: true)]
+        let levels = ["low", "medium", "high"]
+        let catalog = ModelCatalog(models: [
+            ModelSlotStatus(slotId: .auto, displayName: "Auto", available: true, providerId: "auto",
+                            modelIdentifier: "auto", thinkingLevels: levels, defaultThinking: "medium"),
+            ModelSlotStatus(slotId: previewAPI, displayName: "Gemini Neon", available: true, providerId: "google",
+                            modelIdentifier: "gemini-4-neon", thinkingLevels: levels + ["xhigh"], defaultThinking: "medium"),
+            ModelSlotStatus(slotId: previewOpus, displayName: "Claude Opus 5.5", available: true, providerId: "antigravity-acp-cli",
+                            modelIdentifier: "claude-opus-5-5", thinkingLevels: levels, defaultThinking: "medium"),
+            ModelSlotStatus(slotId: ModelSlotId(rawValue: "pi/antigravity-acp-cli/claude-sonnet-5-5"), displayName: "Claude Sonnet 5.5",
+                            available: true, providerId: "antigravity-acp-cli", modelIdentifier: "claude-sonnet-5-5",
+                            thinkingLevels: levels, defaultThinking: "medium"),
+            ModelSlotStatus(slotId: previewACP, displayName: "Gemini Neon", available: true, providerId: "antigravity-acp-cli",
+                            modelIdentifier: "gemini-4-neon", thinkingLevels: levels + ["xhigh"], defaultThinking: "medium"),
+            ModelSlotStatus(slotId: previewCodex, displayName: "GPT-6.3 Astra", available: true, providerId: "openai-codex",
+                            modelIdentifier: "gpt-6.3-astra", thinkingLevels: levels, defaultThinking: "medium")
+        ], staleSources: [])
 
         let kvBlock = ShionUIBlock(blockId: "blk-kv", kind: .keyValueGrid, title: "Monte Carlo Check (N=48)", keyValues: [KeyValueBlockItem(key: "REML + IPW Power", value: "0.89 (ΔAIC -11.4)", monospaced: true), KeyValueBlockItem(key: "LKJ(2) R-hat", value: "1.002", monospaced: true)])
+        let opusText = "Adjusting $\\mathbf{y}_i = \\mathbf{X}_i\\boldsymbol{\\beta} + \\mathbf{Z}_i\\mathbf{b}_i + \\boldsymbol{\\varepsilon}_i$ for $W_{i,8}$ restores conditional MAR."
         var multiTurn = ShionConversationTurn(
             turnId: "turn-compare-1", threadId: "thr-preview-1", branchId: "main",
             userPrompt: tr("Compare REML random-slope LMM, Bayesian LKJ(2), and IPW-GEE under Week-8 workload attrition.", "对比第 8 周负荷冲击流失下的 REML 随机斜率 LMM、贝叶斯 LKJ(2) 与 IPW-GEE。", "第8週負荷脱落下の REML LMM、ベイズ LKJ(2)、IPW-GEE を比較せよ。"),
-            requestedCompareModels: [.claudeOpus, .gptCodex, .geminiNeon], modelOrder: [.claudeOpus, .gptCodex, .geminiNeon],
+            requestedCompareModels: [previewOpus, previewCodex, previewACP], modelOrder: [previewOpus, previewCodex, previewACP],
             responsesByModel: [
-                .claudeOpus: ShionModelStreamResponse(turnId: "turn-compare-1", entryId: "e-12a", modelId: .claudeOpus, text: "Adjusting $\\mathbf{y}_i = \\mathbf{X}_i\\boldsymbol{\\beta} + \\mathbf{Z}_i\\mathbf{b}_i + \\boldsymbol{\\varepsilon}_i$ for $W_{i,8}$ restores conditional MAR.", recalledFactsCount: 4, uiBlocks: [kvBlock], isStreaming: false),
-                .gptCodex: ShionModelStreamResponse(turnId: "turn-compare-1", entryId: "e-12b", modelId: .gptCodex, text: "| Model | Bias | Power |\n|---|---|---|\n| REML + $W_{i,8}$ | `0.004` | **0.89** |", recalledFactsCount: 3, isStreaming: false),
-                .geminiNeon: ShionModelStreamResponse(turnId: "turn-compare-1", entryId: "e-12c", modelId: .geminiNeon, text: "Pair Kenward-Roger REML in main text with `/fork` $\\Sigma_b \\sim \\text{LKJ}(2)$ appendix.", recalledFactsCount: 4, isStreaming: false)
+                previewOpus: ShionModelStreamResponse(turnId: "turn-compare-1", entryId: "e-12a", modelId: previewOpus, text: opusText, recalledFactsCount: 4, answerParts: [.text(opusText), .block(kvBlock)], isStreaming: false),
+                previewCodex: ShionModelStreamResponse(turnId: "turn-compare-1", entryId: "e-12b", modelId: previewCodex, text: "| Model | Bias | Power |\n|---|---|---|\n| REML + $W_{i,8}$ | `0.004` | **0.89** |", recalledFactsCount: 3, isStreaming: false),
+                previewACP: ShionModelStreamResponse(turnId: "turn-compare-1", entryId: "e-12c", modelId: previewACP, text: "Pair Kenward-Roger REML in main text with `/fork` $\\Sigma_b \\sim \\text{LKJ}(2)$ appendix.", recalledFactsCount: 4, isStreaming: false)
             ],
             isComplete: true, createdAt: now
         )
-        let scratchTurn = ShionConversationTurn(turnId: "turn-scr-1", threadId: "thr-scratch-1", branchId: "main", userPrompt: tr("Check Friday afternoon before 17:00 cutoff.", "确认周五 17:00 截止前日历无冲突。", "金曜 17:00 締切前の予定を確認。"), modelOrder: [.gpt63Astra], responsesByModel: [.gpt63Astra: ShionModelStreamResponse(turnId: "turn-scr-1", entryId: "e-scr-1", modelId: .gpt63Astra, text: tr("Friday **14:00–16:30** is open; task tracked in **OmniFocus `#Shion`**.", "周五 **14:00–16:30** 空闲，待办已入 **OmniFocus `#Shion`**。", "金曜 **14:00〜16:30** 空き、タスクは **OmniFocus `#Shion`** 登録済。"), recalledFactsCount: 2, isStreaming: false)], isComplete: true, createdAt: now)
+        let scratchTurn = ShionConversationTurn(turnId: "turn-scr-1", threadId: "thr-scratch-1", branchId: "main", userPrompt: tr("Check Friday afternoon before 17:00 cutoff.", "确认周五 17:00 截止前日历无冲突。", "金曜 17:00 締切前の予定を確認。"), modelOrder: [previewCodex], responsesByModel: [previewCodex: ShionModelStreamResponse(turnId: "turn-scr-1", entryId: "e-scr-1", modelId: previewCodex, text: tr("Friday **14:00–16:30** is open; task tracked in **OmniFocus `#Shion`**.", "周五 **14:00–16:30** 空闲，待办已入 **OmniFocus `#Shion`**。", "金曜 **14:00〜16:30** 空き、タスクは **OmniFocus `#Shion`** 登録済。"), recalledFactsCount: 2, isStreaming: false)], isComplete: true, createdAt: now)
         if let file = files.first {
             let source = ContextSource(kind: .library, sourceId: file.fileId)
             let use = ContextUse(reference: ContextReference(source: source, level: .excerpt), label: file.filename,
                                  origin: .user, lifetime: .turn, reason: "selected", state: .sent, chars: 326, resolvable: true)
-            multiTurn.contextReceipts = [ContextReceipt(turnId: multiTurn.turnId, modelId: .gptCodex,
+            multiTurn.contextReceipts = [ContextReceipt(turnId: multiTurn.turnId, modelId: previewCodex,
                 provider: "openai-codex", model: "gpt-6.3-astra", items: [use], calls: 1, inputTokens: 6200, cacheReadTokens: 5100)]
         }
         let pills = [
@@ -179,6 +182,6 @@ struct ShionPreviewFixtures: Sendable {
             ContextAttachment(sourceExtId: notebook.extId, pillId: "notes",
                 label: tr("Methods note", "方法笔记", "方法メモ"), iconSymbol: "note.text", untrusted: true, contentText: "REML vs LKJ(2)")
         ]
-        return ShionPreviewFixtures(statusLine: tr("Offline preview", "离线演示", "オフラインプレビュー"), bootstrap: BootstrapSnapshotResponse(welcome: ServerWelcomePayload(presence: .idle, pendingCardCount: 0, activeWatchCount: 1, recentUndoableCount: 1, insightCount: insights.count, libraryFileCount: files.count, contextRouting: true, models: models, extensions: [notebook]), threads: threads, insights: insights, libraryFiles: files, audits: [audit], cards: [], watches: watches, extensionPanels: [panel]), multiModelTurn: multiTurn, scratchTurn: scratchTurn, contextPills: pills)
+        return ShionPreviewFixtures(statusLine: tr("Offline preview", "离线演示", "オフラインプレビュー"), bootstrap: BootstrapSnapshotResponse(welcome: ServerWelcomePayload(presence: .idle, pendingCardCount: 0, activeWatchCount: 1, recentUndoableCount: 1, insightCount: insights.count, libraryFileCount: files.count, modelCatalog: catalog, extensions: [notebook]), threads: threads, insights: insights, libraryFiles: files, audits: [audit], cards: [], watches: watches, extensionPanels: [panel]), multiModelTurn: multiTurn, scratchTurn: scratchTurn, contextPills: pills)
     }
 }

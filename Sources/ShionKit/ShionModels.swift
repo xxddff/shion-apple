@@ -11,21 +11,11 @@ public enum ShionModelIssue: String, LocalizedError, Sendable {
 
 extension ShionStore {
     public var availableModels: [ModelSlotStatus] {
-        let options = (catalog?.models ?? models).filter { $0.available && $0.slotId != .azureTriage }
-        if options.isEmpty { return [] }
-        if options.contains(where: { $0.slotId == .auto }) { return options }
-        return [ModelSlotStatus(slotId: .auto, displayName: "Auto", provider: options[0].provider, available: true)] + options
+        catalog?.models.filter(\.available) ?? []
     }
 
-    /// Keep a selected legacy alias checkmarked on its current provider's row.
     public func status(for model: ModelSlotId) -> ModelSlotStatus? {
-        let choices = availableModels
-        if let match = choices.first(where: { $0.slotId == model }) { return match }
-        guard let old = models.first(where: { $0.slotId == model }) else { return nil }
-        if let id = old.modelIdentifier, let provider = old.providerId {
-            return choices.first(where: { $0.modelIdentifier == id && $0.providerId == provider })
-        }
-        return catalog == nil ? old : nil
+        availableModels.first { $0.slotId == model }
     }
 
     /// An explicit choice is never silently downgraded after a catalog change.
@@ -34,7 +24,7 @@ extension ShionStore {
         func issue(for id: ModelSlotId) -> ShionModelIssue? {
             guard let item = status(for: id), item.available else { return .unavailable }
             if let level = draft.thinkingByModel[id], level != "auto",
-               item.thinkingLevels?.contains(level) != true { return .effort }
+               !item.thinkingLevels.contains(level) { return .effort }
             return nil
         }
         if let issue = issue(for: draft.primaryModel) { return issue }
@@ -43,7 +33,7 @@ extension ShionStore {
     }
 
     public func refreshModelCatalog(force: Bool = false) async {
-        guard catalog != nil, !refreshingModels, !isDemoPreview, let client = makeRESTClient() else { return }
+        guard !refreshingModels, !isDemoPreview, let client = makeRESTClient() else { return }
         let generation = endpointGeneration
         refreshingModels = true
         defer { if endpointGeneration == generation { refreshingModels = false } }

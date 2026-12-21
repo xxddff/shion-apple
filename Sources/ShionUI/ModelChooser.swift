@@ -5,27 +5,26 @@ import ShionProtocol
 extension ModelSlotStatus {
     var serviceName: String {
         switch providerId {
-        case "antigravity-acp-cli", "antigravity-acp": "Antigravity · ACP"
+        case "antigravity-acp-cli": "Antigravity · ACP"
         case "openai-codex": "Codex · OpenAI"
         case "google": "Gemini API"
         case "claude-code": "Claude Code"
         case "anthropic": "Anthropic API"
         case "azure": "Azure OpenAI"
-        default: providerId ?? provider.rawValue.replacingOccurrences(of: "_", with: " ").capitalized
+        default: providerId
         }
     }
 
     func matchesModelSearch(_ query: String, language: ShionLanguage) -> Bool {
         let terms = query.split(whereSeparator: \.isWhitespace)
-        let agy = providerId == "antigravity-acp-cli" || providerId == "antigravity-acp"
+        let agy = providerId == "antigravity-acp-cli"
         let source = agy ? "反重力 アンチグラビティ agy" : ""
-        let text = [displayName, serviceName, modelIdentifier ?? "", title(language), source].joined(separator: " ")
+        let text = [displayName, serviceName, modelIdentifier, title(language), source].joined(separator: " ")
         return terms.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
     }
 
     var efforts: [String] {
-        let levels = thinkingLevels ?? []
-        return levels == ["off"] ? [] : levels
+        thinkingLevels == ["off"] ? [] : thinkingLevels
     }
 
     func title(_ lang: ShionLanguage) -> String {
@@ -34,10 +33,10 @@ extension ModelSlotStatus {
     }
 
     func concise(_ lang: ShionLanguage) -> String {
-        if slotId == .auto || providerId == nil { return slotId.shortLabel(in: lang) }
+        if slotId == .auto { return slotId.shortLabel(in: lang) }
         let via: String
         switch providerId {
-        case "antigravity-acp", "antigravity-acp-cli": via = " ACP"
+        case "antigravity-acp-cli": via = " ACP"
         case "google", "anthropic": via = " API"
         case "claude-code": via = " Code"
         default: via = ""
@@ -70,7 +69,7 @@ struct ModelChooser: View {
     private var missingChoices: [ModelSlotId] {
         let chosen = comparison ? draft.compareSelection : [draft.primaryModel]
         let available = Set(store.availableModels.map(\.slotId))
-        return chosen.filter { !available.contains(store.status(for: $0)?.slotId ?? $0) }
+        return chosen.filter { !available.contains($0) }
     }
 
     private func showsEffort(_ id: ModelSlotId, status: ModelSlotStatus) -> Bool {
@@ -89,7 +88,7 @@ struct ModelChooser: View {
                 Text(tr(comparison ? "threads.compare_models" : "model.choose")).font(.headline)
                 Spacer()
                 if store.refreshingModels { ProgressView().controlSize(.small) }
-                else if store.catalog != nil {
+                else {
                     DeskIcon(tr("model.refresh"), "arrow.clockwise") {
                         Task { await store.refreshModelCatalog(force: true) }
                     }.accessibilityIdentifier("shion.models.refresh").disabled(store.isDemoPreview)
@@ -161,9 +160,6 @@ struct ModelChooser: View {
                     draft.compareSelection = ShionCompareModelSelection.toggle(id, in: draft.compareSelection)
                     draft.showCompareBar = !draft.compareSelection.isEmpty
                 } else {
-                    if let level = draft.thinkingLevel, current?.slotId == id && draft.primaryModel != id {
-                        draft.setThinking(level, for: id)
-                    }
                     draft.chooseModel(id)
                 }
             } label: {

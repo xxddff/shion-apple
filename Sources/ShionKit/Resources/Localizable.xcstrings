@@ -3336,29 +3336,6 @@
         }
       }
     },
-    "model.azure_triage": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Azure Triage"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Azure 分流"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Azure 仕分け"
-          }
-        }
-      }
-    },
     "notification.action.approve": {
       "extractionState": "manual",
       "localizations": {

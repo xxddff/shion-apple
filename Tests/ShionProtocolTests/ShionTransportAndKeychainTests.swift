@@ -172,7 +172,7 @@ final class ShionTransportAndKeychainTests: XCTestCase {
                 presence: .idle,
                 pendingCardCount: 0,
                 activeWatchCount: 0,
-                models: [ModelSlotStatus(slotId: .auto, displayName: "Auto", provider: .openaiAcp, available: true)]
+                modelCatalog: ModelFixtures.catalog([.auto])
             ),
             threads: [],
             insights: [],
@@ -300,7 +300,7 @@ final class ShionTransportAndKeychainTests: XCTestCase {
 
     private static let welcome = ServerWelcomePayload(
         presence: .idle, pendingCardCount: 0, activeWatchCount: 0,
-        models: [ModelSlotStatus(slotId: .geminiApi, displayName: "Gemini", provider: .googleApi, available: true)]
+        modelCatalog: ModelFixtures.catalog([.auto, ModelFixtures.api])
     )
 
     private static func respondToHello(_ connection: MockWebSocketConnection, valid: Bool = true) async throws {
@@ -308,7 +308,7 @@ final class ShionTransportAndKeychainTests: XCTestCase {
             if let hello = try await connection.recordedOutboundEnvelopes().first {
                 XCTAssertEqual(hello.type, .clientHello)
                 let reply = ServerEnvelope(
-                    v: "1.0", cursor: "42", replyTo: hello.id, timestamp: ShionTimestamp.nowString(),
+                    v: shionProtocolVersion, cursor: "42", replyTo: hello.id, timestamp: ShionTimestamp.nowString(),
                     type: valid ? .serverWelcome : .serverPresence, payload: try ShionJSONValue.encodeModel(welcome)
                 )
                 try await connection.pushServerEnvelope(reply)
@@ -375,7 +375,7 @@ final class ShionTransportAndKeychainTests: XCTestCase {
         XCTAssertEqual(store.connectionState, .connected)
         XCTAssertEqual(try storage.loadEndpointConfig(), next)
         XCTAssertNil(store.selectedThreadId)
-        XCTAssertEqual(store.models.map(\.slotId), [.geminiApi])
+        XCTAssertEqual(store.availableModels.map(\.slotId), [.auto, ModelFixtures.api])
         await store.disconnect()
         XCTAssertEqual(store.connectionState, .disconnected)
     }
@@ -480,7 +480,7 @@ final class ShionTransportAndKeychainTests: XCTestCase {
         try await Task.sleep(nanoseconds: 30_000_000)
         try await transport.connection.pushServerEnvelope(
             ServerEnvelope(
-                v: "1.0",
+                v: shionProtocolVersion,
                 cursor: "cur_resume_43",
                 replyTo: "req-corr-77",
                 timestamp: "2026-12-19T12:00:00Z",
@@ -497,7 +497,7 @@ final class ShionTransportAndKeychainTests: XCTestCase {
         await client.disconnect()
     }
 
-    func testRESTWrapperEnvelopesBareFallbackThreadEntriesAndTUSFileIdExtraction() async throws {
+    func testRESTRequiresTypedAcknowledgementsAndServerIssuedFileIDs() async throws {
         let sampleCard = ShionCard(
             cardId: "card-wrap-1",
             piUiRequestId: "ui-wrap-1",
@@ -522,7 +522,7 @@ final class ShionTransportAndKeychainTests: XCTestCase {
             branchId: "fork-lkj",
             entries: [
                 ThreadHistoryEntry(entryId: "e-1", role: .user, content: "Compare priors", createdAt: "2026-12-19T11:00:00Z"),
-                ThreadHistoryEntry(entryId: "e-2", parentEntryId: "e-1", role: .assistant, content: "LKJ(2) stabilizes slopes.", thinking: "Checking N=48", modelId: .claudeOpus, createdAt: "2026-12-19T11:00:05Z")
+                ThreadHistoryEntry(entryId: "e-2", parentEntryId: "e-1", role: .assistant, content: "LKJ(2) stabilizes slopes.", thinking: "Checking N=48", modelId: ModelFixtures.opus, createdAt: "2026-12-19T11:00:05Z")
             ]
         )
 
@@ -560,12 +560,15 @@ final class ShionTransportAndKeychainTests: XCTestCase {
         let wrappedAudit = try await rest.undoSilentAction(AuditUndoPayload(auditId: "aud-wrap-1", reason: "Wrong project"))
         XCTAssertEqual(wrappedAudit, sampleAudit)
 
-        // 2. Bare fallback responses
         useWrappedBox.set(false)
-        let bareCard = try await rest.resolveCard(CardResolvePayload(cardId: "card-wrap-1", resolution: .approve))
-        XCTAssertEqual(bareCard, sampleCard)
-        let bareAudit = try await rest.undoSilentAction(AuditUndoPayload(auditId: "aud-wrap-1"))
-        XCTAssertEqual(bareAudit, sampleAudit)
+        do {
+            _ = try await rest.resolveCard(CardResolvePayload(cardId: "card-wrap-1", resolution: .approve))
+            XCTFail("Accepted an unwrapped card")
+        } catch ShionRESTError.decodingFailed {}
+        do {
+            _ = try await rest.undoSilentAction(AuditUndoPayload(auditId: "aud-wrap-1"))
+            XCTFail("Accepted an unwrapped audit")
+        } catch ShionRESTError.decodingFailed {}
 
         // 3. `fetchThreadEntries` with and without `branch_id`
         let entriesDefault = try await rest.fetchThreadEntries(threadId: "thr-101")
@@ -576,21 +579,12 @@ final class ShionTransportAndKeychainTests: XCTestCase {
         XCTAssertTrue(recordedURLs.contains("https://shion.example.org/api/v1/threads/thr-101/entries"))
         XCTAssertTrue(recordedURLs.contains("https://shion.example.org/api/v1/threads/thr-101/entries?branch_id=fork-lkj"))
 
-        // 4. `TUSKitFileUploader.resolveAttachmentId` X-Shion-File-Id & deterministic `lib_<prefix16>` fallback
-        let uploadURL = try XCTUnwrap(URL(string: "https://shion.example.org/api/v1/uploads/9f8e7d6c5b4a3210ffeeddcc"))
-        XCTAssertEqual(
-            TUSKitFileUploader.resolveAttachmentId(uploadedURL: uploadURL, responseHeaders: ["x-shion-file-id": "lib_server_explicit"]),
-            "lib_server_explicit"
-        )
-        XCTAssertEqual(
-            TUSKitFileUploader.resolveAttachmentId(uploadedURL: uploadURL, responseHeaders: nil),
-            "lib_9f8e7d6c5b4a3210"
-        )
-        let alreadyPrefixedURL = try XCTUnwrap(URL(string: "https://shion.example.org/api/v1/uploads/lib_existing1234"))
-        XCTAssertEqual(
-            TUSKitFileUploader.resolveAttachmentId(uploadedURL: alreadyPrefixedURL, responseHeaders: nil),
-            "lib_existing1234"
-        )
+        let id = "lib_9f8e7d6c5b4a3210ffeeddcc11112222"
+        let url = config.tusUploadsURL().appendingPathComponent(id)
+        XCTAssertEqual(try TUSKitFileUploader.resolveAttachmentId(uploadedURL: url, responseHeaders: ["x-shion-file-id": id]), id)
+        XCTAssertEqual(try TUSKitFileUploader.resolveAttachmentId(uploadedURL: url, responseHeaders: nil), id)
+        XCTAssertThrowsError(try TUSKitFileUploader.resolveAttachmentId(uploadedURL: url, responseHeaders: ["X-Shion-File-Id": "lib_other"]))
+        XCTAssertThrowsError(try TUSKitFileUploader.resolveAttachmentId(uploadedURL: config.tusUploadsURL().appendingPathComponent("raw-upload"), responseHeaders: nil))
     }
 
     func testLibraryFileContentURLRejectsCrossOriginDownloadPaths() throws {

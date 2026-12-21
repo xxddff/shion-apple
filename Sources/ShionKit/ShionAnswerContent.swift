@@ -16,29 +16,31 @@ public enum ShionAnswerSegment: Sendable, Equatable, Identifiable {
 }
 
 extension ShionModelStreamResponse {
+    public var uiBlocks: [ShionUIBlock] {
+        answerParts.compactMap { part in
+            if case let .block(block) = part { return block }
+            return nil
+        }
+    }
+
     mutating func receiveLayout(_ parts: [ThreadAnswerPart]) {
         answerParts = parts
         trailingText = ""
-        text = parts.compactMap { $0.kind == .text ? $0.text : nil }.joined(separator: "\n\n")
+        text = parts.compactMap { part -> String? in
+            if case let .text(value) = part { return value }
+            return nil
+        }.joined(separator: "\n\n")
     }
 
     mutating func appendProse(_ delta: String) {
         text.append(delta)
-        if answerParts != nil { trailingText.append(delta) }
+        if !answerParts.isEmpty { trailingText.append(delta) }
     }
 
-    /// The current prefix is authoritative. Only text received since its
-    /// arrival belongs at the tail. A final snapshot also repairs lost deltas.
+    /// The ordered snapshot includes the actual component at each insertion
+    /// point. Only text received since the last snapshot belongs at the tail.
     public var orderedContent: [ShionAnswerSegment] {
-        var seen = Set<String>()
-        let distinct = uiBlocks.filter { seen.insert($0.blockId).inserted }
-        func legacy() -> [ShionAnswerSegment] {
-            var output: [ShionAnswerSegment] = text.isEmpty ? [] : [.markdown(after: "", text: text)]
-            output.append(contentsOf: distinct.map(ShionAnswerSegment.block))
-            return output
-        }
-        guard let answerParts, !answerParts.isEmpty else { return legacy() }
-        var available = Dictionary(uniqueKeysWithValues: distinct.map { ($0.blockId, $0) })
+        if answerParts.isEmpty { return text.isEmpty ? [] : [.markdown(after: "", text: text)] }
         var sequence: [ShionAnswerSegment] = []
         var previous = "", pending = ""
         func flush() {
@@ -48,20 +50,15 @@ extension ShionModelStreamResponse {
             pending = ""
         }
         for item in answerParts {
-            switch item.kind {
-            case .text:
-                guard let value = item.text, item.blockId == nil else { return legacy() }
+            switch item {
+            case .text(let value):
                 pending.append(value)
-            case .block:
-                guard let id = item.blockId, item.text == nil, let block = available.removeValue(forKey: id) else {
-                    return legacy()
-                }
+            case .block(let block):
                 flush()
                 sequence.append(.block(block))
-                previous = id
+                previous = block.blockId
             }
         }
-        guard available.isEmpty else { return legacy() }
         if !pending.isEmpty && !trailingText.isEmpty { pending.append("\n\n") }
         pending.append(trailingText)
         flush()

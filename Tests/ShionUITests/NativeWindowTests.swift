@@ -137,13 +137,12 @@ final class NativeWindowTests: XCTestCase {
             dataTable: .init(columns: ["教室", "座位", "容纳 52 人"], rows: [["东馆 201","40","缺 12 座"], ["西馆 305","60","余 8 座"]]))
         let prose = ["两次后测相隔一周，分别安排在结课后第 7 天和第 14 天。",
                      "再看场地。52 名参加者需要同时入座，两间教室中只有一间够用。", "建议两次都订 **西馆 305**，还可以留出 8 个座位。"]
-        let parts = [ThreadAnswerPart(kind: .text, text: prose[0]), .init(kind: .block, blockId: timeline.blockId),
-            .init(kind: .text, text: prose[1]), .init(kind: .block, blockId: table.blockId), .init(kind: .text, text: prose[2])]
+        let parts: [ThreadAnswerPart] = [.text(prose[0]), .block(timeline), .text(prose[1]), .block(table), .text(prose[2])]
         let now = ShionTimestamp.nowString()
         store.turnsByBranch[key] = ShionStore.buildTurnsFromHistoryEntries([
             ThreadHistoryEntry(entryId: "ask", role: .user, content: "4 月 8 日结课，帮我安排两次后测和教室。", createdAt: now),
             ThreadHistoryEntry(entryId: "answer", role: .assistant, content: prose.joined(separator: "\n\n"),
-                uiBlocks: [timeline, table], answerParts: parts, modelId: .geminiApi, createdAt: now)
+                answerParts: parts, modelId: ModelSlotId(rawValue: "pi/google/gemini-4-neon"), createdAt: now)
         ], threadId: thread.threadId, branchId: thread.activeBranchId)
         let answer = try XCTUnwrap(store.turnsByBranch[key]?.first?.orderedResponses.first)
         XCTAssertEqual(answer.orderedContent.map(\.id), ["text/", "block/dates", "text/dates", "block/rooms", "text/rooms"])

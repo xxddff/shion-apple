@@ -197,107 +197,105 @@ struct ContextChooser: View {
     }
 
     var body: some View {
-        if store.supportsRouting {
-            Button { showing = true } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: adding ? "plus" : "square.stack.3d.up")
-                    #if os(macOS)
-                    if !compact { Text(tr(adding ? "desk.reference" : "desk.sources")).font(.system(size: 13)) }
-                    #endif
-                    if !next.isEmpty { Text("\(next.count)").monospacedDigit() }
-                }
+        Button { showing = true } label: {
+            HStack(spacing: 4) {
+                Image(systemName: adding ? "plus" : "square.stack.3d.up")
+                #if os(macOS)
+                if !compact { Text(tr(adding ? "desk.reference" : "desk.sources")).font(.system(size: 13)) }
+                #endif
+                if !next.isEmpty { Text("\(next.count)").monospacedDigit() }
             }
-            .buttonStyle(WorkspaceButtonStyle())
-            .accessibilityLabel(tr(adding ? "desk.reference" : "context.manage"))
-            .accessibilityIdentifier(adding ? "shion.context.add" : "shion.context.manage")
-            .sheet(isPresented: $showing) {
-                NavigationStack {
-                    List {
-                        Button { showMemory = true } label: {
-                            Label(tr("memory.title"), systemImage: "brain")
-                        }.accessibilityIdentifier("shion.memory.open")
-                        if let current = thread, search.isEmpty {
-                            Picker(tr("desk.sources"), selection: $section) {
-                                Text(tr("desk.next")).tag(0)
-                                Text(tr("desk.linked")).tag(1)
-                                Text(tr("desk.blocked")).tag(2)
-                            }.pickerStyle(.segmented).labelsHidden()
-                            Text(tr("desk.released")).font(.caption).foregroundStyle(.secondary)
-                            if section == 0, let last = store.turns(for: current.threadId, branchId: current.activeBranchId).last {
-                                ContextTrail(store: store, turn: last)
-                            }
+        }
+        .buttonStyle(WorkspaceButtonStyle())
+        .accessibilityLabel(tr(adding ? "desk.reference" : "context.manage"))
+        .accessibilityIdentifier(adding ? "shion.context.add" : "shion.context.manage")
+        .sheet(isPresented: $showing) {
+            NavigationStack {
+                List {
+                    Button { showMemory = true } label: {
+                        Label(tr("memory.title"), systemImage: "brain")
+                    }.accessibilityIdentifier("shion.memory.open")
+                    if let current = thread, search.isEmpty {
+                        Picker(tr("desk.sources"), selection: $section) {
+                            Text(tr("desk.next")).tag(0)
+                            Text(tr("desk.linked")).tag(1)
+                            Text(tr("desk.blocked")).tag(2)
+                        }.pickerStyle(.segmented).labelsHidden()
+                        Text(tr("desk.released")).font(.caption).foregroundStyle(.secondary)
+                        if section == 0, let last = store.turns(for: current.threadId, branchId: current.activeBranchId).last {
+                            ContextTrail(store: store, turn: last)
                         }
-                        if isSearching { ProgressView().controlSize(.small) }
-                        if !matches.isEmpty {
-                            Section(tr("context.matches")) {
-                                ForEach(matches.indices, id: \.self) { i in
-                                    let item = matches[i]
-                                    let ref = item.reference
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        let binding = thread?.activeBindings.first { $0.source == ref.source }
-                                        row(SourceRow(source: ref.source, label: item.label), binding: binding)
-                                        Text(item.body).lineLimit(3).font(.caption).foregroundStyle(.secondary)
-                                        if let entryId = ref.entryId, binding?.blocked != true {
-                                            Button(tr("context.use_excerpt")) {
-                                                next.removeAll { $0.source == ref.source }
-                                                next.append(ContextReference(source: ref.source, level: .excerpt, entryId: entryId))
-                                            }.disabled(next.count >= 12)
-                                        }
+                    }
+                    if isSearching { ProgressView().controlSize(.small) }
+                    if !matches.isEmpty {
+                        Section(tr("context.matches")) {
+                            ForEach(matches.indices, id: \.self) { i in
+                                let item = matches[i]
+                                let ref = item.reference
+                                VStack(alignment: .leading, spacing: 4) {
+                                    let binding = thread?.activeBindings.first { $0.source == ref.source }
+                                    row(SourceRow(source: ref.source, label: item.label), binding: binding)
+                                    Text(item.body).lineLimit(3).font(.caption).foregroundStyle(.secondary)
+                                    if let entryId = ref.entryId, binding?.blocked != true {
+                                        Button(tr("context.use_excerpt")) {
+                                            next.removeAll { $0.source == ref.source }
+                                            next.append(ContextReference(source: ref.source, level: .excerpt, entryId: entryId))
+                                        }.disabled(next.count >= 12)
                                     }
                                 }
                             }
                         }
-                        if thread != nil, !managed.isEmpty {
-                            Section(tr("context.managed")) {
-                                ForEach(managed.indices, id: \.self) { i in
-                                    let item = managed[i]
-                                    row(SourceRow(source: item.source, label: item.label), binding: item)
-                                }
+                    }
+                    if thread != nil, !managed.isEmpty {
+                        Section(tr("context.managed")) {
+                            ForEach(managed.indices, id: \.self) { i in
+                                let item = managed[i]
+                                row(SourceRow(source: item.source, label: item.label), binding: item)
                             }
                         }
-                        Section(tr("context.add")) {
-                            ForEach(sources.filter { candidate in
-                                (section == 0 || !search.isEmpty) && !managed.contains(where: { $0.source == candidate.source }) &&
-                                    thread?.activeBindings.contains(where: { $0.source == candidate.source && $0.blocked == true }) != true
-                            }) { item in row(item, binding: thread?.activeBindings.first { $0.source == item.source }) }
-                        }
                     }
-                    .navigationTitle(tr("context.manage"))
-                    .sheet(item: $detail) { source in
-                        SourceDetail(store: store, thread: thread, label: source.label, source: source.source, next: $next)
-                    }
-                    .sheet(isPresented: $showMemory) { PersonalMemoryView(store: store, selectedSource: nil) }
-                    .searchable(text: $search, prompt: Text(tr("context.search_all")))
-                    .task(id: showMemory) {
-                        guard !showMemory, store.requiresLiveConnection, let client = store.makeRESTClient() else { return }
-                        do {
-                            let latest = try await client.facts()
-                            if !Task.isCancelled { personal = latest }
-                        } catch { if !Task.isCancelled { store.recordClientError(error) } }
-                    }
-                    .task(id: search) {
-                        matches = []
-                        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
-                        isSearching = false
-                        guard term.count >= 2, let rest = store.makeRESTClient(), store.requiresLiveConnection else { return }
-                        do {
-                            try await Task.sleep(for: .milliseconds(350))
-                            isSearching = true
-                            defer { if !Task.isCancelled { isSearching = false } }
-                            let results = try await rest.discover(query: String(term.prefix(512)), current: thread?.location)
-                            if !Task.isCancelled { matches = results }
-                        } catch { if !Task.isCancelled { store.recordClientError(error) } }
-                    }
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button(tr("context.done")) { showing = false }.accessibilityIdentifier("shion.context.done")
-                        }
+                    Section(tr("context.add")) {
+                        ForEach(sources.filter { candidate in
+                            (section == 0 || !search.isEmpty) && !managed.contains(where: { $0.source == candidate.source }) &&
+                                thread?.activeBindings.contains(where: { $0.source == candidate.source && $0.blocked == true }) != true
+                        }) { item in row(item, binding: thread?.activeBindings.first { $0.source == item.source }) }
                     }
                 }
-                #if os(macOS)
-                .frame(minWidth: 420, minHeight: 420)
-                #endif
+                .navigationTitle(tr("context.manage"))
+                .sheet(item: $detail) { source in
+                    SourceDetail(store: store, thread: thread, label: source.label, source: source.source, next: $next)
+                }
+                .sheet(isPresented: $showMemory) { PersonalMemoryView(store: store, selectedSource: nil) }
+                .searchable(text: $search, prompt: Text(tr("context.search_all")))
+                .task(id: showMemory) {
+                    guard !showMemory, store.requiresLiveConnection, let client = store.makeRESTClient() else { return }
+                    do {
+                        let latest = try await client.facts()
+                        if !Task.isCancelled { personal = latest }
+                    } catch { if !Task.isCancelled { store.recordClientError(error) } }
+                }
+                .task(id: search) {
+                    matches = []
+                    let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+                    isSearching = false
+                    guard term.count >= 2, let rest = store.makeRESTClient(), store.requiresLiveConnection else { return }
+                    do {
+                        try await Task.sleep(for: .milliseconds(350))
+                        isSearching = true
+                        defer { if !Task.isCancelled { isSearching = false } }
+                        let results = try await rest.discover(query: String(term.prefix(512)), current: thread?.location)
+                        if !Task.isCancelled { matches = results }
+                    } catch { if !Task.isCancelled { store.recordClientError(error) } }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(tr("context.done")) { showing = false }.accessibilityIdentifier("shion.context.done")
+                    }
+                }
             }
+            #if os(macOS)
+            .frame(minWidth: 420, minHeight: 420)
+            #endif
         }
     }
 

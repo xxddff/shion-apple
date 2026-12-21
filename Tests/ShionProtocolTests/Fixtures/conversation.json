@@ -1,82 +1,101 @@
 {
   "bootstrap": {
+    "event_cursor": "8",
     "welcome": {
+      "model_catalog": {
+        "models": [
+          {
+            "slot_id": "auto",
+            "display_name": "Auto",
+            "available": true,
+            "provider_id": "auto",
+            "model_identifier": "auto",
+            "thinking_levels": [
+              "off",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ],
+            "default_thinking": "medium"
+          },
+          {
+            "slot_id": "pi/shion-mock/alpha",
+            "display_name": "alpha",
+            "available": true,
+            "provider_id": "shion-mock",
+            "model_identifier": "alpha",
+            "thinking_levels": [
+              "off",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ],
+            "default_thinking": "medium"
+          },
+          {
+            "slot_id": "pi/shion-mock/beta",
+            "display_name": "beta",
+            "available": true,
+            "provider_id": "shion-mock",
+            "model_identifier": "beta",
+            "thinking_levels": [
+              "off",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ],
+            "default_thinking": "medium"
+          },
+          {
+            "slot_id": "pi/shion-mock/gamma",
+            "display_name": "gamma",
+            "available": true,
+            "provider_id": "shion-mock",
+            "model_identifier": "gamma",
+            "thinking_levels": [
+              "off",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ],
+            "default_thinking": "medium"
+          },
+          {
+            "slot_id": "pi/shion-mock/delta",
+            "display_name": "delta",
+            "available": true,
+            "provider_id": "shion-mock",
+            "model_identifier": "delta",
+            "thinking_levels": [
+              "off",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ],
+            "default_thinking": "medium"
+          }
+        ],
+        "stale_sources": [],
+        "refreshed_at": "2026-12-21T07:27:36.536Z"
+      },
       "presence": "idle",
       "pending_card_count": 0,
       "active_watch_count": 0,
       "recent_undoable_count": 0,
       "insight_count": 0,
       "library_file_count": 0,
-      "context_routing": true,
-      "models": [
-        {
-          "slot_id": "auto",
-          "display_name": "Auto",
-          "provider": "openai_codex",
-          "available": true
-        },
-        {
-          "slot_id": "gpt-codex",
-          "display_name": "GPT Codex (OpenAI Subscription)",
-          "provider": "openai_codex",
-          "available": true
-        },
-        {
-          "slot_id": "gpt-6.3-astra",
-          "display_name": "GPT 6.3 Astra (OpenAI Subscription)",
-          "provider": "openai_codex",
-          "available": true
-        },
-        {
-          "slot_id": "gemini-api",
-          "display_name": "Gemini 4 Neon (Google API)",
-          "provider": "google_api",
-          "available": true
-        },
-        {
-          "slot_id": "claude-opus",
-          "display_name": "Claude Opus (Claude Code Subscription)",
-          "provider": "anthropic_acp",
-          "available": true
-        },
-        {
-          "slot_id": "claude-sonnet",
-          "display_name": "Claude Sonnet (Claude Code Subscription)",
-          "provider": "anthropic_acp",
-          "available": true
-        },
-        {
-          "slot_id": "gemini-neon",
-          "display_name": "Gemini 4 Neon (Antigravity ACP)",
-          "provider": "google_acp",
-          "available": true
-        },
-        {
-          "slot_id": "gemini-carbon",
-          "display_name": "Gemini 4 Carbon (Antigravity ACP)",
-          "provider": "google_acp",
-          "available": true
-        },
-        {
-          "slot_id": "gemini-hydrogen",
-          "display_name": "Gemini 4 Hydrogen (Antigravity ACP)",
-          "provider": "google_acp",
-          "available": true
-        },
-        {
-          "slot_id": "azure-triage",
-          "display_name": "Azure OpenAI Triage",
-          "provider": "azure_api",
-          "available": true
-        }
-      ],
       "extensions": []
     },
     "threads": [
       {
-        "thread_id": "thr_fbd35511-60c",
+        "thread_id": "thr_27ef6608-21d",
         "mode": "pinned",
-        "primary_model": "gpt-6.3-astra",
+        "primary_model": "pi/shion-mock/beta",
         "title": "Research",
         "domain": "general",
         "active_branch_id": "main",
@@ -84,11 +103,11 @@
           {
             "branch_id": "main",
             "label": "main",
-            "head_entry_id": "dab2f3f2",
+            "head_entry_id": "bc3ba1e3",
             "abstract": "Stable question"
           }
         ],
-        "updated_at": "2026-12-20T16:15:58.153Z"
+        "updated_at": "2026-12-21T07:27:36.564Z"
       }
     ],
     "insights": [],
@@ -101,19 +120,19 @@
   },
   "events": [
     {
-      "v": "1.0",
+      "v": "2.0",
       "cursor": "9",
-      "timestamp": "2026-12-20T16:15:58.154Z",
+      "timestamp": "2026-12-21T07:27:36.564Z",
       "type": "thread.updated",
       "payload": {
-        "thread_id": "thr_a7572fc3-830",
+        "thread_id": "thr_f0b169bc-b56",
         "mode": "pinned",
         "return_to": {
-          "thread_id": "thr_fbd35511-60c",
+          "thread_id": "thr_27ef6608-21d",
           "branch_id": "main",
-          "entry_id": "dab2f3f2"
+          "entry_id": "bc3ba1e3"
         },
-        "primary_model": "gemini-api",
+        "primary_model": "pi/shion-mock/alpha",
         "title": "Travel",
         "domain": "general",
         "active_branch_id": "main",
@@ -124,109 +143,125 @@
             "head_entry_id": "root"
           }
         ],
-        "updated_at": "2026-12-20T16:15:58.154Z"
+        "updated_at": "2026-12-21T07:27:36.564Z"
       }
     },
     {
-      "v": "1.0",
+      "v": "2.0",
       "cursor": "10",
-      "timestamp": "2026-12-20T16:15:58.154Z",
+      "timestamp": "2026-12-21T07:27:36.565Z",
       "type": "server.presence",
       "payload": {
         "presence": "working",
-        "status_line": "Running gemini-api"
+        "status_line": "Running pi/shion-mock/alpha"
       }
     },
     {
-      "v": "1.0",
+      "v": "2.0",
       "cursor": "11",
-      "timestamp": "2026-12-20T16:15:58.157Z",
+      "timestamp": "2026-12-21T07:27:36.567Z",
       "type": "thread.stream",
       "payload": {
-        "thread_id": "thr_a7572fc3-830",
+        "thread_id": "thr_f0b169bc-b56",
         "branch_id": "main",
-        "turn_id": "turn_7f9fea59-7ffc-4dc6-990c-2c3413936888",
-        "model_id": "gemini-api",
+        "turn_id": "turn_d1088503-400a-4f0c-b981-1d055538d008",
+        "model_id": "pi/shion-mock/alpha",
         "event_kind": "context_updated",
         "context_receipt": {
-          "turn_id": "turn_7f9fea59-7ffc-4dc6-990c-2c3413936888",
-          "model_id": "gemini-api",
+          "turn_id": "turn_d1088503-400a-4f0c-b981-1d055538d008",
+          "model_id": "pi/shion-mock/alpha",
           "provider": "shion-mock",
-          "model": "gemini-api",
+          "model": "alpha",
           "calls": 1,
-          "items": []
+          "items": [],
+          "thinking_level": "medium"
         }
       }
     },
     {
-      "v": "1.0",
+      "v": "2.0",
       "cursor": "12",
-      "timestamp": "2026-12-20T16:15:58.157Z",
+      "timestamp": "2026-12-21T07:27:36.568Z",
       "type": "thread.stream",
       "payload": {
-        "thread_id": "thr_a7572fc3-830",
+        "thread_id": "thr_f0b169bc-b56",
         "branch_id": "main",
-        "turn_id": "turn_7f9fea59-7ffc-4dc6-990c-2c3413936888",
-        "model_id": "gemini-api",
+        "turn_id": "turn_d1088503-400a-4f0c-b981-1d055538d008",
+        "model_id": "pi/shion-mock/alpha",
         "event_kind": "text_delta",
-        "delta": "Result via gemin"
+        "delta": "Result via p"
       }
     },
     {
-      "v": "1.0",
+      "v": "2.0",
       "cursor": "13",
-      "timestamp": "2026-12-20T16:15:58.157Z",
+      "timestamp": "2026-12-21T07:27:36.568Z",
       "type": "thread.stream",
       "payload": {
-        "thread_id": "thr_a7572fc3-830",
+        "thread_id": "thr_f0b169bc-b56",
         "branch_id": "main",
-        "turn_id": "turn_7f9fea59-7ffc-4dc6-990c-2c3413936888",
-        "model_id": "gemini-api",
+        "turn_id": "turn_d1088503-400a-4f0c-b981-1d055538d008",
+        "model_id": "pi/shion-mock/alpha",
         "event_kind": "text_delta",
-        "delta": "i-api"
+        "delta": "i/shion-mock"
       }
     },
     {
-      "v": "1.0",
+      "v": "2.0",
       "cursor": "14",
-      "timestamp": "2026-12-20T16:15:58.157Z",
+      "timestamp": "2026-12-21T07:27:36.568Z",
       "type": "thread.stream",
       "payload": {
-        "thread_id": "thr_a7572fc3-830",
+        "thread_id": "thr_f0b169bc-b56",
         "branch_id": "main",
-        "turn_id": "turn_7f9fea59-7ffc-4dc6-990c-2c3413936888",
-        "model_id": "gemini-api",
+        "turn_id": "turn_d1088503-400a-4f0c-b981-1d055538d008",
+        "model_id": "pi/shion-mock/alpha",
+        "event_kind": "text_delta",
+        "delta": "/alpha"
+      }
+    },
+    {
+      "v": "2.0",
+      "cursor": "15",
+      "timestamp": "2026-12-21T07:27:36.568Z",
+      "type": "thread.stream",
+      "payload": {
+        "thread_id": "thr_f0b169bc-b56",
+        "branch_id": "main",
+        "turn_id": "turn_d1088503-400a-4f0c-b981-1d055538d008",
+        "model_id": "pi/shion-mock/alpha",
         "event_kind": "turn_complete",
-        "delta": "Result via gemini-api",
-        "entry_id": "6116228a",
+        "delta": "Result via pi/shion-mock/alpha",
+        "entry_id": "bcd9e1c8",
         "context_receipt": {
-          "turn_id": "turn_7f9fea59-7ffc-4dc6-990c-2c3413936888",
-          "model_id": "gemini-api",
+          "turn_id": "turn_d1088503-400a-4f0c-b981-1d055538d008",
+          "model_id": "pi/shion-mock/alpha",
           "provider": "shion-mock",
-          "model": "gemini-api",
+          "model": "alpha",
           "calls": 1,
           "items": [],
-          "input_tokens": 1741,
-          "output_tokens": 6,
+          "thinking_level": "medium",
+          "input_tokens": 2756,
+          "output_tokens": 8,
           "cache_read_tokens": 0,
           "elapsed_ms": 2
         }
       }
     },
     {
-      "v": "1.0",
-      "cursor": "15",
-      "timestamp": "2026-12-20T16:15:58.157Z",
+      "v": "2.0",
+      "cursor": "16",
+      "timestamp": "2026-12-21T07:27:36.568Z",
       "type": "thread.updated",
       "payload": {
-        "thread_id": "thr_a7572fc3-830",
+        "thread_id": "thr_f0b169bc-b56",
         "mode": "pinned",
         "return_to": {
-          "thread_id": "thr_fbd35511-60c",
+          "thread_id": "thr_27ef6608-21d",
           "branch_id": "main",
-          "entry_id": "dab2f3f2"
+          "entry_id": "bc3ba1e3"
         },
-        "primary_model": "gemini-api",
+        "primary_model": "pi/shion-mock/alpha",
         "title": "Travel",
         "domain": "general",
         "active_branch_id": "main",
@@ -234,31 +269,31 @@
           {
             "branch_id": "main",
             "label": "main",
-            "head_entry_id": "6116228a",
+            "head_entry_id": "bcd9e1c8",
             "abstract": "Talk separately"
           }
         ],
-        "updated_at": "2026-12-20T16:15:58.157Z"
+        "updated_at": "2026-12-21T07:27:36.568Z"
       }
     },
     {
-      "v": "1.0",
-      "cursor": "16",
-      "timestamp": "2026-12-20T16:15:58.157Z",
+      "v": "2.0",
+      "cursor": "17",
+      "timestamp": "2026-12-21T07:27:36.568Z",
       "type": "server.presence",
       "payload": {
         "presence": "idle"
       }
     },
     {
-      "v": "1.0",
-      "cursor": "17",
-      "timestamp": "2026-12-20T16:15:58.160Z",
+      "v": "2.0",
+      "cursor": "18",
+      "timestamp": "2026-12-21T07:27:36.570Z",
       "type": "thread.updated",
       "payload": {
-        "thread_id": "thr_fbd35511-60c",
+        "thread_id": "thr_27ef6608-21d",
         "mode": "pinned",
-        "primary_model": "gpt-6.3-astra",
+        "primary_model": "pi/shion-mock/beta",
         "title": "Research",
         "domain": "general",
         "active_branch_id": "main",
@@ -266,13 +301,13 @@
           {
             "branch_id": "main",
             "label": "main",
-            "head_entry_id": "dab2f3f2",
+            "head_entry_id": "bc3ba1e3",
             "abstract": "Stable question",
             "bindings": [
               {
                 "source": {
                   "kind": "thread",
-                  "source_id": "thr_a7572fc3-830",
+                  "source_id": "thr_f0b169bc-b56",
                   "branch_id": "main"
                 },
                 "label": "Travel",
@@ -281,73 +316,35 @@
             ]
           }
         ],
-        "updated_at": "2026-12-20T16:15:58.153Z"
+        "updated_at": "2026-12-21T07:27:36.564Z"
       }
     },
     {
-      "v": "1.0",
-      "cursor": "18",
-      "timestamp": "2026-12-20T16:15:58.160Z",
+      "v": "2.0",
+      "cursor": "19",
+      "timestamp": "2026-12-21T07:27:36.571Z",
       "type": "server.presence",
       "payload": {
         "presence": "working",
-        "status_line": "Running gpt-6.3-astra, gemini-api"
+        "status_line": "Running pi/shion-mock/beta, pi/shion-mock/alpha"
       }
     },
     {
-      "v": "1.0",
-      "cursor": "19",
-      "timestamp": "2026-12-20T16:15:58.165Z",
-      "type": "thread.stream",
-      "payload": {
-        "thread_id": "thr_fbd35511-60c",
-        "branch_id": "main",
-        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
-        "model_id": "gpt-6.3-astra",
-        "event_kind": "context_updated",
-        "context_receipt": {
-          "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
-          "model_id": "gpt-6.3-astra",
-          "provider": "shion-mock",
-          "model": "gpt-6.3-astra",
-          "calls": 1,
-          "items": [
-            {
-              "reference": {
-                "source": {
-                  "kind": "snapshot",
-                  "source_id": "mac:x"
-                },
-                "level": "excerpt"
-              },
-              "label": "Article",
-              "reason": "snapshot",
-              "origin": "user",
-              "lifetime": "turn",
-              "state": "sent",
-              "chars": 15,
-              "resolvable": false
-            }
-          ]
-        }
-      }
-    },
-    {
-      "v": "1.0",
+      "v": "2.0",
       "cursor": "20",
-      "timestamp": "2026-12-20T16:15:58.166Z",
+      "timestamp": "2026-12-21T07:27:36.574Z",
       "type": "thread.stream",
       "payload": {
-        "thread_id": "thr_fbd35511-60c",
+        "thread_id": "thr_27ef6608-21d",
         "branch_id": "main",
-        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
-        "model_id": "gemini-api",
+        "turn_id": "turn_f1acf3b5-4014-4a9f-a792-12df0763d5db",
+        "model_id": "pi/shion-mock/beta",
         "event_kind": "context_updated",
         "context_receipt": {
-          "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
-          "model_id": "gemini-api",
+          "turn_id": "turn_f1acf3b5-4014-4a9f-a792-12df0763d5db",
+          "model_id": "pi/shion-mock/beta",
           "provider": "shion-mock",
-          "model": "gemini-api",
+          "model": "beta",
           "calls": 1,
           "items": [
             {
@@ -366,128 +363,124 @@
               "chars": 15,
               "resolvable": false
             }
-          ]
+          ],
+          "thinking_level": "medium"
         }
       }
     },
     {
-      "v": "1.0",
+      "v": "2.0",
       "cursor": "21",
-      "timestamp": "2026-12-20T16:15:58.166Z",
+      "timestamp": "2026-12-21T07:27:36.574Z",
       "type": "thread.stream",
       "payload": {
-        "thread_id": "thr_fbd35511-60c",
+        "thread_id": "thr_27ef6608-21d",
         "branch_id": "main",
-        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
-        "model_id": "gpt-6.3-astra",
-        "event_kind": "text_delta",
-        "delta": "Result via g"
+        "turn_id": "turn_f1acf3b5-4014-4a9f-a792-12df0763d5db",
+        "model_id": "pi/shion-mock/alpha",
+        "event_kind": "context_updated",
+        "context_receipt": {
+          "turn_id": "turn_f1acf3b5-4014-4a9f-a792-12df0763d5db",
+          "model_id": "pi/shion-mock/alpha",
+          "provider": "shion-mock",
+          "model": "alpha",
+          "calls": 1,
+          "items": [
+            {
+              "reference": {
+                "source": {
+                  "kind": "snapshot",
+                  "source_id": "mac:x"
+                },
+                "level": "excerpt"
+              },
+              "label": "Article",
+              "reason": "snapshot",
+              "origin": "user",
+              "lifetime": "turn",
+              "state": "sent",
+              "chars": 15,
+              "resolvable": false
+            }
+          ],
+          "thinking_level": "medium"
+        }
       }
     },
     {
-      "v": "1.0",
+      "v": "2.0",
       "cursor": "22",
-      "timestamp": "2026-12-20T16:15:58.166Z",
+      "timestamp": "2026-12-21T07:27:36.574Z",
       "type": "thread.stream",
       "payload": {
-        "thread_id": "thr_fbd35511-60c",
+        "thread_id": "thr_27ef6608-21d",
         "branch_id": "main",
-        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
-        "model_id": "gemini-api",
+        "turn_id": "turn_f1acf3b5-4014-4a9f-a792-12df0763d5db",
+        "model_id": "pi/shion-mock/beta",
         "event_kind": "text_delta",
-        "delta": "Result via gemini-ap"
+        "delta": "Result via pi/shion-"
       }
     },
     {
-      "v": "1.0",
+      "v": "2.0",
       "cursor": "23",
-      "timestamp": "2026-12-20T16:15:58.166Z",
+      "timestamp": "2026-12-21T07:27:36.574Z",
       "type": "thread.stream",
       "payload": {
-        "thread_id": "thr_fbd35511-60c",
+        "thread_id": "thr_27ef6608-21d",
         "branch_id": "main",
-        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
-        "model_id": "gpt-6.3-astra",
+        "turn_id": "turn_f1acf3b5-4014-4a9f-a792-12df0763d5db",
+        "model_id": "pi/shion-mock/alpha",
         "event_kind": "text_delta",
-        "delta": "pt-6.3-astra"
+        "delta": "Result via pi/shion-"
       }
     },
     {
-      "v": "1.0",
+      "v": "2.0",
       "cursor": "24",
-      "timestamp": "2026-12-20T16:15:58.166Z",
+      "timestamp": "2026-12-21T07:27:36.574Z",
       "type": "thread.stream",
       "payload": {
-        "thread_id": "thr_fbd35511-60c",
+        "thread_id": "thr_27ef6608-21d",
         "branch_id": "main",
-        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
-        "model_id": "gemini-api",
+        "turn_id": "turn_f1acf3b5-4014-4a9f-a792-12df0763d5db",
+        "model_id": "pi/shion-mock/beta",
         "event_kind": "text_delta",
-        "delta": "i"
+        "delta": "mock/beta"
       }
     },
     {
-      "v": "1.0",
+      "v": "2.0",
       "cursor": "25",
-      "timestamp": "2026-12-20T16:15:58.167Z",
+      "timestamp": "2026-12-21T07:27:36.574Z",
       "type": "thread.stream",
       "payload": {
-        "thread_id": "thr_fbd35511-60c",
+        "thread_id": "thr_27ef6608-21d",
         "branch_id": "main",
-        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
-        "model_id": "gpt-6.3-astra",
-        "event_kind": "turn_complete",
-        "delta": "Result via gpt-6.3-astra",
-        "entry_id": "7bf39630",
-        "context_receipt": {
-          "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
-          "model_id": "gpt-6.3-astra",
-          "provider": "shion-mock",
-          "model": "gpt-6.3-astra",
-          "calls": 1,
-          "items": [
-            {
-              "reference": {
-                "source": {
-                  "kind": "snapshot",
-                  "source_id": "mac:x"
-                },
-                "level": "excerpt"
-              },
-              "label": "Article",
-              "reason": "snapshot",
-              "origin": "user",
-              "lifetime": "turn",
-              "state": "sent",
-              "chars": 15,
-              "resolvable": false
-            }
-          ],
-          "input_tokens": 481,
-          "output_tokens": 6,
-          "cache_read_tokens": 0,
-          "elapsed_ms": 2
-        }
+        "turn_id": "turn_f1acf3b5-4014-4a9f-a792-12df0763d5db",
+        "model_id": "pi/shion-mock/alpha",
+        "event_kind": "text_delta",
+        "delta": "mock/alpha"
       }
     },
     {
-      "v": "1.0",
+      "v": "2.0",
       "cursor": "26",
-      "timestamp": "2026-12-20T16:15:58.167Z",
+      "timestamp": "2026-12-21T07:27:36.575Z",
       "type": "thread.stream",
       "payload": {
-        "thread_id": "thr_fbd35511-60c",
+        "thread_id": "thr_27ef6608-21d",
         "branch_id": "main",
-        "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
-        "model_id": "gemini-api",
+        "turn_id": "turn_f1acf3b5-4014-4a9f-a792-12df0763d5db",
+        "model_id": "pi/shion-mock/beta",
         "event_kind": "turn_complete",
-        "delta": "Result via gemini-api",
-        "entry_id": "7bf39630",
+        "delta": "Result via pi/shion-mock/beta",
+        "entry_id": "03c46fff",
         "context_receipt": {
-          "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
-          "model_id": "gemini-api",
+          "turn_id": "turn_f1acf3b5-4014-4a9f-a792-12df0763d5db",
+          "model_id": "pi/shion-mock/beta",
           "provider": "shion-mock",
-          "model": "gemini-api",
+          "model": "beta",
           "calls": 1,
           "items": [
             {
@@ -507,22 +500,68 @@
               "resolvable": false
             }
           ],
-          "input_tokens": 478,
-          "output_tokens": 6,
+          "thinking_level": "medium",
+          "input_tokens": 1185,
+          "output_tokens": 8,
           "cache_read_tokens": 0,
           "elapsed_ms": 2
         }
       }
     },
     {
-      "v": "1.0",
+      "v": "2.0",
       "cursor": "27",
-      "timestamp": "2026-12-20T16:15:58.167Z",
+      "timestamp": "2026-12-21T07:27:36.575Z",
+      "type": "thread.stream",
+      "payload": {
+        "thread_id": "thr_27ef6608-21d",
+        "branch_id": "main",
+        "turn_id": "turn_f1acf3b5-4014-4a9f-a792-12df0763d5db",
+        "model_id": "pi/shion-mock/alpha",
+        "event_kind": "turn_complete",
+        "delta": "Result via pi/shion-mock/alpha",
+        "entry_id": "03c46fff",
+        "context_receipt": {
+          "turn_id": "turn_f1acf3b5-4014-4a9f-a792-12df0763d5db",
+          "model_id": "pi/shion-mock/alpha",
+          "provider": "shion-mock",
+          "model": "alpha",
+          "calls": 1,
+          "items": [
+            {
+              "reference": {
+                "source": {
+                  "kind": "snapshot",
+                  "source_id": "mac:x"
+                },
+                "level": "excerpt"
+              },
+              "label": "Article",
+              "reason": "snapshot",
+              "origin": "user",
+              "lifetime": "turn",
+              "state": "sent",
+              "chars": 15,
+              "resolvable": false
+            }
+          ],
+          "thinking_level": "medium",
+          "input_tokens": 1186,
+          "output_tokens": 8,
+          "cache_read_tokens": 0,
+          "elapsed_ms": 2
+        }
+      }
+    },
+    {
+      "v": "2.0",
+      "cursor": "28",
+      "timestamp": "2026-12-21T07:27:36.575Z",
       "type": "thread.updated",
       "payload": {
-        "thread_id": "thr_fbd35511-60c",
+        "thread_id": "thr_27ef6608-21d",
         "mode": "pinned",
-        "primary_model": "gpt-6.3-astra",
+        "primary_model": "pi/shion-mock/beta",
         "title": "Research",
         "domain": "general",
         "active_branch_id": "main",
@@ -530,29 +569,33 @@
           {
             "branch_id": "main",
             "label": "main",
-            "head_entry_id": "7bf39630",
+            "head_entry_id": "03c46fff",
             "abstract": "Compare",
             "bindings": [
               {
                 "source": {
                   "kind": "thread",
-                  "source_id": "thr_a7572fc3-830",
+                  "source_id": "thr_f0b169bc-b56",
                   "branch_id": "main"
                 },
                 "label": "Travel",
                 "linked_by": "user"
               }
+            ],
+            "option_labels": [
+              "pi/shion-mock/beta: Result via pi/shion-mock/beta",
+              "pi/shion-mock/alpha: Result via pi/shion-mock/alpha"
             ]
           }
         ],
-        "updated_at": "2026-12-20T16:15:58.167Z",
-        "pinned_consensus_summary": "### Multi-Model Comparison (gpt-6.3-astra vs gemini-api)\n- **gpt-6.3-astra**: Result via gpt-6.3-astra\n- **gemini-api**: Result via gemini-api"
+        "updated_at": "2026-12-21T07:27:36.575Z",
+        "pinned_consensus_summary": "### Multi-Model Comparison (pi/shion-mock/beta vs pi/shion-mock/alpha)\n- **pi/shion-mock/beta**: Result via pi/shion-mock/beta\n- **pi/shion-mock/alpha**: Result via pi/shion-mock/alpha"
       }
     },
     {
-      "v": "1.0",
-      "cursor": "28",
-      "timestamp": "2026-12-20T16:15:58.167Z",
+      "v": "2.0",
+      "cursor": "29",
+      "timestamp": "2026-12-21T07:27:36.575Z",
       "type": "server.presence",
       "payload": {
         "presence": "idle"
@@ -560,57 +603,58 @@
     }
   ],
   "entries": {
-    "thread_id": "thr_fbd35511-60c",
+    "thread_id": "thr_27ef6608-21d",
     "branch_id": "main",
     "entries": [
       {
-        "entry_id": "35e23886",
-        "parent_entry_id": "00d2ec17",
+        "entry_id": "07e1edb2",
+        "parent_entry_id": "d619a1de",
         "role": "user",
         "content": "Stable question",
-        "created_at": "2026-12-20T16:15:58.148Z"
+        "created_at": "2026-12-21T07:27:36.558Z"
       },
       {
-        "entry_id": "dab2f3f2",
-        "parent_entry_id": "35e23886",
+        "entry_id": "bc3ba1e3",
+        "parent_entry_id": "07e1edb2",
         "role": "assistant",
-        "content": "Result via gpt-6.3-astra",
-        "model_id": "gpt-6.3-astra",
+        "content": "Result via pi/shion-mock/beta",
+        "model_id": "pi/shion-mock/beta",
         "context_receipts": [
           {
-            "turn_id": "turn_110a0e66-8508-4977-b601-a9b58ac68a80",
-            "model_id": "gpt-6.3-astra",
+            "turn_id": "turn_20701e70-aab1-4113-bba9-85bde8f0df44",
+            "model_id": "pi/shion-mock/beta",
             "provider": "shion-mock",
-            "model": "gpt-6.3-astra",
+            "model": "beta",
             "calls": 1,
             "items": [],
-            "input_tokens": 1744,
-            "output_tokens": 6,
+            "thinking_level": "medium",
+            "input_tokens": 2756,
+            "output_tokens": 8,
             "cache_read_tokens": 0,
             "elapsed_ms": 7
           }
         ],
-        "created_at": "2026-12-20T16:15:58.152Z"
+        "created_at": "2026-12-21T07:27:36.562Z"
       },
       {
-        "entry_id": "cb5330e7",
-        "parent_entry_id": "dab2f3f2",
+        "entry_id": "190e8050",
+        "parent_entry_id": "bc3ba1e3",
         "role": "user",
         "content": "Compare",
-        "created_at": "2026-12-20T16:15:58.167Z"
+        "created_at": "2026-12-21T07:27:36.575Z"
       },
       {
-        "entry_id": "7bf39630",
-        "parent_entry_id": "cb5330e7",
+        "entry_id": "03c46fff",
+        "parent_entry_id": "190e8050",
         "role": "assistant",
-        "content": "### Multi-Model Comparison (gpt-6.3-astra vs gemini-api)\n- **gpt-6.3-astra**: Result via gpt-6.3-astra\n- **gemini-api**: Result via gemini-api",
-        "model_id": "gpt-6.3-astra",
+        "content": "### Multi-Model Comparison (pi/shion-mock/beta vs pi/shion-mock/alpha)\n- **pi/shion-mock/beta**: Result via pi/shion-mock/beta\n- **pi/shion-mock/alpha**: Result via pi/shion-mock/alpha",
+        "model_id": "pi/shion-mock/beta",
         "context_receipts": [
           {
-            "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
-            "model_id": "gpt-6.3-astra",
+            "turn_id": "turn_f1acf3b5-4014-4a9f-a792-12df0763d5db",
+            "model_id": "pi/shion-mock/beta",
             "provider": "shion-mock",
-            "model": "gpt-6.3-astra",
+            "model": "beta",
             "calls": 1,
             "items": [
               {
@@ -630,16 +674,17 @@
                 "resolvable": false
               }
             ],
-            "input_tokens": 481,
-            "output_tokens": 6,
+            "thinking_level": "medium",
+            "input_tokens": 1185,
+            "output_tokens": 8,
             "cache_read_tokens": 0,
             "elapsed_ms": 2
           },
           {
-            "turn_id": "turn_674c5367-2441-4bef-8778-69193c3181d4",
-            "model_id": "gemini-api",
+            "turn_id": "turn_f1acf3b5-4014-4a9f-a792-12df0763d5db",
+            "model_id": "pi/shion-mock/alpha",
             "provider": "shion-mock",
-            "model": "gemini-api",
+            "model": "alpha",
             "calls": 1,
             "items": [
               {
@@ -659,35 +704,36 @@
                 "resolvable": false
               }
             ],
-            "input_tokens": 478,
-            "output_tokens": 6,
+            "thinking_level": "medium",
+            "input_tokens": 1186,
+            "output_tokens": 8,
             "cache_read_tokens": 0,
             "elapsed_ms": 2
           }
         ],
         "comparison": [
           {
-            "model_id": "gpt-6.3-astra",
-            "text": "Result via gpt-6.3-astra"
+            "model_id": "pi/shion-mock/beta",
+            "text": "Result via pi/shion-mock/beta"
           },
           {
-            "model_id": "gemini-api",
-            "text": "Result via gemini-api"
+            "model_id": "pi/shion-mock/alpha",
+            "text": "Result via pi/shion-mock/alpha"
           }
         ],
-        "created_at": "2026-12-20T16:15:58.167Z"
+        "created_at": "2026-12-21T07:27:36.575Z"
       }
     ]
   },
   "route": {
     "action": "resume",
     "target": {
-      "thread_id": "thr_fbd35511-60c",
+      "thread_id": "thr_27ef6608-21d",
       "branch_id": "main",
-      "entry_id": "7bf39630"
+      "entry_id": "03c46fff"
     },
     "reason": "return_to_parent"
   },
-  "a": "thr_fbd35511-60c",
-  "b": "thr_a7572fc3-830"
+  "a": "thr_27ef6608-21d",
+  "b": "thr_f0b169bc-b56"
 }

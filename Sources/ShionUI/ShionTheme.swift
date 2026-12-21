@@ -186,52 +186,6 @@ public struct ShionTextInput: View {
     }
 }
 
-/// Snapshot-safe model picker: renders native `Picker` in live app and pure SwiftUI pill inside headless `ImageRenderer`.
-public struct ShionModelPicker: View {
-    @Binding public var selection: ModelSlotId
-    private let models: [ModelSlotStatus]
-    @Environment(\.shionLanguage) private var lang
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
-    public init(selection: Binding<ModelSlotId>, models: [ModelSlotStatus] = []) {
-        self._selection = selection
-        self.models = models
-    }
-    public var body: some View {
-        if isSnapshot {
-            Label(selection.shortLabel(in: lang), systemImage: "cpu").font(.caption.weight(.semibold))
-                .padding(.horizontal, 10).padding(.vertical, 5).shionGlassPill()
-        } else {
-            #if os(iOS)
-            Menu {
-                Picker(ShionL10n.string("model.choose", language: lang), selection: $selection) { choices }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(selection.shortLabel(in: lang)).font(.caption.weight(.semibold))
-                        .lineLimit(1).minimumScaleFactor(0.82)
-                    Image(systemName: "chevron.down").font(.caption2.weight(.bold))
-                }.frame(minWidth: 48, maxWidth: 110).padding(.vertical, 7)
-            }
-            .accessibilityLabel(ShionL10n.string("model.choose", language: lang))
-            .accessibilityValue(selection.shortLabel(in: lang))
-            .accessibilityIdentifier("shion.model.choose")
-            #else
-            Picker(ShionL10n.string("model.choose", language: lang), selection: $selection) { choices }
-                .labelsHidden().frame(maxWidth: 170)
-            #endif
-        }
-    }
-
-    @ViewBuilder private var choices: some View {
-        if models.isEmpty {
-            Text(ModelSlotId.auto.shortLabel(in: lang)).tag(ModelSlotId.auto)
-        } else {
-            ForEach(models.filter(\.available), id: \.slotId) { item in
-                Text(item.displayName).tag(item.slotId)
-            }
-        }
-    }
-}
-
 extension DomainTag {
     public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("domain.\(rawValue)", language: lang) }
     public var symbolName: String { switch self { case .research: "graduationcap"; case .academicAdmin: "building.columns"; case .points: "star.circle"; case .tooling: "wrench.and.screwdriver"; case .general: "sparkles" } }
@@ -240,14 +194,8 @@ extension DomainTag {
 
 extension ModelSlotId {
     public func shortLabel(in lang: ShionLanguage) -> String {
-        switch self {
-        case .auto: ShionL10n.string("model.auto", language: lang)
-        case .gptCodex: "GPT Codex"; case .gpt63Astra: "GPT-6.3 Astra"; case .claudeOpus: "Claude Opus"; case .claudeSonnet: "Claude Sonnet"
-        case .geminiApi: "Gemini Neon API"
-        case .geminiNeon: "Gemini Neon ACP"; case .geminiCarbon: "Gemini Carbon"; case .geminiHydrogen: "Gemini Hydrogen"
-        case .azureTriage: ShionL10n.string("model.azure_triage", language: lang)
-        default: rawValue.split(separator: "/").last.map(String.init) ?? rawValue
-        }
+        if self == .auto { return ShionL10n.string("model.auto", language: lang) }
+        return rawValue.split(separator: "/").last.map(String.init) ?? rawValue
     }
 }
 

@@ -55,7 +55,7 @@ public struct ShionPDFCitationJumpTracker: Sendable, Equatable {
 public enum ShionCompareModelSelection {
     public static let maxModels = 3
     public static func toggle(_ slot: ModelSlotId, in current: [ModelSlotId], maxCount: Int = maxModels) -> [ModelSlotId] {
-        guard slot != .auto, slot != .azureTriage else { return current }
+        guard slot != .auto else { return current }
         if let idx = current.firstIndex(of: slot) { var c = current; c.remove(at: idx); return c }
         return current.count < maxCount ? current + [slot] : current
     }

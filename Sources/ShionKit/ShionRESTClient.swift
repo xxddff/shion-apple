@@ -136,28 +136,18 @@ public struct TUSKitFileUploader: ShionTUSUploading, Sendable {
         } onCancel: {
             bridge.cancel()
         }
-        let remoteId = Self.resolveAttachmentId(uploadedURL: completed.url, responseHeaders: completed.headers)
+        let remoteId = try Self.resolveAttachmentId(uploadedURL: completed.url, responseHeaders: completed.headers)
         return AttachmentRef(attachmentId: remoteId, filename: filename, mimeType: mimeType, sizeBytes: size, sha256: sha256, sourceHint: sourceHint)
     }
 
-    public static func resolveAttachmentId(uploadedURL: URL, responseHeaders: [String: String]?) -> String {
-        if let headers = responseHeaders {
-            for (key, rawValue) in headers where key.caseInsensitiveCompare("x-shion-file-id") == .orderedSame {
-                let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    return trimmed
-                }
-            }
+    public static func resolveAttachmentId(uploadedURL: URL, responseHeaders: [String: String]?) throws -> String {
+        let id = uploadedURL.lastPathComponent
+        guard id.range(of: "^lib_[0-9a-f]{32}$", options: .regularExpression) == id.startIndex..<id.endIndex else {
+            throw ShionRESTError.invalidResponse
         }
-        let rawLast = uploadedURL.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
-        if rawLast.hasPrefix("lib_"), rawLast.count > 4 {
-            return rawLast
-        }
-        let sanitized = rawLast.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "", options: .regularExpression)
-        if !sanitized.isEmpty {
-            return "lib_\(sanitized.prefix(16))"
-        }
-        return "att-\(UUID().uuidString.lowercased())"
+        if let header = responseHeaders?.first(where: { $0.key.lowercased() == "x-shion-file-id" })?.value,
+           header != id { throw ShionRESTError.invalidResponse }
+        return id
     }
 
     public static func computeSHA256(of fileURL: URL) -> String? {
@@ -270,13 +260,13 @@ private final class TUSDelegateBridge: TUSClientDelegate, @unchecked Sendable {
 }
 
 private struct CardResolveResponse: Decodable {
-    let ok: Bool?
-    let card: ShionCard?
+    let ok: Bool
+    let card: ShionCard
 }
 
 private struct AuditUndoResponse: Decodable {
-    let ok: Bool?
-    let audit: SilentAuditEntry?
+    let ok: Bool
+    let audit: SilentAuditEntry
 }
 
 public struct ShionRESTClient: Sendable {
@@ -373,25 +363,19 @@ public struct ShionRESTClient: Sendable {
     }
 
     @discardableResult
-    public func resolveCard(_ payload: CardResolvePayload) async throws -> ShionCard? {
-        let (data, resp) = try await executor.execute(config.authenticatedRequest(url: config.cardResolveURL(cardId: payload.cardId), method: "POST"), bodyData: try JSONEncoder().encode(payload))
-        guard (200..<300).contains(resp.statusCode) else { throw ShionRESTError.httpStatus(resp.statusCode, body: String(data: data, encoding: .utf8) ?? "") }
-        let decoder = JSONDecoder()
-        if let wrapped = try? decoder.decode(CardResolveResponse.self, from: data), let card = wrapped.card {
-            return card
-        }
-        return try? decoder.decode(ShionCard.self, from: data)
+    public func resolveCard(_ payload: CardResolvePayload) async throws -> ShionCard {
+        let result = try await request(CardResolveResponse.self, url: config.cardResolveURL(cardId: payload.cardId),
+                                       method: "POST", body: payload)
+        guard result.ok, result.card.cardId == payload.cardId else { throw ShionRESTError.invalidResponse }
+        return result.card
     }
 
     @discardableResult
-    public func undoSilentAction(_ payload: AuditUndoPayload) async throws -> SilentAuditEntry? {
-        let (data, resp) = try await executor.execute(config.authenticatedRequest(url: config.auditUndoURL(auditId: payload.auditId), method: "POST"), bodyData: try JSONEncoder().encode(payload))
-        guard (200..<300).contains(resp.statusCode) else { throw ShionRESTError.httpStatus(resp.statusCode, body: String(data: data, encoding: .utf8) ?? "") }
-        let decoder = JSONDecoder()
-        if let wrapped = try? decoder.decode(AuditUndoResponse.self, from: data), let audit = wrapped.audit {
-            return audit
-        }
-        return try? decoder.decode(SilentAuditEntry.self, from: data)
+    public func undoSilentAction(_ payload: AuditUndoPayload) async throws -> SilentAuditEntry {
+        let result = try await request(AuditUndoResponse.self, url: config.auditUndoURL(auditId: payload.auditId),
+                                       method: "POST", body: payload)
+        guard result.ok, result.audit.auditId == payload.auditId else { throw ShionRESTError.invalidResponse }
+        return result.audit
     }
 
     public func uploadFile(fileURL: URL, mimeType: String? = nil, sourceHint: AttachmentRefSourceHint? = nil, onProgress: (@Sendable (UploadProgress) -> Void)? = nil) async throws -> AttachmentRef {

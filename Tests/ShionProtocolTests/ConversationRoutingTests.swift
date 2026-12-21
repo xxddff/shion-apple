@@ -22,12 +22,12 @@ final class ConversationRoutingTests: XCTestCase {
         )
         let summaries = [Self.main, Self.trip].map { target in
             ThreadSummary(threadId: target.threadId, mode: .pinned, title: target.threadId, domain: .research,
-                          returnTo: target == Self.trip ? Self.main : nil, primaryModel: .geminiApi,
+                          returnTo: target == Self.trip ? Self.main : nil, primaryModel: ModelFixtures.api,
                           activeBranchId: target.branchId,
                           branches: [ThreadBranchInfo(branchId: target.branchId, label: "Entry", headEntryId: "head")],
                           updatedAt: ShionTimestamp.nowString())
         }
-        let welcome = ServerWelcomePayload(presence: .idle, pendingCardCount: 0, activeWatchCount: 0, contextRouting: true, models: [])
+        let welcome = ServerWelcomePayload(presence: .idle, pendingCardCount: 0, activeWatchCount: 0, modelCatalog: ModelFixtures.catalog())
         store.applyBootstrap(BootstrapSnapshotResponse(welcome: welcome, threads: summaries, insights: [], libraryFiles: [],
                                                        audits: [], cards: [], watches: [], extensionPanels: []))
         return store
@@ -64,7 +64,7 @@ final class ConversationRoutingTests: XCTestCase {
         let draft = store.composerDraft(for: current)
         let pill = ContextAttachment(sourceExtId: "test", pillId: "one", label: "Only here", untrusted: true, contentText: "reference")
         draft.togglePill(pill)
-        try await store.submitRoutedPrompt(content: "原讨论的问题", origin: .discussion, current: current, primaryModel: .geminiApi)
+        try await store.submitRoutedPrompt(content: "原讨论的问题", origin: .discussion, current: current, primaryModel: ModelFixtures.api)
         XCTAssertNotNil(draft.routeQuestion)
         try await store.sendQuickAsk(prompt: "另一个问题")
         XCTAssertTrue(store.emittedEnvelopes.isEmpty)
@@ -86,8 +86,8 @@ final class ConversationRoutingTests: XCTestCase {
         let local = try XCTUnwrap(store.emittedEnvelopes.first?.id)
         func complete(_ replyTo: String, _ id: String, _ answer: String) throws {
             let frame = ThreadStreamPayload(threadId: "research", branchId: "main", turnId: id,
-                entryId: "entry-" + id, modelId: .geminiApi, eventKind: .turnComplete, delta: answer)
-            store.apply(ServerEnvelope(v: "1.0", cursor: id, replyTo: replyTo, timestamp: ShionTimestamp.nowString(),
+                entryId: "entry-" + id, modelId: ModelFixtures.api, eventKind: .turnComplete, delta: answer)
+            store.apply(ServerEnvelope(v: shionProtocolVersion, cursor: id, replyTo: replyTo, timestamp: ShionTimestamp.nowString(),
                 type: .threadStream, payload: try ShionJSONValue.encodeModel(frame)))
         }
         try complete("another-request", "remote", "other answer")
@@ -96,8 +96,8 @@ final class ConversationRoutingTests: XCTestCase {
         try complete(local, "local", "my answer")
         let turns = store.turns(for: "research")
         XCTAssertEqual(turns.count, 2)
-        XCTAssertEqual(turns.first { $0.userPrompt == "local question" }?.responsesByModel[.geminiApi]?.text, "my answer")
-        XCTAssertEqual(turns.first { $0.turnId == "remote" }?.responsesByModel[.geminiApi]?.text, "other answer")
+        XCTAssertEqual(turns.first { $0.userPrompt == "local question" }?.responsesByModel[ModelFixtures.api]?.text, "my answer")
+        XCTAssertEqual(turns.first { $0.turnId == "remote" }?.responsesByModel[ModelFixtures.api]?.text, "other answer")
     }
 
     @MainActor func testClarificationDoesNotSendUntilConfirmedAndResumesCorrectBranch() async throws {
@@ -137,13 +137,13 @@ final class ConversationRoutingTests: XCTestCase {
         store.navigate(to: Self.trip, quick: true)
         store.resetScratchThread()
         XCTAssertNil(store.activeScratchThread)
-        try await store.sendQuickAsk(prompt: "新问题", compareModels: [.gptCodex, .geminiApi])
+        try await store.sendQuickAsk(prompt: "新问题", compareModels: [ModelFixtures.codex, ModelFixtures.api])
         let event = try XCTUnwrap(store.emittedEnvelopes.last)
         XCTAssertEqual(event.type, .threadCreate)
         let created = try event.payload.decodeModel(ThreadCreatePayload.self)
         XCTAssertNil(created.returnTo)
         XCTAssertEqual(created.skipRecall, true)
-        XCTAssertEqual(created.compareModels, [.gptCodex, .geminiApi])
+        XCTAssertEqual(created.compareModels, [ModelFixtures.codex, ModelFixtures.api])
         XCTAssertEqual(store.activeScratchTurns.first?.userPrompt, "新问题")
         XCTAssertFalse(store.startFreshQuickAsk)
     }
@@ -204,7 +204,7 @@ final class ConversationRoutingTests: XCTestCase {
         }
         let main = try XCTUnwrap(store.allThreads.first { $0.threadId == "research" })
         XCTAssertEqual(store.asides(of: main).map(\.threadId), ["travel"])
-        try await store.submitRoutedPrompt(content: "顺便问一下天气", origin: .discussion, current: main, primaryModel: .gptCodex)
+        try await store.submitRoutedPrompt(content: "顺便问一下天气", origin: .discussion, current: main, primaryModel: ModelFixtures.codex)
         let create = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadCreatePayload.self)
         XCTAssertEqual(create.returnTo, Self.main)
         XCTAssertEqual(create.skipRecall, true)
@@ -220,7 +220,7 @@ final class ConversationRoutingTests: XCTestCase {
         for (id, reply) in [("someone-else", "unrelated"), ("second", two), ("first", one)] {
             let summary = ThreadSummary(threadId: id, mode: .scratch, title: id, domain: .general,
                                         activeBranchId: "main", updatedAt: ShionTimestamp.nowString())
-            store.apply(ServerEnvelope(v: "1.0", cursor: id, replyTo: reply, timestamp: summary.updatedAt,
+            store.apply(ServerEnvelope(v: shionProtocolVersion, cursor: id, replyTo: reply, timestamp: summary.updatedAt,
                 type: .threadUpdated, payload: try ShionJSONValue.encodeModel(summary)))
         }
         XCTAssertTrue(store.turns(for: "someone-else").isEmpty)
@@ -242,10 +242,10 @@ final class ConversationRoutingTests: XCTestCase {
         }
         let use = ContextUse(reference: ContextReference(source: source), label: "Report", origin: .automatic, lifetime: .turn,
                              reason: "follow_up", state: .sent, chars: 100)
-        let receipt = ContextReceipt(turnId: "t", modelId: .geminiApi, provider: "google", model: "gemini-4-neon", items: [use], calls: 1)
-        let response = ThreadStreamPayload(threadId: "research", branchId: "main", turnId: "t", entryId: "e", modelId: .geminiApi,
+        let receipt = ContextReceipt(turnId: "t", modelId: ModelFixtures.api, provider: "google", model: "gemini-4-neon", items: [use], calls: 1)
+        let response = ThreadStreamPayload(threadId: "research", branchId: "main", turnId: "t", entryId: "e", modelId: ModelFixtures.api,
                                            eventKind: .turnComplete, delta: "Result", contextReceipt: receipt)
-        let event = ServerEnvelope(v: "1.0", cursor: "1", timestamp: ShionTimestamp.nowString(), type: .threadStream,
+        let event = ServerEnvelope(v: shionProtocolVersion, cursor: "1", timestamp: ShionTimestamp.nowString(), type: .threadStream,
                                    payload: try ShionJSONValue.encodeModel(response))
         store.apply(event)
         store.apply(event)
@@ -253,7 +253,7 @@ final class ConversationRoutingTests: XCTestCase {
         XCTAssertEqual(live.contextReceipts, [receipt])
         XCTAssertEqual(live.orderedResponses.first?.text, "Result")
         let history = ThreadHistoryEntry(entryId: "e", role: .assistant, content: "Result", contextReceipts: [receipt],
-                                         modelId: .geminiApi, createdAt: ShionTimestamp.nowString())
+                                         modelId: ModelFixtures.api, createdAt: ShionTimestamp.nowString())
         let replayed = ShionStore.buildTurnsFromHistoryEntries([history], threadId: "research", branchId: "main")
         XCTAssertEqual(live.contextReceipts, replayed.first?.contextReceipts)
         try await store.changeContext(threadId: "research", branchId: "main", source: source, action: .link)
@@ -264,9 +264,9 @@ final class ConversationRoutingTests: XCTestCase {
         let history = [
             ThreadHistoryEntry(entryId: "u", role: .user, content: "Question", createdAt: "t"),
             ThreadHistoryEntry(entryId: "a", role: .assistant, content: "Combined", comparison: [
-                ThreadModelAnswer(modelId: .gpt63Astra, text: "First answer"),
-                ThreadModelAnswer(modelId: .geminiApi, text: "Second answer"),
-            ], modelId: .gpt63Astra, createdAt: "t")
+                ThreadModelAnswer(modelId: ModelFixtures.codex, text: "First answer"),
+                ThreadModelAnswer(modelId: ModelFixtures.api, text: "Second answer"),
+            ], modelId: ModelFixtures.codex, createdAt: "t")
         ]
         let turns = ShionStore.buildTurnsFromHistoryEntries(history, threadId: "research", branchId: "main")
         XCTAssertEqual(turns.count, 1)
@@ -360,7 +360,7 @@ extension ConversationRoutingTests {
         XCTAssertNil(store.readingFile)
         let shared = store.composerDraft(for: original)
         shared.promptText = "草稿"
-        shared.primaryModel = .claudeOpus
+        shared.primaryModel = ModelFixtures.opus
         shared.references = [ContextReference(source: ContextSource(kind: .library, sourceId: "file-pdf-1"))]
         store.focusLibrary()
         let linked = try XCTUnwrap(store.linkedDiscussions(for: shared.references[0].source).first)
@@ -369,12 +369,12 @@ extension ConversationRoutingTests {
         XCTAssertEqual(store.selectedThread?.location, original.location)
         store.endReading()
         XCTAssertTrue(store.composerDraft(for: store.selectedThread) === shared)
-        XCTAssertEqual(shared.primaryModel, .claudeOpus)
+        XCTAssertEqual(shared.primaryModel, ModelFixtures.opus)
         XCTAssertEqual(shared.promptText, "草稿")
         XCTAssertEqual(shared.references.count, 1)
         let quickID = try XCTUnwrap(store.activeScratchThreadId)
         let previous = store.activeScratchTurns
-        store.quickDraft.primaryModel = .geminiApi
+        store.quickDraft.primaryModel = ModelFixtures.api
         store.quickDraft.promptText = "请继续"
         let expanded = try await store.expandQuickAsk()
         XCTAssertEqual(expanded, quickID)
@@ -388,10 +388,10 @@ extension ConversationRoutingTests {
         let a = ShionUIBlock(blockId: "one", kind: .timeline, anchorLabel: "End", anchorTime: "Apr 8",
                              timelineItems: [TimelineBlockItem(itemId: "7", timestampLabel: "Apr 15", title: "Short")])
         let b = ShionUIBlock(blockId: "two", kind: .dataTable, dataTable: DataTableBlockPayload(columns: ["Option"], rows: [["A"]]))
-        let rows = [ThreadHistoryEntry(entryId: "a", role: .assistant, content: "a", uiBlocks: [a], modelId: .geminiApi, createdAt: "now"),
+        let rows = [ThreadHistoryEntry(entryId: "a", role: .assistant, content: "a", answerParts: [.block(a)], modelId: ModelFixtures.api, createdAt: "now"),
                     ThreadHistoryEntry(entryId: "b", role: .assistant, content: "b", comparison: [
-                      ThreadModelAnswer(modelId: .geminiApi, uiBlocks: [b], text: "B"),
-                      ThreadModelAnswer(modelId: .gptCodex, uiBlocks: [a], text: "A")], modelId: .geminiApi, createdAt: "now")]
+                      ThreadModelAnswer(modelId: ModelFixtures.api, answerParts: [.block(b)], text: "B"),
+                      ThreadModelAnswer(modelId: ModelFixtures.codex, answerParts: [.block(a)], text: "A")], modelId: ModelFixtures.api, createdAt: "now")]
         let turns = ShionStore.buildTurnsFromHistoryEntries(rows, threadId: "thread", branchId: "main")
         XCTAssertEqual(turns.first?.orderedResponses.first?.uiBlocks, [a])
         XCTAssertEqual(turns.last?.orderedResponses.map(\.uiBlocks), [[b], [a]])
@@ -453,7 +453,7 @@ extension ConversationRoutingTests {
 extension ConversationRoutingTests {
     @MainActor func testDiscoveredModelAndEffortAreSentOnCreateAndUpdate() async throws {
         let store = try store { request, data in
-            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Shion-Model-Catalog"), "1")
+            XCTAssertNil(request.value(forHTTPHeaderField: "X-Shion-Model-Catalog"))
             return try JSONEncoder().encode(ContextRoute(action: .resume, reason: "current_discussion", target: Self.main))
         }
         let id = ModelSlotId(rawValue: "pi/antigravity-acp-cli/test-future-model")
@@ -487,7 +487,7 @@ extension ConversationRoutingTests {
         let store = try store { _, _ in throw ShionRESTError.invalidResponse }
         let route = ModelSlotId(rawValue: "pi/antigravity-acp-cli/claude-test")
         func catalog(_ levels: [String]) -> ModelCatalog {
-            ModelCatalog(models: [ModelSlotStatus(slotId: route, displayName: "Claude Test", provider: .googleAcp,
+            ModelCatalog(models: [ModelSlotStatus(slotId: route, displayName: "Claude Test",
                 available: true, providerId: "antigravity-acp-cli", modelIdentifier: "claude-test", thinkingLevels: levels)],
                 staleSources: [])
         }
@@ -535,7 +535,7 @@ extension ConversationRoutingTests {
         let first = try XCTUnwrap(store.emittedEnvelopes.last?.id)
         try await store.sendPrompt(threadId: "travel", content: "second")
         let error = ServerErrorPayload(code: "HANDLER_ERROR", message: "Model no longer available", recoverable: true)
-        store.apply(ServerEnvelope(v: "1.0", cursor: "error", replyTo: first, timestamp: ShionTimestamp.nowString(),
+        store.apply(ServerEnvelope(v: shionProtocolVersion, cursor: "error", replyTo: first, timestamp: ShionTimestamp.nowString(),
             type: .serverError, payload: try ShionJSONValue.encodeModel(error)))
         XCTAssertFalse(store.isThreadStreaming("research"))
         XCTAssertTrue(store.isThreadStreaming("travel"))
@@ -560,15 +560,15 @@ extension ConversationRoutingTests {
         XCTAssertEqual(store.quickDraft.primaryModel, opus)
         XCTAssertEqual(draft.thinkingLevel, "high")
         draft.setThinking("low", for: opus)
-        changed(.geminiApi, "medium")
+        changed(ModelFixtures.api, "medium")
         XCTAssertEqual(draft.primaryModel, opus)
         XCTAssertEqual(draft.thinkingLevel, "low")
         XCTAssertEqual(store.quickDraft.thinkingLevel, "medium")
         changed(opus, "low")
         XCTAssertFalse(draft.explicitModel)
         store.quickDraft.promptText = "まだ入力中"
-        changed(.geminiApi, "high")
-        XCTAssertEqual(draft.primaryModel, .geminiApi)
+        changed(ModelFixtures.api, "high")
+        XCTAssertEqual(draft.primaryModel, ModelFixtures.api)
         XCTAssertEqual(store.quickDraft.primaryModel, opus)
         XCTAssertEqual(store.quickDraft.promptText, "まだ入力中")
     }
@@ -580,14 +580,13 @@ extension ConversationRoutingTests {
         let a = ShionUIBlock(blockId: "a", kind: .timeline, title: "時間")
         let b = ShionUIBlock(blockId: "b", kind: .dataTable, title: "地点")
         let publicText = "🗓️ 予定\n\n場所\n\n结论"
-        let parts = [ThreadAnswerPart(kind: .text, text: "🗓️ 予定"), .init(kind: .block, blockId: "a"),
-                     .init(kind: .text, text: "場所"), .init(kind: .block, blockId: "b"), .init(kind: .text, text: "结论")]
-        func send(_ event: ThreadStreamPayloadEventKind, text: String? = nil, prefix: Int? = nil, blocks: [ShionUIBlock]? = nil) throws {
+        let parts: [ThreadAnswerPart] = [.text("🗓️ 予定"), .block(a), .text("場所"), .block(b), .text("结论")]
+        func send(_ event: ThreadStreamPayloadEventKind, text: String? = nil, prefix: Int? = nil) throws {
             let frame = ThreadStreamPayload(threadId: "research", branchId: "main", turnId: "multi",
-                entryId: event == .turnComplete ? "done" : nil, modelId: .geminiApi, eventKind: event, delta: text,
+                entryId: event == .turnComplete ? "done" : nil, modelId: ModelFixtures.api, eventKind: event, delta: text,
                 toolName: event == .toolCallEnd ? "shion_present" : nil,
-                answerParts: prefix.map { Array(parts.prefix($0)) }, uiBlocks: blocks)
-            store.apply(ServerEnvelope(v: "1.0", cursor: "c", timestamp: ShionTimestamp.nowString(),
+                answerParts: prefix.map { Array(parts.prefix($0)) })
+            store.apply(ServerEnvelope(v: shionProtocolVersion, cursor: "c", timestamp: ShionTimestamp.nowString(),
                 type: .threadStream, payload: try ShionJSONValue.encodeModel(frame)))
         }
         let first = ShionAnswerSegment.markdown(after: "", text: "🗓️ 予定")
@@ -597,59 +596,82 @@ extension ConversationRoutingTests {
             try XCTUnwrap(store.turns(for: "research").last?.orderedResponses.first)
         }
         try send(.textDelta, text: "🗓️ 予定")
-        try send(.toolCallEnd, prefix: 2, blocks: [a])
+        try send(.toolCallEnd, prefix: 2)
         XCTAssertEqual(try current().orderedContent, [first, .block(a)])
         let stable = try current().orderedContent.last?.id
         try send(.thinkingDelta, text: "private step")
         try send(.textDelta, text: "場")
         try send(.textDelta, text: "所")
         XCTAssertEqual(try current().orderedContent, [first, .block(a), middle])
-        try send(.toolCallEnd, prefix: 4, blocks: [a, b])
-        try send(.toolCallEnd, prefix: 4, blocks: [a, b])
+        try send(.toolCallEnd, prefix: 4)
+        try send(.toolCallEnd, prefix: 4)
         XCTAssertEqual(try current().orderedContent, [first, .block(a), middle, .block(b)])
         try send(.textDelta, text: "结")
         // The last token was lost. Completion and replay are authoritative.
-        try send(.turnComplete, text: publicText, prefix: 5, blocks: [a, b])
-        try send(.turnComplete, text: publicText, prefix: 5, blocks: [a, b])
+        try send(.turnComplete, text: publicText, prefix: 5)
+        try send(.turnComplete, text: publicText, prefix: 5)
         let complete = try current()
         XCTAssertEqual(complete.orderedContent, [first, .block(a), middle, .block(b), final])
         XCTAssertEqual(complete.orderedContent[1].id, stable)
         XCTAssertEqual(complete.text, publicText)
-        let entry = ThreadHistoryEntry(entryId: "done", role: .assistant, content: publicText, uiBlocks: [a,b],
-            answerParts: parts, modelId: .geminiApi, createdAt: ShionTimestamp.nowString())
+        let entry = ThreadHistoryEntry(entryId: "done", role: .assistant, content: publicText,
+            answerParts: parts, modelId: ModelFixtures.api, createdAt: ShionTimestamp.nowString())
         let restored = ShionStore.buildTurnsFromHistoryEntries([entry], threadId: "research", branchId: "main")
         XCTAssertEqual(restored.first?.orderedResponses.first?.orderedContent, complete.orderedContent)
     }
 
-    @MainActor func testDisplayOnlyLegacyAndIncompleteLayouts() {
+    @MainActor func testOnlySelfContainedPartsCanBeDecoded() throws {
         let block = ShionUIBlock(blockId: "m", kind: .metricStrip, title: "总数")
-        let link = ThreadAnswerPart(kind: .block, blockId: block.blockId)
-        var reply = ShionModelStreamResponse(turnId: "t", modelId: .geminiApi, text: "摘要", uiBlocks: [block],
-            answerParts: [link], isStreaming: false)
+        let part = ThreadAnswerPart.block(block)
+        let encoded = try JSONEncoder().encode(part)
+        XCTAssertEqual(try JSONDecoder().decode(ThreadAnswerPart.self, from: encoded), part)
+        let reply = ShionModelStreamResponse(turnId: "t", modelId: ModelFixtures.api, text: "摘要",
+            answerParts: [part], isStreaming: false)
         XCTAssertEqual(reply.orderedContent, [.block(block)])
-        reply.answerParts = nil
-        let fallback: [ShionAnswerSegment] = [.markdown(after: "", text: "摘要"), .block(block)]
-        XCTAssertEqual(reply.orderedContent, fallback)
-        reply.answerParts = [link,link]
-        reply.uiBlocks = [block,block]
-        XCTAssertEqual(reply.orderedContent, fallback)
-        reply.answerParts = [.init(kind: .block, blockId: "missing")]
-        XCTAssertEqual(reply.orderedContent, fallback)
+        XCTAssertThrowsError(try JSONDecoder().decode(ThreadAnswerPart.self, from: Data(#"{"kind":"block","block_id":"m"}"#.utf8)))
+        XCTAssertThrowsError(try JSONDecoder().decode(ModelSlotId.self, from: Data(#""gemini-api""#.utf8)))
     }
 
     @MainActor func testEachComparisonUsesItsOwnComponentOrder() {
         let a = ShionUIBlock(blockId: "a", kind: .keyValueGrid, title: "装置")
         let b = ShionUIBlock(blockId: "b", kind: .dataTable, title: "结果")
         let columns = [
-            ThreadModelAnswer(modelId: .geminiApi, uiBlocks: [a], answerParts: [
-                .init(kind: .block, blockId: "a"), .init(kind: .text, text: "甲")], text: "甲"),
-            ThreadModelAnswer(modelId: .claudeOpus, uiBlocks: [b], answerParts: [
-                .init(kind: .text, text: "乙"), .init(kind: .block, blockId: "b")], text: "乙")
+            ThreadModelAnswer(modelId: ModelFixtures.api, answerParts: [.block(a), .text("甲")], text: "甲"),
+            ThreadModelAnswer(modelId: ModelFixtures.opus, answerParts: [.text("乙"), .block(b)], text: "乙")
         ]
         let entry = ThreadHistoryEntry(entryId: "c", role: .assistant, content: "甲乙", comparison: columns,
-            modelId: .geminiApi, createdAt: ShionTimestamp.nowString())
+            modelId: ModelFixtures.api, createdAt: ShionTimestamp.nowString())
         let history = ShionStore.buildTurnsFromHistoryEntries([entry], threadId: "research", branchId: "main")
         XCTAssertEqual(history.first?.orderedResponses.map(\.orderedContent),
             [[.block(a), .markdown(after: "a", text: "甲")], [.markdown(after: "", text: "乙"), .block(b)]])
+    }
+}
+
+extension ConversationRoutingTests {
+    @MainActor func testUncorrelatedBroadcastCannotClaimAnOptimisticCreation() async throws {
+        let store = try store { _, _ in throw ShionRESTError.invalidResponse }
+        let request = try await store.createThread(mode: .scratch, initialPrompt: "Local question")
+        let provisional = try XCTUnwrap(store.activeScratchThreadId)
+        let remote = ThreadSummary(threadId: "remote", mode: .scratch, title: "Remote", domain: .general,
+                                   activeBranchId: "main", updatedAt: ShionTimestamp.nowString())
+        store.upsertThread(remote)
+        XCTAssertEqual(store.activeScratchThreadId, provisional)
+        XCTAssertEqual(store.activeScratchTurns.first?.userPrompt, "Local question")
+        let accepted = ThreadSummary(threadId: "accepted", mode: .scratch, title: "Local", domain: .general,
+                                     activeBranchId: "main", updatedAt: ShionTimestamp.nowString())
+        store.upsertThread(accepted, replyTo: request)
+        XCTAssertEqual(store.activeScratchThreadId, "accepted")
+        XCTAssertEqual(store.activeScratchTurns.first?.userPrompt, "Local question")
+        XCTAssertTrue(store.turns(for: "remote").isEmpty)
+    }
+
+    @MainActor func testUnsupportedWireVersionCannotMoveCursorOrClaimDraft() throws {
+        let store = ShionStore(keychainStore: .inMemory())
+        let candidate = ThreadSummary(threadId: "bogus", mode: .scratch, title: "Remote", domain: .general,
+                                      activeBranchId: "main", updatedAt: ShionTimestamp.nowString())
+        store.apply(ServerEnvelope(v: "1.0", cursor: "77", timestamp: ShionTimestamp.nowString(),
+                                  type: .threadUpdated, payload: try ShionJSONValue.encodeModel(candidate)))
+        XCTAssertNil(store.lastEventCursor)
+        XCTAssertTrue(store.threads.isEmpty)
     }
 }

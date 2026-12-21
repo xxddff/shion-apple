@@ -32,8 +32,6 @@ extension ThreadSummary {
 }
 
 extension ShionStore {
-    public var supportsRouting: Bool { serverWelcomeSummary?.contextRouting == true }
-
     public func bindings(threadId: String, branchId: String) -> [ContextBinding] {
         branches(for: threadId).first { $0.branchId == branchId }?.bindings ?? []
     }
@@ -101,7 +99,8 @@ extension ShionStore {
             route = ContextRoute(action: .create, reason: "explicit_new", skipRecall: true)
         } else if origin == .quick, let quickTarget {
             route = ContextRoute(action: .resume, reason: "manual", target: quickTarget)
-        } else if supportsRouting, let rest = makeRESTClient() {
+        } else {
+            guard let rest = makeRESTClient() else { throw ShionWebSocketError.notConnected }
             if current?.threadId.hasPrefix("pending-") == true { throw ShionRESTError.invalidResponse }
             // Only object IDs and the question go to the planner. Never send pill bodies.
             var fileIds = attachments?.map(\.attachmentId) ?? []
@@ -111,10 +110,6 @@ extension ShionStore {
                 origin: origin, content: content, current: current?.location,
                 fileIds: fileIds.isEmpty ? nil : Array(fileIds.prefix(12)), model: primaryModel
             ))
-        } else if let current {
-            route = ContextRoute(action: .resume, reason: "legacy", target: current.location)
-        } else {
-            route = ContextRoute(action: .create, reason: "legacy")
         }
         guard generation == endpointGeneration else { throw CancellationError() }
         let overrides = (compareModels ?? []).compactMap { id -> ModelEffort? in

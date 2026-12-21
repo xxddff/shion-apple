@@ -68,8 +68,8 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             syncFromStore()
             if store.consumePendingSettingsRequest() || (store.requiresLiveConnection && !store.isConfigured) { showSettingsSheet = true }
         }
-        .task(id: store.connectionState == .connected && store.catalog != nil) {
-            guard !isSnapshot, !store.isDemoPreview, store.connectionState == .connected, store.catalog != nil else { return }
+        .task(id: store.connectionState == .connected) {
+            guard !isSnapshot, !store.isDemoPreview, store.connectionState == .connected else { return }
             while !Task.isCancelled {
                 await store.refreshModelCatalog()
                 do { try await Task.sleep(for: .seconds(600)) } catch { break }

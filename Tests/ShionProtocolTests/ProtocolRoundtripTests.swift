@@ -14,7 +14,7 @@ final class ProtocolRoundtripTests: XCTestCase {
             lastEventCursor: "cur_42"
         )
         let envelope = ClientEnvelope(
-            v: "1.0",
+            v: shionProtocolVersion,
             id: "req-001",
             timestamp: "2026-12-19T09:00:00Z",
             type: .clientHello,
@@ -106,7 +106,7 @@ final class ProtocolRoundtripTests: XCTestCase {
                 activeWatchCount: 0,
                 insightCount: 1,
                 libraryFileCount: 1,
-                models: [ModelSlotStatus(slotId: .auto, displayName: "Auto", provider: .openaiAcp, available: true)],
+                modelCatalog: ModelFixtures.catalog([.auto]),
                 extensions: [ext]
             ),
             threads: [],

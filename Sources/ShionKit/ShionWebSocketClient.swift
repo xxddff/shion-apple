@@ -76,7 +76,7 @@ public struct URLSessionWebSocketTransport: ShionWebSocketTransport, Sendable {
 }
 
 public actor ShionWebSocketClient {
-    public nonisolated static let protocolVersion = "1.0"
+    public nonisolated static let protocolVersion = shionProtocolVersion
 
     private var endpointConfig: ShionEndpointConfig
     private var clientMetadata: ShionClientMetadata
@@ -232,6 +232,7 @@ public actor ShionWebSocketClient {
                 let raw = try await conn.receiveText()
                 guard activeConnectionId == cid else { return }
                 if let d = raw.data(using: .utf8), let env = try? JSONDecoder().decode(ServerEnvelope.self, from: d) {
+                    guard env.v == Self.protocolVersion else { throw ShionWebSocketError.invalidFrame("Unsupported Shion protocol") }
                     if !env.cursor.isEmpty {
                         lastEventCursor = env.cursor
                         if Self.shouldPersistCursor(for: env) {
