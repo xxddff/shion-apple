@@ -55,6 +55,8 @@ final class NativeWindowTests: XCTestCase {
         store.readBesideConversation("file-pdf-1", location: store.selectedThread?.location)
         try await testHost(ShionRootWorkspaceView(store: store), size: CGSize(width: 1090, height: 735), name: "26-live-reader")
         store.endReading()
+        store.sidebarOpen = false
+        try await testHost(ShionRootWorkspaceView(store: store), size: CGSize(width: 825, height: 630), name: "28-live-collapsed")
         store.activeScratchThreadId = nil
         try await testHost(QuickAskFloatingView(store: store, onClosePanel: {}), size: CGSize(width: 628, height: 74), name: "27-live-quick")
         XCTAssertTrue(store.quickDraft.promptText.contains("那第二种呢"))

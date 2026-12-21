@@ -17,7 +17,7 @@ import XCTest
             pcm.frameLength = count
             let samples = try XCTUnwrap(pcm.floatChannelData)
             for i in 0..<Int(count) {
-                let v = Float(0.35 * sin(2 * Double.pi * 220 * Double(i) / rate))
+                let v: Float = Double(i) > 0.94 * Double(count) ? Float(0.35 * sin(2 * Double.pi * 220 * Double(i) / rate)) : 0
                 samples[0][i] = v; samples[1][i] = v
             }
             let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(8))
@@ -27,18 +27,20 @@ import XCTest
             sink.accept(pcm); sink.accept(pcm)
             sink.close()
             sink.accept(pcm)
-            var seen = 0
+            var received: [Float] = []
             for await element in stream {
                 let converted = element.buffer
                 XCTAssertEqual(converted.format.channelCount, 1)
                 XCTAssertEqual(converted.format.sampleRate, 16_000)
-                XCTAssertGreaterThan(Int(converted.frameLength), 1400)
-                XCTAssertLessThanOrEqual(Int(converted.frameLength), 1632)
+                XCTAssertGreaterThan(converted.frameLength, 0)
                 let vector = try XCTUnwrap(converted.floatChannelData)[0]
-                XCTAssertTrue((0..<Int(converted.frameLength)).contains { abs(vector[$0]) > 0.1 })
-                seen += 1
+                received.append(contentsOf: UnsafeBufferPointer(start: vector, count: Int(converted.frameLength)))
             }
-            XCTAssertEqual(seen, 2)
+            // Two 100 ms taps. Per-call sizes vary, but neither tap's tail may disappear.
+            XCTAssertEqual(Double(received.count), 3200, accuracy: 24)
+            XCTAssertTrue(received.prefix(1400).allSatisfy { abs($0) < 0.05 })
+            XCTAssertTrue(received.dropFirst(1460).prefix(140).contains { abs($0) > 0.1 })
+            XCTAssertTrue(received.suffix(140).contains { abs($0) > 0.1 })
         }
     }
 

@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 @preconcurrency import AVFoundation
+import AudioToolbox
 @preconcurrency import Speech
 import ShionKit
 
@@ -25,12 +26,44 @@ private enum DictationError: String, LocalizedError {
     var errorDescription: String? { ShionL10n.string("dictation." + rawValue) }
 }
 
-// AVAudioConverter pulls synchronously. A tap provides exactly one input buffer,
-// which may not be retained or replayed on the converter's next pull.
+// AVAudioConverter pulls synchronously and may request less than a hardware
+// tap produced. Advance by the requested number of frames, not by an entire tap.
 private final class AudioPacket: @unchecked Sendable {
     let source: AVAudioPCMBuffer
-    var delivered = false
+    var offset: AVAudioFrameCount = 0
+    var lastChunk: AVAudioPCMBuffer?
+    var failed = false
     init(_ buffer: AVAudioPCMBuffer) { source = buffer }
+
+    func read(_ requested: AVAudioPacketCount, status: UnsafeMutablePointer<AVAudioConverterInputStatus>) -> AVAudioBuffer? {
+        status.pointee = .noDataNow
+        guard requested > 0, offset < source.frameLength else { return nil }
+        let count = min(requested, source.frameLength - offset)
+        if count == source.frameLength {
+            offset += count; status.pointee = .haveData
+            return source
+        }
+        let stride = Int(source.format.streamDescription.pointee.mBytesPerFrame)
+        guard stride > 0, let slice = AVAudioPCMBuffer(pcmFormat: source.format, frameCapacity: count) else {
+            failed = true; return nil
+        }
+        slice.frameLength = count
+        let src = UnsafeMutableAudioBufferListPointer(source.mutableAudioBufferList)
+        let dst = UnsafeMutableAudioBufferListPointer(slice.mutableAudioBufferList)
+        let at = Int(offset) * stride, length = Int(count) * stride
+        guard src.count == dst.count else { failed = true; return nil }
+        for i in src.indices {
+            guard let from = src[i].mData, let to = dst[i].mData,
+                  at + length <= Int(src[i].mDataByteSize), length <= Int(dst[i].mDataByteSize) else {
+                failed = true; return nil
+            }
+            to.copyMemory(from: from.advanced(by: at), byteCount: length)
+        }
+        lastChunk = slice
+        offset += count
+        status.pointee = .haveData
+        return slice
+    }
 }
 
 final class DictationAudioSink: @unchecked Sendable {
@@ -48,32 +81,43 @@ final class DictationAudioSink: @unchecked Sendable {
         self.converter = converter; self.output = output; self.continuation = continuation; self.failed = failed
     }
 
-    // Runs on AVFoundation's audio thread, never the main actor.
+    // Runs on AVFoundation's audio thread. No main-actor calls or file writes.
     func accept(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
         defer { lock.unlock() }
-        guard !stopped else { return }
-        let frames = ceil(Double(buffer.frameLength) * output.sampleRate / buffer.format.sampleRate) + 32
-        guard frames > 0, frames < 1_000_000,
-              let pcm = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: AVAudioFrameCount(frames)) else {
-            stopped = true; failed(); return
-        }
-        let packet = AudioPacket(buffer)
-        var error: NSError?
-        let status = converter.convert(to: pcm, error: &error) { _, flag in
-            if packet.delivered { flag.pointee = .noDataNow; return nil }
-            packet.delivered = true
-            flag.pointee = .haveData
-            return packet.source
-        }
-        guard status != .error, error == nil else { stopped = true; failed(); return }
-        if pcm.frameLength > 0, case .dropped = continuation.yield(AnalyzerInput(buffer: pcm)) {
-            stopped = true; failed()
+        guard !stopped, buffer.frameLength > 0 else { return }
+        guard buffer.format == converter.inputFormat else { fail(); return }
+        convert(AudioPacket(buffer))
+    }
+
+    private func fail() { stopped = true; failed() }
+
+    // A nil packet denotes the actual end of the stream, not a gap between taps.
+    private func convert(_ packet: AudioPacket?) {
+        while !stopped {
+            let at = packet?.offset
+            guard let pcm = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: 1024) else { fail(); return }
+            var error: NSError?
+            let status = converter.convert(to: pcm, error: &error) { requested, flag in
+                guard let packet else { flag.pointee = .endOfStream; return nil }
+                return packet.read(requested, status: flag)
+            }
+            guard status != .error, error == nil, packet?.failed != true else { fail(); return }
+            if pcm.frameLength > 0 {
+                if case .dropped = continuation.yield(AnalyzerInput(buffer: pcm)) { fail(); return }
+            } else if packet?.offset == at {
+                if let packet, packet.offset < packet.source.frameLength { fail() }
+                return
+            }
+            if status == .endOfStream { return }
+            if let packet, packet.offset < packet.source.frameLength { continue }
+            if status == .inputRanDry { return }
         }
     }
 
     func close() {
         lock.lock()
+        if !stopped { convert(nil) }
         stopped = true
         lock.unlock()
         continuation.finish()

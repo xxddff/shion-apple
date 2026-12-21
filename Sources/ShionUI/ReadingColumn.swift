@@ -85,7 +85,7 @@ struct ReadingColumn: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 #if os(macOS)
-                if !snapshot { Color.clear.frame(width: 65) }
+                if !snapshot { Color.clear.frame(width: 65, height: 1) }
                 #endif
                 DeskIcon(tr("desk.files"), "books.vertical") { store.focusLibrary(file.fileId) }
                 Text(file.filename).font(.system(size: 14, weight: .semibold)).lineLimit(1).help(file.filename)
@@ -110,6 +110,7 @@ struct ReadingColumn: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
                 .shadow(color: Color.black.opacity(0.06), radius: 5, y: 2)
+                .layoutPriority(1)
                 .padding(.horizontal, compact ? 10 : 18).padding(.top, compact ? 5 : 17)
             if !compact {
                 DocumentDiscussionActions(store: store, file: file, alongside: true)
@@ -144,7 +145,7 @@ struct ReadingColumn: View {
                             .font(.system(size: compact ? 13 : 15, design: .serif)).lineSpacing(6)
                             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                             .contextMenu { Button(tr("desk.quote")) { quote(line) }.disabled(blocked) }
-                        if i == 0 && !compact {
+                        if i == (lines.count > 1 ? 1 : 0) && !compact {
                             Button { quote(line) } label: { Label(tr("desk.quote"), systemImage: "quote.opening") }
                                 .buttonStyle(.plain).foregroundStyle(p.ink).font(.caption).disabled(blocked)
                         }

@@ -148,7 +148,7 @@ public struct ThreadsWorkspaceView: View {
         return HStack(spacing: 7) {
             #if os(macOS)
             if !reading && !store.sidebarOpen {
-                Color.clear.frame(width: 64)
+                Color.clear.frame(width: 64, height: 1)
                 DeskIcon(tr("desk.navigation"), "sidebar.left") { store.sidebarOpen = true }
             }
             #else
