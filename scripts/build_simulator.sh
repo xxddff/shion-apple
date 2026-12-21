@@ -11,8 +11,10 @@ esac
 derived="$RUNNER_TEMP/shion-ios-derived"
 products="$derived/Build/Products"
 app="$products/Debug-iphonesimulator/ShionIOS.app"
+# The destination chooses the app SDK. A global -sdk override also compiles
+# Swift macro executables for the iOS simulator instead of their macOS host.
 xcodebuild -project ShionApple.xcodeproj -scheme ShionIOS \
-  -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+  -configuration Debug -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath "$derived" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
   CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- "$action"
 
