@@ -35,8 +35,12 @@ import XCTest
         if let dir = ProcessInfo.processInfo.environment["SHION_RENDER_SNAPSHOTS_DIR"], !dir.isEmpty {
             let path = URL(fileURLWithPath: dir, isDirectory: true)
             try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
-            let bitmap = try XCTUnwrap(root.bitmapImageRepForCachingDisplay(in: root.bounds))
-            root.cacheDisplay(in: root.bounds, to: bitmap)
+            // AppKit composites the scrolling editor in its own layer.
+            // Its parent's cached bitmap omits glyphs while scrolling.
+            let surface: NSView = scroll.hasVerticalScroller ? editor : root
+            let bounds = surface.visibleRect
+            let bitmap = try XCTUnwrap(surface.bitmapImageRepForCachingDisplay(in: bounds))
+            surface.cacheDisplay(in: bounds, to: bitmap)
             let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
             try png.write(to: path.appendingPathComponent(name + ".png"))
         }
@@ -101,6 +105,20 @@ import XCTest
         try inspect(panel, name: "36-quick-overflow")
         XCTAssertTrue(try XCTUnwrap(editor.enclosingScrollView).hasVerticalScroller)
         XCTAssertLessThanOrEqual(panel.frame.height, 195)
+        let end = NSRange(location: editor.string.utf16.count - 3, length: 3)
+        let layout = try XCTUnwrap(editor.layoutManager)
+        let container = try XCTUnwrap(editor.textContainer)
+        layout.ensureLayout(for: container)
+        let glyphs = layout.glyphRange(forCharacterRange: end, actualCharacterRange: nil)
+        let last = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            .offsetBy(dx: editor.textContainerOrigin.x, dy: editor.textContainerOrigin.y)
+        XCTAssertTrue(editor.visibleRect.insetBy(dx: -1, dy: -1).contains(last), "Last line is outside the viewport")
+        let scroll = try XCTUnwrap(editor.enclosingScrollView)
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        scroll.needsLayout = true
+        try await settle(panel)
+        XCTAssertLessThan(abs(editor.visibleRect.minY), 1, "Layout must not override a manual scroll")
         store.quickDraft.promptText = "Back to one line"
         try await settle(panel)
         try inspect(panel, name: "37-quick-shrink", expectSingle: true)

@@ -51,6 +51,17 @@ struct MacMessageInput: NSViewRepresentable {
     /// not reserve space for window chrome or grow the document on its own.
     final class InputScroll: NSScrollView {
         private var arranging = false
+        private var restoredEnd: Int?
+
+        func restore(_ value: String, in editor: Editor) {
+            let end = value.utf16.count
+            editor.string = value
+            editor.setSelectedRange(NSRange(location: end, length: 0))
+            restoredEnd = end
+            arrangeEditor()
+            needsLayout = true
+        }
+
         override func layout() {
             super.layout()
             arrangeEditor()
@@ -79,6 +90,21 @@ struct MacMessageInput: NSViewRepresentable {
                 contentView.scroll(to: .zero)
                 reflectScrolledClipView(contentView)
             }
+            // SwiftUI can replace a draft while this is still the old one-line
+            // viewport. Reveal the insertion point once, after resizing and
+            // any scroller width change. Normal user scrolling stays untouched.
+            guard let end = restoredEnd else { return }
+            guard required > MacMessageInput.maximumHeight, !editor.hasMarkedText(),
+                  editor.selectedRange() == NSRange(location: end, length: 0) else {
+                restoredEnd = nil
+                return
+            }
+            guard overflow else { return }
+            guard contentSize == viewport else { needsLayout = true; return }
+            restoredEnd = nil
+            let bottom = max(0, editor.frame.maxY - contentView.bounds.height)
+            contentView.scroll(to: NSPoint(x: 0, y: bottom))
+            reflectScrolledClipView(contentView)
         }
     }
 
@@ -206,10 +232,7 @@ struct MacMessageInput: NSViewRepresentable {
         editor.submit = submit
         editor.isEditable = enabled
         if editor.string != text && !editor.hasMarkedText() {
-            editor.string = text
-            editor.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
-            scroll.arrangeEditor()
-            if scroll.hasVerticalScroller { editor.scrollRangeToVisible(editor.selectedRange()) }
+            scroll.restore(text, in: editor)
             editor.needsDisplay = true
             if text.isEmpty { editor.undoManager?.removeAllActions(withTarget: editor) }
         }
