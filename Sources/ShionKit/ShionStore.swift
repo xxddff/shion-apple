@@ -97,10 +97,20 @@ public final class ShionStore {
     public var activeWorkspaceSectionId: String = ShionStore.conversationSectionId
     public var selectedExtensionPanelId: String?
     public var selectedThreadId: String?
+    public var composingNewDiscussion = false
+    public var readingFileId: String?
+    public var readingHighlight: ShionReadingHighlight?
+    public var previousQuickThreadId: String?
+    public var composerFocusRequest = 0
+    public var sidebarOpen = true
+    public var quickPanelHandler: (@MainActor () -> Void)?
+    public var pendingNewSource: ContextSource?
+    public var sidebarSearchRequest = 0
+    @ObservationIgnored var writeQueue: Task<Void, Never>?
     public var activeScratchThreadId: String?
     public internal(set) var startFreshQuickAsk = false
     public internal(set) var quickTarget: ThreadLocation?
-    public private(set) var quickDraft = ShionComposerDraft()
+    public internal(set) var quickDraft = ShionComposerDraft()
     public var routeQuestion: ShionRouteQuestion? { quickDraft.routeQuestion ?? composerDraft(for: selectedThread).routeQuestion }
     public var resolvingRoute: Bool { quickDraft.resolvingRoute || composerDraft(for: selectedThread).resolvingRoute }
     public var selectedInsightId: String?
@@ -169,17 +179,18 @@ public final class ShionStore {
     }
     public var sidebarThreads: [ThreadSummary] {
         allThreads
-            .filter { !($0.archived ?? false) && ($0.mode == .pinned || $0.originCardId != nil || $0.originInsightId != nil) }
-            .sorted { $0.updatedAt > $1.updatedAt }
+            .filter { !($0.archived ?? false) && ($0.mode == .pinned || $0.inWorkspace == true || $0.originCardId != nil || $0.originInsightId != nil) }
+            .sorted { $0.mode != $1.mode ? $0.mode == .pinned : $0.updatedAt > $1.updatedAt }
     }
     public var recentScratchThreads: [ThreadSummary] {
         let now = clock()
         return allThreads
-            .filter { !($0.archived ?? false) && $0.mode == .scratch && $0.originCardId == nil && $0.originInsightId == nil && !isScratchThreadExpired($0, referenceDate: now) }
+            .filter { !($0.archived ?? false) && $0.mode == .scratch && $0.inWorkspace != true && $0.originCardId == nil && $0.originInsightId == nil && !isScratchThreadExpired($0, referenceDate: now) }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
     public var selectedThread: ThreadSummary? {
-        selectedThreadId.flatMap { id in allThreads.first { $0.threadId == id && !($0.archived ?? false) } } ?? sidebarThreads.first
+        guard !composingNewDiscussion else { return nil }
+        return selectedThreadId.flatMap { id in allThreads.first { $0.threadId == id && !($0.archived ?? false) } } ?? sidebarThreads.first
     }
     public var activeScratchThread: ThreadSummary? {
         guard !startFreshQuickAsk else { return nil }
@@ -195,7 +206,7 @@ public final class ShionStore {
     public var activeScratchTurns: [ShionConversationTurn] { activeScratchThread.map { turns(for: $0.threadId, branchId: $0.activeBranchId) } ?? [] }
 
     public func isScratchThreadExpired(_ thread: ThreadSummary, referenceDate: Date? = nil) -> Bool {
-        guard thread.mode == .scratch && thread.originCardId == nil && thread.originInsightId == nil else { return false }
+        guard thread.mode == .scratch && thread.inWorkspace != true && thread.originCardId == nil && thread.originInsightId == nil else { return false }
         let now = referenceDate ?? clock()
         let deadline = thread.autoArchiveAt.flatMap(ShionTimestamp.date(from:))
         let updated = ShionTimestamp.date(from: thread.updatedAt)
@@ -371,7 +382,13 @@ public final class ShionStore {
         }
     }
 
-    public func focusThread(_ id: String? = nil) { selectedExtensionPanelId = nil; activeWorkspaceSectionId = Self.conversationSectionId; selectedThreadId = id ?? selectedThreadId ?? sidebarThreads.first?.threadId }
+    public func focusThread(_ id: String? = nil) {
+        if let id, id != selectedThreadId { readingHighlight = nil }
+        if id != nil { composingNewDiscussion = false }
+        selectedExtensionPanelId = nil
+        activeWorkspaceSectionId = Self.conversationSectionId
+        selectedThreadId = id ?? selectedThreadId ?? sidebarThreads.first?.threadId
+    }
     public func focusInsights(_ id: String? = nil) { selectedExtensionPanelId = nil; activeWorkspaceSectionId = Self.insightsSectionId; if let id { selectedInsightId = id } }
     public func focusLibrary(_ id: String? = nil) { selectedExtensionPanelId = nil; activeWorkspaceSectionId = Self.librarySectionId; if let id { selectedLibraryFileId = id } }
     public func focusExtensionPanel(_ extId: String) { selectedExtensionPanelId = extId }
@@ -419,11 +436,13 @@ public final class ShionStore {
         presence = .idle; presenceStatusLine = nil; focusUntil = nil
         availableContextPills = []; emittedEnvelopes = []
         startFreshQuickAsk = false; quickDraft = ShionComposerDraft()
+        composingNewDiscussion = false; pendingNewSource = nil; previousQuickThreadId = nil
+        readingFileId = nil; readingHighlight = nil
         allThreads = []; turnsByBranch = [:]; cards = []; audits = []; insights = []; libraryFiles = []
         watches = []; referenceShelf = []; extensions = []; extensionPanels = [:]; models = []
         pendingCreates = [:]; pendingPinnedThreadIds = []; pendingScratchThreadIds = []
         activeScratchThreadId = nil; selectedThreadId = nil; selectedInsightId = nil; selectedLibraryFileId = nil
-        quickTarget = nil; activeContextPillIds = []
+        quickTarget = nil; activeContextPillIds = []; writeQueue?.cancel(); writeQueue = nil
         serverWelcomeSummary = nil; lastEventCursor = nil; lastError = nil
         try? keychainStore.saveLastEventCursor(nil)
     }
@@ -641,7 +660,9 @@ public final class ShionStore {
             if restored[index].attachments.isEmpty { restored[index].attachments = live.attachments }
             restored[index].contextAttachments = live.contextAttachments
             for (model, response) in live.responsesByModel {
-                restored[index].responsesByModel[model]?.uiBlocks = response.uiBlocks
+                if !response.uiBlocks.isEmpty && restored[index].responsesByModel[model]?.uiBlocks.isEmpty == true {
+                    restored[index].responsesByModel[model]?.uiBlocks = response.uiBlocks
+                }
                 restored[index].responsesByModel[model]?.mcpAppUi = response.mcpAppUi
             }
         }
@@ -698,7 +719,7 @@ public final class ShionStore {
                     entryId: entry.entryId,
                     modelId: slot,
                     text: entry.content,
-                    thinkingText: entry.thinking ?? "",
+                    thinkingText: entry.thinking ?? "", uiBlocks: entry.uiBlocks ?? [],
                     isStreaming: false
                 )
                 turn.contextReceipts = entry.contextReceipts ?? []
@@ -707,7 +728,7 @@ public final class ShionStore {
                     for answer in comparison {
                         turn.responsesByModel[answer.modelId] = ShionModelStreamResponse(
                             turnId: turn.turnId, entryId: entry.entryId, modelId: answer.modelId,
-                            text: answer.text, isStreaming: false
+                            text: answer.text, uiBlocks: answer.uiBlocks ?? [], isStreaming: false
                         )
                     }
                 }
@@ -735,7 +756,7 @@ public final class ShionStore {
     }
 
     @discardableResult
-    public func createThread(mode: ThreadCreatePayloadMode, title: String? = nil, domain: DomainTag? = .general, primaryModel: ModelSlotId? = .auto, initialPrompt: String? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil, compareModels: [ModelSlotId]? = nil, returnTo: ThreadLocation? = nil, contextRefs: [ContextReference]? = nil, skipRecall: Bool? = nil) async throws -> String {
+    public func createThread(mode: ThreadCreatePayloadMode, title: String? = nil, domain: DomainTag? = .general, primaryModel: ModelSlotId? = .auto, initialPrompt: String? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil, compareModels: [ModelSlotId]? = nil, returnTo: ThreadLocation? = nil, contextRefs: [ContextReference]? = nil, skipRecall: Bool? = nil, inWorkspace: Bool = false, focusMain: Bool = false, linkedSource: ContextSource? = nil) async throws -> String {
         let request = "req-\(UUID().uuidString.lowercased())"
         let ctx = contextAttachments ?? (initialPrompt == nil || selectedContextAttachments.isEmpty ? nil : selectedContextAttachments)
         let cmp = (compareModels?.isEmpty == true) ? nil : compareModels
@@ -768,15 +789,16 @@ public final class ShionStore {
                 ]
             }
             focusThread(lid)
-        } else if mode == .scratch && hasInitialTurn {
+        } else if mode == .scratch && (hasInitialTurn || inWorkspace) {
             let lid = "pending-scratch-\(UUID().uuidString.lowercased())"
             let cleanTitle = (title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
                 ?? trimmedPrompt.flatMap { $0.isEmpty ? nil : String($0.prefix(42)) }
                 ?? ShionL10n.string("threads.new_topic")
-            allThreads.insert(ThreadSummary(threadId: lid, mode: .scratch, title: cleanTitle, domain: domain ?? .general, activeBranchId: "main", updatedAt: nowStr), at: 0)
+            allThreads.insert(ThreadSummary(threadId: lid, mode: .scratch, title: cleanTitle, domain: domain ?? .general, inWorkspace: inWorkspace ? true : nil, returnTo: returnTo, primaryModel: primaryModel, activeBranchId: "main", updatedAt: nowStr), at: 0)
             pendingScratchThreadIds.append(lid)
-            activeScratchThreadId = lid
+            if focusMain || inWorkspace { focusThread(lid) } else { activeScratchThreadId = lid }
             optId = lid
+            if hasInitialTurn {
             turnsByBranch[ShionBranchKey(threadId: lid, branchId: "main")] = [
                 ShionConversationTurn(
                     turnId: "local-turn-" + request,
@@ -791,11 +813,13 @@ public final class ShionStore {
                     createdAt: nowStr
                 )
             ]
+            }
         }
         if let optId { pendingCreates[request] = optId }
         do {
             try await emit(type: .threadCreate, payload: ThreadCreatePayload(
                 mode: mode, title: title, domain: domain, primaryModel: primaryModel, initialPrompt: initialPrompt,
+                inWorkspace: inWorkspace ? true : nil, linkedSource: linkedSource,
                 compareModels: cmp, returnTo: returnTo, contextRefs: contextRefs, skipRecall: skipRecall,
                 attachments: attachments, contextAttachments: ctx
             ), id: request)
@@ -815,7 +839,7 @@ public final class ShionStore {
         }
     }
 
-    public func sendPrompt(threadId: String, content: String, branchId: String? = nil, modelOverride: ModelSlotId? = nil, compareModels: [ModelSlotId]? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil, contextRefs: [ContextReference]? = nil, skipRecall: Bool? = nil) async throws {
+    public func sendPrompt(threadId: String, content: String, branchId: String? = nil, modelOverride: ModelSlotId? = nil, compareModels: [ModelSlotId]? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil, contextRefs: [ContextReference]? = nil, skipRecall: Bool? = nil, selection: AnswerSelection? = nil) async throws {
         let branch = branchId ?? allThreads.first(where: { $0.threadId == threadId })?.activeBranchId ?? "main"
         let cmp = (compareModels?.isEmpty == true) ? nil : compareModels
         let request = "req-\(UUID().uuidString.lowercased())"
@@ -825,7 +849,7 @@ public final class ShionStore {
         turnsByBranch[key, default: []].append(turn)
         do {
             try await emit(type: .threadPrompt, payload: ThreadPromptPayload(
-                threadId: threadId, branchId: branch, content: content, modelOverride: modelOverride,
+                threadId: threadId, branchId: branch, content: content, modelOverride: modelOverride, selection: selection,
                 contextRefs: contextRefs, skipRecall: skipRecall, compareModels: cmp, attachments: attachments, contextAttachments: ctx
             ), id: request)
             activeContextPillIds.subtract(ctx?.map(\.pillId) ?? [])
@@ -852,6 +876,7 @@ public final class ShionStore {
         quickTarget = nil
         startFreshQuickAsk = true
         quickDraft.editPendingQuestion()
+        quickDraft.clearChoice(); quickDraft.preview = nil; quickDraft.destination = .automatic
         quickDraft.references = []
         quickDraft.consume(quickDraft.pills)
         quickDraft.stagedAttachments = []
@@ -874,13 +899,13 @@ public final class ShionStore {
     public func selectBranch(threadId: String, branchId: String) {
         guard let i = allThreads.firstIndex(where: { $0.threadId == threadId }) else { return }
         let c = allThreads[i]
-        allThreads[i] = ThreadSummary(threadId: c.threadId, mode: c.mode, title: c.title, domain: c.domain, pinnedConsensusSummary: c.pinnedConsensusSummary, originCardId: c.originCardId, originInsightId: c.originInsightId, returnTo: c.returnTo, primaryModel: c.primaryModel, activeBranchId: branchId, branches: c.branches, autoArchiveAt: c.autoArchiveAt, updatedAt: c.updatedAt, archived: c.archived)
+        allThreads[i] = ThreadSummary(threadId: c.threadId, mode: c.mode, title: c.title, domain: c.domain, pinnedConsensusSummary: c.pinnedConsensusSummary, inWorkspace: c.inWorkspace, originCardId: c.originCardId, originInsightId: c.originInsightId, returnTo: c.returnTo, primaryModel: c.primaryModel, activeBranchId: branchId, branches: c.branches, autoArchiveAt: c.autoArchiveAt, updatedAt: c.updatedAt, archived: c.archived)
     }
 
     public func pinThread(threadId: String, pinned: Bool = true, title: String? = nil, domain: DomainTag? = nil) async throws {
         let prev = allThreads.first { $0.threadId == threadId }
         if let i = allThreads.firstIndex(where: { $0.threadId == threadId }), let c = prev {
-            allThreads[i] = ThreadSummary(threadId: c.threadId, mode: pinned ? .pinned : .scratch, title: title ?? c.title, domain: domain ?? c.domain, pinnedConsensusSummary: c.pinnedConsensusSummary, originCardId: c.originCardId, originInsightId: c.originInsightId, returnTo: c.returnTo, primaryModel: c.primaryModel, activeBranchId: c.activeBranchId, branches: c.branches, autoArchiveAt: pinned ? nil : c.autoArchiveAt, updatedAt: ShionTimestamp.string(from: clock()), archived: c.archived)
+            allThreads[i] = ThreadSummary(threadId: c.threadId, mode: pinned ? .pinned : .scratch, title: title ?? c.title, domain: domain ?? c.domain, pinnedConsensusSummary: c.pinnedConsensusSummary, inWorkspace: c.inWorkspace, originCardId: c.originCardId, originInsightId: c.originInsightId, returnTo: c.returnTo, primaryModel: c.primaryModel, activeBranchId: c.activeBranchId, branches: c.branches, autoArchiveAt: pinned ? nil : c.autoArchiveAt, updatedAt: ShionTimestamp.string(from: clock()), archived: c.archived)
             if pinned { focusThread(threadId) }
         }
         do { try await emit(type: .threadPin, payload: ThreadPinPayload(threadId: threadId, pinned: pinned, title: title, domain: domain)) }
@@ -1042,6 +1067,10 @@ public final class ShionStore {
             pendingPinnedThreadIds.removeAll { $0 == pid }
             pendingScratchThreadIds.removeAll { $0 == pid }
             if activeScratchThreadId == pid { activeScratchThreadId = s.threadId }
+            if previousQuickThreadId == pid { previousQuickThreadId = s.threadId }
+            if let draft = drafts.removeValue(forKey: ShionBranchKey(threadId: pid, branchId: "main")) {
+                drafts[ShionBranchKey(threadId: s.threadId, branchId: s.activeBranchId)] = draft
+            }
             if selectedThreadId == pid { selectedThreadId = s.threadId }
             allThreads.removeAll { $0.threadId == pid }
             migrateOptimisticTurns(fromThreadId: pid, toThread: s)
@@ -1049,7 +1078,7 @@ public final class ShionStore {
         if let i = allThreads.firstIndex(where: { $0.threadId == s.threadId }) { allThreads[i] = s } else { allThreads.insert(s, at: 0) }
         allThreads.sort { $0.updatedAt > $1.updatedAt }
         if s.mode == .scratch && s.originCardId == nil && s.originInsightId == nil && serverWelcomeSummary?.contextRouting != true { activeScratchThreadId = s.threadId }
-        else if selectedThreadId == nil { selectedThreadId = s.threadId }
+        else if selectedThreadId == nil && (s.mode == .pinned || s.inWorkspace == true) { selectedThreadId = s.threadId }
     }
 
     private func migrateOptimisticTurns(fromThreadId pid: String, toThread s: ThreadSummary) {

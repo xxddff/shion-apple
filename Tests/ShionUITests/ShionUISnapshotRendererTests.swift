@@ -70,6 +70,19 @@ final class ShionUISnapshotRendererTests: XCTestCase {
             )
         )
 
+        specs.append(SnapshotSpec(filename: "23-reading-zh.png", language: .zhHans, width: 1110, height: 740,
+                                  colorScheme: .light, layoutMode: .desktopSplit, makeView: { _ in
+            let sample = ShionStore.previewStore(language: .zhHans)
+            sample.readBesideConversation("file-pdf-1", location: sample.selectedThread?.location)
+            return AnyView(ShionRootWorkspaceView(store: sample))
+        }))
+        specs.append(SnapshotSpec(filename: "24-empty-quick-zh.png", language: .zhHans, width: 628, height: 74,
+                                  colorScheme: .light, layoutMode: .desktopSplit, makeView: { _ in
+            let sample = ShionStore.previewStore(language: .zhHans)
+            sample.activeScratchThreadId = nil
+            return AnyView(QuickAskFloatingView(store: sample, onClosePanel: {}))
+        }))
+
         for spec in specs {
             let store = try XCTUnwrap(storesByLanguage[spec.language])
             let fileURL = outputDirectoryURL.appendingPathComponent(spec.filename)

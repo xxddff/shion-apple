@@ -82,6 +82,7 @@ public final class ShionAudioRecorder {
     public private(set) var elapsedSeconds = 0
     public private(set) var isPaused = false
     public private(set) var requestingAccess = false
+    @ObservationIgnored private let lease = UUID()
     @ObservationIgnored private var startGeneration: UInt64 = 0
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var activeFileURL: URL?
@@ -90,6 +91,8 @@ public final class ShionAudioRecorder {
 
     public func startRecording() async throws {
         guard !isRecording, !requestingAccess else { return }
+        try AudioCaptureLease.take(lease)
+        defer { if !isRecording { AudioCaptureLease.release(lease) } }
         startGeneration &+= 1
         let generation = startGeneration
         requestingAccess = true
@@ -109,7 +112,7 @@ public final class ShionAudioRecorder {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("shion-voice-\(UUID().uuidString).m4a")
         let settings: [String: Any] = [AVFormatIDKey: Int(kAudioFormatMPEG4AAC), AVSampleRateKey: 24_000, AVNumberOfChannelsKey: 1, AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue]
         let rec = try AVAudioRecorder(url: url, settings: settings)
-        guard rec.record() else { throw NSError(domain: "ShionAudioRecorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to start audio capture."]) }
+        guard rec.record() else { try? FileManager.default.removeItem(at: url); throw NSError(domain: "ShionAudioRecorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to start audio capture."]) }
         recorder = rec; activeFileURL = url; elapsedSeconds = 0; isRecording = true
         timerTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -139,9 +142,7 @@ public final class ShionAudioRecorder {
     public func stopRecording() -> URL? {
         isPaused = false
         timerTask?.cancel(); timerTask = nil; recorder?.stop(); recorder = nil; isRecording = false
-        #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(false)
-        #endif
+        AudioCaptureLease.release(lease)
         defer { activeFileURL = nil }
         return activeFileURL
     }

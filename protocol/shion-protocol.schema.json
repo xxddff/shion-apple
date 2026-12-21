@@ -221,6 +221,8 @@
           "enum": ["timeline", "key_value_grid", "data_table", "metric_strip"]
         },
         "title": { "type": "string" },
+        "anchor_label": { "type": "string" },
+        "anchor_time": { "type": "string" },
         "timeline_items": { "type": "array", "items": { "$ref": "#/$defs/TimelineBlockItem" } },
         "key_values": { "type": "array", "items": { "$ref": "#/$defs/KeyValueBlockItem" } },
         "data_table": { "$ref": "#/$defs/DataTableBlockPayload" },
@@ -441,6 +443,29 @@
       },
       "additionalProperties": false
     },
+    "AnswerSelection": {
+      "type": "object",
+      "description": "A pointer to one rendered choice, scoped to the visible branch.",
+      "required": ["entry_id", "block_id", "item_id"],
+      "properties": {
+        "entry_id": { "type": "string" },
+        "block_id": { "type": "string" },
+        "item_id": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "ThreadWorkspaceEdit": {
+      "type": "object",
+      "required": ["branch_id", "action"],
+      "properties": {
+        "branch_id": { "type": "string" },
+        "action": { "type": "string", "enum": ["open", "rename", "select", "deselect", "decide", "clear_decision", "retract"] },
+        "text": { "type": "string" },
+        "selection": { "$ref": "#/$defs/AnswerSelection" },
+        "expected_entry_id": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
     "ContextRouteRequest": {
       "type": "object",
       "required": ["origin", "content"],
@@ -479,6 +504,8 @@
         "domain": { "$ref": "#/$defs/DomainTag" },
         "primary_model": { "$ref": "#/$defs/ModelSlotId" },
         "initial_prompt": { "type": "string" },
+        "in_workspace": { "type": "boolean" },
+        "linked_source": { "$ref": "#/$defs/ContextSource" },
         "compare_models": { "type": "array", "items": { "$ref": "#/$defs/ModelSlotId" }, "maxItems": 3 },
         "return_to": { "$ref": "#/$defs/ThreadLocation" },
         "context_refs": { "type": "array", "items": { "$ref": "#/$defs/ContextReference" }, "maxItems": 12 },
@@ -503,6 +530,7 @@
         "branch_id": { "type": "string", "description": "Targets a specific fork branch in Pi's JSONL session tree; defaults to active head." },
         "content": { "type": "string" },
         "model_override": { "$ref": "#/$defs/ModelSlotId" },
+        "selection": { "$ref": "#/$defs/AnswerSelection" },
         "context_refs": { "type": "array", "items": { "$ref": "#/$defs/ContextReference" }, "maxItems": 12 },
         "skip_recall": { "type": "boolean" },
         "compare_models": {
@@ -1053,6 +1081,9 @@
         "head_entry_id": { "type": "string" },
         "bindings": { "type": "array", "items": { "$ref": "#/$defs/ContextBinding" } },
         "abstract": { "type": "string" },
+        "decision": { "type": "string" },
+        "selection": { "$ref": "#/$defs/AnswerSelection" },
+        "option_labels": { "type": "array", "items": { "type": "string" } },
         "parent_entry_id": { "type": "string" }
       },
       "additionalProperties": false
@@ -1067,6 +1098,7 @@
         "title": { "type": "string" },
         "domain": { "$ref": "#/$defs/DomainTag" },
         "pinned_consensus_summary": { "type": "string" },
+        "in_workspace": { "type": "boolean" },
         "origin_card_id": { "type": "string" },
         "origin_insight_id": { "type": "string" },
         "return_to": { "$ref": "#/$defs/ThreadLocation" },
@@ -1283,6 +1315,7 @@
       "required": ["model_id", "text"],
       "properties": {
         "model_id": { "$ref": "#/$defs/ModelSlotId" },
+        "ui_blocks": { "type": "array", "items": { "$ref": "#/$defs/ShionUIBlock" } },
         "text": { "type": "string" }
       },
       "additionalProperties": false
@@ -1299,6 +1332,7 @@
         "thinking": { "type": "string" },
         "context_receipts": { "type": "array", "items": { "$ref": "#/$defs/ContextReceipt" } },
         "comparison": { "type": "array", "items": { "$ref": "#/$defs/ThreadModelAnswer" } },
+        "ui_blocks": { "type": "array", "items": { "$ref": "#/$defs/ShionUIBlock" } },
         "model_id": { "$ref": "#/$defs/ModelSlotId" },
         "created_at": { "type": "string", "format": "date-time" }
       },

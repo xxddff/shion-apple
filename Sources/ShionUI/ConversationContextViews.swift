@@ -16,7 +16,17 @@ struct RouteChoiceView: View {
                 ForEach(question.choices, id: \.threadId) { choice in
                     if let thread = store.threads.first(where: { $0.threadId == choice.threadId }) {
                         Button { choose(choice) } label: {
-                            Label(thread.title, systemImage: "bubble.left.and.bubble.right").lineLimit(1)
+                            let labels = thread.branches?.first { $0.branchId == choice.branchId }?.optionLabels ?? []
+                            let option = ordinal(question.content).flatMap { labels.indices.contains($0) ? labels[$0] : nil }
+                            HStack {
+                                Image(systemName: "bubble.left.and.bubble.right")
+                                VStack(alignment: .leading) {
+                                    Text(option ?? thread.title).lineLimit(2).fontWeight(.medium)
+                                    if option != nil { Text(thread.title).lineLimit(1).font(.caption).foregroundStyle(.secondary) }
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption)
+                            }.padding(.vertical, 4)
                         }
                     }
                 }
@@ -29,6 +39,16 @@ struct RouteChoiceView: View {
             .disabled(draft.resolvingRoute)
             .padding(10).frame(maxWidth: .infinity, alignment: .leading).shionCardChrome(cornerRadius: 12)
         }
+    }
+
+    private func ordinal(_ text: String) -> Int? {
+        let q = text.lowercased().replacingOccurrences(of: " ", with: "")
+        let labels = ["first", "second", "third", "fourth", "fifth"]
+        for (i, n) in "一二三四五六七八九".enumerated() {
+            if q.contains("第" + String(n)) || q.contains("第" + String(i + 1)) || q.contains(String(n) + "つ目") ||
+                q.contains(String(i + 1) + "番目") || (labels.indices.contains(i) && q.contains(labels[i])) { return i }
+        }
+        return nil
     }
 
     private func choose(_ location: ThreadLocation?) {
@@ -79,7 +99,10 @@ struct ObjectDiscussions: View {
                     let link = links[i]
                     if let thread = store.threads.first(where: { $0.threadId == link.threadId }) {
                         let branch = thread.branches?.first { $0.branchId == link.branchId }
-                        Button { store.navigate(to: link) } label: {
+                        Button {
+                            if source.kind == .library { store.readBesideConversation(source.sourceId, location: link) }
+                            else { store.navigate(to: link) }
+                        } label: {
                             Label(thread.title + " · " + (branch?.label ?? link.branchId), systemImage: "text.bubble")
                                 .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                         }.buttonStyle(.plain)
@@ -144,6 +167,10 @@ struct ContextChooser: View {
     let store: ShionStore
     let thread: ThreadSummary?
     @Binding var next: [ContextReference]
+    var adding: Bool = false
+    var compact: Bool = false
+    @State private var section = 0
+    @State private var detail: SourceRow?
     @Environment(\.shionLanguage) private var lang
     @State private var showing = false
     @State private var search = ""
@@ -173,19 +200,33 @@ struct ContextChooser: View {
         if store.supportsRouting {
             Button { showing = true } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "square.stack.3d.up")
+                    Image(systemName: adding ? "plus" : "square.stack.3d.up")
+                    #if os(macOS)
+                    if !compact { Text(tr(adding ? "desk.reference" : "desk.sources")).font(.system(size: 13)) }
+                    #endif
                     if !next.isEmpty { Text("\(next.count)").monospacedDigit() }
                 }
             }
-            .buttonStyle(.bordered).controlSize(.small)
-            .accessibilityLabel(tr("context.manage"))
-            .accessibilityIdentifier("shion.context.manage")
+            .buttonStyle(WorkspaceButtonStyle())
+            .accessibilityLabel(tr(adding ? "desk.reference" : "context.manage"))
+            .accessibilityIdentifier(adding ? "shion.context.add" : "shion.context.manage")
             .sheet(isPresented: $showing) {
                 NavigationStack {
                     List {
                         Button { showMemory = true } label: {
                             Label(tr("memory.title"), systemImage: "brain")
                         }.accessibilityIdentifier("shion.memory.open")
+                        if let current = thread, search.isEmpty {
+                            Picker(tr("desk.sources"), selection: $section) {
+                                Text(tr("desk.next")).tag(0)
+                                Text(tr("desk.linked")).tag(1)
+                                Text(tr("desk.blocked")).tag(2)
+                            }.pickerStyle(.segmented).labelsHidden()
+                            Text(tr("desk.released")).font(.caption).foregroundStyle(.secondary)
+                            if section == 0, let last = store.turns(for: current.threadId, branchId: current.activeBranchId).last {
+                                ContextTrail(store: store, turn: last)
+                            }
+                        }
                         if isSearching { ProgressView().controlSize(.small) }
                         if !matches.isEmpty {
                             Section(tr("context.matches")) {
@@ -206,21 +247,25 @@ struct ContextChooser: View {
                                 }
                             }
                         }
-                        if let thread, !thread.activeBindings.isEmpty {
+                        if let thread, !managed.isEmpty {
                             Section(tr("context.managed")) {
-                                ForEach(thread.activeBindings.indices, id: \.self) { i in
-                                    let item = thread.activeBindings[i]
+                                ForEach(managed.indices, id: \.self) { i in
+                                    let item = managed[i]
                                     row(SourceRow(source: item.source, label: item.label), binding: item)
                                 }
                             }
                         }
                         Section(tr("context.add")) {
                             ForEach(sources.filter { candidate in
-                                thread?.activeBindings.contains(where: { $0.source == candidate.source }) != true
-                            }) { item in row(item, binding: nil) }
+                                (section == 0 || !search.isEmpty) && !managed.contains(where: { $0.source == candidate.source }) &&
+                                    thread?.activeBindings.contains(where: { $0.source == candidate.source && $0.blocked == true }) != true
+                            }) { item in row(item, binding: thread?.activeBindings.first { $0.source == item.source }) }
                         }
                     }
                     .navigationTitle(tr("context.manage"))
+                    .sheet(item: $detail) { source in
+                        SourceDetail(store: store, thread: thread, label: source.label, source: source.source, next: $next)
+                    }
                     .sheet(isPresented: $showMemory) { PersonalMemoryView(store: store, selectedSource: nil) }
                     .searchable(text: $search, prompt: Text(tr("context.search_all")))
                     .task(id: showMemory) {
@@ -256,12 +301,25 @@ struct ContextChooser: View {
         }
     }
 
+    private var managed: [ContextBinding] {
+        (thread?.activeBindings ?? []).filter { binding in
+            if !search.isEmpty { return binding.label.localizedCaseInsensitiveContains(search) }
+            switch section {
+            case 1: return binding.linkedBy != nil
+            case 2: return binding.blocked == true
+            default: return binding.pinnedBy != nil || next.contains { $0.source == binding.source }
+            }
+        }
+    }
+
     @ViewBuilder private func row(_ item: SourceRow, binding: ContextBinding?) -> some View {
         let selected = next.contains { $0.source == item.source }
         let allowed = binding?.blocked != true
         HStack {
             VStack(alignment: .leading) {
-                Label(item.label, systemImage: item.symbol).lineLimit(2)
+                Button { detail = item } label: {
+                    Label(item.label, systemImage: item.symbol).lineLimit(2)
+                }.buttonStyle(.plain).disabled(!allowed)
                 if let binding {
                     HStack {
                         if binding.blocked == true { Text(tr("context.state.blocked")) }
@@ -307,7 +365,7 @@ struct ContextTrail: View {
     var body: some View {
         if !turn.contextReceipts.isEmpty {
             let count = turn.contextReceipts.reduce(0) { $0 + $1.items.count }
-            DisclosureGroup(ShionL10n.format("context.details", count, language: lang)) {
+            DisclosureGroup {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(turn.contextReceipts, id: \.modelId) { receipt in
                         Text(receipt.provider + " · " + receipt.model).font(.caption.monospaced())
@@ -325,6 +383,13 @@ struct ContextTrail: View {
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+            } label: {
+                let sent = turn.contextReceipts.flatMap(\.items).filter { $0.state == .sent || $0.state == .truncated }
+                HStack(spacing: 5) {
+                    Image(systemName: sent.isEmpty ? "clock.arrow.circlepath" : "doc.text")
+                    Text(sent.first?.label ?? tr("desk.used")).lineLimit(1)
+                    if count > 1 { Text("· " + String(count)) }
+                }.foregroundStyle(.secondary).font(.system(size: 12, weight: .medium))
             }.font(.caption)
             .sheet(isPresented: Binding(get: { memorySource != nil }, set: { if !$0 { memorySource = nil } })) {
                 PersonalMemoryView(store: store, selectedSource: memorySource)
@@ -384,12 +449,107 @@ struct ContextTrail: View {
                         }
                     }
                 }
-                BindingActions(store: store, location: ThreadLocation(threadId: turn.threadId, branchId: turn.branchId),
-                               source: item.reference.source, canPin: item.resolvable == true)
+                if item.reference.source.kind == .library && item.state != .blocked {
+                    Button(tr("desk.read")) { store.readBesideConversation(item.reference.source.sourceId) }
+                }
+                if !(item.reference.source.kind == .thread && item.reference.source.sourceId == turn.threadId) {
+                    BindingActions(store: store, location: ThreadLocation(threadId: turn.threadId, branchId: turn.branchId),
+                                   source: item.reference.source, canPin: item.resolvable == true)
+                }
             } label: { Image(systemName: "ellipsis.circle") }
             .accessibilityLabel(item.label)
         }
     }
 
     private func tr(_ key: String) -> String { ShionL10n.string(key, language: lang) }
+}
+
+private struct SourceDetail: View {
+    let store: ShionStore
+    let thread: ThreadSummary?
+    let label: String
+    let source: ContextSource
+    @Binding var next: [ContextReference]
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.shionLanguage) private var lang
+    @State private var level: ContextReferenceLevel = .summary
+    @State private var reference: ContextReference?
+    @State private var content = ""
+    @State private var entries: [ThreadHistoryEntry] = []
+    @State private var index = 0
+    @State private var loading = false
+    @State private var failure: String?
+    private func tr(_ key: String) -> String { ShionL10n.string(key, language: lang) }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(label).font(.headline).lineLimit(2)
+                if source.kind == .thread {
+                    Picker(tr("desk.details"), selection: $level) {
+                        ForEach(ContextReferenceLevel.allCases, id: \.self) { value in
+                            Text(tr("context.level." + value.rawValue)).tag(value)
+                        }
+                    }.pickerStyle(.segmented).labelsHidden()
+                }
+                if loading { ProgressView() }
+                if let failure { Text(failure).foregroundStyle(.secondary) }
+                if level == .excerpt && !entries.isEmpty {
+                    HStack {
+                        Button { index -= 1 } label: { Image(systemName: "chevron.left") }.disabled(index == 0)
+                        Spacer()
+                        Text("\(index+1) / \(entries.count)").monospacedDigit()
+                        Spacer()
+                        Button { index += 1 } label: { Image(systemName: "chevron.right") }.disabled(index >= entries.count - 1)
+                    }
+                }
+                ScrollView {
+                    Text(verbatim: level == .excerpt && entries.indices.contains(index) ? entries[index].content : content)
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack {
+                    if let thread {
+                        Menu(tr("desk.tools")) { BindingActions(store: store, location: thread.location, source: source, canPin: true) }
+                    }
+                    Spacer()
+                    Button(tr("context.use_once")) {
+                        let chosen = level == .excerpt && entries.indices.contains(index)
+                            ? ContextReference(source: source, level: .excerpt, entryId: entries[index].entryId)
+                            : reference ?? ContextReference(source: source, level: source.kind == .thread ? level : .excerpt)
+                        next.removeAll { $0.source == source }
+                        next.append(chosen)
+                        dismiss()
+                    }.buttonStyle(.borderedProminent)
+                    .disabled(loading || failure != nil || (next.count >= 12 && !next.contains { $0.source == source }))
+                }
+            }.padding(20)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("context.done")) { dismiss() } } }
+        }
+        #if os(macOS)
+        .frame(minWidth: 400, minHeight: 360)
+        #endif
+        .task(id: level) {
+            loading = true; failure = nil; reference = nil; entries = []; index = 0; content = ""
+            defer { if !Task.isCancelled { loading = false } }
+            guard let client = store.makeRESTClient(), !store.isDemoPreview else { content = label; return }
+            do {
+                if source.kind == .thread && level != .summary {
+                    let result = try await client.fetchThreadEntries(threadId: source.sourceId, branchId: source.branchId)
+                    try Task.checkCancellation()
+                    if level == .excerpt {
+                        entries = result.entries
+                        index = max(0, entries.count - 1)
+                    } else { content = result.entries.suffix(8).map { String($0.content.prefix(145)) }.joined(separator: "\n\n") }
+                } else if let thread {
+                    let item = try await client.readContext(in: thread.location, reference: ContextReference(
+                        source: source, level: source.kind == .thread ? .summary : .excerpt))
+                    try Task.checkCancellation()
+                    content = item.body; reference = item.reference
+                } else {
+                    content = store.threads.first(where: { $0.threadId == source.sourceId })?.activeBranch?.abstract ??
+                        store.libraryFiles.first(where: { $0.fileId == source.sourceId })?.summary ?? label
+                }
+            } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+        }
+    }
 }

@@ -19,9 +19,44 @@ extension ShionStore {
         store.turnsByBranch[ShionBranchKey(threadId: "thr-preview-1", branchId: "main")] = [f.multiModelTurn]
         store.turnsByBranch[ShionBranchKey(threadId: "thr-scratch-1", branchId: "main")] = [f.scratchTurn]
         store.setContextPills(f.contextPills)
-        store.selectedThreadId = "thr-preview-1"
+        store.installStudyPreview(language.resolved(), time: now)
+        store.selectedThreadId = "thr-study"
         store.activeScratchThreadId = "thr-scratch-1"
         return store
+    }
+}
+
+extension ShionStore {
+    private func installStudyPreview(_ language: ShionLanguage, time: String) {
+        func loc(_ zh: String, _ en: String, _ ja: String) -> String {
+            switch language { case .zhHans: zh; case .ja: ja; default: en }
+        }
+        let source = ContextSource(kind: .library, sourceId: "file-pdf-1")
+        let name = "Longitudinal_Methods.pdf"
+        let first = loc("4 月 15 日","Apr 15","4月15日")
+        let second = loc("4 月 22 日","Apr 22","4月22日")
+        let items = [
+            TimelineBlockItem(itemId: "0", timestampLabel: first, title: loc("一周","One week","1週間"),
+                subtitle: loc("同学更容易到齐，但成绩可能受刚学完时的熟悉感影响。","Attendance may be better, but familiarity could affect results.","出席率は高くなりますが、直後の記憶が影響する可能性があります。")),
+            TimelineBlockItem(itemId: "1", timestampLabel: second, title: loc("两周","Two weeks","2週間"),
+                subtitle: loc("更能看出两周后记住了多少。建议同时记录这段时间的复习次数。","Check longer-term retention. Ask students how often they reviewed the material.","知識の定着を調べるため、期間中の復習回数も記録しましょう。"), badge: "recommended")
+        ]
+        let block = ShionUIBlock(blockId: "study-plan", kind: .timeline, title: loc("后测安排","Follow-up test","遅延テスト"),
+            anchorLabel: loc("结课","Last class","最終授業"), anchorTime: loc("4 月 8 日","Apr 8","4月8日"), timelineItems: items)
+        let branch = ThreadBranchInfo(branchId: "main", label: "main", headEntryId: "a1",
+            bindings: [ContextBinding(source: source, label: name, linkedBy: .user)], optionLabels: [first, second])
+        let summary = ThreadSummary(threadId: "thr-study", mode: .scratch, title: loc("后测间隔怎么定","Timing the follow-up test","遅延テストの間隔"),
+            domain: .research, inWorkspace: true, primaryModel: .geminiApi, activeBranchId: "main", branches: [branch], updatedAt: time)
+        upsertThread(summary)
+        let answer = ShionModelStreamResponse(turnId: "t1", entryId: "a1", modelId: .geminiApi,
+            text: loc("**我会选第二种，4 月 22 日。**","**I’d choose the second option, April 22.**","**2つ目の4月22日をおすすめします。**"), uiBlocks: [block], isStreaming: false)
+        var turn = ShionConversationTurn(turnId: "t1", threadId: summary.threadId, branchId: "main",
+            userPrompt: loc("4 月 8 日结课，后测放在哪天好？给我两个方案。","Class ends April 8. Give me two dates for a follow-up test.","4月8日に授業終了。遅延テストの日程を2つ提案して。"),
+            modelOrder: [.geminiApi], responsesByModel: [.geminiApi: answer], isComplete: true, createdAt: time)
+        let use = ContextUse(reference: ContextReference(source: source, level: .excerpt), label: name, origin: .user,
+            lifetime: .turn, reason: "selected", state: .sent, chars: 112, resolvable: true)
+        turn.contextReceipts = [ContextReceipt(turnId: "t1", modelId: .geminiApi, provider: "google", model: "Gemini", items: [use], calls: 2)]
+        turnsByBranch[ShionBranchKey(threadId: summary.threadId, branchId: "main")] = [turn]
     }
 }
 

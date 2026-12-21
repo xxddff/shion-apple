@@ -60,6 +60,7 @@ struct DiscussionPicker: View {
 
     private func choice(_ thread: ThreadSummary, branch: String, preview: String? = nil) -> some View {
         Button {
+            store.endReading()
             store.navigate(to: ThreadLocation(threadId: thread.threadId, branchId: branch))
             close()
         } label: {

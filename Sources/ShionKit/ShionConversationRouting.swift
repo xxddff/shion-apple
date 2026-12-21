@@ -11,6 +11,9 @@ public struct ShionRouteQuestion: Equatable, Sendable {
     let attachments: [AttachmentRef]?
     let pills: [ContextAttachment]
     let references: [ContextReference]?
+    let selection: AnswerSelection?
+    let choiceLabel: String?
+    let originalLocation: ThreadLocation?
 }
 
 extension ThreadSummary {
@@ -19,6 +22,7 @@ extension ThreadSummary {
         return ThreadLocation(threadId: threadId, branchId: activeBranchId, entryId: branch?.headEntryId)
     }
 
+    public var activeBranch: ThreadBranchInfo? { branches?.first { $0.branchId == activeBranchId } }
     public var activeBindings: [ContextBinding] {
         branches?.first { $0.branchId == activeBranchId }?.bindings ?? []
     }
@@ -82,7 +86,15 @@ extension ShionStore {
         defer { draft.resolvingRoute = false }
         let selected = draft.pills.isEmpty ? selectedContextAttachments : draft.pills
         let route: ContextRoute
-        if origin == .fresh {
+        if origin == .fresh || draft.destination == .independent {
+            route = ContextRoute(action: .create, reason: "explicit_new", skipRecall: true)
+        } else if case .discussion(let location) = draft.destination {
+            route = ContextRoute(action: .resume, reason: "manual", target: location)
+        } else if draft.destination == .aside, let current {
+            route = ContextRoute(action: .aside, reason: "manual", target: current.location, skipRecall: true)
+        } else if draft.choice != nil, let current {
+            route = ContextRoute(action: .resume, reason: "user_choice", target: current.location)
+        } else if origin == .discussion && current == nil {
             route = ContextRoute(action: .create, reason: "explicit_new", skipRecall: true)
         } else if origin == .quick, let quickTarget {
             route = ContextRoute(action: .resume, reason: "manual", target: quickTarget)
@@ -105,7 +117,7 @@ extension ShionStore {
         let question = ShionRouteQuestion(
             origin: origin, content: content, choices: route.choices ?? [],
             model: primaryModel, comparison: compareModels, attachments: attachments,
-            pills: selected, references: contextRefs
+            pills: selected, references: contextRefs, selection: draft.choice, choiceLabel: draft.choiceLabel, originalLocation: current?.location
         )
         if route.action == .clarify {
             draft.routeQuestion = question
@@ -113,6 +125,7 @@ extension ShionStore {
             return
         }
         try await deliver(question, route: route)
+        draft.clearChoice(); draft.destination = .automatic
         draft.consume(selected)
     }
 
@@ -126,7 +139,7 @@ extension ShionStore {
         let route = ContextRoute(action: location == nil ? .create : .resume, reason: "manual",
                                  target: location, skipRecall: location == nil ? true : nil)
         try await deliver(question, route: route)
-        draft.routeQuestion = nil
+        draft.routeQuestion = nil; draft.clearChoice(); draft.destination = .automatic
     }
 
     private func deliver(_ message: ShionRouteQuestion, route: ContextRoute) async throws {
@@ -144,17 +157,22 @@ extension ShionStore {
                 threadId: target.threadId, content: message.content, branchId: target.branchId,
                 modelOverride: message.model == .auto ? nil : message.model,
                 compareModels: message.comparison, attachments: message.attachments,
-                contextAttachments: message.pills, contextRefs: message.references, skipRecall: route.skipRecall
+                contextAttachments: message.pills, contextRefs: message.references, skipRecall: route.skipRecall,
+                selection: message.originalLocation?.threadId == target.threadId && message.originalLocation?.branchId == target.branchId ? message.selection : nil
             )
             if quick { quickTarget = nil }
         case .create, .aside:
+            let standalone = !quick && route.action == .create
+            let newSource = standalone && message.originalLocation == nil ? pendingNewSource : nil
             _ = try await createThread(
-                mode: quick ? .scratch : .pinned, title: quick ? nil : String(message.content.prefix(48)),
+                mode: .scratch, title: quick ? nil : String(message.content.prefix(48)),
                 primaryModel: message.model, initialPrompt: message.content, attachments: message.attachments,
                 contextAttachments: message.pills, compareModels: message.comparison,
                 returnTo: route.action == .aside ? route.target : nil,
-                contextRefs: message.references, skipRecall: route.skipRecall
+                contextRefs: message.references, skipRecall: route.skipRecall, inWorkspace: standalone,
+                focusMain: !quick, linkedSource: newSource
             )
+            if newSource != nil { pendingNewSource = nil }
             if quick { startFreshQuickAsk = false }
         case .clarify: throw ShionRESTError.invalidResponse
         }

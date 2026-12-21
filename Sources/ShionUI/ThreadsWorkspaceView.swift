@@ -1,486 +1,273 @@
 import Foundation
 import SwiftUI
-import UniformTypeIdentifiers
 import ShionProtocol
 import ShionKit
 
-public struct ThreadsSidebarColumnView: View {
-    public let store: ShionStore
-    @Environment(\.shionLanguage) private var lang
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
-    @State private var showNewTopicSheet = false
-    public init(store: ShionStore) { self.store = store }
-
-    public var body: some View {
-        if isSnapshot {
-            ShionScrollArea {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(ShionThreadFilter.groupedByDomain(store.allThreads)) { group in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label(group.domain.displayTitle(in: lang), systemImage: group.domain.symbolName).font(.caption2.weight(.bold)).foregroundStyle(.secondary)
-                            ForEach(group.threads, id: \.threadId) { thread in
-                                let sel = (thread.threadId == store.selectedThreadId)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(thread.title).font(.subheadline.weight(.semibold)).foregroundStyle(sel ? .white : .primary).lineLimit(1)
-                                    if let s = thread.pinnedConsensusSummary, !s.isEmpty { Text(s).font(.caption2).foregroundStyle(sel ? .white.opacity(0.85) : .secondary).lineLimit(2) }
-                                }
-                                .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(sel ? Color.accentColor : ShionTheme.cardSurface, in: RoundedRectangle(cornerRadius: 8))
-                            }
-                        }
-                    }
-                }.padding(10)
-            }
-        } else {
-            liveSidebarList
-        }
-    }
-
-    private var liveSidebarList: some View {
-        @Bindable var bindableStore = store
-        return List(selection: $bindableStore.selectedThreadId) {
-            ForEach(ShionThreadFilter.groupedByDomain(store.allThreads)) { group in
-                Section {
-                    ForEach(group.threads, id: \.threadId) { thread in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Text(thread.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                Spacer(minLength: 4)
-                                if let b = thread.branches, b.count > 1 { Label("\(b.count)", systemImage: "arrow.triangle.branch").font(.caption2).foregroundStyle(.secondary) }
-                            }
-                            if let s = thread.pinnedConsensusSummary, !s.isEmpty { Text(s).font(.caption2).foregroundStyle(.secondary).lineLimit(2) }
-                        }
-                        .padding(.vertical, 2).tag(thread.threadId)
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { Task { try? await store.archiveThread(threadId: thread.threadId) } } label: {
-                                Label(ShionL10n.string("threads.archive", language: lang), systemImage: "archivebox")
-                            }
-                        }
-                    }
-                } header: { Label(group.domain.displayTitle(in: lang), systemImage: group.domain.symbolName) }
-            }
-        }
-        .navigationTitle(ShionL10n.string("threads.topics_header", language: lang))
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { showNewTopicSheet = true } label: { Label(ShionL10n.string("threads.new_topic", language: lang), systemImage: "square.and.pencil") }
-            }
-        }
-        .sheet(isPresented: $showNewTopicSheet) { NewTopicComposerSheet(store: store) { showNewTopicSheet = false } }
-    }
-}
-
-/// View 1 — Unified Conversation & Quick Capture (`Textual` Markdown+LaTeX, 3-model parallel comparison,
-/// TUS audio/file capture, Slot 2 Context Pills, and bottom Reversible Activity & Undo Strip).
 public struct ThreadsWorkspaceView: View {
     public let store: ShionStore
     @Environment(\.shionLanguage) private var lang
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
-
-    @State private var recordingDraft: ShionComposerDraft?
-    @State private var showFileImporter = false
-    @State private var showForkSheet = false
-    @State private var showDiscussionPicker = false
-    @State private var showNewDiscussion = false
-    @State private var forkLabel = ""
-    @State private var forkFromEntryId = "head"
-    @State private var reviewingCard: ShionCard?
-    @State private var audioRecorder = ShionAudioRecorder()
-
-    public init(store: ShionStore) { self.store = store }
+    @Environment(\.shionSnapshotRendering) private var snapshot
+    @Environment(\.colorScheme) private var scheme
+    @State private var dictation = ShionDictation()
+    @State private var review: ShionCard?
+    @State private var editor: EditorMode?
+    @State private var editText = ""
+    @State private var steering = false
+    @State private var showAudits = false
+    private var p: WorkspacePalette { WorkspacePalette(scheme) }
+    private var thread: ThreadSummary? { store.selectedThread }
+    private var branch: String { thread?.activeBranchId ?? "main" }
+    private var draft: ShionComposerDraft { store.composerDraft(for: thread) }
+    private var identity: String { (thread?.threadId ?? "") + "/" + branch }
+    private var turns: [ShionConversationTurn] { thread.map { store.turns(for: $0.threadId, branchId: $0.activeBranchId) } ?? [] }
+    private var streaming: Bool { turns.contains { !$0.isComplete } }
+    private var reading: Bool { store.readingFile != nil }
     private func tr(_ key: String) -> String { ShionL10n.string(key, language: lang) }
 
-    public var body: some View {
-        let activeThread = store.selectedThread
-        @Bindable var draft = store.composerDraft(for: activeThread)
-        let branchId = activeThread?.activeBranchId ?? "main"
-        let turns = activeThread.map { store.turns(for: $0.threadId, branchId: branchId) } ?? []
-        let streaming = activeThread.map { store.isThreadStreaming($0.threadId, branchId: branchId) } ?? false
+    public init(store: ShionStore) { self.store = store }
 
+    private enum EditorMode: Identifiable {
+        case title, decision, fork(String)
+        var id: String {
+            switch self {
+            case .title: return "desk.rename"
+            case .decision: return "desk.editDecision"
+            case .fork: return "threads.fork_sheet.title"
+            }
+        }
+    }
+
+    public var body: some View {
+        Group {
+            if let file = store.readingFile {
+                #if os(macOS)
+                if snapshot {
+                    HStack(spacing: 0) {
+                        ReadingColumn(store: store, file: file).frame(maxWidth: .infinity)
+                        Divider(); conversation.frame(maxWidth: .infinity)
+                    }
+                } else {
+                    HSplitView {
+                        ReadingColumn(store: store, file: file).frame(minWidth: 315, idealWidth: 545)
+                        conversation.frame(minWidth: 405, idealWidth: 510)
+                    }
+                }
+                #else
+                GeometryReader { area in
+                    if area.size.width >= 730 {
+                        HStack(spacing: 0) {
+                            ReadingColumn(store: store, file: file).frame(width: area.size.width * 0.47)
+                            Divider(); conversation
+                        }
+                    } else {
+                        VStack(spacing: 0) {
+                            ReadingColumn(store: store, file: file, compact: true)
+                                .frame(height: min(230, max(98, area.size.height * 0.32)))
+                            Divider()
+                            conversation
+                        }
+                    }
+                }
+                #endif
+            } else { conversation }
+        }
+        .background(p.paper)
+        .task(id: identity) {
+            guard !snapshot, let thread else { return }
+            await store.loadThreadHistoryIfNeeded(threadId: thread.threadId, branchId: branch)
+        }
+        .onChange(of: identity) { _, _ in
+            dictation.stop(); steering = false; editor = nil
+        }
+        .onDisappear { dictation.stop() }
+        .sheet(item: $editor) { mode in
+            if let thread { editSheet(mode, thread: thread) }
+        }
+        .sheet(item: Binding(get: { review.map(CardBox.init) }, set: { review = $0?.card })) { box in
+            ExtensionCapabilityReviewSheet(card: box.card, store: store) { review = nil }
+        }
+        .sheet(isPresented: $showAudits) {
+            NavigationStack {
+                List(store.undoableAudits, id: \.auditId) { audit in ReversibleActivityStripView(audit: audit, store: store) }
+                    .toolbar { Button(tr("context.done")) { showAudits = false } }
+            }
+            #if os(macOS)
+            .frame(width: 520, height: 380)
+            #endif
+        }
+    }
+
+    private var conversation: some View {
         VStack(spacing: 0) {
-            if let thread = activeThread { threadHeaderBar(thread: thread, branchId: branchId); Divider() }
-            else if !isSnapshot { discussionActions }
+            header
+            Divider().opacity(0.65)
             if let card = store.pendingExtensionApprovalCards.first {
                 HStack(spacing: 10) {
-                    Image(systemName: "puzzlepiece.extension.fill").foregroundStyle(.purple)
-                    Text(ShionL10n.format("card.approval_banner", card.title, language: lang)).font(.caption.weight(.semibold)).lineLimit(1)
+                    Image(systemName: "puzzlepiece.extension.fill")
+                    Text(ShionL10n.format("card.approval_banner", card.title, language: lang)).font(.caption).lineLimit(1)
                     Spacer()
-                    Button(tr("card.review_permission")) { reviewingCard = card }.buttonStyle(.borderedProminent).controlSize(.small)
-                }
-                .padding(.horizontal, 16).padding(.vertical, 8).background(Color.purple.opacity(0.10))
-                Divider()
+                    Button(tr("card.review_permission")) { review = card }
+                }.padding(10).background(p.tint)
             }
-
-            ConversationScrollArea(turns: turns) {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let thread = activeThread {
-                        DiscussionLinks(store: store, thread: thread, quick: false)
-                        ObjectDiscussions(store: store, source: ContextSource(kind: .thread, sourceId: thread.threadId, branchId: branchId))
+            if let thread {
+                ReturnToDiscussion(store: store, thread: thread)
+                if let decision = thread.activeBranch?.decision, !decision.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "bookmark.fill")
+                        Text(tr("desk.resolved")).fontWeight(.semibold)
+                        Text(decision).lineLimit(3)
+                        Spacer()
+                        Button(tr("threads.edit")) { editText = decision; editor = .decision }.buttonStyle(.plain)
                     }
-                    if let consensus = activeThread?.pinnedConsensusSummary, !consensus.isEmpty {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "pin.circle.fill").foregroundStyle(.indigo)
-                            Text(consensus).font(.caption).foregroundStyle(.secondary)
-                        }
-                        .padding(10).frame(maxWidth: .infinity, alignment: .leading).shionCardChrome(cornerRadius: 10)
-                    }
-                    if turns.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label(tr("threads.ready_title"), systemImage: "sparkles").font(.headline)
-                            Text(ShionL10n.format("threads.ready_desc", branchId, language: lang)).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        .padding(18).frame(maxWidth: .infinity, alignment: .leading).shionCardChrome(cornerRadius: 14)
-                    } else {
-                        ForEach(turns) { turn in
-                            ConversationTurnCardView(turn: turn) { eid in forkFromEntryId = eid; showForkSheet = true }
-                            ContextTrail(store: store, turn: turn)
-                        }
-                    }
+                    .font(.callout).padding(11).foregroundStyle(p.ink)
+                    .background(p.tint, in: RoundedRectangle(cornerRadius: 12))
+                    .frame(maxWidth: 720).padding(.horizontal, 22).padding(.top, 12)
                 }
-                .padding(16)
             }
-
-            if streaming, let thread = activeThread {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    TextField(tr("threads.steer_placeholder"), text: $draft.steerText).textFieldStyle(.roundedBorder)
-                    Button(tr("threads.inject")) {
-                        let ins = draft.steerText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !ins.isEmpty else { return }; draft.steerText = ""
-                        Task { do { try await store.steerThread(threadId: thread.threadId, instruction: ins) } catch { store.recordClientError(error) } }
-                    }.buttonStyle(.bordered).controlSize(.small)
-                    Button(tr("threads.abort"), role: .destructive) { Task { try? await store.abortThread(threadId: thread.threadId) } }
-                        .buttonStyle(.bordered).controlSize(.small)
-                }
-                .padding(.horizontal, 16).padding(.vertical, 8)
-            }
-
-            Divider()
-            composerArea(activeThread: activeThread, branchId: branchId)
-
-            if let latestAudit = store.undoableAudits.first ?? store.audits.first {
-                Divider()
-                ReversibleActivityStripView(audit: latestAudit, store: store)
-            }
-        }
-        .navigationTitle(activeThread?.title ?? tr("workspace.section.conversation"))
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .sheet(isPresented: $showDiscussionPicker) {
-            DiscussionPicker(store: store) { showDiscussionPicker = false }
-            #if os(macOS)
-            .frame(minWidth: 420, minHeight: 360)
-            #endif
-        }
-        .sheet(isPresented: $showNewDiscussion) {
-            NewTopicComposerSheet(store: store) { showNewDiscussion = false }
-        }
-        .onChange(of: store.endpointGeneration) { _, _ in
-            audioRecorder.discard()
-            recordingDraft = nil
-        }
-        .onDisappear { audioRecorder.pauseForReview() }
-        .onChange(of: activeThread?.threadId) { _, _ in audioRecorder.pauseForReview() }
-        .onChange(of: branchId) { _, _ in audioRecorder.pauseForReview() }
-        .task(id: "\(activeThread?.threadId ?? "none")::\(branchId)") {
-            guard !isSnapshot, let thread = activeThread else { return }
-            await store.loadThreadHistoryIfNeeded(threadId: thread.threadId, branchId: branchId)
-        }
-        .modifier(ThreadsLiveFileModifiers(isSnapshot: isSnapshot, showFileImporter: $showFileImporter) { uploadFile($0, hint: .dragDrop) })
-        .sheet(isPresented: $showForkSheet) {
-            if let thread = activeThread {
-                NavigationStack {
-                    Form { TextField(tr("threads.fork_sheet.label_placeholder"), text: $forkLabel) }
-                        .navigationTitle(tr("threads.fork_sheet.title"))
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) { Button(tr("threads.cancel")) { showForkSheet = false } }
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button(tr("threads.fork_sheet.create")) {
-                                    let lbl = forkLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    showForkSheet = false; forkLabel = ""
-                                    Task { try? await store.forkThread(threadId: thread.threadId, fromEntryId: forkFromEntryId, branchLabel: lbl.isEmpty ? nil : lbl) }
-                                }
-                            }
-                        }
-                }.frame(minWidth: 360, minHeight: 180)
-            }
-        }
-        .sheet(item: Binding(get: { reviewingCard.map(CardBox.init) }, set: { reviewingCard = $0?.card })) { box in
-            ExtensionCapabilityReviewSheet(card: box.card, store: store) { reviewingCard = nil }
-        }
-    }
-
-    private var discussionActions: some View {
-        HStack(spacing: 10) {
-            Button { showDiscussionPicker = true } label: {
-                Label(tr("threads.topics_header"), systemImage: "bubble.left.and.bubble.right")
-            }.accessibilityIdentifier("shion.discussions.open")
-            Button { showNewDiscussion = true } label: {
-                Label(tr("threads.new_topic"), systemImage: "square.and.pencil")
-            }.accessibilityIdentifier("shion.discussions.new")
-        }.buttonStyle(.bordered).controlSize(.small)
-        #if os(iOS)
-        .labelStyle(.iconOnly)
-        #endif
-    }
-
-    private func threadHeaderBar(thread: ThreadSummary, branchId: String) -> some View {
-        let branches = store.branches(for: thread.threadId)
-        return HStack(spacing: 10) {
-            Label(thread.domain.displayTitle(in: lang), systemImage: thread.domain.symbolName).font(.caption.weight(.semibold)).foregroundStyle(thread.domain.tintColor)
-            if isSnapshot {
-                Label(ShionL10n.format("threads.fork_branch_count", branches.count, language: lang), systemImage: "arrow.triangle.branch")
-                    .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill()
+            if let thread, !turns.isEmpty || !store.asides(of: thread).isEmpty {
+                ConversationLog(store: store, thread: thread, quick: false, fork: { entry in
+                    editText = ""; editor = .fork(entry)
+                }).id(identity)
             } else {
-                Menu {
-                    Section(tr("threads.switch_branch_section")) {
-                        ForEach(branches, id: \.branchId) { b in
-                            Button {
-                                store.selectBranch(threadId: thread.threadId, branchId: b.branchId)
-                                Task { await store.loadThreadHistoryIfNeeded(threadId: thread.threadId, branchId: b.branchId) }
-                            } label: {
-                                Label(b.label, systemImage: b.branchId == branchId ? "checkmark" : "arrow.triangle.branch")
-                            }
-                        }
-                    }
-                    Divider()
-                    Button(tr("threads.fork_current_menu")) {
-                        forkFromEntryId = branches.first(where: { $0.branchId == branchId })?.headEntryId ?? "head"
-                        showForkSheet = true
-                    }
+                VStack(spacing: 13) {
+                    ShionMark(size: 37)
+                    Text(tr("desk.welcome")).font(.system(size: 22, weight: .semibold))
+                    Text(tr(store.composingNewDiscussion ? "desk.blank" : "desk.empty"))
+                        .foregroundStyle(.secondary).font(.body).multilineTextAlignment(.center)
+                }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if streaming, let thread { steeringRow(thread) }
+            MessageComposer(store: store, thread: thread, draft: draft, dictation: dictation)
+                .id(ObjectIdentifier(draft)).frame(maxWidth: 720)
+                .padding(.horizontal, 20).padding(.bottom, 19).padding(.top, 9)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var header: some View {
+        @Bindable var draft = draft
+        return HStack(spacing: 7) {
+            #if os(macOS)
+            if !reading && !store.sidebarOpen {
+                Color.clear.frame(width: 64)
+                DeskIcon(tr("desk.navigation"), "sidebar.left") { store.sidebarOpen = true }
+            }
+            #else
+            DeskIcon(tr("desk.search"), "sidebar.left") { store.sidebarSearchRequest &+= 1 }
+                .accessibilityIdentifier("shion.discussions.open")
+            #endif
+            Text(thread?.title ?? tr("desk.new")).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                .help(thread?.title ?? tr("desk.new"))
+            if let thread {
+                Menu { discussionActions(thread) } label: { Image(systemName: "ellipsis").frame(width: 24, height: 28) }
+                    .deskMenu().accessibilityLabel(tr("desk.actions"))
+            }
+            Spacer(minLength: 0)
+            #if os(macOS)
+            if reading || !store.sidebarOpen {
+                DeskIcon(tr("quickask.title"), "bolt") { store.quickPanelHandler?() }.foregroundStyle(p.ink)
+                    .accessibilityIdentifier("shion.quick.open")
+            }
+            #else
+            DeskIcon(tr("desk.new"), "square.and.pencil") { store.beginDiscussion() }
+                .accessibilityIdentifier("shion.new")
+            #endif
+            ContextChooser(store: store, thread: thread, next: $draft.references, compact: reading)
+                .foregroundStyle(.secondary)
+        }.padding(.horizontal, 17).frame(minHeight: 55)
+    }
+
+    @ViewBuilder private func discussionActions(_ thread: ThreadSummary) -> some View {
+        Button(tr("desk.rename")) { editText = thread.title; editor = .title }
+        Button(tr(thread.mode == .pinned ? "desk.unpin" : "desk.pin")) {
+            perform { try await store.pinThread(threadId: thread.threadId, pinned: thread.mode != .pinned) }
+        }
+        Button(tr(thread.activeBranch?.decision == nil ? "desk.decision" : "desk.editDecision")) {
+            editText = thread.activeBranch?.decision ?? ""
+            editor = .decision
+        }
+        if let consensus = thread.pinnedConsensusSummary, !consensus.isEmpty {
+            Button(tr("threads.rolling_consensus")) { editText = String(consensus.prefix(480)); editor = .decision }
+        }
+        if !store.undoableAudits.isEmpty {
+            Button(tr("desk.tools")) { showAudits = true }
+        }
+        if !thread.activeBindings.isEmpty {
+            Section(tr("desk.files")) {
+                ForEach(thread.activeBindings.filter { $0.source.kind == .library && $0.blocked != true }, id: \.source.sourceId) { link in
+                    Button(link.label) { store.readBesideConversation(link.source.sourceId) }
+                }
+            }
+        }
+        Section(tr("threads.switch_branch_section")) {
+            ForEach(store.branches(for: thread.threadId), id: \.branchId) { item in
+                Button {
+                    store.selectBranch(threadId: thread.threadId, branchId: item.branchId)
                 } label: {
-                    Label(ShionL10n.format("threads.fork_branch_count", branches.count, language: lang), systemImage: "arrow.triangle.branch")
-                        .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill()
+                    Label(item.label, systemImage: item.branchId == branch ? "checkmark" : "arrow.triangle.branch")
                 }
-                .buttonStyle(.plain)
             }
-            Spacer()
-            #if os(iOS)
-            if !isSnapshot { discussionActions }
-            #endif
+            Button(tr("threads.fork_current_menu")) { editText = ""; editor = .fork(thread.activeBranch?.headEntryId ?? "head") }
         }
-        .padding(.horizontal, 16).padding(.vertical, 8)
+        Divider()
+        Button(tr("threads.archive"), role: .destructive) {
+            perform { try await store.archiveThread(threadId: thread.threadId) }
+        }
     }
 
-    private func composerArea(activeThread: ThreadSummary?, branchId: String) -> some View {
-        @Bindable var draft = store.composerDraft(for: activeThread)
-        return VStack(alignment: .leading, spacing: 8) {
-            RouteChoiceView(store: store, draft: draft)
-            if draft.resolvingRoute { ProgressView().controlSize(.small) }
-            ComposerContextPillBar(store: store, draft: draft)
-            if draft.showCompareBar {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        Text(tr("threads.select_up_to_3")).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                        ForEach(ModelSlotId.comparableCases, id: \.self) { slot in
-                            let sel = draft.compareSelection.contains(slot)
-                            Button { draft.compareSelection = ShionCompareModelSelection.toggle(slot, in: draft.compareSelection) } label: {
-                                Text(slot.shortLabel(in: lang)).font(.caption2.weight(sel ? .bold : .regular)).padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill(isActive: sel)
-                            }.buttonStyle(.plain)
-                                .disabled(!sel && !store.models.isEmpty && !store.models.contains { $0.slotId == slot && $0.available })
-                        }
+    @ViewBuilder private func steeringRow(_ thread: ThreadSummary) -> some View {
+        @Bindable var draft = draft
+        HStack {
+            if steering {
+                TextField(tr("threads.steer_placeholder"), text: $draft.steerText).textFieldStyle(.roundedBorder)
+                Button(tr("threads.inject")) {
+                    let text = draft.steerText
+                    perform { try await store.steerThread(threadId: thread.threadId, instruction: text); draft.steerText = ""; steering = false }
+                }.disabled(draft.steerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Button(tr(steering ? "threads.cancel" : "threads.mid_turn_steer")) { steering.toggle() }
+        }.font(.caption).buttonStyle(.plain).foregroundStyle(.secondary).frame(maxWidth: 720).padding(.horizontal, 22)
+    }
+
+    private func editSheet(_ mode: EditorMode, thread: ThreadSummary) -> some View {
+        NavigationStack {
+            Form {
+                TextField(mode.id == "threads.fork_sheet.title" ? tr("threads.fork_sheet.label_placeholder") : tr(mode.id),
+                          text: $editText, axis: .vertical).lineLimit(1...7)
+                if case .decision = mode, thread.activeBranch?.decision != nil {
+                    Button(tr("desk.removeDecision"), role: .destructive) {
+                        perform { try await store.updateWorkspace(thread, action: .clearDecision); editor = nil }
                     }
                 }
-            }
-            if !draft.stagedAttachments.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(draft.stagedAttachments, id: \.attachmentId) { att in
-                            HStack(spacing: 4) {
-                                Image(systemName: "paperclip").font(.caption2); Text(att.filename).font(.caption2).lineLimit(1)
-                                Button { draft.stagedAttachments.removeAll { $0.attachmentId == att.attachmentId } } label: { Image(systemName: "xmark.circle.fill").font(.caption2) }.buttonStyle(.plain)
-                            }.padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill()
+            }.formStyle(.grouped).navigationTitle(tr(mode.id))
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(tr("threads.cancel")) { editor = nil } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(tr("memory.save")) {
+                        let text = editText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        perform {
+                            switch mode {
+                            case .title: try await store.updateWorkspace(thread, action: .rename, text: text)
+                            case .decision: try await store.updateWorkspace(thread, action: .decide, text: text)
+                            case .fork(let id): try await store.forkThread(threadId: thread.threadId, fromEntryId: id, branchLabel: text.isEmpty ? nil : text)
+                            }
+                            editor = nil
                         }
                     }
+                    .disabled(mode.id != "threads.fork_sheet.title" && editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || editText.count > (mode.id == "desk.rename" ? 120 : 480))
                 }
-            }
-            if audioRecorder.isRecording {
-                RecordingControls(recorder: audioRecorder)
-            }
-            if draft.isUploading {
-                ProgressView(value: draft.uploadFraction) { Text(ShionL10n.format("threads.uploading_tus", Int(draft.uploadFraction * 100), language: lang)).font(.caption2) }
-            }
-            HStack(spacing: 8) {
-                ShionModelPicker(selection: $draft.primaryModel, models: store.models)
-                ContextChooser(store: store, thread: activeThread, next: $draft.references)
-                Button { draft.showCompareBar.toggle() } label: {
-                    Label(draft.compareSelection.count > 1 ? ShionL10n.format("threads.comparing_count", draft.compareSelection.count, language: lang) : tr("threads.compare_models"), systemImage: "rectangle.split.3x1").font(.caption)
-                }.buttonStyle(.bordered).controlSize(.small)
-                Button { showFileImporter = true } label: { Label(tr("threads.attach"), systemImage: "paperclip").font(.caption) }
-                    .buttonStyle(.bordered).controlSize(.small)
-                Button { toggleAudio() } label: {
-                    Label(audioRecorder.isRecording ? ShionL10n.format("threads.recording_live", audioRecorder.elapsedSeconds, language: lang) : tr("threads.record_audio"), systemImage: audioRecorder.isRecording ? "stop.circle.fill" : "mic.fill")
-                        .font(.caption).foregroundStyle(audioRecorder.isRecording ? .red : .primary)
-                }.buttonStyle(.bordered).controlSize(.small).disabled(store.isDemoPreview || audioRecorder.requestingAccess)
-                Spacer()
-            }
-            #if os(iOS)
-            .labelStyle(.iconOnly)
-            #endif
-
-            HStack(alignment: .bottom, spacing: 8) {
-                ShionTextInput(tr("threads.composer_placeholder"), text: $draft.promptText, vertical: true, lineRange: 1...5) {
-                    submit(activeThread: activeThread, branchId: branchId)
-                }
-                Button { submit(activeThread: activeThread, branchId: branchId) } label: { Label(tr("threads.send"), systemImage: "arrow.up.circle.fill") }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(draft.isUploading || draft.resolvingRoute || draft.routeQuestion != nil ||
-                              (draft.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.stagedAttachments.isEmpty))
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 230)
+        #endif
     }
 
-    private func toggleAudio() {
-        if audioRecorder.isRecording {
-            if let url = audioRecorder.stopRecording() { uploadFile(url, hint: .voiceMemo, destination: recordingDraft) }
-            recordingDraft = nil
-        } else {
-            let draft = store.composerDraft(for: store.selectedThread)
-            Task {
-                do {
-                    try await audioRecorder.startRecording()
-                    recordingDraft = draft
-                } catch is CancellationError {} catch { store.recordClientError(error) }
-            }
-        }
-    }
-
-    private func uploadFile(_ url: URL, hint: AttachmentRefSourceHint, destination: ShionComposerDraft? = nil) {
-        let draft = destination ?? store.composerDraft(for: store.selectedThread)
-        let generation = store.endpointGeneration
-        let accessed = url.startAccessingSecurityScopedResource()
-        draft.beginUpload()
-        Task {
-            defer {
-                if accessed { url.stopAccessingSecurityScopedResource() }
-                draft.finishUpload()
-            }
-            do {
-                guard store.endpointGeneration == generation else { return }
-                let ref = try await store.uploadAttachment(fileURL: url, sourceHint: hint) { progress in
-                    Task { @MainActor in draft.uploadFraction = progress.fractionCompleted }
-                }
-                if hint == .voiceMemo { try? FileManager.default.removeItem(at: url) }
-                guard store.endpointGeneration == generation else { return }
-                draft.stagedAttachments.append(ref)
-            } catch {
-                if store.endpointGeneration == generation { store.recordClientError(error) }
-            }
-        }
-    }
-    private func submit(activeThread: ThreadSummary?, branchId: String) {
-        let draft = store.composerDraft(for: activeThread)
-        let generation = store.endpointGeneration
-        let primaryModel = draft.primaryModel
-        let content = draft.promptText.trimmingCharacters(in: .whitespacesAndNewlines), atts = draft.stagedAttachments.isEmpty ? nil : draft.stagedAttachments
-        guard !draft.isUploading, !draft.resolvingRoute, draft.routeQuestion == nil, !content.isEmpty || atts != nil else { return }
-        let refs = draft.references
-        let pills = draft.pills
-        draft.promptText = ""; draft.stagedAttachments = []; draft.references = []
-        let cmp = draft.compareSelection.count > 1 ? draft.compareSelection : nil
-        Task {
-            do {
-                guard generation == store.endpointGeneration else { return }
-                if let t = activeThread {
-                    try await store.submitRoutedPrompt(content: content, origin: .discussion, current: t, primaryModel: primaryModel,
-                        compareModels: cmp, attachments: atts, contextRefs: refs.isEmpty ? nil : refs)
-                } else {
-                    _ = try await store.createThread(mode: .pinned, title: String(content.prefix(42)), domain: .general,
-                        primaryModel: primaryModel, initialPrompt: content, attachments: atts, contextAttachments: pills,
-                        compareModels: cmp, contextRefs: refs.isEmpty ? nil : refs)
-                    draft.consume(pills)
-                }
-            } catch {
-                guard store.endpointGeneration == generation else { return }
-                draft.restoreAfterFailure(content: content, attachments: atts ?? [], selected: refs)
-                store.recordClientError(error)
-            }
-        }
+    private func perform(_ action: @escaping @MainActor () async throws -> Void) {
+        Task { do { try await action() } catch { store.recordClientError(error) } }
     }
 }
 
 private struct CardBox: Identifiable { let card: ShionCard; var id: String { card.cardId } }
-
-private struct ThreadsLiveFileModifiers: ViewModifier {
-    let isSnapshot: Bool
-    @Binding var showFileImporter: Bool
-    let onUpload: (URL) -> Void
-    @ViewBuilder func body(content: Content) -> some View {
-        if isSnapshot {
-            content
-        } else {
-            content
-                .dropDestination(for: URL.self) { urls, _ in guard let u = urls.first else { return false }; onUpload(u); return true }
-                .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { if case .success(let u) = $0 { onUpload(u) } }
-        }
-    }
-}
-
-public struct ConversationTurnCardView: View {
-    public let turn: ShionConversationTurn
-    public var onForkFromEntry: (@MainActor (String) -> Void)?
-    @Environment(\.shionLanguage) private var lang
-
-    public init(turn: ShionConversationTurn, onForkFromEntry: (@MainActor (String) -> Void)? = nil) {
-        self.turn = turn; self.onForkFromEntry = onForkFromEntry
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let prompt = turn.userPrompt, !prompt.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(prompt).font(.body.weight(.medium))
-                    if !turn.contextAttachments.isEmpty || !turn.attachments.isEmpty {
-                        HStack(spacing: 6) {
-                            ForEach(turn.contextAttachments, id: \.pillId) { Label($0.label, systemImage: $0.iconSymbol ?? "eye").font(.caption2).padding(.horizontal, 7).padding(.vertical, 2).shionGlassPill(isActive: true) }
-                            ForEach(turn.attachments, id: \.attachmentId) { Label($0.filename, systemImage: "paperclip").font(.caption2).padding(.horizontal, 7).padding(.vertical, 2).shionGlassPill() }
-                        }
-                    }
-                }
-                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-            }
-
-            let responses = turn.orderedResponses
-            if responses.isEmpty {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(ShionL10n.string("threads.awaiting_stream", language: lang)).font(.caption).foregroundStyle(.secondary) }.padding(12)
-            } else if responses.count > 1 {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 248), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
-                    ForEach(responses) { responseColumn($0) }
-                }
-            } else if let single = responses.first {
-                responseColumn(single)
-            }
-        }
-    }
-
-    private func responseColumn(_ resp: ShionModelStreamResponse) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Text(resp.modelId.shortLabel(in: lang)).font(.caption.weight(.bold)).foregroundStyle(Color.accentColor)
-                if let f = resp.recalledFactsCount, f > 0 { Text(ShionL10n.format("threads.hindsight_facts", f, language: lang)).font(.caption2).foregroundStyle(.secondary) }
-                if resp.isStreaming { Text(ShionL10n.string("threads.live_badge", language: lang)).font(.system(size: 9, weight: .bold)).padding(.horizontal, 5).padding(.vertical, 1).background(Color.green.opacity(0.2), in: Capsule()).foregroundStyle(.green) }
-                Spacer()
-                if let eid = resp.entryId, let onForkFromEntry {
-                    Button { onForkFromEntry(eid) } label: { Label(ShionL10n.string("threads.fork_button", language: lang), systemImage: "arrow.triangle.branch").font(.caption2) }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
-                }
-            }
-            ForEach(resp.toolActivities) { act in
-                HStack(spacing: 5) {
-                    Image(systemName: act.isRunning ? "gearshape.2.fill" : "checkmark.circle.fill").font(.caption2).foregroundStyle(act.isRunning ? .orange : .teal)
-                    Text("\(act.toolName)\(act.summary.map { " · \($0)" } ?? "")").font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            if !resp.text.isEmpty { ShionMarkdownView(resp.text) }
-            ForEach(resp.uiBlocks, id: \.blockId) { ShionUIBlockView(block: $0) }
-            if let mcp = resp.mcpAppUi { McpAppWebView(descriptor: mcp) }
-        }
-        .padding(12).frame(maxWidth: .infinity, alignment: .topLeading).shionCardChrome(cornerRadius: 12)
-    }
-}
 
 public struct ReversibleActivityStripView: View {
     public let audit: SilentAuditEntry, store: ShionStore

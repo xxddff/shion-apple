@@ -40,7 +40,9 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Shion records voice memos and seminar notes on demand when you tap the microphone button.</string>
+	<string>Dictate into an editable text draft on this device. Recording a voice memo is a separate action.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Shion converts speech into editable text on this device. Audio from dictation is not uploaded.</string>
 	<key>SUEnableAutomaticChecks</key>
 	<false/>
 </dict>

@@ -310,6 +310,12 @@ public struct ShionRESTClient: Sendable {
         return try await request(ContextRoute.self, url: url, method: "POST", body: input)
     }
 
+    public func updateWorkspace(threadId: String, edit: ThreadWorkspaceEdit) async throws -> ThreadSummary {
+        let url = config.baseURL.appendingPathComponent("api/v1/threads")
+            .appendingPathComponent(threadId).appendingPathComponent("workspace")
+        return try await request(ThreadSummary.self, url: url, method: "POST", body: edit)
+    }
+
     public func updateContext(threadId: String, change: ContextChange) async throws -> ThreadSummary {
         let url = config.baseURL.appendingPathComponent("api/v1/threads")
             .appendingPathComponent(threadId).appendingPathComponent("context")

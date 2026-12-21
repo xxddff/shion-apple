@@ -18,7 +18,8 @@ final class QuickAskVibrancyPanel: NSPanel {
 @MainActor
 public final class QuickAskPanelController {
     private let store: ShionStore
-    private let voiceRecorder = ShionAudioRecorder()
+    private let dictation = ShionDictation()
+    private var preferredHeight: CGFloat = 66
     private let onNavigateToPinnedThread: @MainActor @Sendable (String) -> Void
     private var openWorkspaceHandler: (@MainActor () -> Void)?
     private var panel: QuickAskVibrancyPanel?
@@ -31,16 +32,36 @@ public final class QuickAskPanelController {
 
     public func setOpenWorkspaceHandler(_ handler: @escaping @MainActor () -> Void) { openWorkspaceHandler = handler }
     public func togglePanel() { panel?.isVisible == true ? hidePanel() : showPanel() }
-    public func hidePanel() { voiceRecorder.pauseForReview(); panel?.orderOut(nil); isVisible = false }
+    public func hidePanel() {
+        // AppKit owns the sheet until it is dismissed, including a memo in review.
+        guard panel?.attachedSheet == nil else { panel?.attachedSheet?.makeKeyAndOrderFront(nil); return }
+        dictation.cancel()
+        panel?.orderOut(nil); isVisible = false
+    }
+
+    private func fitContent(_ height: CGFloat) {
+        guard height.isFinite, height > 0 else { return }
+        preferredHeight = ceil(height)
+        guard let panel, let area = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return }
+        var frame = panel.frame
+        let actual = min(max(preferredHeight, 66), max(180, area.height - 32))
+        guard abs(frame.height - actual) >= 1 else { return }
+        frame.origin.y = min(max(frame.maxY - actual, area.minY + 12), area.maxY - actual - 12)
+        frame.size.height = actual
+        panel.setFrame(frame, display: true, animate: false)
+    }
     public func refreshPanelLocalization() { panel?.title = ShionL10n.string("mac.quickask.panel_title", language: ShionLocaleManager.shared.resolvedLanguage) }
 
     public func showPanel() {
         // Freeze extension-provided selections before Shion becomes frontmost.
         if !store.isDemoPreview { store.reloadContextPills(pluginPills: ShionPluginRegistry.shared.aggregatedContextPills()) }
+        store.prepareQuickAsk()
         let p = ensurePanel()
+        if store.activeScratchThread == nil && !store.quickDraft.hasContent { fitContent(store.previousQuickThreadId == nil ? 66 : 96) }
         refreshPanelLocalization()
-        if !p.isVisible, let vf = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
-            p.setFrameOrigin(NSPoint(x: vf.midX - p.frame.width / 2, y: max(vf.minY + 40, vf.minY + vf.height * 0.62 - p.frame.height / 2)))
+        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        if !p.isVisible, let vf = screen?.visibleFrame {
+            p.setFrameOrigin(NSPoint(x: vf.midX - p.frame.width / 2, y: max(vf.minY + 40, vf.minY + vf.height * 0.74 - p.frame.height)))
         }
         NSApp.activate(ignoringOtherApps: true)
         p.makeKeyAndOrderFront(nil)
@@ -50,8 +71,8 @@ public final class QuickAskPanelController {
 
     private func ensurePanel() -> QuickAskVibrancyPanel {
         if let panel { return panel }
-        let rect = NSRect(x: 0, y: 0, width: 660, height: 420)
-        let p = QuickAskVibrancyPanel(contentRect: rect, styleMask: [.titled, .closable, .fullSizeContentView, .resizable], backing: .buffered, defer: false)
+        let rect = NSRect(x: 0, y: 0, width: 628, height: 66)
+        let p = QuickAskVibrancyPanel(contentRect: rect, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         p.isReleasedWhenClosed = false; p.titleVisibility = .hidden; p.titlebarAppearsTransparent = true
         [.closeButton, .miniaturizeButton, .zoomButton].forEach { p.standardWindowButton($0)?.isHidden = true }
         p.level = .floating; p.isFloatingPanel = true; p.hidesOnDeactivate = false
@@ -64,8 +85,8 @@ public final class QuickAskPanelController {
         ve.wantsLayer = true; ve.layer?.cornerRadius = 18; ve.layer?.masksToBounds = true
 
         let root = QuickAskFloatingView(
-            store: store, recorder: voiceRecorder,
-            onPinnedToWorkspace: { [weak self] tid in
+            store: store, dictation: dictation,
+            onExpand: { [weak self] tid in
                 guard let self else { return }
                 self.hidePanel(); self.store.focusThread(tid); self.openWorkspaceHandler?(); self.onNavigateToPinnedThread(tid)
                 NSApp.activate(ignoringOtherApps: true)
@@ -75,10 +96,14 @@ public final class QuickAskPanelController {
                 guard let self else { return }
                 self.hidePanel(); self.store.requestOpenSettings(); self.openWorkspaceHandler?()
                 NSApp.activate(ignoringOtherApps: true)
+            },
+            onHeight: { [weak self] value in
+                DispatchQueue.main.async { [weak self] in self?.fitContent(value) }
             }
         ).shionLocaleScope()
 
         let host = NSHostingView(rootView: root)
+        host.sizingOptions = []
         host.frame = ve.bounds; host.autoresizingMask = [.width, .height]
         ve.addSubview(host); p.contentView = ve; panel = p
         return p

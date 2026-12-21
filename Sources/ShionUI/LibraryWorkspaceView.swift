@@ -19,6 +19,7 @@ public struct LibraryWorkspaceView: View {
     @State private var selectedMediaFilter: LibraryFileItemMediaKind?
     @State private var showWatchesExpanded = false
     @State private var showFileImporter = false
+    @State private var memo = false
     @State private var isUploading = false
     @State private var uploadFraction = 0.0
     @State private var quickLookURL: URL?
@@ -73,6 +74,7 @@ public struct LibraryWorkspaceView: View {
             }
         }
         .navigationTitle(tr("workspace.section.library"))
+        .sheet(isPresented: $memo) { VoiceMemoSheet(store: store, attachTo: nil) }
         .modifier(LibraryLiveSheetModifiers(isSnapshot: isSnapshot, quickLookURL: $quickLookURL, showFileImporter: $showFileImporter, onUpload: uploadToLibrary))
     }
 
@@ -80,6 +82,8 @@ public struct LibraryWorkspaceView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 ShionTextInput(tr("library.search_placeholder"), text: $searchText)
+                DeskIcon(tr("memo.title"), "waveform.badge.mic") { memo = true }
+                    .accessibilityIdentifier("shion.library.memo")
                 Button { showFileImporter = true } label: { Label(tr("library.upload_button"), systemImage: "icloud.and.arrow.up") }
                     .buttonStyle(.borderedProminent).controlSize(.small)
             }
@@ -218,7 +222,7 @@ public struct LibraryCitationReaderPane: View {
                 Button(role: .destructive) { Task { try? await store.deleteLibraryFile(fileId: file.fileId) } } label: { Image(systemName: "trash") }.buttonStyle(.bordered).controlSize(.small)
             }
 
-            ObjectDiscussions(store: store, source: ContextSource(kind: .library, sourceId: file.fileId))
+            DocumentDiscussionActions(store: store, file: file)
             if let summary = file.summary, !summary.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(ShionL10n.string("library.summary_header", language: lang)).font(.caption2.weight(.bold)).foregroundStyle(.secondary)
@@ -282,12 +286,27 @@ public struct LibraryCitationReaderPane: View {
 }
 
 @MainActor
-private final class NativePDFCitationCoordinator {
+final class NativePDFCitationCoordinator {
     var tracker = ShionPDFCitationJumpTracker()
+    private var lastPhrase: String?
+    func highlight(in view: PDFView, _ phrase: String?) {
+        guard lastPhrase != phrase else { return }
+        lastPhrase = phrase
+        view.highlightedSelections = nil
+        guard let phrase, phrase.count >= 2, let document = view.document else { return }
+        let compact = phrase.replacingOccurrences(of: " ", with: "")
+        let matches = document.findString(phrase, withOptions: [.caseInsensitive, .widthInsensitive])
+        let first = matches.first ?? (phrase == compact ? nil : document.findString(compact, withOptions: .caseInsensitive).first)
+        if let first {
+            view.highlightedSelections = [first]
+            view.go(to: first)
+        }
+    }
 
     func apply(to pdfView: PDFView, fileURL: URL, citationTarget: ShionCitationTarget?) {
         if tracker.checkDocumentReload(fileURL: fileURL) || pdfView.document == nil {
             pdfView.document = PDFDocument(url: fileURL)
+            lastPhrase = nil
         }
         guard let doc = pdfView.document,
               let pageNumber = tracker.pageToJump(for: citationTarget, documentPageCount: doc.pageCount),
@@ -299,9 +318,11 @@ private final class NativePDFCitationCoordinator {
 }
 
 #if os(macOS)
-private struct NativePDFCitationView: NSViewRepresentable {
+struct NativePDFCitationView: NSViewRepresentable {
     let fileURL: URL
     let citationTarget: ShionCitationTarget?
+    var reader: ReaderSelection? = nil
+    var phrase: String? = nil
 
     func makeCoordinator() -> NativePDFCitationCoordinator { NativePDFCitationCoordinator() }
     func makeNSView(context: Context) -> PDFView {
@@ -311,13 +332,17 @@ private struct NativePDFCitationView: NSViewRepresentable {
         return v
     }
     func updateNSView(_ v: PDFView, context: Context) {
+        reader?.pdf = v
         context.coordinator.apply(to: v, fileURL: fileURL, citationTarget: citationTarget)
+        context.coordinator.highlight(in: v, phrase)
     }
 }
 #else
-private struct NativePDFCitationView: UIViewRepresentable {
+struct NativePDFCitationView: UIViewRepresentable {
     let fileURL: URL
     let citationTarget: ShionCitationTarget?
+    var reader: ReaderSelection? = nil
+    var phrase: String? = nil
 
     func makeCoordinator() -> NativePDFCitationCoordinator { NativePDFCitationCoordinator() }
     func makeUIView(context: Context) -> PDFView {
@@ -327,7 +352,9 @@ private struct NativePDFCitationView: UIViewRepresentable {
         return v
     }
     func updateUIView(_ v: PDFView, context: Context) {
+        reader?.pdf = v
         context.coordinator.apply(to: v, fileURL: fileURL, citationTarget: citationTarget)
+        context.coordinator.highlight(in: v, phrase)
     }
 }
 #endif

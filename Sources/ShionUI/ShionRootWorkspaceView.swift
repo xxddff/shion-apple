@@ -19,6 +19,8 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
     @State private var selectedTab: ShionWorkspaceSection
     @State private var showSettingsSheet = false
     @State private var showQuickAskSheet = false
+    @State private var searchDiscussions = false
+    @State private var columns: NavigationSplitViewVisibility = .automatic
     @State private var mobileExtensionPanelId: String?
 
     public init(store: ShionStore, initialSection: ShionWorkspaceSection = .conversation, @ViewBuilder macPreferencesSection: () -> MacPreferencesSection) {
@@ -50,6 +52,16 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         }
         .environment(\.shionLanguage, activeLang)
         .environment(\.locale, activeLang.locale)
+        .tint(WorkspacePalette(colorScheme).ink)
+        .onChange(of: store.sidebarSearchRequest) { _, _ in searchDiscussions = true }
+        .onChange(of: store.readingFileId) { _, id in if id != nil { columns = .detailOnly } }
+        .sheet(isPresented: $searchDiscussions) {
+            DiscussionPicker(store: store) { searchDiscussions = false }
+                .environment(\.shionLanguage, activeLang)
+                #if os(macOS)
+                .frame(minWidth: 470, minHeight: 450)
+                #endif
+        }
         .onAppear {
             if !store.isDemoPreview { ShionPluginRegistry.shared.bind(to: store) }
             guard !isSnapshot else { return }
@@ -75,7 +87,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                 #endif
         }
         .sheet(isPresented: $showQuickAskSheet) {
-            QuickAskFloatingView(store: store, onPinnedToWorkspace: { store.focusThread($0); showQuickAskSheet = false }, onClosePanel: { showQuickAskSheet = false }, onOpenSettings: { showQuickAskSheet = false; showSettingsSheet = true })
+            QuickAskFloatingView(store: store, onExpand: { store.focusThread($0); showQuickAskSheet = false }, onClosePanel: { showQuickAskSheet = false }, onOpenSettings: { showQuickAskSheet = false; showSettingsSheet = true })
                 .environment(\.shionLanguage, activeLang).environment(\.locale, activeLang.locale)
                 #if os(macOS)
                 .frame(minWidth: 580, minHeight: 420)
@@ -102,19 +114,33 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
     }
 
     @ViewBuilder private var mainContainer: some View {
-        if isSnapshot {
-            snapshotContainer
-        } else {
-            #if os(macOS)
-            splitWorkspace
-            #else
-            if horizontalSizeClass == .regular { splitWorkspace } else { compactTabWorkspace }
-            #endif
-        }
+        #if os(macOS)
+        let destination = store.selectedExtensionPanelId.map(ShionSidebarDestination.extensionPanel) ?? (selectedDestination ?? .core(selectedTab))
+        let reading = destination == .core(.conversation) && store.readingFile != nil
+        let rail = !reading && store.sidebarOpen && snapshotLayoutMode != .compactIOS
+        HStack(spacing: 0) {
+            if rail {
+                ThreadsSidebarColumnView(store: store).frame(width: 223)
+                Divider()
+            }
+            VStack(spacing: 0) {
+                if !rail && destination != .core(.conversation) {
+                    HStack {
+                        DeskIcon(tr("desk.navigation"), "sidebar.left") { store.sidebarOpen = true }
+                        Button(tr("desk.back")) { store.endReading(); store.focusThread() }
+                        Spacer()
+                    }.padding(.leading, 86).padding(.vertical, 6)
+                }
+                detailContent(for: destination).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }.background(WorkspacePalette(colorScheme).paper.ignoresSafeArea())
+        #else
+        if horizontalSizeClass == .regular { splitWorkspace } else { compactTabWorkspace }
+        #endif
     }
 
     private var splitWorkspace: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             List(selection: $selectedDestination) {
                 Section(tr("workspace.sidebar_header")) {
                     ForEach(ShionWorkspaceSection.allCases) { sec in
@@ -160,14 +186,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
     @ViewBuilder private func detailContent(for destination: ShionSidebarDestination) -> some View {
         switch destination {
         case .core(.conversation):
-            HStack(spacing: 0) {
-                #if os(macOS)
-                if snapshotLayoutMode != .compactIOS && !store.sidebarThreads.isEmpty {
-                    ThreadsSidebarColumnView(store: store).frame(width: 230); Divider()
-                }
-                #endif
-                ThreadsWorkspaceView(store: store)
-            }
+            ThreadsWorkspaceView(store: store)
         case .core(.insights): InsightsWorkspaceView(store: store)
         case .core(.library): LibraryWorkspaceView(store: store)
         case .extensionPanel(let extId): ExtensionPanelView(extId: extId, store: store)
@@ -204,37 +223,13 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             } label: { Label(tr("language.toolbar_accessibility"), systemImage: "globe") }
         }
         ToolbarItem(placement: .automatic) {
-            Button { store.requestQuickAskFocus(); showQuickAskSheet = true } label: { Label(tr("workspace.toolbar.quick_ask"), systemImage: "bolt.horizontal.circle") }
+            Button { store.prepareQuickAsk(); store.requestQuickAskFocus(); showQuickAskSheet = true } label: { Label(tr("workspace.toolbar.quick_ask"), systemImage: "bolt.horizontal.circle") }
                 .accessibilityIdentifier("shion.quick.open")
         }
         ToolbarItem(placement: .primaryAction) {
             Button { showSettingsSheet = true } label: { Label(tr("workspace.toolbar.settings"), systemImage: "gearshape") }
                 .accessibilityIdentifier("shion.settings.open")
         }
-    }
-
-    private var snapshotContainer: some View {
-        let dest = store.selectedExtensionPanelId.map(ShionSidebarDestination.extensionPanel) ?? (selectedDestination ?? .core(selectedTab))
-        return HStack(spacing: 0) {
-            if snapshotLayoutMode != .compactIOS {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Shion 26").font(.headline.weight(.bold))
-                    ForEach(ShionWorkspaceSection.allCases) { sec in
-                        let active = (dest == .core(sec))
-                        Label(sec.title(in: lang), systemImage: sec.symbolName).font(.subheadline.weight(active ? .bold : .regular)).foregroundStyle(active ? .white : .primary)
-                            .padding(8).frame(maxWidth: .infinity, alignment: .leading).background(active ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-                    }
-                    ForEach(store.panelExtensions, id: \.extId) { ext in
-                        let active = (dest == .extensionPanel(ext.extId))
-                        Label(ext.displayName, systemImage: ext.iconSymbol ?? "eye").font(.subheadline.weight(active ? .bold : .regular)).foregroundStyle(active ? .white : .primary)
-                            .padding(8).frame(maxWidth: .infinity, alignment: .leading).background(active ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-                    }
-                    Spacer()
-                }.padding(14).frame(width: 196).background(ShionTheme.sidebarBackground(for: colorScheme))
-                Divider()
-            }
-            detailContent(for: dest).frame(maxWidth: .infinity, maxHeight: .infinity)
-        }.background(ShionTheme.windowBackground(for: colorScheme))
     }
 
     private func badgeCount(for sec: ShionWorkspaceSection) -> Int {

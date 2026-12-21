@@ -8,7 +8,30 @@ import ShionProtocol
 public final class ShionComposerDraft {
     public internal(set) var routeQuestion: ShionRouteQuestion?
     public internal(set) var resolvingRoute = false
+    public enum Destination: Equatable { case automatic, independent, aside, discussion(ThreadLocation) }
+    public var destination: Destination = .automatic
+    public var choice: AnswerSelection?
+    public var choiceLabel: String?
+    public var preview: AnswerSelection?
     public var promptText = ""
+    public var hasContent: Bool {
+        !promptText.isEmpty || !stagedAttachments.isEmpty || !references.isEmpty || !pills.isEmpty ||
+        routeQuestion != nil || choice != nil || resolvingRoute || isUploading || destination != .automatic
+    }
+
+    public func clearChoice() { choice = nil; choiceLabel = nil }
+
+    func transfer(to other: ShionComposerDraft) {
+        other.promptText = [other.promptText, promptText].filter { !$0.isEmpty }.joined(separator: "\n")
+        if primaryModel != .auto { other.primaryModel = primaryModel }
+        if !compareSelection.isEmpty { other.compareSelection = compareSelection; other.showCompareBar = showCompareBar }
+        other.stagedAttachments.append(contentsOf: stagedAttachments.filter { !other.stagedAttachments.contains($0) })
+        other.references.append(contentsOf: references.filter { !other.references.contains($0) })
+        other.pills.append(contentsOf: pills.filter { !other.pills.contains($0) })
+        if choice != nil { other.choice = choice; other.choiceLabel = choiceLabel }
+        if preview != nil { other.preview = preview }
+        if destination != .automatic { other.destination = destination }
+    }
     public var steerText = ""
     public var primaryModel: ModelSlotId
     public var showCompareBar = false
@@ -33,6 +56,7 @@ public final class ShionComposerDraft {
     public func editPendingQuestion() {
         guard let question = routeQuestion, !resolvingRoute else { return }
         routeQuestion = nil
+        choice = question.selection; choiceLabel = question.choiceLabel
         pills = question.pills
         primaryModel = question.model
         compareSelection = question.comparison ?? []
