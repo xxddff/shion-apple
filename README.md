@@ -77,3 +77,7 @@ open ShionApple.xcodeproj
 [Apple 工作流](.github/workflows/ci.yml) 在主分支推送、面向主分支的合并请求、手动执行和版本标签时运行。完整手动执行会校验 Swift、Mac 归档的签名和启动、Xcode 工程解压后的 Scheme，以及 [iPhone 和 iPad 模拟器交互](scripts/verify_simulators.sh)。只有版本标签走单独的公开发布步骤。普通构建不会自动发布。
 
 本项目基于 [MIT License](LICENSE) 开源。
+
+### 可选的 iOS 真机归档
+
+在 GitHub Actions 的 **Build & Verify Shion Apple** 中选择包含此工作流的分支，手动勾选 `archive_ios`。默认关闭，普通推送和 PR 不会生成它。公开产物 `ShionIOS-Device-Archive` 保留 1 天，包含 Release 配置的真机 `.xcarchive` 压缩包和 SHA-256 校验值。主应用、分享扩展和通知扩展均带有源码提交标记。归档没有分发签名和描述文件，需要在受信任的环境中签名后才能分发。无需向此仓库提供 Apple 凭据。

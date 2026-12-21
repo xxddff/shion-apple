@@ -14,6 +14,11 @@ on:
         required: false
         default: true
         type: boolean
+      archive_ios:
+        description: "Archive an unsigned iOS device Release build (public download for 1 day)"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
@@ -364,6 +369,22 @@ jobs:
           name: ShionApple-Xcode
           path: ${{ runner.temp }}/shion-xcode/*
           if-no-files-found: error
+
+      - name: Archive unsigned Release app and extensions for iOS devices
+        if: github.event_name == 'workflow_dispatch' && inputs.archive_ios && github.ref_type == 'branch'
+        run: bash scripts/archive_ios.sh
+
+      - name: Upload unsigned iOS device archive for one day
+        if: github.event_name == 'workflow_dispatch' && inputs.archive_ios && github.ref_type == 'branch'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ShionIOS-Device-Archive
+          path: |
+            ${{ runner.temp }}/ios-device/ShionIOS.xcarchive.zip
+            ${{ runner.temp }}/ios-device/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
       - name: Verify iPhone and iPad UI in Simulator
         if: steps.mode.outputs.run_ios_build == 'true'
