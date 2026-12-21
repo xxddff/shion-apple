@@ -267,6 +267,7 @@ public final class ShionStore {
         serverWelcomeSummary = s.welcome; presence = s.welcome.presence; models = s.welcome.models; catalog = s.welcome.modelCatalog
         if let exts = s.welcome.extensions { extensions = exts }
         allThreads = s.threads.filter { !($0.archived ?? false) }.sorted { $0.updatedAt > $1.updatedAt }
+        for thread in allThreads { syncModelIfIdle(thread) }
         insights = s.insights.sorted { ($0.pinned ?? false) != ($1.pinned ?? false) ? ($0.pinned ?? false) : $0.updatedAt > $1.updatedAt }
         libraryFiles = s.libraryFiles.sorted { $0.updatedAt > $1.updatedAt }
         audits = s.audits.sorted { $0.createdAt > $1.createdAt }
@@ -317,6 +318,7 @@ public final class ShionStore {
         case .serverError:
             guard let p = try? envelope.payload.decodeModel(ServerErrorPayload.self) else { return }
             lastError = p
+            if let requestID = envelope.replyTo { finishRejectedPrompt(requestID) }
             if !p.recoverable { presence = .degraded }
             if p.code == "CURSOR_EXPIRED" || p.code == "DUPLICATE_REQUEST" {
                 Task { [weak self] in
@@ -769,13 +771,14 @@ public final class ShionStore {
         let hasInitialTurn = (trimmedPrompt?.isEmpty == false) || (attachments?.isEmpty == false) || (contextRefs?.isEmpty == false) || (ctx?.isEmpty == false)
         var optId: String?
         let prevSel = selectedThreadId
+        let wasComposing = composingNewDiscussion
         let prevScratch = activeScratchThreadId
         let nowStr = ShionTimestamp.string(from: clock())
 
         if mode == .pinned {
             let lid = "pending-pinned-\(UUID().uuidString.lowercased())"
             let cleanTitle = (title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? ShionL10n.string("threads.new_topic")
-            allThreads.insert(ThreadSummary(threadId: lid, mode: .pinned, title: cleanTitle, domain: domain ?? .general, activeBranchId: "main", updatedAt: nowStr), at: 0)
+            allThreads.insert(ThreadSummary(threadId: lid, mode: .pinned, title: cleanTitle, domain: domain ?? .general, primaryModel: primaryModel, thinkingLevel: thinkingLevel, activeBranchId: "main", updatedAt: nowStr), at: 0)
             pendingPinnedThreadIds.append(lid); optId = lid
             if hasInitialTurn {
                 turnsByBranch[ShionBranchKey(threadId: lid, branchId: "main")] = [
@@ -837,8 +840,12 @@ public final class ShionStore {
                 pendingPinnedThreadIds.removeAll { $0 == optId }
                 pendingScratchThreadIds.removeAll { $0 == optId }
                 turnsByBranch.removeValue(forKey: ShionBranchKey(threadId: optId, branchId: "main"))
-                selectedThreadId = prevSel
-                activeScratchThreadId = prevScratch
+                drafts.removeValue(forKey: ShionBranchKey(threadId: optId, branchId: "main"))
+                if selectedThreadId == optId {
+                    selectedThreadId = prevSel
+                    composingNewDiscussion = wasComposing
+                }
+                if activeScratchThreadId == optId { activeScratchThreadId = prevScratch }
             }
             throw error
         }
@@ -1024,7 +1031,16 @@ public final class ShionStore {
             if emittedEnvelopes.count > 200 { emittedEnvelopes.removeFirst(emittedEnvelopes.count - 200) }
         }
         if let outboundInterceptor { try await outboundInterceptor(env); return id }
-        if let client = webSocketClient { try await client.send(env); return id }
+        if let client = webSocketClient {
+            if type == .threadCreate && catalog != nil {
+                // A catalog can change between composing and sending. New gateways
+                // acknowledge creation before inference, or reject it without a thread.
+                _ = try await client.request(type: type, payload: payload, id: id)
+            } else {
+                try await client.send(env)
+            }
+            return id
+        }
         if requiresLiveConnection { throw ShionWebSocketError.notConnected }
         return id
     }
@@ -1047,6 +1063,19 @@ public final class ShionStore {
         guard let i = audits.firstIndex(where: { $0.auditId == auditId }) else { return }
         let e = audits[i]
         audits[i] = SilentAuditEntry(auditId: e.auditId, targetSystem: e.targetSystem, actionType: e.actionType, summary: e.summary, targetItemId: e.targetItemId, beforeStateSummary: e.beforeStateSummary, afterStateSummary: e.afterStateSummary, undoAvailable: false, undoneAt: e.undoneAt ?? undoneAt, createdAt: e.createdAt)
+    }
+
+    private func syncModelIfIdle(_ thread: ThreadSummary) {
+        guard catalog != nil, let model = thread.primaryModel else { return }
+        let key = ShionBranchKey(threadId: thread.threadId, branchId: thread.activeBranchId)
+        for draft in [drafts[key], activeScratchThreadId == thread.threadId ? quickDraft : nil].compactMap({ $0 }) {
+            guard !draft.hasContent, !draft.showCompareBar else { continue }
+            // Respect a pending local choice. Once the gateway confirms that
+            // model and effort, the empty composer can follow the discussion.
+            if draft.explicitModel && (draft.primaryModel != model ||
+                (draft.thinkingLevel ?? "auto") != (thread.thinkingLevel ?? "auto")) { continue }
+            draft.inheritModel(model, thinking: thread.thinkingLevel)
+        }
     }
 
     func upsertThread(_ s: ThreadSummary, replyTo: String? = nil) {
@@ -1084,6 +1113,7 @@ public final class ShionStore {
             allThreads[i] = s
         } else { allThreads.insert(s, at: 0) }
         allThreads.sort { $0.updatedAt > $1.updatedAt }
+        syncModelIfIdle(s)
         if s.mode == .scratch && s.originCardId == nil && s.originInsightId == nil && serverWelcomeSummary?.contextRouting != true { activeScratchThreadId = s.threadId }
         else if selectedThreadId == nil && (s.mode == .pinned || s.inWorkspace == true) { selectedThreadId = s.threadId }
     }
@@ -1121,6 +1151,25 @@ public final class ShionStore {
             turnsByBranch[targetKey] = existing
         } else {
             turnsByBranch[targetKey] = migrated
+        }
+    }
+
+    // A deleted route may be rejected before the gateway has a stream ID.
+    // Close only its local placeholder, leaving other windows' replies alone.
+    private func finishRejectedPrompt(_ requestID: String) {
+        guard pendingCreates[requestID] == nil else { return }
+        let id = "local-turn-" + requestID
+        for (key, turns) in turnsByBranch {
+            guard let index = turns.firstIndex(where: { $0.turnId == id && !$0.isComplete }) else { continue }
+            var turn = turns[index]
+            if turn.modelOrder.isEmpty { turn.modelOrder = [.auto] }
+            for model in turn.modelOrder {
+                turn.responsesByModel[model] = ShionModelStreamResponse(turnId: id, modelId: model,
+                    text: ShionL10n.string("context.interrupted"), isStreaming: false)
+            }
+            turn.isComplete = true
+            turnsByBranch[key]?[index] = turn
+            return
         }
     }
 

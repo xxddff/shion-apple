@@ -107,11 +107,20 @@ final class NativeWindowTests: XCTestCase {
         let store = ShionStore.previewStore(language: .zhHans)
         let draft = store.composerDraft(for: store.selectedThread)
         let opus = try XCTUnwrap(store.availableModels.first { $0.modelIdentifier == "claude-opus-5-5" })
+        XCTAssertTrue(opus.matchesModelSearch("反重力 Opus", language: .zhHans))
+        XCTAssertTrue(opus.matchesModelSearch("claude ACP", language: .en))
+        XCTAssertFalse(opus.matchesModelSearch("gemini ACP", language: .ja))
         draft.chooseModel(opus.slotId)
         draft.setThinking("high", for: opus.slotId)
         XCTAssertEqual(store.status(for: draft.primaryModel)?.efforts, ["low", "medium", "high"])
         try await windowCapture(ModelChooser(store: store, draft: draft), size: CGSize(width: 384, height: 520),
                                 name: "42-models") { _ in }
+        let other = try XCTUnwrap(store.availableModels.first { $0.providerId == "google" })
+        draft.compareSelection = [opus.slotId, other.slotId]
+        draft.showCompareBar = true
+        draft.setThinking("low", for: other.slotId)
+        try await windowCapture(ModelChooser(store: store, draft: draft, comparison: true), size: CGSize(width: 384, height: 520),
+                                name: "43-compare-models") { _ in }
     }
 
     func testExpandedToolCallsUseOneLeadingColumn() async throws {

@@ -481,3 +481,95 @@ extension ConversationRoutingTests {
         XCTAssertEqual(ask.branchId, Self.main.branchId)
     }
 }
+
+extension ConversationRoutingTests {
+    @MainActor func testCatalogChangesKeepTheDraftUntilTheUserReselects() async throws {
+        let store = try store { _, _ in throw ShionRESTError.invalidResponse }
+        let route = ModelSlotId(rawValue: "pi/antigravity-acp-cli/claude-test")
+        func catalog(_ levels: [String]) -> ModelCatalog {
+            ModelCatalog(models: [ModelSlotStatus(slotId: route, displayName: "Claude Test", provider: .googleAcp,
+                available: true, providerId: "antigravity-acp-cli", modelIdentifier: "claude-test", thinkingLevels: levels)],
+                staleSources: [])
+        }
+        store.beginDiscussion()
+        let draft = store.composerDraft(for: nil)
+        draft.chooseModel(route)
+        draft.setThinking("high", for: route)
+        draft.promptText = "保留这段文字"
+        store.catalog = catalog(["low", "medium"])
+        do {
+            try await store.submitDraft(draft, thread: nil, quick: false)
+            XCTFail("An unsupported reasoning override must not be sent")
+        } catch ShionModelIssue.effort {}
+        XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+        XCTAssertEqual(draft.promptText, "保留这段文字")
+        draft.setThinking("low", for: route)
+        XCTAssertNil(store.modelIssue(in: draft))
+        store.catalog = ModelCatalog(models: [], staleSources: [])
+        XCTAssertEqual(store.modelIssue(in: draft), .unavailable)
+        store.catalog = catalog(["low", "medium"])
+        draft.compareSelection = [route, ModelSlotId(rawValue: "pi/removed/chat")]
+        draft.showCompareBar = true
+        XCTAssertEqual(store.modelIssue(in: draft), .comparison)
+        draft.showCompareBar = false
+        store.outboundInterceptor = { _ in throw ShionWebSocketError.connectionClosed }
+        do {
+            try await store.submitDraft(draft, thread: nil, quick: false)
+            XCTFail("The gateway rejected the new discussion")
+        } catch ShionWebSocketError.connectionClosed {}
+        XCTAssertTrue(store.composingNewDiscussion)
+        XCTAssertFalse(store.threads.contains(where: { $0.threadId.hasPrefix("pending-") }))
+        XCTAssertEqual(store.composerDraft(for: nil).promptText, "保留这段文字")
+        XCTAssertEqual(draft.thinkingLevel, "low")
+        store.outboundInterceptor = nil
+        try await store.submitDraft(draft, thread: nil, quick: false)
+        let request = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadCreatePayload.self)
+        XCTAssertEqual(request.primaryModel, route)
+        XCTAssertEqual(request.initialPrompt, "保留这段文字")
+        XCTAssertEqual(request.thinkingLevel, "low")
+    }
+
+    @MainActor func testRejectionBeforeTheFirstStreamClosesOnlyTheMatchingRequest() async throws {
+        let store = try store { _, _ in throw ShionRESTError.invalidResponse }
+        try await store.sendPrompt(threadId: "research", content: "first")
+        let first = try XCTUnwrap(store.emittedEnvelopes.last?.id)
+        try await store.sendPrompt(threadId: "travel", content: "second")
+        let error = ServerErrorPayload(code: "HANDLER_ERROR", message: "Model no longer available", recoverable: true)
+        store.apply(ServerEnvelope(v: "1.0", cursor: "error", replyTo: first, timestamp: ShionTimestamp.nowString(),
+            type: .serverError, payload: try ShionJSONValue.encodeModel(error)))
+        XCTAssertFalse(store.isThreadStreaming("research"))
+        XCTAssertTrue(store.isThreadStreaming("travel"))
+        XCTAssertEqual(store.turns(for: "research").first?.userPrompt, "first")
+        XCTAssertEqual(store.lastError?.message, error.message)
+    }
+}
+
+extension ConversationRoutingTests {
+    @MainActor func testIdleComposersFollowTheConfirmedModelAcrossWindows() throws {
+        let store = try store { _, _ in throw ShionRESTError.invalidResponse }
+        store.catalog = ModelCatalog(models: [], staleSources: [])
+        let t = try XCTUnwrap(store.threads.first(where: { $0.threadId == Self.main.threadId }))
+        let draft = store.composerDraft(for: t)
+        store.resumeQuickAsk(t.location)
+        let opus = ModelSlotId(rawValue: "pi/antigravity-acp-cli/claude-test")
+        func changed(_ model: ModelSlotId, _ level: String) {
+            store.upsertThread(ThreadSummary(threadId: t.threadId, mode: t.mode, title: t.title, domain: t.domain,
+                primaryModel: model, thinkingLevel: level, activeBranchId: t.activeBranchId, updatedAt: ShionTimestamp.nowString()))
+        }
+        changed(opus, "high")
+        XCTAssertEqual(store.quickDraft.primaryModel, opus)
+        XCTAssertEqual(draft.thinkingLevel, "high")
+        draft.setThinking("low", for: opus)
+        changed(.geminiApi, "medium")
+        XCTAssertEqual(draft.primaryModel, opus)
+        XCTAssertEqual(draft.thinkingLevel, "low")
+        XCTAssertEqual(store.quickDraft.thinkingLevel, "medium")
+        changed(opus, "low")
+        XCTAssertFalse(draft.explicitModel)
+        store.quickDraft.promptText = "まだ入力中"
+        changed(.geminiApi, "high")
+        XCTAssertEqual(draft.primaryModel, .geminiApi)
+        XCTAssertEqual(store.quickDraft.primaryModel, opus)
+        XCTAssertEqual(store.quickDraft.promptText, "まだ入力中")
+    }
+}

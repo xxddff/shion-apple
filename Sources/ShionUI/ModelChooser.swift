@@ -15,6 +15,14 @@ extension ModelSlotStatus {
         }
     }
 
+    func matchesModelSearch(_ query: String, language: ShionLanguage) -> Bool {
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        let agy = providerId == "antigravity-acp-cli" || providerId == "antigravity-acp"
+        let source = agy ? "反重力 アンチグラビティ agy" : ""
+        let text = [displayName, serviceName, modelIdentifier ?? "", title(language), source].joined(separator: " ")
+        return terms.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
+    }
+
     var efforts: [String] {
         let levels = thinkingLevels ?? []
         return levels == ["off"] ? [] : levels
@@ -56,11 +64,19 @@ struct ModelChooser: View {
     private var filtered: [ModelSlotStatus] {
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return store.availableModels.filter { status in
-            (!comparison || status.slotId != .auto) &&
-            (search.isEmpty || [status.displayName, status.serviceName, status.modelIdentifier ?? "", status.title(lang)]
-                .contains(where: { $0.localizedCaseInsensitiveContains(search) }))
+            (!comparison || status.slotId != .auto) && status.matchesModelSearch(search, language: lang)
         }
     }
+    private var missingChoices: [ModelSlotId] {
+        let chosen = comparison ? draft.compareSelection : [draft.primaryModel]
+        let available = Set(store.availableModels.map(\.slotId))
+        return chosen.filter { !available.contains(store.status(for: $0)?.slotId ?? $0) }
+    }
+
+    private func showsEffort(_ id: ModelSlotId, status: ModelSlotStatus) -> Bool {
+        !status.efforts.isEmpty || (draft.thinkingByModel[id].map { $0 != "auto" && $0 != "off" } ?? false)
+    }
+
     private var services: [String] {
         var seen = Set<String>()
         return filtered.filter { $0.slotId != .auto }.map(\.serviceName).filter { seen.insert($0).inserted }
@@ -84,14 +100,27 @@ struct ModelChooser: View {
             if store.catalogFailed || store.catalog?.staleSources.isEmpty == false {
                 Label(tr("model.cached"), systemImage: "clock.arrow.circlepath").font(.caption).foregroundStyle(.secondary)
             }
-            if !comparison, let current {
+            ForEach(missingChoices, id: \.self) { id in
+                HStack {
+                    Label(id.shortLabel(in: lang), systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary).lineLimit(1)
+                    Spacer()
+                    if comparison {
+                        Button(tr("model.remove_unavailable")) {
+                            draft.compareSelection.removeAll { $0 == id }
+                            draft.showCompareBar = !draft.compareSelection.isEmpty
+                        }.buttonStyle(.plain).foregroundStyle(p.ink)
+                    }
+                }.font(.callout)
+            }
+            if !comparison, let current, missingChoices.isEmpty {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
                         Text(current.title(lang)).fontWeight(.medium).lineLimit(2)
                         Spacer()
                         if current.slotId != .auto { Text(current.serviceName).foregroundStyle(.secondary).font(.caption) }
                     }
-                    if current.efforts.isEmpty { Text(tr("model.fixed")).font(.caption).foregroundStyle(.secondary) }
+                    if !showsEffort(draft.primaryModel, status: current) { Text(tr("model.fixed")).font(.caption).foregroundStyle(.secondary) }
                     else { effortBar(draft.primaryModel, status: current) }
                 }.padding(12).background(p.tint, in: RoundedRectangle(cornerRadius: 13))
             }
@@ -149,7 +178,7 @@ struct ModelChooser: View {
                 .disabled(comparison && !enabled && draft.compareSelection.count >= 3)
                 .accessibilityAddTraits(enabled ? .isSelected : [])
                 .accessibilityIdentifier("shion.models.choose." + id.rawValue)
-            if comparison && enabled && !status.efforts.isEmpty { effortBar(id, status: status).padding(.horizontal, 6) }
+            if comparison && enabled && showsEffort(id, status: status) { effortBar(id, status: status).padding(.horizontal, 6) }
         }
     }
 

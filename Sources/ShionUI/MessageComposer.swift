@@ -31,8 +31,9 @@ struct MessageComposer: View {
         return store.isThreadStreaming(thread.threadId, branchId: thread.activeBranchId)
     }
     private var busy: Bool { sending || draft.resolvingRoute || draft.routeQuestion != nil }
+    private var modelIssue: ShionModelIssue? { store.modelIssue(in: draft) }
     private var enabled: Bool {
-        !busy && !draft.isUploading && !dictation.isActive && !streaming && !store.isDemoPreview &&
+        !busy && !draft.isUploading && !dictation.isActive && !streaming && !store.isDemoPreview && modelIssue == nil &&
         (!draft.showCompareBar || draft.compareSelection.count > 1) &&
         (!draft.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.stagedAttachments.isEmpty)
     }
@@ -50,6 +51,16 @@ struct MessageComposer: View {
     private var layout: some View {
         VStack(alignment: .leading, spacing: quick ? 7 : 10) {
             RouteChoiceView(store: store, draft: draft)
+            if let issue = modelIssue, draft.routeQuestion == nil {
+                Button {
+                    if issue == .comparison { choosingComparison = true } else { choosingModel = true }
+                } label: {
+                    Label(tr(issue.rawValue), systemImage: "exclamationmark.triangle")
+                        .font(.callout).multilineTextAlignment(.leading).foregroundStyle(p.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityIdentifier("shion.models.reselect")
+            }
             if let issue = dictation.issue {
                 HStack {
                     Text(issue).font(.callout).fixedSize(horizontal: false, vertical: true)

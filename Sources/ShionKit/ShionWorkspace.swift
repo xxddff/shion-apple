@@ -169,6 +169,7 @@ extension ShionStore {
         let uploads = draft.stagedAttachments, selected = draft.references
         guard !draft.isUploading, !draft.resolvingRoute, draft.routeQuestion == nil,
               !text.isEmpty || !uploads.isEmpty else { return }
+        if let issue = modelIssue(in: draft) { throw issue }
         let generation = endpointGeneration
         draft.promptText = ""; draft.stagedAttachments = []; draft.references = []
         do {

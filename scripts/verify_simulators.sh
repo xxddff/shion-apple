@@ -95,6 +95,8 @@ while IFS='|' read -r family udid name runtime <&3; do
     test </dev/null | tee "$evidence/$family.log" | tail -n 55
   grep -q 'testDiscussionContextAndSettings.*passed' "$evidence/$family.log"
   grep -q 'testFreshInstallOpensSetupAndRejectsAnInsecureOrigin.*passed' "$evidence/$family.log"
+  grep -q 'testProviderModelAndThinkingSelection.*passed' "$evidence/$family.log"
+  grep -q 'testSelectingAnOptionAndReadingStayInOneDiscussion.*passed' "$evidence/$family.log"
   xcrun simctl shutdown "$udid"
   active=""
 done 3< "$evidence/devices.txt"
@@ -107,7 +109,7 @@ for family in iPhone iPad; do
 import json,sys
 report=json.load(open(sys.argv[1]))
 assert report["result"] == "Passed", report
-assert report["passedTests"] >= 2 and report["failedTests"] == 0, report
+assert report["passedTests"] >= 4 and report["failedTests"] == 0 and not report.get("skippedTests"), report
 print("Verified", sys.argv[1], report["passedTests"], "test(s) passed.")
 PY_RESULT
 done
