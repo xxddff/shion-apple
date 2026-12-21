@@ -51,10 +51,10 @@ struct WorkspaceButtonStyle: ButtonStyle {
     var inset: CGFloat = 6
     @Environment(\.colorScheme) private var scheme
     func makeBody(configuration: Configuration) -> some View {
-        Body(configuration: configuration, selected: selected, inset: inset, p: WorkspacePalette(scheme))
+        StyledLabel(configuration: configuration, selected: selected, inset: inset, p: WorkspacePalette(scheme))
     }
 
-    private struct Body: View {
+    private struct StyledLabel: View {
         let configuration: ButtonStyleConfiguration
         let selected: Bool
         let inset: CGFloat

@@ -194,7 +194,7 @@ struct InteractiveAnswer: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 ForEach(item.fields.indices, id: \.self) { i in
                                     if headers.indices.contains(i) {
-                                        (Text(headers[i] + "  ").foregroundColor(.secondary) + Text(item.fields[i]))
+                                        Text("\(Text(headers[i]).foregroundColor(.secondary))  \(item.fields[i])")
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
                                 }

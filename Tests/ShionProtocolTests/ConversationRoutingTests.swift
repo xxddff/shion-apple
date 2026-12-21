@@ -304,3 +304,112 @@ final class ConversationRoutingTests: XCTestCase {
         try await client.removeFact(created)
     }
 }
+
+extension ConversationRoutingTests {
+    @MainActor func testDeviceDictationBecomesOneEditablePlainTextQuestion() async throws {
+        let question = "那第二种呢？"
+        let store = try store { req, data in
+            guard req.url?.path == "/api/v1/threads/resolve" else {
+                return try JSONEncoder().encode(ThreadEntriesResponse(threadId: "research", branchId: "main", entries: []))
+            }
+            let route = try JSONDecoder().decode(ContextRouteRequest.self, from: XCTUnwrap(data))
+            XCTAssertEqual(route.content, question)
+            XCTAssertTrue(route.fileIds?.isEmpty ?? true)
+            XCTAssertNil(route.current)
+            return try JSONEncoder().encode(ContextRoute(action: .resume, reason: "matching_topic", target: Self.main))
+        }
+        let draft = store.quickDraft
+        var live = SpokenDraft(prefix: "那")
+        live.update(text: "第一个", final: false)
+        XCTAssertEqual(live.text, "那第一个")
+        live.update(text: "第二种", final: true)
+        live.update(text: "呢", final: false)
+        draft.promptText = live.text
+        XCTAssertEqual(draft.promptText, "那第二种呢")
+        XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+        draft.promptText += "？"
+        try await store.submitDraft(draft, thread: nil, quick: true)
+        let event = try XCTUnwrap(store.emittedEnvelopes.last)
+        XCTAssertEqual(event.type, .threadPrompt)
+        let ask = try event.payload.decodeModel(ThreadPromptPayload.self)
+        XCTAssertEqual(ask.content, question)
+        XCTAssertEqual(ask.threadId, Self.main.threadId)
+        XCTAssertNil(ask.attachments)
+        XCTAssertTrue(ask.contextAttachments?.isEmpty ?? true)
+        XCTAssertTrue(store.libraryFiles.isEmpty)
+    }
+
+    @MainActor func testClosingReopensWithoutImplicitHistoryAndKeepsUnsentDraft() {
+        let store = ShionStore.previewStore(language: .zhHans)
+        let last = store.activeScratchThreadId
+        store.prepareQuickAsk()
+        XCTAssertNil(store.activeScratchThread)
+        XCTAssertEqual(store.previousQuickThreadId, last)
+        let target = store.sidebarThreads[0]
+        store.resumeQuickAsk(target.location)
+        store.quickDraft.promptText = "まだ送っていません"
+        store.prepareQuickAsk()
+        XCTAssertEqual(store.activeScratchThreadId, target.threadId)
+        XCTAssertEqual(store.quickDraft.promptText, "まだ送っていません")
+        XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+    }
+
+    @MainActor func testSingleDiscussionSurvivesReadingAndExpansionWithoutPinOrDuplicateTurn() async throws {
+        let store = ShionStore.previewStore(language: .zhHans)
+        let original = try XCTUnwrap(store.selectedThread)
+        XCTAssertNil(store.readingFile)
+        let shared = store.composerDraft(for: original)
+        shared.promptText = "草稿"
+        shared.primaryModel = .claudeOpus
+        shared.references = [ContextReference(source: ContextSource(kind: .library, sourceId: "file-pdf-1"))]
+        store.focusLibrary()
+        let linked = try XCTUnwrap(store.linkedDiscussions(for: shared.references[0].source).first)
+        store.readBesideConversation("file-pdf-1", location: linked)
+        XCTAssertEqual(store.readingFile?.fileId, "file-pdf-1")
+        XCTAssertEqual(store.selectedThread?.location, original.location)
+        store.endReading()
+        XCTAssertTrue(store.composerDraft(for: store.selectedThread) === shared)
+        XCTAssertEqual(shared.primaryModel, .claudeOpus)
+        XCTAssertEqual(shared.promptText, "草稿")
+        XCTAssertEqual(shared.references.count, 1)
+        let quickID = try XCTUnwrap(store.activeScratchThreadId)
+        let previous = store.activeScratchTurns
+        store.quickDraft.primaryModel = .geminiApi
+        store.quickDraft.promptText = "请继续"
+        let expanded = try await store.expandQuickAsk()
+        XCTAssertEqual(expanded, quickID)
+        XCTAssertEqual(store.selectedThread?.mode, .scratch)
+        XCTAssertEqual(store.turns(for: expanded), previous)
+        XCTAssertEqual(store.composerDraft(for: store.selectedThread).promptText, "请继续")
+        XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+    }
+
+    @MainActor func testAnswerChoicePersistsAcrossHistoryAndRetainsColumnIdentity() throws {
+        let a = ShionUIBlock(blockId: "one", kind: .timeline, anchorLabel: "End", anchorTime: "Apr 8",
+                             timelineItems: [TimelineBlockItem(itemId: "7", timestampLabel: "Apr 15", title: "Short")])
+        let b = ShionUIBlock(blockId: "two", kind: .dataTable, dataTable: DataTableBlockPayload(columns: ["Option"], rows: [["A"]]))
+        let rows = [ThreadHistoryEntry(entryId: "a", role: .assistant, content: "a", uiBlocks: [a], modelId: .geminiApi, createdAt: "now"),
+                    ThreadHistoryEntry(entryId: "b", role: .assistant, content: "b", comparison: [
+                      ThreadModelAnswer(modelId: .geminiApi, uiBlocks: [b], text: "B"),
+                      ThreadModelAnswer(modelId: .gptCodex, uiBlocks: [a], text: "A")], modelId: .geminiApi, createdAt: "now")]
+        let turns = ShionStore.buildTurnsFromHistoryEntries(rows, threadId: "thread", branchId: "main")
+        XCTAssertEqual(turns.first?.orderedResponses.first?.uiBlocks, [a])
+        XCTAssertEqual(turns.last?.orderedResponses.map(\.uiBlocks), [[b], [a]])
+    }
+
+    @MainActor func testMainAsideUsesOwnUnpinnedThreadAndKeepsParentAnchor() async throws {
+        let store = try store { _, _ in throw ShionRESTError.invalidResponse }
+        let first = try XCTUnwrap(store.threads.first(where: { $0.threadId == Self.main.threadId }))
+        let draft = store.composerDraft(for: first)
+        draft.destination = .aside
+        draft.promptText = "雨の日はどこに行こう？"
+        try await store.submitDraft(draft, thread: first, quick: false)
+        let payload = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadCreatePayload.self)
+        XCTAssertEqual(payload.mode, .scratch)
+        XCTAssertEqual(payload.returnTo, first.location)
+        XCTAssertEqual(payload.skipRecall, true)
+        XCTAssertNotEqual(store.selectedThread?.threadId, first.threadId)
+        XCTAssertNil(store.activeScratchThread)
+        XCTAssertFalse(store.sidebarThreads.contains { $0.title == "雨の日はどこに行こう？" })
+    }
+}

@@ -247,7 +247,7 @@ struct ContextChooser: View {
                                 }
                             }
                         }
-                        if let thread, !managed.isEmpty {
+                        if thread != nil, !managed.isEmpty {
                             Section(tr("context.managed")) {
                                 ForEach(managed.indices, id: \.self) { i in
                                     let item = managed[i]
