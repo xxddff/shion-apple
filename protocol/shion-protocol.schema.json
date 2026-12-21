@@ -1019,6 +1019,7 @@
         "insight_count": { "type": "integer", "minimum": 0 },
         "library_file_count": { "type": "integer", "minimum": 0 },
         "model_catalog": { "$ref": "#/$defs/ModelCatalog" },
+        "auto_routing": { "type": "boolean", "description": "Only an explicit false allows automatic submissions to skip discussion resolution." },
         "extensions": {
           "type": "array",
           "items": { "$ref": "#/$defs/LoadedExtensionCapability" }

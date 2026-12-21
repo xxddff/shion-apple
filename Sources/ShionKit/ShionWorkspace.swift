@@ -110,7 +110,7 @@ extension ShionStore {
 
     public func expandQuickAsk() async throws -> String {
         guard let thread = activeScratchThread, !thread.threadId.hasPrefix("pending-"),
-              !quickDraft.resolvingRoute, !quickDraft.isUploading, quickDraft.routeQuestion == nil else {
+              !quickDraft.isSubmitting, !quickDraft.isUploading, quickDraft.routeQuestion == nil else {
             throw ShionRESTError.invalidResponse
         }
         let id = thread.threadId
@@ -167,7 +167,7 @@ extension ShionStore {
     public func submitDraft(_ draft: ShionComposerDraft, thread: ThreadSummary?, quick: Bool) async throws {
         let text = draft.promptText.trimmingCharacters(in: .whitespacesAndNewlines)
         let uploads = draft.stagedAttachments, selected = draft.references
-        guard !draft.isUploading, !draft.resolvingRoute, draft.routeQuestion == nil,
+        guard !draft.isUploading, !draft.isSubmitting, draft.routeQuestion == nil,
               !text.isEmpty || !uploads.isEmpty else { return }
         if let issue = modelIssue(in: draft) { throw issue }
         let generation = endpointGeneration

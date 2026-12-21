@@ -147,7 +147,7 @@ public struct QuickAskFloatingView: View {
                         Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption2)
                     }.font(.system(size: 13, weight: .medium)).foregroundStyle(p.ink)
                 }.buttonStyle(WorkspaceButtonStyle(inset: 4)).fixedSize()
-                    .disabled(expanding || draft.resolvingRoute || dictation.isActive || draft.isUploading || thread.threadId.hasPrefix("pending-"))
+                    .disabled(expanding || draft.isSubmitting || dictation.isActive || draft.isUploading || thread.threadId.hasPrefix("pending-"))
                     .accessibilityIdentifier("shion.quick.expand")
             }
             if let onClosePanel { DeskIcon(tr("quickask.close"), "xmark", action: onClosePanel).accessibilityIdentifier("shion.quick.close") }

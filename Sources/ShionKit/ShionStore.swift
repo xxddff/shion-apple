@@ -78,6 +78,8 @@ public final class ShionStore {
     public private(set) var presenceStatusLine: String?
     public private(set) var focusUntil: String?
     public internal(set) var catalog: ModelCatalog?
+    // Older gateways do not advertise a policy. Keep resolving on those connections.
+    private(set) var autoRoutingEnabled = true
     public internal(set) var refreshingModels = false
     public internal(set) var catalogFailed = false
     public private(set) var lastError: ServerErrorPayload?
@@ -250,6 +252,13 @@ public final class ShionStore {
         return (t.branches?.isEmpty == false) ? t.branches! : [ThreadBranchInfo(branchId: t.activeBranchId, label: "main", headEntryId: "head")]
     }
 
+    private func applyWelcome(_ welcome: ServerWelcomePayload) {
+        presence = welcome.presence
+        catalog = welcome.modelCatalog
+        autoRoutingEnabled = welcome.autoRouting ?? true
+        if let exts = welcome.extensions { extensions = exts }
+    }
+
     public func applyBootstrap(_ s: BootstrapSnapshotResponse) {
         if requiresLiveConnection {
             for incoming in s.threads {
@@ -263,8 +272,7 @@ public final class ShionStore {
                 }
             }
         }
-        presence = s.welcome.presence; catalog = s.welcome.modelCatalog
-        if let exts = s.welcome.extensions { extensions = exts }
+        applyWelcome(s.welcome)
         allThreads = s.threads.filter { !($0.archived ?? false) }.sorted { $0.updatedAt > $1.updatedAt }
         for thread in allThreads { syncModelIfIdle(thread) }
         insights = s.insights.sorted { ($0.pinned ?? false) != ($1.pinned ?? false) ? ($0.pinned ?? false) : $0.updatedAt > $1.updatedAt }
@@ -304,8 +312,7 @@ public final class ShionStore {
         switch envelope.type {
         case .serverWelcome:
             guard let p = try? envelope.payload.decodeModel(ServerWelcomePayload.self) else { return }
-            presence = p.presence; catalog = p.modelCatalog
-            if let exts = p.extensions { extensions = exts }
+            applyWelcome(p)
         case .serverPresence:
             guard let p = try? envelope.payload.decodeModel(ServerPresencePayload.self) else { return }
             presence = p.presence; presenceStatusLine = p.statusLine; focusUntil = p.focusUntil
@@ -438,6 +445,7 @@ public final class ShionStore {
         dirtyBranches.removeAll()
         activeConsentRequest = nil; pendingConsentQueue = []; activeCitationTarget = nil; selectedExtensionPanelId = nil
         presence = .idle; presenceStatusLine = nil; focusUntil = nil
+        autoRoutingEnabled = true
         availableContextPills = []; emittedEnvelopes = []
         startFreshQuickAsk = false; quickDraft = ShionComposerDraft()
         composingNewDiscussion = false; pendingNewSource = nil; previousQuickThreadId = nil

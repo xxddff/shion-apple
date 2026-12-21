@@ -36,7 +36,7 @@ struct RouteChoiceView: View {
                 }
             }
             .buttonStyle(.bordered).controlSize(.small)
-            .disabled(draft.resolvingRoute)
+            .disabled(draft.isSubmitting)
             .padding(10).frame(maxWidth: .infinity, alignment: .leading).shionCardChrome(cornerRadius: 12)
         }
     }
