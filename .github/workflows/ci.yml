@@ -77,6 +77,10 @@ concurrency:
 permissions:
   contents: read
 
+# Use the same compiler and simulator SDK for building and restoring test products.
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
 jobs:
   plan:
     name: Select tasks
@@ -111,7 +115,7 @@ jobs:
     name: Swift package tests
     needs: plan
     if: needs.plan.outputs.swift == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -139,7 +143,7 @@ jobs:
     name: Mac · Apple Silicon DMG and ZIP
     needs: plan
     if: needs.plan.outputs.mac == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
@@ -320,7 +324,7 @@ jobs:
     name: Xcode project and optional device archive
     needs: plan
     if: needs.plan.outputs.xcode == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
@@ -354,7 +358,7 @@ jobs:
     name: iOS simulator build
     needs: plan
     if: needs.plan.outputs.build_first == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -395,7 +399,7 @@ jobs:
       fail-fast: false
       matrix:
         family: ${{ fromJSON(needs.plan.outputs.devices) }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
