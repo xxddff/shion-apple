@@ -17,7 +17,7 @@ find "$root" -type f -print0 | while IFS= read -r -d '' binary; do
   [[ "$format" == Mach-O* ]] || continue
   archs="$(lipo -archs "$binary")"
   if [[ "$1" == prepare && "$archs" != arm64 && " $archs " == *" arm64 "* ]]; then
-    echo "Keeping arm64 in ${binary#$app/} ($archs)"
+    echo "Keeping arm64 in ${binary#"$app"/} ($archs)"
     lipo "$binary" -thin arm64 -output "$binary.arm64"
     mv -f "$binary.arm64" "$binary"
     archs="$(lipo -archs "$binary")"
@@ -26,5 +26,5 @@ find "$root" -type f -print0 | while IFS= read -r -d '' binary; do
     echo "Expected arm64 only in $binary, found $archs" >&2
     exit 1
   fi
-  echo "Verified arm64 only in ${binary#$app/}"
+  echo "Verified arm64 only in ${binary#"$app"/}"
 done

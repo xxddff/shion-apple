@@ -78,10 +78,38 @@ open ShionApple.xcodeproj
 
 `ShionMac` 仅编译 `arm64`。[构建脚本](scripts/mac_archs.sh) 在签名前处理嵌入 App 的预编译框架和辅助程序，保持 Swift Package 缓存不变。CI 会逐一检查挂载的 DMG 和解压的 ZIP 中的 Mach-O 架构。
 
-[Apple 工作流](.github/workflows/ci.yml) 在主分支推送、面向主分支的合并请求、手动执行和版本标签时运行。完整手动执行会校验 Swift、Mac 归档的签名和启动、Xcode 工程解压后的 Scheme，以及 [iPhone 和 iPad 模拟器交互](scripts/verify_simulators.sh)。只有版本标签走单独的公开发布步骤。普通构建不会自动发布。
+## 在 GitHub Actions 按需运行
 
-本项目基于 [MIT License](LICENSE) 开源。
+打开 [Build & Verify Shion Apple](https://github.com/xxddff/shion-apple/actions/workflows/ci.yml)，选择 `feat/context-delivery` 分支。**留空只打 Mac 安装包。** 选中多项会在同一次运行中组合执行。只选测试不会生成 Mac 安装包。选择 `full` 跑完整回归，截图和真机归档仍需单独勾选。
+
+| 需要的结果 | 手动参数 | 产物或验证 |
+|---|---|---|
+| Apple Silicon 安装包 | `mac=true` | `ShionMac-macOS-Release`，包含签名、架构、资源和启动检查 |
+| Swift 包的全部测试 | `swift=true` | 在任务摘要中显示测试数 |
+| 一个测试类或方法 | `swift_filter=UploadStorageTests` 或 `swift_filter=ConversationWireTests/testServerConversationExchange` | 自动选择 Swift，也接受单独的方法名 |
+| Mac 窗口与截图 | `capture_screenshots=true` | 单选时仅跑窗口、随手问与渲染测试，产物为 `shion-mac-window-checks` |
+| iOS 模拟器 App | `ios_build=true` | `ShionIOS-Simulator`，不启动设备，不能安装到真机 |
+| 单台设备的界面测试 | `iphone=true` 或 `ipad=true` | `ShionApple-iPhone-Tests` 或 `ShionApple-iPad-Tests`，含 xcresult 和摘要 |
+| 某个界面操作 | `ui_test=testProviderModelAndThinkingSelection` | 填[方法名](Tests/AppleUITests/ShionIOSUITests.swift)，默认在 iPhone 跑，勾选 iPad 即只跑 iPad |
+| 可移植源码工程 | `xcode=true` | `ShionApple-Xcode`，含依赖锁定和共享 Scheme |
+| 协议生成校验 | `protocol=true` | 在 Linux 比对生成文件 |
+| 完整回归 | `full=true` | 协议、Swift、Mac 包、Xcode 工程和两台模拟器，不与单项筛选组合 |
+
+选中两台设备会复用一次 `build-for-testing`，各自并行运行 `test-without-building`，共享的模拟器测试文件保留 1 天。单台设备在同一台 Mac 上完成编译和测试。`capture_screenshots` 给已选的界面测试附加截图。仅勾选 Mac 包和截图时会额外运行 Mac 快照测试。只缓存依赖下载。已生成的 App、签名和测试结果均来自本次构建。
+
+网页若仍显示旧分支的参数，可在本仓库使用 [GitHub CLI](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) 指定分支。以下命令各自独立，按需选一条。
+
+```bash
+gh workflow run ci.yml --ref feat/context-delivery -f mac=true
+gh workflow run ci.yml --ref feat/context-delivery -f swift_filter=UploadStorageTests
+gh workflow run ci.yml --ref feat/context-delivery -f ipad=true -f ui_test=testProviderModelAndThinkingSelection
+gh workflow run ci.yml --ref feat/context-delivery -f mac=true -f xcode=true
+```
+
+向 `main` 推送或向它提交 PR 时，[选择规则](scripts/ci_plan.py)按改动范围决定任务。纯文档改动只使用 Linux。Mac 专属改动跳过手机和平板，共享代码、依赖、工程或未知改动保留完整回归。手动任务互不取消。仅推送 `v*` 标签时，协议检查、Swift 测试和 Mac 打包都通过后才能公开发布。
 
 ### 可选的 iOS 真机归档
 
-在 GitHub Actions 的 **Build & Verify Shion Apple** 中选择包含此工作流的分支，手动勾选 `archive_ios`。默认关闭，普通推送和 PR 不会生成它。公开产物 `ShionIOS-Device-Archive` 保留 1 天，包含 Release 配置的真机 `.xcarchive` 压缩包和 SHA-256 校验值。主应用、分享扩展和通知扩展均带有源码提交标记。归档没有分发签名和描述文件，需要在受信任的环境中签名后才能分发。无需向此仓库提供 Apple 凭据。
+手动选择 `archive_ios=true` 可在同一次运行中导出匹配的 Xcode 工程与真机归档。若还需要 Mac 包，同时选 `mac=true`。该选项默认关闭，普通推送、PR 和单独的 `full` 均不会生成真机归档。公开产物 `ShionIOS-Device-Archive` 保留 1 天，包含 Release 配置的真机 `.xcarchive` 压缩包和 SHA-256 校验值。主应用、分享扩展和通知扩展均带有源码提交标记。归档没有分发签名和描述文件，需要在受信任的环境中签名后才能分发。无需向此仓库提供 Apple 凭据。
+
+本项目基于 [MIT License](LICENSE) 开源。
