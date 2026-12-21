@@ -72,6 +72,10 @@ public struct ThreadsWorkspaceView: View {
             } else { conversation }
         }
         .background(p.paper)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { mobileHeader }
+        #endif
         .task(id: identity) {
             guard !snapshot, let thread else { return }
             await store.loadThreadHistoryIfNeeded(threadId: thread.threadId, branchId: branch)
@@ -99,8 +103,10 @@ public struct ThreadsWorkspaceView: View {
 
     private var conversation: some View {
         VStack(spacing: 0) {
+            #if os(macOS)
             header
             Divider().opacity(0.65)
+            #endif
             if let card = store.pendingExtensionApprovalCards.first {
                 HStack(spacing: 10) {
                     Image(systemName: "puzzlepiece.extension.fill")
@@ -143,18 +149,41 @@ public struct ThreadsWorkspaceView: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    #if os(iOS)
+    @ToolbarContentBuilder private var mobileHeader: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarLeading) {
+            Button { store.sidebarSearchRequest &+= 1 } label: { Label(tr("desk.search"), systemImage: "magnifyingglass") }
+                .accessibilityIdentifier("shion.discussions.open")
+            Button { store.beginDiscussion() } label: { Label(tr("desk.new"), systemImage: "square.and.pencil") }
+                .accessibilityIdentifier("shion.new")
+        }
+        ToolbarItem(placement: .principal) {
+            if let thread {
+                Menu { discussionActions(thread) } label: {
+                    HStack(spacing: 4) {
+                        Text(thread.title).lineLimit(1).truncationMode(.tail).font(.headline)
+                        Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+                    }.foregroundStyle(.primary)
+                }.accessibilityLabel(thread.title + " · " + tr("desk.actions"))
+            } else { Text(tr("desk.new")).font(.headline) }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            mobileContext
+        }
+    }
+
+    private var mobileContext: some View {
+        @Bindable var draft = draft
+        return ContextChooser(store: store, thread: thread, next: $draft.references, compact: true)
+    }
+    #else
     private var header: some View {
         @Bindable var draft = draft
         return HStack(spacing: 7) {
-            #if os(macOS)
             if !reading && !store.sidebarOpen {
                 Color.clear.frame(width: 64, height: 1)
                 DeskIcon(tr("desk.navigation"), "sidebar.left") { store.sidebarOpen = true }
             }
-            #else
-            DeskIcon(tr("desk.search"), "sidebar.left") { store.sidebarSearchRequest &+= 1 }
-                .accessibilityIdentifier("shion.discussions.open")
-            #endif
             Text(thread?.title ?? tr("desk.new")).font(.system(size: 15, weight: .semibold)).lineLimit(1)
                 .help(thread?.title ?? tr("desk.new"))
             if snapshot && thread != nil { Image(systemName: "ellipsis").foregroundStyle(.secondary) }
@@ -163,19 +192,16 @@ public struct ThreadsWorkspaceView: View {
                     .deskMenu().accessibilityLabel(tr("desk.actions"))
             }
             Spacer(minLength: 0)
-            #if os(macOS)
             if reading || !store.sidebarOpen {
                 DeskIcon(tr("quickask.title"), "bolt") { store.quickPanelHandler?() }.foregroundStyle(p.ink)
                     .accessibilityIdentifier("shion.quick.open")
             }
-            #else
-            DeskIcon(tr("desk.new"), "square.and.pencil") { store.beginDiscussion() }
-                .accessibilityIdentifier("shion.new")
-            #endif
             ContextChooser(store: store, thread: thread, next: $draft.references, compact: reading)
                 .foregroundStyle(.secondary)
         }.padding(.horizontal, 17).frame(minHeight: 55)
     }
+
+    #endif
 
     @ViewBuilder private func discussionActions(_ thread: ThreadSummary) -> some View {
         Button(tr("desk.rename")) { editText = thread.title; editor = .title }

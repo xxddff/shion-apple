@@ -118,7 +118,11 @@ struct ReadingColumn: View {
             }
         }
         .background(p.desk.ignoresSafeArea()).quickLookPreview($preview)
-        .onDisappear { player?.pause() }
+        .onAppear { store.readerSelection = { [weak reader] in reader?.pdf?.currentSelection?.string } }
+        .onDisappear {
+            player?.pause()
+            if store.readingFileId == file.fileId { store.readerSelection = nil }
+        }
         .task(id: file.fileId + "/" + (file.etag ?? file.updatedAt)) { await load() }
     }
 
@@ -157,9 +161,12 @@ struct ReadingColumn: View {
 
     private func highlighted(_ line: String) -> AttributedString {
         var result = AttributedString(line)
-        if let phrase, !phrase.isEmpty, let range = result.range(of: phrase) {
-            result[range].backgroundColor = p.marker
-            result[range].font = .body.bold()
+        for term in ShionReadingHighlight.searchTerms(phrase ?? "") {
+            if let range = result.range(of: term, options: [.caseInsensitive, .widthInsensitive]) {
+                result[range].backgroundColor = p.marker
+                result[range].font = .body.bold()
+                break
+            }
         }
         return result
     }
@@ -168,12 +175,7 @@ struct ReadingColumn: View {
         guard !blocked else { return }
         let text = supplied ?? reader.pdf?.currentSelection?.string
         if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let ref = ContextAttachment(sourceExtId: "shion.reader", pillId: file.fileId, label: file.filename,
-                                        iconSymbol: "quote.opening", snapshotId: file.etag ?? file.updatedAt,
-                                        untrusted: true, contentText: String(text.prefix(12000)))
-            draft.references.removeAll { $0.source == source }
-            for item in draft.pills where item.sourceExtId == ref.sourceExtId && item.pillId == ref.pillId { draft.togglePill(item) }
-            draft.togglePill(ref)
+            store.quoteReading(file, text: text, into: draft)
         } else if file.mediaKind == .pdf {
             warning = tr("desk.noText"); return
         } else if !draft.references.contains(where: { $0.source == source }), draft.references.count < 12 {

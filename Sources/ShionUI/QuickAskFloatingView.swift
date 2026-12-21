@@ -70,7 +70,15 @@ public struct QuickAskFloatingView: View {
                 .background(thread == nil ? p.paper : p.field)
                 .disabled(expanding)
             if thread == nil && draft.routeQuestion == nil {
-                if let lastQuestion, draft.promptText.isEmpty && !dictation.isActive {
+                if let file = store.readingFile, store.quickSourceId == file.fileId,
+                   draft.references.isEmpty && draft.pills.isEmpty && !dictation.isActive {
+                    Button { store.useQuickSource(file) } label: {
+                        Label(tr("desk.reference") + " · " + file.filename, systemImage: "quote.opening").lineLimit(1)
+                    }.buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(p.ink)
+                        .padding(.horizontal, 21).padding(.bottom, 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("shion.quick.useReading")
+                } else if let lastQuestion, draft.promptText.isEmpty && !dictation.isActive {
                     Button { store.resumeQuickAsk(lastQuestion.location) } label: {
                         Label(ShionL10n.format("quickask.resume", lastQuestion.title, language: lang),
                               systemImage: "clock.arrow.circlepath").lineLimit(1)

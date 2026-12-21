@@ -413,3 +413,39 @@ extension ConversationRoutingTests {
         XCTAssertFalse(store.sidebarThreads.contains { $0.title == "雨の日はどこに行こう？" })
     }
 }
+
+extension ConversationRoutingTests {
+    func testReadingHighlightStillMatchesWhenAnswerAddedAWeekday() {
+        let terms = ShionReadingHighlight.searchTerms("4月15日（周三）")
+        XCTAssertTrue(terms.contains("4月15日"))
+        XCTAssertTrue(terms.contains("4 月 15 日"))
+        XCTAssertFalse(terms.contains("15"))
+        XCTAssertEqual(ShionReadingHighlight.searchTerms("Agreed date"), ["Agreed date"])
+        XCTAssertTrue(ShionReadingHighlight.searchTerms("").isEmpty)
+    }
+}
+
+extension ConversationRoutingTests {
+    @MainActor func testReadingOfferIsOptInAndIsNeverAComputerHistorySignal() throws {
+        let store = ShionStore.previewStore(language: .zhHans)
+        let file = try XCTUnwrap(store.libraryFiles.first { $0.fileId == "file-pdf-1" })
+        store.readBesideConversation(file.fileId, location: store.selectedThread?.location)
+        var reads = 0
+        store.readerSelection = { reads += 1; return "翌週または翌々週" }
+        store.prepareQuickAsk()
+        XCTAssertNil(store.quickSourceId)
+        XCTAssertEqual(reads, 0)
+        store.prepareQuickAsk(offerReading: true)
+        XCTAssertEqual(store.quickSourceId, file.fileId)
+        XCTAssertTrue(store.quickDraft.pills.isEmpty)
+        XCTAssertEqual(reads, 0)
+        store.useQuickSource(file)
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(store.quickDraft.pills.first?.contentText, "翌週または翌々週")
+        XCTAssertTrue(store.quickDraft.references.isEmpty)
+        store.endReading()
+        XCTAssertNil(store.quickSourceId)
+        XCTAssertNil(store.readerSelection)
+        XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+    }
+}

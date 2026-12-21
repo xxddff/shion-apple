@@ -5,6 +5,25 @@ public struct ShionReadingHighlight: Equatable, Sendable {
     public let fileId: String
     public let phrase: String
     public init(fileId: String, phrase: String) { self.fileId = fileId; self.phrase = phrase }
+
+    /// Keep a match specific to the stated date. A generated answer can include
+    /// the weekday even though the source only spells out a month and day.
+    public static func searchTerms(_ phrase: String) -> [String] {
+        let term = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (2...220).contains(term.count) else { return [] }
+        var terms = [term]
+        func add(_ text: String) { if !terms.contains(text) { terms.append(text) } }
+        if let match = term.range(of: #"(?<!\d)(?:0?[1-9]|1[0-2])\s*月\s*(?:0?[1-9]|[12]\d|3[01])\s*日"#, options: .regularExpression) {
+            let date = String(term[match])
+            let numbers = date.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+            if numbers.count == 2 {
+                add(date)
+                add("\(numbers[0])月\(numbers[1])日")
+                add("\(numbers[0]) 月 \(numbers[1]) 日")
+            }
+        }
+        return terms
+    }
 }
 
 extension ShionStore {
@@ -14,7 +33,7 @@ extension ShionStore {
     }
 
     public func endReading() {
-        readingFileId = nil; readingHighlight = nil
+        readingFileId = nil; readingHighlight = nil; readerSelection = nil; quickSourceId = nil
     }
 
     public func readBesideConversation(_ fileId: String, location: ThreadLocation? = nil) {
@@ -44,7 +63,31 @@ extension ShionStore {
         composerFocusRequest &+= 1
     }
 
-    public func prepareQuickAsk() {
+    public func quoteReading(_ file: LibraryFileItem, text: String, into draft: ShionComposerDraft) {
+        let ref = ContextAttachment(sourceExtId: "shion.reader", pillId: file.fileId, label: file.filename,
+                                    iconSymbol: "quote.opening", snapshotId: file.etag ?? file.updatedAt,
+                                    untrusted: true, contentText: String(text.prefix(12000)))
+        draft.references.removeAll { $0.source.kind == .library && $0.source.sourceId == file.fileId }
+        for item in draft.pills where item.sourceExtId == ref.sourceExtId && item.pillId == ref.pillId { draft.togglePill(item) }
+        draft.togglePill(ref)
+    }
+
+    public func useQuickSource(_ file: LibraryFileItem) {
+        guard file.fileId == quickSourceId, readingFile?.fileId == file.fileId else { return }
+        if let text = readerSelection?(), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            quoteReading(file, text: text, into: quickDraft)
+        } else if quickDraft.references.count < 12 {
+            let source = ContextSource(kind: .library, sourceId: file.fileId)
+            if !quickDraft.references.contains(where: { $0.source == source }) {
+                quickDraft.references.append(ContextReference(source: source, level: .excerpt))
+            }
+        }
+        quickSourceId = nil
+        requestQuickAskFocus()
+    }
+
+    public func prepareQuickAsk(offerReading: Bool = false) {
+        quickSourceId = offerReading && activeWorkspaceSectionId == Self.conversationSectionId ? readingFile?.fileId : nil
         // Closing the window is not a topic change. Keep unfinished work as-is, but
         // offer the previous answer as a suggestion instead of implicitly resuming it.
         guard !quickDraft.hasContent else { return }

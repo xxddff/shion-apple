@@ -204,7 +204,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             }.buttonStyle(.plain)
         }
         #endif
-        if !store.extensions.isEmpty {
+        if selectedTab != .conversation && !store.extensions.isEmpty {
             ToolbarItem(placement: .automatic) {
                 Menu {
                     ExtensionSlotControlsMenuContent(store: store) { id in
@@ -215,6 +215,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                 } label: { Label(tr("workspace.toolbar.extensions"), systemImage: "puzzlepiece.extension") }
             }
         }
+        if selectedTab != .conversation {
         ToolbarItem(placement: .automatic) {
             Menu {
                 ForEach(ShionLanguage.allCases) { opt in
@@ -222,8 +223,9 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                 }
             } label: { Label(tr("language.toolbar_accessibility"), systemImage: "globe") }
         }
+        }
         ToolbarItem(placement: .automatic) {
-            Button { store.prepareQuickAsk(); store.requestQuickAskFocus(); showQuickAskSheet = true } label: { Label(tr("workspace.toolbar.quick_ask"), systemImage: "bolt.horizontal.circle") }
+            Button { store.prepareQuickAsk(offerReading: true); store.requestQuickAskFocus(); showQuickAskSheet = true } label: { Label(tr("workspace.toolbar.quick_ask"), systemImage: "bolt.horizontal.circle") }
                 .accessibilityIdentifier("shion.quick.open")
         }
         ToolbarItem(placement: .primaryAction) {

@@ -101,9 +101,9 @@ extension ShionStore {
         } else if supportsRouting, let rest = makeRESTClient() {
             if current?.threadId.hasPrefix("pending-") == true { throw ShionRESTError.invalidResponse }
             // Only object IDs and the question go to the planner. Never send pill bodies.
-            let fileIds = (attachments?.map(\.attachmentId) ?? []) + (contextRefs ?? []).compactMap {
-                $0.source.kind == .library ? $0.source.sourceId : nil
-            }
+            var fileIds = attachments?.map(\.attachmentId) ?? []
+            for ref in contextRefs ?? [] where ref.source.kind == .library { fileIds.append(ref.source.sourceId) }
+            for pill in selected where pill.sourceExtId == "shion.reader" { fileIds.append(pill.pillId) }
             route = try await rest.resolveContext(ContextRouteRequest(
                 origin: origin, content: content, current: current?.location,
                 fileIds: fileIds.isEmpty ? nil : Array(fileIds.prefix(12)), model: primaryModel

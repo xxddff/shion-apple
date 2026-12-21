@@ -99,6 +99,8 @@ public final class ShionStore {
     public var selectedThreadId: String?
     public var composingNewDiscussion = false
     public var readingFileId: String?
+    @ObservationIgnored public var readerSelection: (@MainActor () -> String?)?
+    public var quickSourceId: String?
     public var readingHighlight: ShionReadingHighlight?
     public var previousQuickThreadId: String?
     public var composerFocusRequest = 0
@@ -437,7 +439,7 @@ public final class ShionStore {
         availableContextPills = []; emittedEnvelopes = []
         startFreshQuickAsk = false; quickDraft = ShionComposerDraft()
         composingNewDiscussion = false; pendingNewSource = nil; previousQuickThreadId = nil
-        readingFileId = nil; readingHighlight = nil
+        readingFileId = nil; readingHighlight = nil; readerSelection = nil; quickSourceId = nil
         allThreads = []; turnsByBranch = [:]; cards = []; audits = []; insights = []; libraryFiles = []
         watches = []; referenceShelf = []; extensions = []; extensionPanels = [:]; models = []
         pendingCreates = [:]; pendingPinnedThreadIds = []; pendingScratchThreadIds = []

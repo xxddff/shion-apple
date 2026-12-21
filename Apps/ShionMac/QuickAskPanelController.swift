@@ -55,13 +55,19 @@ public final class QuickAskPanelController {
     public func showPanel() {
         // Freeze extension-provided selections before Shion becomes frontmost.
         if !store.isDemoPreview { store.reloadContextPills(pluginPills: ShionPluginRegistry.shared.aggregatedContextPills()) }
-        store.prepareQuickAsk()
+        let beside = NSApp.isActive && store.readingFile != nil && NSApp.mainWindow?.isVisible == true ? NSApp.mainWindow : nil
+        store.prepareQuickAsk(offerReading: beside != nil)
         let p = ensurePanel()
         if store.activeScratchThread == nil && !store.quickDraft.hasContent { fitContent(store.previousQuickThreadId == nil ? 66 : 96) }
         refreshPanelLocalization()
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
-        if !p.isVisible, let vf = screen?.visibleFrame {
-            p.setFrameOrigin(NSPoint(x: vf.midX - p.frame.width / 2, y: max(vf.minY + 40, vf.minY + vf.height * 0.74 - p.frame.height)))
+        if !p.isVisible, let vf = (beside?.screen ?? screen)?.visibleFrame {
+            let width = min(vf.width - 30, beside.map { max(435, min($0.frame.width * 0.48 - 30, 610)) } ?? 628)
+            p.setContentSize(NSSize(width: width, height: p.frame.height))
+            let left = beside.map { $0.frame.maxX - width - 18 } ?? (vf.midX - width / 2)
+            let top = beside.map { $0.frame.maxY - 94 } ?? (vf.minY + vf.height * 0.74)
+            p.setFrameOrigin(NSPoint(x: min(vf.maxX - width - 12, max(vf.minX + 12, left)),
+                                     y: max(vf.minY + 24, min(vf.maxY - 18, top) - p.frame.height)))
         }
         NSApp.activate(ignoringOtherApps: true)
         p.makeKeyAndOrderFront(nil)

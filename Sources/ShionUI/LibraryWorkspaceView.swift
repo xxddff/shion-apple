@@ -294,12 +294,12 @@ final class NativePDFCitationCoordinator {
         lastPhrase = phrase
         view.highlightedSelections = nil
         guard let phrase, phrase.count >= 2, let document = view.document else { return }
-        let compact = phrase.replacingOccurrences(of: " ", with: "")
-        let matches = document.findString(phrase, withOptions: [.caseInsensitive, .widthInsensitive])
-        let first = matches.first ?? (phrase == compact ? nil : document.findString(compact, withOptions: .caseInsensitive).first)
-        if let first {
-            view.highlightedSelections = [first]
-            view.go(to: first)
+        for term in ShionReadingHighlight.searchTerms(phrase) {
+            if let first = document.findString(term, withOptions: [.caseInsensitive, .widthInsensitive]).first {
+                view.highlightedSelections = [first]
+                view.go(to: first)
+                break
+            }
         }
     }
 
