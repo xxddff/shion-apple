@@ -101,9 +101,9 @@ final class NativeWindowTests: XCTestCase {
                 var visited = Set<ObjectIdentifier>()
                 var values: [String] = []
                 @MainActor func inspect(_ object: Any) {
-                    guard let node = object as? any NSAccessibility,
+                    guard let node = object as? any NSAccessibilityProtocol,
                           visited.insert(ObjectIdentifier(node as AnyObject)).inserted else { return }
-                    XCTAssertNotEqual(node.accessibilityRole(), .link, "Unexpected link in settings")
+                    XCTAssertNotEqual(node.accessibilityRole()?.rawValue, "AXLink", "Unexpected link in settings")
                     if let label = node.accessibilityLabel() { values.append(label) }
                     if let value = node.accessibilityValue() as? String { values.append(value) }
                     for child in node.accessibilityChildren() ?? [] { inspect(child) }
@@ -111,8 +111,8 @@ final class NativeWindowTests: XCTestCase {
                 inspect(host)
                 XCTAssertFalse(values.contains { $0.contains("shion.example.com") })
                 if saved {
-                    XCTAssertTrue(values.contains(address), "The saved address must still be editable")
-                    XCTAssertTrue(values.contains(config.webSocketURL().absoluteString))
+                    XCTAssertTrue(values.contains(address), "Expected editable address. Values: \(values)")
+                    XCTAssertTrue(values.contains(config.webSocketURL().absoluteString), "Expected WebSocket preview. Values: \(values)")
                 } else {
                     XCTAssertFalse(values.contains { $0.hasPrefix("wss://") })
                 }
