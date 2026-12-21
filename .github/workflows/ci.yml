@@ -129,6 +129,19 @@ jobs:
           SWIFT_FILTER: ${{ needs.plan.outputs.swift_filter }}
           CAPTURE_SCREENSHOTS: ${{ needs.plan.outputs.screenshots }}
         run: bash scripts/test_swift.sh
+      - name: Show the failing XCTest stack
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          for report in sorted((pathlib.Path.home() / "Library/Logs/DiagnosticReports").glob("xctest*.ips"))[-3:]:
+              log = json.loads(report.read_text().split("\n", 1)[1])
+              print(report.name, log.get("exception", {}).get("type"))
+              for thread in log.get("threads", []):
+                  if thread.get("triggered"):
+                      for frame in thread.get("frames", [])[:18]:
+                          print(frame.get("symbol", "?"), frame.get("sourceFile", ""), frame.get("sourceLine", ""))
+          PY
       - name: Upload Mac screenshots
         if: always() && needs.plan.outputs.screenshots == 'true'
         uses: actions/upload-artifact@v6
