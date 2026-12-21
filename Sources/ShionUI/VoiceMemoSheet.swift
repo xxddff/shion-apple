@@ -2,6 +2,9 @@ import Foundation
 import SwiftUI
 import ShionKit
 import ShionProtocol
+#if os(macOS)
+import AppKit
+#endif
 
 /// Only this explicit flow creates a recording. Dictation never invokes it.
 struct VoiceMemoSheet: View {
@@ -27,7 +30,21 @@ struct VoiceMemoSheet: View {
                 .font(.system(size: 30, weight: .medium, design: .rounded)).monospacedDigit()
             Text(tr("memo.notice")).font(.callout).multilineTextAlignment(.center).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            if let error {
+                VStack(spacing: 6) {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                    #if os(macOS)
+                    if let recorded {
+                        Text(tr("memo.keep_copy")).font(.caption).foregroundStyle(.secondary)
+                        Button(tr("memo.show_recording")) {
+                            NSWorkspace.shared.activateFileViewerSelecting([recorded])
+                        }
+                        .buttonStyle(.link).accessibilityIdentifier("shion.memo.reveal")
+                    }
+                    #endif
+                }
+            }
             if uploading { ProgressView(value: progress) }
             HStack(spacing: 12) {
                 Button(tr(recorder.isRecording || recorded != nil ? "audio.discard" : "threads.cancel")) {
@@ -71,6 +88,7 @@ struct VoiceMemoSheet: View {
     private func upload(_ url: URL) {
         let generation = store.endpointGeneration
         uploading = true
+        progress = 0
         error = nil
         Task {
             defer { uploading = false }

@@ -91,7 +91,7 @@ public protocol ShionTUSUploading: Sendable {
     func uploadFile(at fileURL: URL, config: ShionEndpointConfig, mimeType: String, sourceHint: AttachmentRefSourceHint?, onProgress: (@Sendable (UploadProgress) -> Void)?) async throws -> AttachmentRef
 }
 
-/// Resumable uploader backed by `TUSKit` (`TUSClient` on `/api/v1/uploads` with App Group storage & Zero-Trust headers).
+/// One TUS client and one private staging directory per transfer.
 public struct TUSKitFileUploader: ShionTUSUploading, Sendable {
     public let storageDirectory: URL?
     public let chunkSize: Int
@@ -100,17 +100,28 @@ public struct TUSKitFileUploader: ShionTUSUploading, Sendable {
         self.storageDirectory = storageDirectory; self.chunkSize = chunkSize
     }
 
+    // Staged metadata belongs only to this request. A macOS App Group URL can
+    // exist even when the running app has no permission to write there.
+    func makeUploadDirectory() throws -> URL {
+        let files = FileManager.default
+        let parent = storageDirectory ?? files.temporaryDirectory
+        let directory = parent.appendingPathComponent("shion-upload-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try files.createDirectory(at: directory, withIntermediateDirectories: true,
+                                  attributes: [.posixPermissions: 0o700])
+        return directory
+    }
+
     public func uploadFile(at fileURL: URL, config: ShionEndpointConfig, mimeType: String, sourceHint: AttachmentRefSourceHint?, onProgress: (@Sendable (UploadProgress) -> Void)?) async throws -> AttachmentRef {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { throw ShionRESTError.fileNotFound(fileURL.path) }
         let size = ((try FileManager.default.attributesOfItem(atPath: fileURL.path))[.size] as? NSNumber)?.intValue ?? 0
         let filename = fileURL.lastPathComponent.isEmpty ? "upload.bin" : fileURL.lastPathComponent
         let sha256 = Self.computeSHA256(of: fileURL)
 
-        let dir = (storageDirectory ?? ShionEndpointConfig.sharedContainerURL().appendingPathComponent("Library/Caches/TUSUploads", isDirectory: true))
-            .appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        let client = try TUSClient(server: config.tusUploadsURL(), storageDirectory: dir, session: ShionRedirectPolicy.session(), chunkSize: chunkSize)
+        let dir = try makeUploadDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let session = ShionRedirectPolicy.session()
+        defer { session.invalidateAndCancel() }
+        let client = try TUSClient(server: config.tusUploadsURL(), storageDirectory: dir, session: session, chunkSize: chunkSize)
         var meta: [String: String] = ["filename": filename, "mimeType": mimeType]
         if let sha256 { meta["sha256"] = sha256 }
         if let sourceHint { meta["sourceHint"] = sourceHint.rawValue }
@@ -121,7 +132,6 @@ public struct TUSKitFileUploader: ShionTUSUploading, Sendable {
         defer {
             bridge.releaseClient(resetting: true)
             try? client.reset()
-            try? FileManager.default.removeItem(at: dir)
         }
         let completed: TUSDelegateBridge.UploadCompletion = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in

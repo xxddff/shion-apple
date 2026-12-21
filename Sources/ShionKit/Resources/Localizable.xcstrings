@@ -11086,6 +11086,52 @@
           }
         }
       }
+    },
+    "memo.show_recording": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Recording in Finder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在访达中显示录音"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finder で録音を表示"
+          }
+        }
+      }
+    },
+    "memo.keep_copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can retry. To keep a copy, copy the recording before closing this window."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以重试上传。如需保留录音，请在关闭窗口前复制文件。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再試行できます。録音を残すには、閉じる前にファイルをコピーしてください。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
