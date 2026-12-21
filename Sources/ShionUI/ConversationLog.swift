@@ -7,6 +7,9 @@ struct ConversationLog: View {
     let thread: ThreadSummary
     let quick: Bool
     var fork: ((String) -> Void)?
+    #if os(macOS)
+    var onContentHeight: (@MainActor (CGFloat) -> Void)?
+    #endif
     @Environment(\.shionLanguage) private var lang
     @Environment(\.colorScheme) private var scheme
     @State private var older = false
@@ -67,6 +70,13 @@ struct ConversationLog: View {
             .padding(.vertical, quick ? 10 : 24)
             .frame(maxWidth: 768, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
+            #if os(macOS)
+            // Inside the vertical scroll view this is the document's natural
+            // height, independent of the current floating window size.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { height in
+                onContentHeight?(height)
+            }
+            #endif
         }
         .sheet(item: $correction) { turn in
             MoveQuestion(store: store, origin: thread, turn: turn, quick: quick)

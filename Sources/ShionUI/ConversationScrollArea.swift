@@ -29,7 +29,9 @@ struct ConversationScrollArea<Content: View>: View {
         } else {
             ScrollViewReader { reader in
                 ScrollView {
-                    content().environment(\.pauseAnswerFollow, { following = false })
+                    content().environment(\.pauseAnswerFollow, {
+                        if turns.last?.isComplete == false { following = false }
+                    })
                     Color.clear.frame(height: 1).id(bottom)
                 }
                 .onScrollPhaseChange { _, phase, context in

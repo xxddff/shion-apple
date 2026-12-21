@@ -57,6 +57,35 @@ import XCTest
         }
     }
 
+    func testInteractivePanelMeasuresTheChartAndKeepsTheEditorVisible() async throws {
+        _ = NSApplication.shared
+        let store = ShionStore.previewStore(language: .zhHans, interactive: true)
+        let thread = try XCTUnwrap(store.selectedThread)
+        let response = try XCTUnwrap(store.activeScratchTurns.first?.orderedResponses.first)
+        guard response.orderedContent.count == 3, case let .interactive(view, _) = response.orderedContent[1] else {
+            return XCTFail("Missing preview")
+        }
+        let key = ShionInteractiveEdits.Key(
+            branch: ShionBranchKey(threadId: thread.threadId, branchId: thread.activeBranchId),
+            turn: view.viewId, model: response.modelId, after: "", index: 0, program: view.source)
+        store.interactiveEdits[key] = #"{"$n":63,"$show":"柱状图"}"#
+        let controller = QuickAskPanelController(store: store)
+        controller.showPanel()
+        defer { controller.hidePanel() }
+        let panel = try XCTUnwrap(controller.panel)
+        store.resumeQuickAsk(thread.location)
+        for _ in 0..<12 {
+            try await settle(panel)
+            if panel.frame.height > 500 { break }
+        }
+        try inspect(panel, name: "52-openui-panel")
+        XCTAssertGreaterThan(panel.frame.height, 500)
+        XCTAssertLessThan(panel.frame.height, 660)
+        let root = try XCTUnwrap(panel.contentView)
+        let editor = try XCTUnwrap(input(in: root))
+        XCTAssertTrue(root.bounds.contains(editor.convert(editor.bounds, to: root)))
+    }
+
     func testRealFloatingPanelWithInputMethodAndWrapping() async throws {
         _ = NSApplication.shared
         let store = ShionStore.previewStore(language: .zhHans)

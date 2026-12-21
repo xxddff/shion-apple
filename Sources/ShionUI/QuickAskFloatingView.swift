@@ -35,26 +35,39 @@ public struct QuickAskFloatingView: View {
         return store.threads.first { $0.threadId == id && !$0.threadId.hasPrefix("pending-") }
     }
 
+    #if os(macOS)
+    @State private var measuredAnswerHeight: CGFloat?
+
+    // Text estimates are only needed before the first layout or in an
+    // offscreen snapshot. A short text alternative can represent a tall chart.
     private var answerHeight: CGFloat {
+        if let measuredAnswerHeight, !snapshot { return measuredAnswerHeight }
         let turns = store.activeScratchTurns
         guard let last = turns.last else { return 92 }
         let length = last.orderedResponses.reduce(last.userPrompt?.count ?? 0) { $0 + $1.text.count }
         let extra = min(2, last.orderedResponses.reduce(0) { $0 + $1.uiBlocks.count }) * 220
         return min(412, CGFloat(118 + extra + (length / 36) * 23 + (turns.count > 1 ? 44 : 0)))
     }
+    #endif
 
     public var body: some View {
         VStack(spacing: 0) {
             if let thread, draft.routeQuestion == nil {
                 header(thread)
                 ReturnToDiscussion(store: store, thread: thread, quick: true)
+                #if os(macOS)
+                ConversationLog(store: store, thread: thread, quick: true, onContentHeight: { height in
+                    // Leave room for ConversationScrollArea's bottom marker.
+                    guard height.isFinite, height > 0 else { return }
+                    measuredAnswerHeight = min(528, max(92, height + 1))
+                })
+                    .id(thread.threadId + "/" + thread.activeBranchId)
+                    .frame(height: answerHeight)
+                #else
                 ConversationLog(store: store, thread: thread, quick: true)
                     .id(thread.threadId + "/" + thread.activeBranchId)
-                    #if os(macOS)
-                    .frame(height: answerHeight)
-                    #else
                     .frame(minHeight: 128)
-                    #endif
+                #endif
                 Divider()
             }
             if let error = store.lastError {

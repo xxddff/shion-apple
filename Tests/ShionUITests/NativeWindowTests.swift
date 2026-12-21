@@ -207,7 +207,7 @@ final class NativeWindowTests: XCTestCase {
                                 size: CGSize(width: 1050, height: 860), name: "50-openui-chart") { _ in }
         store.resumeQuickAsk(thread.location)
         try await windowCapture(QuickAskFloatingView(store: store).background(Color.white),
-                                size: CGSize(width: 628, height: 690), name: "51-openui-quick") { _ in }
+                                size: CGSize(width: 628, height: 594), name: "51-openui-quick") { _ in }
     }
 
     func testExpandedToolCallsUseOneLeadingColumn() async throws {
