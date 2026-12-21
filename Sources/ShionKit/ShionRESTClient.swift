@@ -305,6 +305,12 @@ public struct ShionRESTClient: Sendable {
         try await request(ThreadEntriesResponse.self, url: config.threadEntriesURL(threadId: threadId, branchId: branchId))
     }
 
+    public func fetchModelCatalog(force: Bool) async throws -> ModelCatalog {
+        let url = config.baseURL.appendingPathComponent("api/v1/models")
+            .appending(queryItems: [URLQueryItem(name: "refresh", value: force ? "true" : "false")])
+        return try await request(ModelCatalog.self, url: url)
+    }
+
     public func resolveContext(_ input: ContextRouteRequest) async throws -> ContextRoute {
         let url = config.baseURL.appendingPathComponent("api/v1/threads/resolve")
         return try await request(ContextRoute.self, url: url, method: "POST", body: input)

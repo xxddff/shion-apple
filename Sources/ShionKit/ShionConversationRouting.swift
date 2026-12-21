@@ -7,6 +7,9 @@ public struct ShionRouteQuestion: Equatable, Sendable {
     public let content: String
     public let choices: [ThreadLocation]
     let model: ModelSlotId
+    let explicitModel: Bool
+    let thinkingLevel: String?
+    let compareEfforts: [ModelEffort]?
     let comparison: [ModelSlotId]?
     let attachments: [AttachmentRef]?
     let pills: [ContextAttachment]
@@ -114,9 +117,14 @@ extension ShionStore {
             route = ContextRoute(action: .create, reason: "legacy")
         }
         guard generation == endpointGeneration else { throw CancellationError() }
+        let overrides = (compareModels ?? []).compactMap { id -> ModelEffort? in
+            guard let level = draft.thinkingByModel[id] else { return nil }
+            return ModelEffort(modelId: id, level: level)
+        }
         let question = ShionRouteQuestion(
             origin: origin, content: content, choices: route.choices ?? [],
-            model: primaryModel, comparison: compareModels, attachments: attachments,
+            model: primaryModel, explicitModel: draft.explicitModel, thinkingLevel: draft.thinkingByModel[primaryModel],
+            compareEfforts: overrides.isEmpty ? nil : overrides, comparison: compareModels, attachments: attachments,
             pills: selected, references: contextRefs, selection: draft.choice, choiceLabel: draft.choiceLabel, originalLocation: current?.location
         )
         if route.action == .clarify {
@@ -155,12 +163,19 @@ extension ShionStore {
             guard generation == endpointGeneration else { throw CancellationError() }
             try await sendPrompt(
                 threadId: target.threadId, content: message.content, branchId: target.branchId,
-                modelOverride: message.model == .auto ? nil : message.model,
+                modelOverride: message.model == .auto && !message.explicitModel ? nil : message.model,
                 compareModels: message.comparison, attachments: message.attachments,
                 contextAttachments: message.pills, contextRefs: message.references, skipRecall: route.skipRecall,
-                selection: message.originalLocation?.threadId == target.threadId && message.originalLocation?.branchId == target.branchId ? message.selection : nil
+                selection: message.originalLocation?.threadId == target.threadId && message.originalLocation?.branchId == target.branchId ? message.selection : nil,
+                thinkingLevel: message.thinkingLevel, compareEfforts: message.compareEfforts
             )
-            if quick { quickTarget = nil }
+            if quick {
+                quickTarget = nil
+                if !message.explicitModel, message.model == .auto,
+                   let t = threads.first(where: { $0.threadId == target.threadId }) {
+                    quickDraft.inheritModel(t.primaryModel ?? .auto, thinking: t.thinkingLevel)
+                }
+            }
         case .create, .aside:
             let standalone = !quick && route.action == .create
             let newSource = standalone && message.originalLocation == nil ? pendingNewSource : nil
@@ -170,7 +185,7 @@ extension ShionStore {
                 contextAttachments: message.pills, compareModels: message.comparison,
                 returnTo: route.action == .aside ? route.target : nil,
                 contextRefs: message.references, skipRecall: route.skipRecall, inWorkspace: standalone,
-                focusMain: !quick, linkedSource: newSource
+                focusMain: !quick, linkedSource: newSource, thinkingLevel: message.thinkingLevel, compareEfforts: message.compareEfforts
             )
             if newSource != nil { pendingNewSource = nil }
             if quick { startFreshQuickAsk = false }

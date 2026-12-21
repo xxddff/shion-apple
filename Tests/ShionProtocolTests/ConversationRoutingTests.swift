@@ -449,3 +449,35 @@ extension ConversationRoutingTests {
         XCTAssertTrue(store.emittedEnvelopes.isEmpty)
     }
 }
+
+extension ConversationRoutingTests {
+    @MainActor func testDiscoveredModelAndEffortAreSentOnCreateAndUpdate() async throws {
+        let store = try store { request, data in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Shion-Model-Catalog"), "1")
+            return try JSONEncoder().encode(ContextRoute(action: .resume, reason: "current_discussion", target: Self.main))
+        }
+        let id = ModelSlotId(rawValue: "pi/antigravity-acp-cli/test-future-model")
+        XCTAssertEqual(try JSONDecoder().decode(ModelSlotId.self, from: JSONEncoder().encode(id)), id)
+        store.beginDiscussion()
+        let draft = store.composerDraft(for: nil)
+        draft.chooseModel(id)
+        draft.setThinking("high", for: id)
+        draft.promptText = "最初の質問"
+        try await store.submitDraft(draft, thread: nil, quick: false)
+        let create = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadCreatePayload.self)
+        XCTAssertEqual(create.primaryModel, id)
+        XCTAssertEqual(create.thinkingLevel, "high")
+        store.focusThread(Self.main.threadId)
+        let research = try XCTUnwrap(store.selectedThread)
+        let next = store.composerDraft(for: research)
+        next.chooseModel(id)
+        next.setThinking("low", for: id)
+        next.promptText = "第二个问题"
+        try await store.submitDraft(next, thread: research, quick: false)
+        let ask = try XCTUnwrap(store.emittedEnvelopes.last).payload.decodeModel(ThreadPromptPayload.self)
+        XCTAssertEqual(ask.modelOverride, id)
+        XCTAssertEqual(ask.thinkingLevel, "low")
+        XCTAssertEqual(ask.threadId, Self.main.threadId)
+        XCTAssertEqual(ask.branchId, Self.main.branchId)
+    }
+}

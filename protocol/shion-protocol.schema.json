@@ -24,8 +24,11 @@
     },
     "ModelSlotId": {
       "type": "string",
-      "description": "An explicit slot selects a single model route. Only auto may choose another route.",
-      "enum": [
+      "description": "An explicit ID is resolved only from the active server catalog. Built-in aliases remain valid.",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^(?:[a-zA-Z0-9._-]+|pi/[a-zA-Z0-9._-]+/[a-zA-Z0-9._+:/-]+)$",
+      "x-known-values": [
         "auto",
         "gpt-codex",
         "gpt-6.3-astra",
@@ -432,6 +435,7 @@
         "model_id": { "$ref": "#/$defs/ModelSlotId" },
         "provider": { "type": "string" },
         "model": { "type": "string" },
+        "thinking_level": { "type": "string" },
         "items": { "type": "array", "items": { "$ref": "#/$defs/ContextUse" } },
         "calls": { "type": "integer" },
         "saved_subjects": { "type": "array", "items": { "type": "string" } },
@@ -503,7 +507,9 @@
         "title": { "type": "string" },
         "domain": { "$ref": "#/$defs/DomainTag" },
         "primary_model": { "$ref": "#/$defs/ModelSlotId" },
+        "thinking_level": { "type": "string" },
         "initial_prompt": { "type": "string" },
+        "compare_efforts": { "type": "array", "items": { "$ref": "#/$defs/ModelEffort" }, "maxItems": 3 },
         "in_workspace": { "type": "boolean" },
         "linked_source": { "$ref": "#/$defs/ContextSource" },
         "compare_models": { "type": "array", "items": { "$ref": "#/$defs/ModelSlotId" }, "maxItems": 3 },
@@ -530,6 +536,8 @@
         "branch_id": { "type": "string", "description": "Targets a specific fork branch in Pi's JSONL session tree; defaults to active head." },
         "content": { "type": "string" },
         "model_override": { "$ref": "#/$defs/ModelSlotId" },
+        "thinking_level": { "type": "string" },
+        "compare_efforts": { "type": "array", "items": { "$ref": "#/$defs/ModelEffort" }, "maxItems": 3 },
         "selection": { "$ref": "#/$defs/AnswerSelection" },
         "context_refs": { "type": "array", "items": { "$ref": "#/$defs/ContextReference" }, "maxItems": 12 },
         "skip_recall": { "type": "boolean" },
@@ -985,11 +993,34 @@
         "display_name": { "type": "string" },
         "provider": { "type": "string", "enum": ["openai_acp", "openai_codex", "anthropic_acp", "anthropic_api", "google_acp", "google_api", "azure_api"] },
         "available": { "type": "boolean" },
-        "quota_note": { "type": "string" }
+        "quota_note": { "type": "string" },
+        "provider_id": { "type": "string" },
+        "model_identifier": { "type": "string" },
+        "thinking_levels": { "type": "array", "items": { "type": "string" } },
+        "default_thinking": { "type": "string" }
       },
       "additionalProperties": false
     },
 
+    "ModelCatalog": {
+      "type": "object",
+      "required": ["models", "stale_sources"],
+      "properties": {
+        "models": { "type": "array", "items": { "$ref": "#/$defs/ModelSlotStatus" } },
+        "refreshed_at": { "type": "string" },
+        "stale_sources": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "ModelEffort": {
+      "type": "object",
+      "required": ["model_id", "level"],
+      "properties": {
+        "model_id": { "$ref": "#/$defs/ModelSlotId" },
+        "level": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
     "ServerWelcomePayload": {
       "type": "object",
       "required": ["presence", "pending_card_count", "active_watch_count", "models"],
@@ -1001,6 +1032,7 @@
         "insight_count": { "type": "integer", "minimum": 0 },
         "library_file_count": { "type": "integer", "minimum": 0 },
         "context_routing": { "type": "boolean" },
+        "model_catalog": { "$ref": "#/$defs/ModelCatalog" },
         "models": {
           "type": "array",
           "items": { "$ref": "#/$defs/ModelSlotStatus" }
@@ -1103,6 +1135,7 @@
         "origin_insight_id": { "type": "string" },
         "return_to": { "$ref": "#/$defs/ThreadLocation" },
         "primary_model": { "$ref": "#/$defs/ModelSlotId" },
+        "thinking_level": { "type": "string" },
         "active_branch_id": { "type": "string" },
         "branches": {
           "type": "array",

@@ -18,6 +18,22 @@ extension ShionStore {
         }
         store.turnsByBranch[ShionBranchKey(threadId: "thr-preview-1", branchId: "main")] = [f.multiModelTurn]
         store.turnsByBranch[ShionBranchKey(threadId: "thr-scratch-1", branchId: "main")] = [f.scratchTurn]
+        let available = ["low", "medium", "high"]
+        let picks = [
+            ModelSlotStatus(slotId: .auto, displayName: "Auto", provider: .googleApi, available: true,
+                            thinkingLevels: available, defaultThinking: "medium"),
+            ModelSlotStatus(slotId: .geminiApi, displayName: "Gemini Neon", provider: .googleApi, available: true,
+                            providerId: "google", modelIdentifier: "gemini-4-neon", thinkingLevels: available + ["xhigh"], defaultThinking: "medium"),
+            ModelSlotStatus(slotId: ModelSlotId(rawValue: "pi/antigravity-acp-cli/claude-opus-5-5"), displayName: "Claude Opus 5.5",
+                            provider: .googleAcp, available: true, providerId: "antigravity-acp-cli",
+                            modelIdentifier: "claude-opus-5-5", thinkingLevels: available, defaultThinking: "medium"),
+            ModelSlotStatus(slotId: ModelSlotId(rawValue: "pi/antigravity-acp-cli/claude-sonnet-5-5"), displayName: "Claude Sonnet 5.5",
+                            provider: .googleAcp, available: true, providerId: "antigravity-acp-cli",
+                            modelIdentifier: "claude-sonnet-5-5", thinkingLevels: available, defaultThinking: "medium"),
+            ModelSlotStatus(slotId: .geminiNeon, displayName: "Gemini Neon", provider: .googleAcp, available: true,
+                            providerId: "antigravity-acp-cli", modelIdentifier: "gemini-4-neon", thinkingLevels: available + ["xhigh"], defaultThinking: "medium"),
+        ]
+        store.catalog = ModelCatalog(models: picks, staleSources: [])
         store.setContextPills(f.contextPills)
         store.installStudyPreview(language.resolved(), time: now)
         store.selectedThreadId = "thr-study"

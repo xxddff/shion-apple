@@ -115,6 +115,7 @@ public struct ShionEndpointConfig: Codable, Sendable, Equatable {
         req.httpMethod = method
         if Self.hasSameOrigin(url, baseURL) || url == webSocketURL() {
             for (key, value) in authHeaders() { req.setValue(value, forHTTPHeaderField: key) }
+            req.setValue("1", forHTTPHeaderField: "X-Shion-Model-Catalog")
         }
         if let ct = contentType, !ct.isEmpty { req.setValue(ct, forHTTPHeaderField: "Content-Type") }
         return req

@@ -68,6 +68,32 @@ final class ShionIOSUITests: XCTestCase {
     }
 
     @MainActor
+    func testProviderModelAndThinkingSelection() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--shion-demo-preview", "--shion-lang", "zh-Hans"]
+        app.launch()
+        func tap(_ id: String) {
+            let item = app.buttons[id].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 12), id + " " + app.debugDescription)
+            item.tap()
+        }
+        tap("shion.model.choose")
+        tap("shion.models.choose.pi/antigravity-acp-cli/claude-opus-5-5")
+        tap("shion.models.level.high")
+        XCTAssertFalse(app.buttons["shion.models.level.xhigh"].exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Antigravity Claude with supported reasoning levels"
+        shot.lifetime = .keepAlways
+        add(shot)
+        tap("shion.models.done")
+        let current = app.buttons["shion.model.choose"].firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout: 10))
+        let title = current.value as? String ?? ""
+        XCTAssertTrue(title.contains("Opus") && title.contains("高"), title)
+    }
+
+    @MainActor
     func testDiscussionContextAndSettings() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

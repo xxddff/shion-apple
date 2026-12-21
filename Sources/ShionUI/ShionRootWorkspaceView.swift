@@ -68,6 +68,13 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             syncFromStore()
             if store.consumePendingSettingsRequest() || (store.requiresLiveConnection && !store.isConfigured) { showSettingsSheet = true }
         }
+        .task(id: store.connectionState == .connected && store.catalog != nil) {
+            guard !isSnapshot, !store.isDemoPreview, store.connectionState == .connected, store.catalog != nil else { return }
+            while !Task.isCancelled {
+                await store.refreshModelCatalog()
+                do { try await Task.sleep(for: .seconds(600)) } catch { break }
+            }
+        }
         .onChange(of: store.activeWorkspaceSectionId) { _, _ in if !isSnapshot { syncFromStore() } }
         .onChange(of: store.selectedExtensionPanelId) { _, id in if !isSnapshot { selectedDestination = id.map(ShionSidebarDestination.extensionPanel) ?? .core(store.activeWorkspaceSection) } }
         .onChange(of: selectedDestination) { _, dest in

@@ -102,7 +102,7 @@ extension ShionStore {
     public func resumeQuickAsk(_ location: ThreadLocation) {
         guard let thread = threads.first(where: { $0.threadId == location.threadId }) else { return }
         navigate(to: location, quick: true)
-        quickDraft.primaryModel = thread.primaryModel ?? .auto
+        quickDraft.inheritModel(thread.primaryModel ?? .auto, thinking: thread.thinkingLevel)
         quickDraft.clearChoice()
         quickDraft.destination = .automatic
         requestQuickAskFocus()

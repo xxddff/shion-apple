@@ -19,6 +19,8 @@ struct MessageComposer: View {
     #endif
     @AppStorage("Shion.DictationLocale") private var dictationLocale = ""
     @State private var importFile = false
+    @State private var choosingModel = false
+    @State private var choosingComparison = false
     @State private var memo = false
     @State private var sending = false
     @FocusState private var focused: Bool
@@ -31,6 +33,7 @@ struct MessageComposer: View {
     private var busy: Bool { sending || draft.resolvingRoute || draft.routeQuestion != nil }
     private var enabled: Bool {
         !busy && !draft.isUploading && !dictation.isActive && !streaming && !store.isDemoPreview &&
+        (!draft.showCompareBar || draft.compareSelection.count > 1) &&
         (!draft.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.stagedAttachments.isEmpty)
     }
     private var placeholder: String {
@@ -76,6 +79,12 @@ struct MessageComposer: View {
         .onChange(of: store.endpointGeneration) { _, _ in dictation.cancel(discard: true) }
         .onChange(of: scene) { _, value in if value == .background { dictation.stop() } }
         .onDisappear { dictation.stop() }
+        .popover(isPresented: $choosingModel, arrowEdge: .bottom) {
+            ModelChooser(store: store, draft: draft)
+        }
+        .popover(isPresented: $choosingComparison, arrowEdge: .bottom) {
+            ModelChooser(store: store, draft: draft, comparison: true)
+        }
         .sheet(isPresented: $memo) {
             VoiceMemoSheet(store: store, attachTo: draft)
                 #if os(macOS)
@@ -241,8 +250,10 @@ struct MessageComposer: View {
             }
             Divider()
             Menu(tr("desk.target")) { destinations }
-            if quick { Menu(tr("model.choose") + " · " + draft.primaryModel.shortLabel(in: lang)) { models } }
-            Button { draft.showCompareBar.toggle() } label: {
+            if quick {
+                Button { choosingModel = true } label: { Label(tr("model.choose") + " · " + modelLabel, systemImage: "cpu") }
+            }
+            Button { choosingComparison = true } label: {
                 Label(tr("threads.compare_models"), systemImage: draft.showCompareBar ? "checkmark" : "rectangle.split.3x1")
             }
         } label: { Image(systemName: "ellipsis").frame(width: 26, height: 28).contentShape(Rectangle()) }
@@ -273,47 +284,45 @@ struct MessageComposer: View {
         }
     }
 
-    private var models: some View {
-        @Bindable var draft = draft
-        return Picker(tr("model.choose"), selection: $draft.primaryModel) {
-            ForEach(ModelSlotId.interactiveCases, id: \.self) { slot in
-                Text(slot.shortLabel(in: lang)).tag(slot)
-                    .disabled(slot != .auto && !available(slot))
-            }
-        }
+    private var modelLabel: String {
+        let status = store.status(for: draft.primaryModel)
+        let label = status?.concise(lang) ?? draft.primaryModel.shortLabel(in: lang)
+        guard let level = draft.thinkingLevel, level != "auto" else { return label }
+        return label + " · " + tr("effort." + level)
     }
 
-    @ViewBuilder private var modelMenu: some View {
-        let label = draft.primaryModel.shortLabel(in: lang)
-        if snapshot {
-            Text(label).font(.caption)
-        } else {
-            Menu { models } label: {
-                HStack(spacing: 5) {
-                    Text(label).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.caption2)
-                }.padding(.vertical, 6)
-            }.deskMenu().accessibilityLabel(tr("model.choose")).accessibilityValue(label)
-                .accessibilityIdentifier("shion.model.choose")
-        }
-    }
-
-    private func available(_ slot: ModelSlotId) -> Bool {
-        store.models.isEmpty || store.models.contains { $0.slotId == slot && $0.available }
+    private var modelMenu: some View {
+        Button { choosingModel = true } label: {
+            HStack(spacing: 5) {
+                Text(modelLabel).font(.system(size: 12.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.caption2)
+            }.padding(.vertical, 6).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        .accessibilityLabel(tr("model.choose")).accessibilityValue(modelLabel)
+        .help(modelLabel).accessibilityIdentifier("shion.model.choose")
+        .disabled(busy)
     }
 
     private var comparisons: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack {
-                ForEach(ModelSlotId.comparableCases.filter(available), id: \.self) { slot in
-                    let active = draft.compareSelection.contains(slot)
-                    Button(slot.shortLabel(in: lang)) {
-                        draft.compareSelection = ShionCompareModelSelection.toggle(slot, in: draft.compareSelection)
-                    }.buttonStyle(WorkspaceButtonStyle(selected: active)).font(.caption)
-                        .foregroundStyle(active ? p.ink : Color.secondary)
+        HStack(spacing: 8) {
+            Button { choosingComparison = true } label: {
+                Label(ShionL10n.format("threads.comparing_count", draft.compareSelection.count, language: lang),
+                      systemImage: "rectangle.split.3x1")
+            }.fixedSize()
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(draft.compareSelection, id: \.self) { slot in
+                        let label = store.status(for: slot)?.concise(lang) ?? slot.shortLabel(in: lang)
+                        let effort = draft.thinkingByModel[slot] ?? "auto"
+                        chip(label + (effort == "auto" ? "" : " · " + tr("effort." + effort)), icon: "checkmark") {
+                            draft.compareSelection.removeAll { $0 == slot }
+                            draft.showCompareBar = !draft.compareSelection.isEmpty
+                        }
+                    }
                 }
-            }
-        }.fixedSize(horizontal: false, vertical: true)
+            }.fixedSize(horizontal: false, vertical: true)
+            DeskIcon(tr("threads.cancel"), "xmark") { draft.showCompareBar = false; draft.compareSelection = [] }
+        }.font(.caption).foregroundStyle(p.ink)
     }
 
     private var language: Locale {

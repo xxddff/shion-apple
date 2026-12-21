@@ -72,18 +72,23 @@ public enum DomainTag: String, Codable, Sendable, Equatable, CaseIterable {
     case general = "general"
 }
 
-/// An explicit slot selects a single model route. Only auto may choose another route.
-public enum ModelSlotId: String, Codable, Sendable, Equatable, CaseIterable {
-    case auto = "auto"
-    case gptCodex = "gpt-codex"
-    case gpt63Astra = "gpt-6.3-astra"
-    case geminiApi = "gemini-api"
-    case claudeOpus = "claude-opus"
-    case claudeSonnet = "claude-sonnet"
-    case geminiNeon = "gemini-neon"
-    case geminiCarbon = "gemini-carbon"
-    case geminiHydrogen = "gemini-hydrogen"
-    case azureTriage = "azure-triage"
+/// An explicit ID is resolved only from the active server catalog. Built-in aliases remain valid.
+public struct ModelSlotId: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+    public static let auto = Self(rawValue: "auto")
+    public static let gptCodex = Self(rawValue: "gpt-codex")
+    public static let gpt63Astra = Self(rawValue: "gpt-6.3-astra")
+    public static let geminiApi = Self(rawValue: "gemini-api")
+    public static let claudeOpus = Self(rawValue: "claude-opus")
+    public static let claudeSonnet = Self(rawValue: "claude-sonnet")
+    public static let geminiNeon = Self(rawValue: "gemini-neon")
+    public static let geminiCarbon = Self(rawValue: "gemini-carbon")
+    public static let geminiHydrogen = Self(rawValue: "gemini-hydrogen")
+    public static let azureTriage = Self(rawValue: "azure-triage")
+    public static let allCases: [Self] = [.auto, .gptCodex, .gpt63Astra, .geminiApi, .claudeOpus, .claudeSonnet, .geminiNeon, .geminiCarbon, .geminiHydrogen, .azureTriage]
 }
 
 /// Autonomy classification for incoming events (all pending tasks/decisions route directly to OmniFocus #Shion).
@@ -824,6 +829,7 @@ public struct ContextReceipt: Codable, Sendable, Equatable {
     public let modelId: ModelSlotId
     public let provider: String
     public let model: String
+    public let thinkingLevel: String?
     public let items: [ContextUse]
     public let calls: Int
     public let savedSubjects: [String]?
@@ -833,11 +839,12 @@ public struct ContextReceipt: Codable, Sendable, Equatable {
     public let elapsedMs: Int?
     public let recallUnavailable: Bool?
 
-    public init(turnId: String, modelId: ModelSlotId, provider: String, model: String, items: [ContextUse], calls: Int, savedSubjects: [String]? = nil, inputTokens: Int? = nil, cacheReadTokens: Int? = nil, outputTokens: Int? = nil, elapsedMs: Int? = nil, recallUnavailable: Bool? = nil) {
+    public init(turnId: String, modelId: ModelSlotId, provider: String, model: String, thinkingLevel: String? = nil, items: [ContextUse], calls: Int, savedSubjects: [String]? = nil, inputTokens: Int? = nil, cacheReadTokens: Int? = nil, outputTokens: Int? = nil, elapsedMs: Int? = nil, recallUnavailable: Bool? = nil) {
         self.turnId = turnId
         self.modelId = modelId
         self.provider = provider
         self.model = model
+        self.thinkingLevel = thinkingLevel
         self.items = items
         self.calls = calls
         self.savedSubjects = savedSubjects
@@ -853,6 +860,7 @@ public struct ContextReceipt: Codable, Sendable, Equatable {
         case modelId = "model_id"
         case provider = "provider"
         case model = "model"
+        case thinkingLevel = "thinking_level"
         case items = "items"
         case calls = "calls"
         case savedSubjects = "saved_subjects"
@@ -990,7 +998,9 @@ public struct ThreadCreatePayload: Codable, Sendable, Equatable {
     public let title: String?
     public let domain: DomainTag?
     public let primaryModel: ModelSlotId?
+    public let thinkingLevel: String?
     public let initialPrompt: String?
+    public let compareEfforts: [ModelEffort]?
     public let inWorkspace: Bool?
     public let linkedSource: ContextSource?
     public let compareModels: [ModelSlotId]?
@@ -1000,12 +1010,14 @@ public struct ThreadCreatePayload: Codable, Sendable, Equatable {
     public let attachments: [AttachmentRef]?
     public let contextAttachments: [ContextAttachment]?
 
-    public init(mode: ThreadCreatePayloadMode, title: String? = nil, domain: DomainTag? = nil, primaryModel: ModelSlotId? = nil, initialPrompt: String? = nil, inWorkspace: Bool? = nil, linkedSource: ContextSource? = nil, compareModels: [ModelSlotId]? = nil, returnTo: ThreadLocation? = nil, contextRefs: [ContextReference]? = nil, skipRecall: Bool? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil) {
+    public init(mode: ThreadCreatePayloadMode, title: String? = nil, domain: DomainTag? = nil, primaryModel: ModelSlotId? = nil, thinkingLevel: String? = nil, initialPrompt: String? = nil, compareEfforts: [ModelEffort]? = nil, inWorkspace: Bool? = nil, linkedSource: ContextSource? = nil, compareModels: [ModelSlotId]? = nil, returnTo: ThreadLocation? = nil, contextRefs: [ContextReference]? = nil, skipRecall: Bool? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil) {
         self.mode = mode
         self.title = title
         self.domain = domain
         self.primaryModel = primaryModel
+        self.thinkingLevel = thinkingLevel
         self.initialPrompt = initialPrompt
+        self.compareEfforts = compareEfforts
         self.inWorkspace = inWorkspace
         self.linkedSource = linkedSource
         self.compareModels = compareModels
@@ -1021,7 +1033,9 @@ public struct ThreadCreatePayload: Codable, Sendable, Equatable {
         case title = "title"
         case domain = "domain"
         case primaryModel = "primary_model"
+        case thinkingLevel = "thinking_level"
         case initialPrompt = "initial_prompt"
+        case compareEfforts = "compare_efforts"
         case inWorkspace = "in_workspace"
         case linkedSource = "linked_source"
         case compareModels = "compare_models"
@@ -1039,6 +1053,8 @@ public struct ThreadPromptPayload: Codable, Sendable, Equatable {
     public let branchId: String?
     public let content: String
     public let modelOverride: ModelSlotId?
+    public let thinkingLevel: String?
+    public let compareEfforts: [ModelEffort]?
     public let selection: AnswerSelection?
     public let contextRefs: [ContextReference]?
     public let skipRecall: Bool?
@@ -1047,11 +1063,13 @@ public struct ThreadPromptPayload: Codable, Sendable, Equatable {
     public let attachments: [AttachmentRef]?
     public let contextAttachments: [ContextAttachment]?
 
-    public init(threadId: String, branchId: String? = nil, content: String, modelOverride: ModelSlotId? = nil, selection: AnswerSelection? = nil, contextRefs: [ContextReference]? = nil, skipRecall: Bool? = nil, compareModels: [ModelSlotId]? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil) {
+    public init(threadId: String, branchId: String? = nil, content: String, modelOverride: ModelSlotId? = nil, thinkingLevel: String? = nil, compareEfforts: [ModelEffort]? = nil, selection: AnswerSelection? = nil, contextRefs: [ContextReference]? = nil, skipRecall: Bool? = nil, compareModels: [ModelSlotId]? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil) {
         self.threadId = threadId
         self.branchId = branchId
         self.content = content
         self.modelOverride = modelOverride
+        self.thinkingLevel = thinkingLevel
+        self.compareEfforts = compareEfforts
         self.selection = selection
         self.contextRefs = contextRefs
         self.skipRecall = skipRecall
@@ -1065,6 +1083,8 @@ public struct ThreadPromptPayload: Codable, Sendable, Equatable {
         case branchId = "branch_id"
         case content = "content"
         case modelOverride = "model_override"
+        case thinkingLevel = "thinking_level"
+        case compareEfforts = "compare_efforts"
         case selection = "selection"
         case contextRefs = "context_refs"
         case skipRecall = "skip_recall"
@@ -1799,13 +1819,21 @@ public struct ModelSlotStatus: Codable, Sendable, Equatable {
     public let provider: ModelSlotStatusProvider
     public let available: Bool
     public let quotaNote: String?
+    public let providerId: String?
+    public let modelIdentifier: String?
+    public let thinkingLevels: [String]?
+    public let defaultThinking: String?
 
-    public init(slotId: ModelSlotId, displayName: String, provider: ModelSlotStatusProvider, available: Bool, quotaNote: String? = nil) {
+    public init(slotId: ModelSlotId, displayName: String, provider: ModelSlotStatusProvider, available: Bool, quotaNote: String? = nil, providerId: String? = nil, modelIdentifier: String? = nil, thinkingLevels: [String]? = nil, defaultThinking: String? = nil) {
         self.slotId = slotId
         self.displayName = displayName
         self.provider = provider
         self.available = available
         self.quotaNote = quotaNote
+        self.providerId = providerId
+        self.modelIdentifier = modelIdentifier
+        self.thinkingLevels = thinkingLevels
+        self.defaultThinking = defaultThinking
     }
 
     public enum CodingKeys: String, CodingKey {
@@ -1814,6 +1842,43 @@ public struct ModelSlotStatus: Codable, Sendable, Equatable {
         case provider = "provider"
         case available = "available"
         case quotaNote = "quota_note"
+        case providerId = "provider_id"
+        case modelIdentifier = "model_identifier"
+        case thinkingLevels = "thinking_levels"
+        case defaultThinking = "default_thinking"
+    }
+}
+
+public struct ModelCatalog: Codable, Sendable, Equatable {
+    public let models: [ModelSlotStatus]
+    public let refreshedAt: String?
+    public let staleSources: [String]
+
+    public init(models: [ModelSlotStatus], refreshedAt: String? = nil, staleSources: [String]) {
+        self.models = models
+        self.refreshedAt = refreshedAt
+        self.staleSources = staleSources
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case models = "models"
+        case refreshedAt = "refreshed_at"
+        case staleSources = "stale_sources"
+    }
+}
+
+public struct ModelEffort: Codable, Sendable, Equatable {
+    public let modelId: ModelSlotId
+    public let level: String
+
+    public init(modelId: ModelSlotId, level: String) {
+        self.modelId = modelId
+        self.level = level
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case modelId = "model_id"
+        case level = "level"
     }
 }
 
@@ -1825,10 +1890,11 @@ public struct ServerWelcomePayload: Codable, Sendable, Equatable {
     public let insightCount: Int?
     public let libraryFileCount: Int?
     public let contextRouting: Bool?
+    public let modelCatalog: ModelCatalog?
     public let models: [ModelSlotStatus]
     public let extensions: [LoadedExtensionCapability]?
 
-    public init(presence: ShionPresenceState, pendingCardCount: Int, activeWatchCount: Int, recentUndoableCount: Int? = nil, insightCount: Int? = nil, libraryFileCount: Int? = nil, contextRouting: Bool? = nil, models: [ModelSlotStatus], extensions: [LoadedExtensionCapability]? = nil) {
+    public init(presence: ShionPresenceState, pendingCardCount: Int, activeWatchCount: Int, recentUndoableCount: Int? = nil, insightCount: Int? = nil, libraryFileCount: Int? = nil, contextRouting: Bool? = nil, modelCatalog: ModelCatalog? = nil, models: [ModelSlotStatus], extensions: [LoadedExtensionCapability]? = nil) {
         self.presence = presence
         self.pendingCardCount = pendingCardCount
         self.activeWatchCount = activeWatchCount
@@ -1836,6 +1902,7 @@ public struct ServerWelcomePayload: Codable, Sendable, Equatable {
         self.insightCount = insightCount
         self.libraryFileCount = libraryFileCount
         self.contextRouting = contextRouting
+        self.modelCatalog = modelCatalog
         self.models = models
         self.extensions = extensions
     }
@@ -1848,6 +1915,7 @@ public struct ServerWelcomePayload: Codable, Sendable, Equatable {
         case insightCount = "insight_count"
         case libraryFileCount = "library_file_count"
         case contextRouting = "context_routing"
+        case modelCatalog = "model_catalog"
         case models = "models"
         case extensions = "extensions"
     }
@@ -2001,13 +2069,14 @@ public struct ThreadSummary: Codable, Sendable, Equatable {
     public let originInsightId: String?
     public let returnTo: ThreadLocation?
     public let primaryModel: ModelSlotId?
+    public let thinkingLevel: String?
     public let activeBranchId: String
     public let branches: [ThreadBranchInfo]?
     public let autoArchiveAt: String?
     public let updatedAt: String
     public let archived: Bool?
 
-    public init(threadId: String, mode: ThreadSummaryMode, title: String, domain: DomainTag, pinnedConsensusSummary: String? = nil, inWorkspace: Bool? = nil, originCardId: String? = nil, originInsightId: String? = nil, returnTo: ThreadLocation? = nil, primaryModel: ModelSlotId? = nil, activeBranchId: String, branches: [ThreadBranchInfo]? = nil, autoArchiveAt: String? = nil, updatedAt: String, archived: Bool? = nil) {
+    public init(threadId: String, mode: ThreadSummaryMode, title: String, domain: DomainTag, pinnedConsensusSummary: String? = nil, inWorkspace: Bool? = nil, originCardId: String? = nil, originInsightId: String? = nil, returnTo: ThreadLocation? = nil, primaryModel: ModelSlotId? = nil, thinkingLevel: String? = nil, activeBranchId: String, branches: [ThreadBranchInfo]? = nil, autoArchiveAt: String? = nil, updatedAt: String, archived: Bool? = nil) {
         self.threadId = threadId
         self.mode = mode
         self.title = title
@@ -2018,6 +2087,7 @@ public struct ThreadSummary: Codable, Sendable, Equatable {
         self.originInsightId = originInsightId
         self.returnTo = returnTo
         self.primaryModel = primaryModel
+        self.thinkingLevel = thinkingLevel
         self.activeBranchId = activeBranchId
         self.branches = branches
         self.autoArchiveAt = autoArchiveAt
@@ -2036,6 +2106,7 @@ public struct ThreadSummary: Codable, Sendable, Equatable {
         case originInsightId = "origin_insight_id"
         case returnTo = "return_to"
         case primaryModel = "primary_model"
+        case thinkingLevel = "thinking_level"
         case activeBranchId = "active_branch_id"
         case branches = "branches"
         case autoArchiveAt = "auto_archive_at"

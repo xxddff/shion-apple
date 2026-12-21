@@ -103,6 +103,17 @@ final class NativeWindowTests: XCTestCase {
         }
     }
 
+    func testProviderPickerUsesTheSelectedModelsEffortRange() async throws {
+        let store = ShionStore.previewStore(language: .zhHans)
+        let draft = store.composerDraft(for: store.selectedThread)
+        let opus = try XCTUnwrap(store.availableModels.first { $0.modelIdentifier == "claude-opus-5-5" })
+        draft.chooseModel(opus.slotId)
+        draft.setThinking("high", for: opus.slotId)
+        XCTAssertEqual(store.status(for: draft.primaryModel)?.efforts, ["low", "medium", "high"])
+        try await windowCapture(ModelChooser(store: store, draft: draft), size: CGSize(width: 384, height: 520),
+                                name: "42-models") { _ in }
+    }
+
     func testExpandedToolCallsUseOneLeadingColumn() async throws {
         let calls = [ShionToolActivity(id: "1", toolName: "shion_lookup_fact", isRunning: false),
                      ShionToolActivity(id: "2", toolName: "shion_search_memory_and_library", isRunning: false),

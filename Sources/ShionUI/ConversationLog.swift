@@ -172,7 +172,10 @@ private struct ConversationAnswerView: View {
                 HStack(spacing: 7) {
                     ShionMark(size: 22)
                     Text("Shion").font(.system(size: 14, weight: .semibold))
-                    Text(response.modelId.shortLabel(in: lang)).font(.caption).foregroundStyle(.secondary)
+                    let level = turn.contextReceipts.first { $0.modelId == response.modelId }?.thinkingLevel
+                    let name = store.status(for: response.modelId)?.concise(lang) ?? response.modelId.shortLabel(in: lang)
+                    Text(name + (level.map { " · " + ShionL10n.string("effort." + $0, language: lang) } ?? ""))
+                        .lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary)
                     if response.isStreaming { ProgressView().controlSize(.mini) }
                     Spacer()
                     if let entry = response.entryId, let fork {

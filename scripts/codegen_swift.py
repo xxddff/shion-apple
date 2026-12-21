@@ -170,7 +170,23 @@ class SwiftCodegen:
         for name, node in self.defs.items():
             if "const" in node:
                 continue
-            if "enum" in node and node.get("type") == "string":
+            if "x-known-values" in node and node.get("type") == "string":
+                # Server-provided identifiers are open-ended. Keep the original
+                # constants source-compatible and encode as a single string.
+                constants = [(escape_ident(to_camel(v)), json.dumps(v)) for v in node["x-known-values"]]
+                self.emitted_names.add(name)
+                self.emitted_blocks.append("\n".join([
+                    "/// " + node.get("description", ""),
+                    f"public struct {name}: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {{",
+                    "    public let rawValue: String",
+                    "    public init(rawValue: String) { self.rawValue = rawValue }",
+                    "    public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }",
+                    "    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }",
+                    *[f"    public static let {key} = Self(rawValue: {raw})" for key, raw in constants],
+                    "    public static let allCases: [Self] = [" + ", ".join("." + key for key, _ in constants) + "]",
+                    "}"
+                ]))
+            elif "enum" in node and node.get("type") == "string":
                 self.emit_string_enum(name, node["enum"], node.get("description"))
             elif node.get("type") == "object" and "properties" in node:
                 self.emit_struct(name, node)

@@ -222,9 +222,12 @@ public struct ShionModelPicker: View {
     }
 
     @ViewBuilder private var choices: some View {
-        ForEach(ModelSlotId.interactiveCases, id: \.self) { slot in
-            Text(slot.shortLabel(in: lang)).tag(slot)
-                .disabled(!models.isEmpty && !models.contains { $0.slotId == slot && $0.available })
+        if models.isEmpty {
+            Text(ModelSlotId.auto.shortLabel(in: lang)).tag(ModelSlotId.auto)
+        } else {
+            ForEach(models.filter(\.available), id: \.slotId) { item in
+                Text(item.displayName).tag(item.slotId)
+            }
         }
     }
 }
@@ -243,10 +246,9 @@ extension ModelSlotId {
         case .geminiApi: "Gemini Neon API"
         case .geminiNeon: "Gemini Neon ACP"; case .geminiCarbon: "Gemini Carbon"; case .geminiHydrogen: "Gemini Hydrogen"
         case .azureTriage: ShionL10n.string("model.azure_triage", language: lang)
+        default: rawValue.split(separator: "/").last.map(String.init) ?? rawValue
         }
     }
-    public static var interactiveCases: [ModelSlotId] { [.auto, .claudeOpus, .claudeSonnet, .gptCodex, .gpt63Astra, .geminiApi, .geminiNeon, .geminiCarbon, .geminiHydrogen] }
-    public static var comparableCases: [ModelSlotId] { [.claudeOpus, .claudeSonnet, .gptCodex, .gpt63Astra, .geminiApi, .geminiNeon, .geminiCarbon] }
 }
 
 extension ShionPresenceState {
