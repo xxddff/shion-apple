@@ -11,40 +11,65 @@ public struct InsightsWorkspaceView: View {
     @State private var selectedKindFilter: InsightItemKind?
     @State private var draftNote = ""
 
-    public init(store: ShionStore) { self.store = store }
+    @Environment(\.colorScheme) private var scheme
+    @State private var search = ""
+    public init(store: ShionStore, search: String = "") {
+        self.store = store
+        _search = State(initialValue: search)
+    }
     private func tr(_ key: String) -> String { ShionL10n.string(key, language: lang) }
 
     private var filteredInsights: [InsightItem] {
-        selectedKindFilter.map { kind in store.insights.filter { $0.kind == kind } } ?? store.insights
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return store.insights.filter { item in
+            (selectedKindFilter == nil || selectedKindFilter == item.kind) &&
+            (term.isEmpty || item.title.localizedCaseInsensitiveContains(term) || item.summary.localizedCaseInsensitiveContains(term))
+        }
     }
 
     private var activeInsight: InsightItem? {
         store.selectedInsightId.flatMap { id in filteredInsights.first { $0.insightId == id } } ?? filteredInsights.first
     }
 
-    public var body: some View {
+    private var toolbar: some View {
         VStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    Button { selectedKindFilter = nil } label: {
-                        Text(ShionL10n.format("insights.filter.all", store.insights.count, language: lang))
-                            .font(.caption.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 5).shionGlassPill(isActive: selectedKindFilter == nil)
-                    }.buttonStyle(.plain)
-                    ForEach(InsightItemKind.allCases, id: \.self) { kind in
-                        let c = store.insights.filter { $0.kind == kind }.count
-                        Button { selectedKindFilter = kind } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: kind.symbolName).font(.caption2).foregroundStyle(kind.tintColor)
-                                Text("\(kind.displayTitle(in: lang)) (\(c))").font(.caption.weight(.semibold))
-                            }.padding(.horizontal, 10).padding(.vertical, 5).shionGlassPill(isActive: selectedKindFilter == kind)
-                        }.buttonStyle(.plain)
-                    }
-                }.padding(.horizontal, 16).padding(.vertical, 10)
+            HStack(spacing: 12) {
+                #if os(macOS)
+                Text(tr("workspace.section.insights")).font(.system(size: 16, weight: .semibold))
+                Spacer(minLength: 0)
+                #endif
+                CollectionSearch(placeholder: tr("insights.search"), query: $search)
+                    #if os(macOS)
+                    .frame(maxWidth: 340)
+                    #endif
+            }.padding(.horizontal, 20).padding(.vertical, 12)
+            CollectionFilters {
+                CollectionFilter(title: tr("collection.all"), count: store.insights.isEmpty ? nil : store.insights.count,
+                                 selected: selectedKindFilter == nil) { selectedKindFilter = nil }
+                ForEach(InsightItemKind.allCases, id: \.self) { kind in
+                    let count = store.insights.filter { $0.kind == kind }.count
+                    CollectionFilter(title: kind.displayTitle(in: lang), symbol: kind.symbolName,
+                                     count: store.insights.isEmpty ? nil : count,
+                                     selected: selectedKindFilter == kind) { selectedKindFilter = kind }
+                }
             }
-            Divider()
+        }
+    }
 
+    public var body: some View {
+        CollectionPage {
+            toolbar
+        } results: {
             if filteredInsights.isEmpty {
-                ContentUnavailableView(tr("insights.empty_title"), systemImage: "lightbulb.max", description: Text(tr("insights.empty_desc")))
+                if store.insights.isEmpty {
+                    CollectionPlaceholder(symbol: "lightbulb", title: tr("insights.empty_title"),
+                        subtitle: tr("insights.empty_desc"), actionTitle: tr("library.open")) { store.focusLibrary() }
+                } else {
+                    CollectionPlaceholder(symbol: "magnifyingglass", title: tr("collection.noMatches"),
+                        subtitle: tr("collection.narrowed"), actionTitle: tr("collection.clear")) {
+                            selectedKindFilter = nil; search = ""
+                        }
+                }
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 0) {
@@ -54,9 +79,9 @@ public struct InsightsWorkspaceView: View {
                                     Button { store.selectedInsightId = item.insightId } label: { insightRow(item, isSelected: item.insightId == activeInsight?.insightId) }.buttonStyle(.plain)
                                 }
                             }.padding(12)
-                        }.frame(width: 310)
+                        }.frame(width: 275)
                         Divider()
-                        if let insight = activeInsight { ShionScrollArea { insightDetailContent(insight).padding(20) } }
+                        if let insight = activeInsight { ShionScrollArea { insightDetailContent(insight).padding(20) }.frame(minWidth: 370) }
                     }
                     ShionScrollArea {
                         VStack(alignment: .leading, spacing: 14) {
@@ -76,17 +101,17 @@ public struct InsightsWorkspaceView: View {
     private func insightRow(_ item: InsightItem, isSelected: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Image(systemName: item.kind.symbolName).font(.caption).foregroundStyle(isSelected ? .white : item.kind.tintColor)
-                Text(item.kind.displayTitle(in: lang)).font(.caption2.weight(.bold)).foregroundStyle(isSelected ? .white.opacity(0.9) : item.kind.tintColor)
+                Image(systemName: item.kind.symbolName).font(.caption).foregroundStyle(isSelected ? WorkspacePalette(scheme).ink : item.kind.tintColor)
+                Text(item.kind.displayTitle(in: lang)).font(.caption2.weight(.bold)).foregroundStyle(isSelected ? WorkspacePalette(scheme).ink : item.kind.tintColor)
                 Spacer()
-                if item.pinned == true { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(isSelected ? .white : .orange) }
-                Text(item.status.displayTitle(in: lang)).font(.caption2).foregroundStyle(isSelected ? .white.opacity(0.85) : .secondary)
+                if item.pinned == true { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Color.orange) }
+                Text(item.status.displayTitle(in: lang)).font(.caption2).foregroundStyle(Color.secondary)
             }
-            Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(isSelected ? .white : .primary).lineLimit(2)
-            Text(item.summary).font(.caption).foregroundStyle(isSelected ? .white.opacity(0.85) : .secondary).lineLimit(2)
+            Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(isSelected ? WorkspacePalette(scheme).ink : Color.primary).lineLimit(2)
+            Text(item.summary).font(.caption).foregroundStyle(Color.secondary).lineLimit(2)
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(isSelected ? Color.accentColor : ShionTheme.cardSurface, in: RoundedRectangle(cornerRadius: 10))
+        .background(isSelected ? WorkspacePalette(scheme).mist : Color.clear, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func insightDetailContent(_ insight: InsightItem) -> some View {

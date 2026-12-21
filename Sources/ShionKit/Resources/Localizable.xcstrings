@@ -1778,19 +1778,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shion can surface research questions and ideas from the notes and recordings you share."
+            "value": "Questions and ideas from your notes and recordings will appear here."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shion 可以从你提供的笔记和录音中提炼研究问题与想法。"
+            "value": "Shion 从笔记和录音中整理出的问题和想法会显示在这里。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "共有したノートや録音から、研究上の疑問やアイデアを整理できます。"
+            "value": "ノートや録音から整理した疑問やアイデアがここに表示されます。"
           }
         }
       }
@@ -1801,19 +1801,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No Distilled Insights Yet"
+            "value": "No insights yet"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "暂无提炼洞见"
+            "value": "还没有洞见"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "抽出されたインサイトはありません"
+            "value": "インサイトはまだありません"
           }
         }
       }
@@ -2353,19 +2353,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Upload lecture recordings, PDFs, handbooks, or slides via TUS resumable upload or WebDAV."
+            "value": "Bring in a paper, a recording or a note to discuss it alongside the original."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "通过 TUS 断点续传或 WebDAV 上传课堂录音、PDF 文献、培养手册或表格。"
+            "value": "添加论文、录音或笔记后，就能在这里打开原文，接着讨论。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "TUS レジューム送信または WebDAV で講義録音、PDF、便覧、スライドを追加できます。"
+            "value": "論文や録音、メモを追加すると、元の資料を開きながら会話できます。"
           }
         }
       }
@@ -2376,19 +2376,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No Files in VPS Library"
+            "value": "No sources yet"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件知识库为空"
+            "value": "还没有资料"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ファイル書庫は空です"
+            "value": "資料はまだありません"
           }
         }
       }
@@ -2675,19 +2675,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Search PDFs, recordings, transcripts, slides…"
+            "value": "Search files and transcripts"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "检索 PDF、组会录音、转录文本与表格…"
+            "value": "搜索资料和转写内容"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "PDF・録音・文字起こし・資料を検索…"
+            "value": "資料や文字起こしを検索"
           }
         }
       }
@@ -2882,19 +2882,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Upload to VPS"
+            "value": "Upload"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "上传至知识库"
+            "value": "上传文件"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "書庫へアップロード"
+            "value": "アップロード"
           }
         }
       }
@@ -10462,6 +10462,167 @@
           "stringUnit": {
             "state": "translated",
             "value": "一時的な参照は回答後に解除されます。関連付けは移動用です。"
+          }
+        }
+      }
+    },
+    "library.choose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择文件"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルを選択"
+          }
+        }
+      }
+    },
+    "library.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open library"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开资料库"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ライブラリを開く"
+          }
+        }
+      }
+    },
+    "insights.search": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search insights"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索问题与洞见"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "インサイトを検索"
+          }
+        }
+      }
+    },
+    "collection.noMatches": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching results"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配结果"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一致する項目がありません"
+          }
+        }
+      }
+    },
+    "collection.narrowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try a different search or clear the filters."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "换个关键词，或清除筛选查看全部内容。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "検索語を変更するか、絞り込みを解除してください。"
+          }
+        }
+      }
+    },
+    "collection.clear": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear filters"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除筛选"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "絞り込みを解除"
+          }
+        }
+      }
+    },
+    "collection.all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて"
           }
         }
       }

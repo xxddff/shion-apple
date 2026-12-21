@@ -145,12 +145,6 @@ struct MessageComposer: View {
             MacMessageInput(text: $draft.promptText, placeholder: placeholder, compact: quick,
                             enabled: !busy && !dictation.isActive, focus: focusSignal, submit: submit)
                 .frame(maxWidth: .infinity)
-                .background(alignment: .topLeading) {
-                    if draft.promptText.isEmpty {
-                        Text(placeholder).font(.system(size: quick ? 17 : 15)).foregroundStyle(.secondary)
-                            .padding(.top, 4).allowsHitTesting(false)
-                    }
-                }
                 .accessibilityIdentifier(quick ? "shion.quick.input" : "shion.discussion.input")
             #else
             Group {

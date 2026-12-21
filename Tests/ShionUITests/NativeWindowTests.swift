@@ -48,6 +48,77 @@ final class NativeWindowTests: XCTestCase {
         return nil
     }
 
+    private func windowCapture<V: View>(_ root: V, size: NSSize, name: String, inspect: (NSView) async throws -> Void) async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        let host = NSHostingView(rootView: root.environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans).environment(\.colorScheme, .light))
+        host.sizingOptions = []
+        window.contentView = host
+        window.setContentSize(size)
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.close() }
+        try await Task.sleep(for: .milliseconds(260))
+        host.layoutSubtreeIfNeeded()
+        try await inspect(host)
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        if name.hasPrefix("collection-") {
+            // Search and filters must remain at the top even with no rows. The
+            // original bug rendered the upper third as a completely empty area.
+            let cg = try XCTUnwrap(bitmap.cgImage)
+            let h = Int(100 * CGFloat(cg.height) / size.height)
+            let strip = try XCTUnwrap(cg.cropping(to: CGRect(x: 0, y: 0, width: cg.width, height: h)))
+            var bytes = [UInt8](repeating: 255, count: cg.width * h)
+            let darkPixels = bytes.withUnsafeMutableBytes { raw -> Int in
+                guard let context = CGContext(data: raw.baseAddress, width: cg.width, height: h, bitsPerComponent: 8,
+                                              bytesPerRow: cg.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { return 0 }
+                context.draw(strip, in: CGRect(x: 0, y: 0, width: cg.width, height: h))
+                return raw.filter { $0 < 150 }.count
+            }
+            XCTAssertGreaterThan(darkPixels, 100, "Missing top toolbar in " + name)
+        }
+        if let dir = ProcessInfo.processInfo.environment["SHION_RENDER_SNAPSHOTS_DIR"], !dir.isEmpty {
+            let path = URL(fileURLWithPath: dir, isDirectory: true)
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: path.appendingPathComponent(name + ".png"))
+        }
+    }
+
+    func testLibraryAndInsightsKeepTheirHeadersWithAndWithoutResults() async throws {
+        let empty = ShionStore(keychainStore: .inMemory())
+        let loaded = ShionStore.previewStore(language: .zhHans)
+        let viewport = NSSize(width: 845, height: 696)
+        for (index, store) in [empty, loaded, loaded].enumerated() {
+            let query = index == 2 ? "No such item" : ""
+            let label = ["empty", "loaded", "no-matches"][index]
+            try await windowCapture(LibraryWorkspaceView(store: store, search: query), size: viewport,
+                                    name: "collection-library-" + label) { _ in }
+            try await windowCapture(InsightsWorkspaceView(store: store, search: query), size: viewport,
+                                    name: "collection-insights-" + label) { _ in }
+        }
+    }
+
+    func testMainEditorDoesNotPaintHintUnderPinyin() async throws {
+        let store = ShionStore.previewStore(language: .zhHans)
+        let root = ShionRootWorkspaceView(store: store)
+        try await windowCapture(root, size: CGSize(width: 1040, height: 690), name: "41-main-pinyin") { host in
+            let editor = try XCTUnwrap(self.firstEditor(host) as? MacMessageInput.Editor)
+            host.window?.makeFirstResponder(editor)
+            XCTAssertTrue(editor.showsHint)
+            editor.setMarkedText("a", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertTrue(editor.hasMarkedText())
+            XCTAssertFalse(editor.showsHint)
+            XCTAssertEqual(editor.string, "a")
+            XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+        }
+    }
+
     func testAppKitWorkspaceAndFloatingEditor() async throws {
         let store = ShionStore.previewStore(language: .zhHans)
         try await testHost(ShionRootWorkspaceView(store: store), size: CGSize(width: 1050, height: 735), name: "25-live-workspace")

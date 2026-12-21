@@ -12,7 +12,99 @@ struct MacMessageInput: NSViewRepresentable {
     let focus: Int
     let submit: () -> Void
 
+    static let minimumHeight: CGFloat = 33
+    static let maximumHeight: CGFloat = 154
+    static let padding: CGFloat = 4
+
+    /// A separate TextKit layout stack lets SwiftUI ask for ideal sizes at several
+    /// widths without touching the actual editor, its undo stack, or its marked text.
+    @MainActor final class Measurements {
+        let storage = NSTextStorage()
+        let manager = NSLayoutManager()
+        let box = NSTextContainer(size: .zero)
+        private var font: NSFont?
+
+        init() {
+            box.lineFragmentPadding = 0
+            manager.addTextContainer(box)
+            storage.addLayoutManager(manager)
+        }
+
+        func height(of text: String, font: NSFont, width: CGFloat) -> CGFloat {
+            if storage.string != text || font != self.font {
+                self.font = font
+                storage.setAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+            }
+            box.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+            return MacMessageInput.laidOutHeight(manager, box, font)
+        }
+    }
+
+    private static func laidOutHeight(_ manager: NSLayoutManager, _ box: NSTextContainer, _ font: NSFont) -> CGFloat {
+        manager.ensureLayout(for: box)
+        let actual = manager.usedRect(for: box).maxY
+        let extra = manager.extraLineFragmentTextContainer == box ? manager.extraLineFragmentRect.maxY : 0
+        return ceil(max(manager.defaultLineHeight(for: font), actual, extra))
+    }
+
+    /// The clip view is exactly the height SwiftUI gave the field. AppKit must
+    /// not reserve space for window chrome or grow the document on its own.
+    final class InputScroll: NSScrollView {
+        private var arranging = false
+        override func layout() {
+            super.layout()
+            arrangeEditor()
+        }
+
+        func arrangeEditor() {
+            guard !arranging, let editor = documentView as? Editor,
+                  let container = editor.textContainer, let manager = editor.layoutManager,
+                  let font = editor.font, contentSize.width > 0, contentSize.height > 0 else { return }
+            arranging = true
+            defer { arranging = false }
+            let viewport = contentSize
+            // Scroll only after the editor has grown to its full multiline limit.
+            let size = NSSize(width: viewport.width, height: CGFloat.greatestFiniteMagnitude)
+            if container.containerSize != size { container.containerSize = size }
+            let glyphs = MacMessageInput.laidOutHeight(manager, container, font)
+            let required = glyphs + 2 * MacMessageInput.padding
+            let overflow = required > MacMessageInput.maximumHeight && viewport.height >= MacMessageInput.maximumHeight - 1
+            if hasVerticalScroller != overflow { hasVerticalScroller = overflow }
+            let inset = max(0, floor((viewport.height - glyphs) / 2))
+            let pad = NSSize(width: 0, height: max(MacMessageInput.padding, inset))
+            if editor.textContainerInset != pad { editor.textContainerInset = pad }
+            let frame = NSRect(x: 0, y: 0, width: viewport.width, height: max(viewport.height, required))
+            if editor.frame != frame { editor.frame = frame }
+            if !overflow, contentView.bounds.origin != .zero {
+                contentView.scroll(to: .zero)
+                reflectScrolledClipView(contentView)
+            }
+        }
+    }
+
     final class Editor: NSTextView {
+        var hint = "" { didSet { if hint != oldValue { needsDisplay = true } } }
+
+        var showsHint: Bool { string.isEmpty && !hasMarkedText() && !hint.isEmpty }
+
+        override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+            needsDisplay = true
+            (enclosingScrollView as? InputScroll)?.arrangeEditor()
+        }
+
+        override func unmarkText() {
+            super.unmarkText()
+            needsDisplay = true
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            super.draw(dirtyRect)
+            guard showsHint, let font else { return }
+            let point = textContainerOrigin
+            (hint as NSString).draw(in: NSRect(x: point.x, y: point.y, width: bounds.width, height: bounds.height - point.y),
+                                    withAttributes: [.font: font, .foregroundColor: NSColor.placeholderTextColor])
+        }
         var submit: (() -> Void)?
         var pendingFocus = false
         var isFloating = false
@@ -30,11 +122,15 @@ struct MacMessageInput: NSViewRepresentable {
             }
         }
         override func keyDown(with event: NSEvent) {
-            if isFloating && event.keyCode == 53 && !hasMarkedText() {
+            if hasMarkedText() {
+                super.keyDown(with: event)
+                return
+            }
+            if isFloating && event.keyCode == 53 {
                 window?.performClose(nil)
                 return
             }
-            if (event.keyCode == 36 || event.keyCode == 76) && !hasMarkedText() {
+            if event.keyCode == 36 || event.keyCode == 76 {
                 if event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.option) {
                     insertNewlineIgnoringFieldEditor(nil)
                 } else { submit?() }
@@ -44,40 +140,50 @@ struct MacMessageInput: NSViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+        let measurements = Measurements()
         var value: Binding<String>
         var storage: NSTextStorage?
         var focus: Int?
         init(_ value: Binding<String>) { self.value = value }
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? NSTextView else { return }
-            value.wrappedValue = editor.string
+            (editor.enclosingScrollView as? InputScroll)?.arrangeEditor()
+            editor.needsDisplay = true
+            if !editor.hasMarkedText() { value.wrappedValue = editor.string }
         }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator($text) }
 
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
+    func makeNSView(context: Context) -> InputScroll {
+        let scroll = InputScroll(frame: NSRect(x: 0, y: 0, width: 240, height: Self.minimumHeight))
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets()
+        scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = false
+        scroll.verticalScrollElasticity = .none
+        scroll.horizontalScrollElasticity = .none
+        scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
-        let box = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
-        box.widthTracksTextView = true
+        let box = NSTextContainer(size: NSSize(width: scroll.contentSize.width, height: CGFloat.greatestFiniteMagnitude))
+        box.widthTracksTextView = false
+        box.heightTracksTextView = false
         box.lineFragmentPadding = 0
         let manager = NSLayoutManager()
         manager.addTextContainer(box)
         let storage = NSTextStorage()
         context.coordinator.storage = storage
         storage.addLayoutManager(manager)
-        let editor = Editor(frame: .zero, textContainer: box)
-        editor.textContainerInset = NSSize(width: 0, height: 3)
+        let editor = Editor(frame: scroll.contentView.bounds, textContainer: box)
+        editor.textContainerInset = NSSize(width: 0, height: Self.padding)
         editor.minSize = .zero
         editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        editor.isVerticallyResizable = true
+        editor.isVerticallyResizable = false
         editor.isHorizontallyResizable = false
-        editor.autoresizingMask = [.width]
+        editor.autoresizingMask = []
         editor.drawsBackground = false
         editor.isRichText = false
         editor.isAutomaticQuoteSubstitutionEnabled = false
@@ -87,12 +193,14 @@ struct MacMessageInput: NSViewRepresentable {
         editor.font = .systemFont(ofSize: compact ? 17 : 15)
         editor.delegate = context.coordinator
         scroll.documentView = editor
+        scroll.arrangeEditor()
         return scroll
     }
 
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
+    func updateNSView(_ scroll: InputScroll, context: Context) {
         guard let editor = scroll.documentView as? Editor else { return }
         context.coordinator.value = $text
+        editor.hint = placeholder
         editor.setAccessibilityLabel(placeholder)
         editor.isFloating = compact
         editor.submit = submit
@@ -100,9 +208,12 @@ struct MacMessageInput: NSViewRepresentable {
         if editor.string != text && !editor.hasMarkedText() {
             editor.string = text
             editor.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
-            editor.scrollRangeToVisible(editor.selectedRange())
+            scroll.arrangeEditor()
+            if scroll.hasVerticalScroller { editor.scrollRangeToVisible(editor.selectedRange()) }
+            editor.needsDisplay = true
             if text.isEmpty { editor.undoManager?.removeAllActions(withTarget: editor) }
         }
+        scroll.needsLayout = true
         if context.coordinator.focus != focus && enabled {
             let wantsFocus = focus > 0 || compact
             context.coordinator.focus = focus
@@ -110,12 +221,13 @@ struct MacMessageInput: NSViewRepresentable {
         }
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: InputScroll, context: Context) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
         let font = NSFont.systemFont(ofSize: compact ? 17 : 15)
-        let size = (text + " ").boundingRect(with: NSSize(width: max(1, width - 8), height: 172),
-            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
-        return CGSize(width: width, height: min(154, max(compact ? 31 : 33, ceil(size.height) + 10)))
+        let editor = nsView.documentView as? Editor
+        let liveText = editor?.hasMarkedText() == true ? editor?.string ?? text : text
+        let height = context.coordinator.measurements.height(of: liveText, font: font, width: max(1, width))
+        return CGSize(width: width, height: min(Self.maximumHeight, max(Self.minimumHeight, height + Self.padding * 2)))
     }
 }
 #endif
