@@ -25,16 +25,25 @@ final class ShionIOSUITests: XCTestCase {
         // The adjustable track and its static caption share a label.
         let slider = app.otherElements.matching(NSPredicate(format: "label == %@", "到场人数")).firstMatch
         XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
-        // The middle of 20...70 selects 45 regardless of the viewport.
-        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // Resolve the track once. Re-querying its value-changing accessibility
+        // element during the gesture can lose the touch on a busy simulator.
+        let track = slider.frame
+        XCTAssertTrue(slider.isHittable && track.width > 100, app.debugDescription)
+        let center = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: track.midX, dy: track.midY))
+        let start = center.withOffset(CGVector(dx: 0.19 * track.width, dy: 0))
+        // Drag from the 55 thumb to the middle of 20...70, which selects 45.
+        start.press(forDuration: 0.2, thenDragTo: center)
         let handouts = app.staticTexts["讲义共 48 份"].firstMatch
-        XCTAssertTrue(handouts.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(handouts.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["45"].firstMatch.exists, app.debugDescription)
         bars.tap()
         XCTAssertTrue(bars.isSelected, app.debugDescription)
         XCTAssertTrue(handouts.exists)
         shot("OpenUI-Chart")
         let ask = button("按这个人数追问")
         if !ask.isHittable { app.swipeUp() }
+        XCTAssertTrue(ask.isHittable, app.debugDescription)
         ask.tap()
         let draft = app.descendants(matching: .any).matching(identifier: "shion.discussion.input").firstMatch
         XCTAssertTrue(draft.waitForExistence(timeout: 5))

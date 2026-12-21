@@ -25,14 +25,14 @@ extension ShionStore {
         let east = loc("东馆", "East", "東館"), west = loc("西馆", "West", "西館")
         let spare = loc("余座", "Free seats", "空席")
         let source = """
-        root = Col([count, mode, view, printPlan, ask])
+        root = Col([count, mode, view, printPlan, ask], 3)
         $n = 55
         $show = "\(table)"
         count = Slider($n, 20, 70, 1, "\(loc("到场人数", "Attendance", "参加人数"))", "")
         mode = SegmentedControl($show, ["\(table)", "\(chart)"])
         view = $show == "\(table)" ? seats : bars
         seats = Table(["\(loc("教室", "Room", "教室"))", "\(spare)"], [["\(east)", 40 - $n], ["\(west)", 60 - $n]])
-        bars = Chart("bar", [{room: "\(east)", "\(spare)": 40 - $n}, {room: "\(west)", "\(spare)": 60 - $n}], "room", ["\(spare)"], null, false, 148)
+        bars = Chart("bar", [{room: "\(east)", "\(spare)": 40 - $n}, {room: "\(west)", "\(spare)": 60 - $n}], "room", ["\(spare)"], null, false, 136)
         printPlan = Text("\(loc("讲义共 ", "Handouts: ", "資料 "))" + ($n + 3) + "\(loc(" 份", "", " 部"))")
         ask = Button("\(loc("按这个人数追问", "Ask about this group", "この人数で質問"))", @ToAssistant("\(loc("如果到场人数是 ", "For a group of ", "参加者が "))" + $n + "\(loc(" 人，怎么安排座位？", ", how should we arrange the seats?", " 人なら、どの席順がいいですか？"))"), "outline")
         """

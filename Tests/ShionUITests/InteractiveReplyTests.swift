@@ -145,6 +145,18 @@ final class InteractiveReplyTests: XCTestCase {
         XCTAssertNil(store.interactiveEdits[key()])
     }
 
+    func testStandaloneRegisteredComponentsDoNotNeedAColumnWrapper() throws {
+        let parser = try OpenUILang.Library(json: LangText(IntelligentUI.library.specJSON))
+        for source in [
+            #"root = Flashcard("京都", "Kyoto")"#,
+            #"root = Svg([Circle(20, 20, 15, "chart1")], "0 0 40 40", "Circle")"#,
+            #"root = Chart("bar", [{seat:"East",free:5}], "seat", ["free"])"#,
+            #"root = Card([DatePicker($day, "Date")])"# + "\n" + #"$day = "2026-12-19""#
+        ] {
+            XCTAssertTrue(InteractiveSection.accepts(source, library: parser), source)
+        }
+    }
+
     func testAutomaticPhotosAcceptFixedAddressesAndRejectBindings() throws {
         let parser = try OpenUILang.Library(json: LangText(IntelligentUI.library.specJSON))
         let fixed = #"Image("https://images.example.org/1.jpg?w=80","封面")"#

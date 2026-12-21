@@ -79,7 +79,7 @@ struct InteractiveSection: Identifiable, Equatable {
     static func accepts(_ source: String, library: Library) -> Bool {
         guard !source.isEmpty, source.utf8.count <= maxBytes else { return false }
         let result = library.parse(LangText(source))
-        guard let root = result.root, root.typeName == "Col", !result.meta.incomplete,
+        guard let root = result.root, library.componentNames.contains(root.typeName), !result.meta.incomplete,
               result.meta.errors.isEmpty, result.meta.unresolved.isEmpty,
               result.meta.orphaned.isEmpty, result.meta.statementCount <= 128,
               result.queryStatements.isEmpty, result.mutationStatements.isEmpty else { return false }

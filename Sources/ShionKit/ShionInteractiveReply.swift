@@ -35,7 +35,7 @@ public enum ShionInteractiveReply {
     }
 
     private static let reference = """
-    Shion interactive answer format v1 (OpenUI Lang 1.3). The user's selected output format is short prose in the user's language plus one or more standalone fenced shion-ui blocks when useful. Each block contains a complete local interactive view. Its root is a Col. One declaration per line. $variables start with literal defaults. Bind inputs to them and derive the visible values with expressions (+ - * / and condition ? yes : no). No scripts, network tools or mutations.
+    Shion interactive answer format v1 (OpenUI Lang 1.3). The user's selected output format is short prose in the user's language plus one or more standalone fenced shion-ui blocks when useful. Each block contains a complete local interactive view. Assign one component to root. Group multiple controls with Col(children,3). One declaration per line. $variables start with literal defaults. Bind inputs to them and derive the visible values with expressions (+ - * / and condition ? yes : no). No scripts, network tools or mutations.
     Available: Col(children), Row(children), Title(text), Text(text), Caption(text), Slider($value,min,max,step,label,unit), SegmentedControl($choice,options), Checkbox($checked,label), Table(columns,rows), Chart("bar"|"line"|"area"|"scatter"|"pie"|"donut",data,xKey,seriesKeys), Image(src,alt). Use only fixed, supplied HTTPS image addresses outside expressions. Every block has its own state.
     Example answer for a reading goal, with a fully closed block:
     ```shion-ui
