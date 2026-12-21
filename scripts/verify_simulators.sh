@@ -15,6 +15,8 @@ app="$products/Debug-iphonesimulator/ShionIOS.app"
 test -x "$app/ShionIOS"
 evidence="$temp/mobile-verification"
 shots="$evidence/screenshots"
+# Starting CoreSimulator during setup or compilation slows both on hosted Mac runners.
+python3 -B -m scripts.simulator select "$family"
 IFS='|' read -r selected udid name runtime < "$evidence/devices.txt"
 [[ "$selected" == "$family" && -n "$udid" ]]
 echo "Testing $name on iOS $runtime"

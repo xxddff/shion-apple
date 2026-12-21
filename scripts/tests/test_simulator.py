@@ -9,10 +9,10 @@ from scripts.simulator import check, select_device
 class SimulatorTests(TestCase):
     def test_device_selection_only_requires_the_requested_family(self):
         def device(name):
-            return dict(name=name, udid=name, state="Shutdown", isAvailable=True)
+            return dict(name=name, udid=name, isAvailable=True)
         devices = {"runtime.iOS-26-0": [device("iPad Air")],
                    "runtime.iOS-26-5": [device("iPad Pro"), device("iPad Pro 11-inch")]}
-        self.assertEqual(select_device(devices, "iPad"), ("iPad Pro 11-inch", "iPad Pro 11-inch", "26.5", "Shutdown"))
+        self.assertEqual(select_device(devices, "iPad"), ("iPad Pro 11-inch", "iPad Pro 11-inch", "26.5"))
         with self.assertRaises(ValueError):
             select_device(devices, "iPhone")
 

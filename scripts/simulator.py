@@ -1,4 +1,4 @@
-"""Start only the chosen simulator and verify the resulting XCTest report."""
+"""Select the requested simulator and verify the resulting XCTest report."""
 import json
 import os
 from pathlib import Path
@@ -22,22 +22,18 @@ def select_device(devices, family):
             if not name.startswith(family) or not item.get("isAvailable"):
                 continue
             priority = 0 if name in ("iPhone 17 Pro", "iPhone 16 Pro") or "11-inch" in name else 1
-            eligible.append((-int(match[1]), -int(match[2]), priority, name, item["udid"], item["state"]))
+            eligible.append((-int(match[1]), -int(match[2]), priority, name, item["udid"]))
     if not eligible:
         raise ValueError(f"No supported {family} simulator available")
-    version, minor, _, name, udid, state = min(eligible)
-    return name, udid, f"{-version}.{-minor}", state
+    version, minor, _, name, udid = min(eligible)
+    return name, udid, f"{-version}.{-minor}"
 
 
-def boot(family, evidence):
+def select(family, evidence):
     devices = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
-    name, udid, runtime, state = select_device(devices["devices"], family)
+    name, udid, runtime = select_device(devices["devices"], family)
     evidence.mkdir(parents=True, exist_ok=True)
     (evidence / "devices.txt").write_text(f"{family}|{udid}|{name}|{runtime}\n")
-    print(f"Starting {name} on iOS {runtime}", flush=True)
-    if state == "Shutdown":
-        # Request the boot now. Wait for readiness only when the app is built.
-        subprocess.run(["xcrun", "simctl", "boot", udid], check=True)
 
 
 def check(summary, cases, family, method):
@@ -64,10 +60,10 @@ def check(summary, cases, family, method):
 if __name__ == "__main__":
     command, device = sys.argv[1:]
     folder = Path(os.environ["RUNNER_TEMP"]) / "mobile-verification"
-    if command == "boot":
-        boot(device, folder)
+    if command == "select":
+        select(device, folder)
     elif command == "check":
         check(json.loads((folder / f"{device}.json").read_text()),
               json.loads((folder / f"{device}-tests.json").read_text()), device, os.environ.get("UI_TEST", ""))
     else:
-        raise SystemExit("Expected boot or check")
+        raise SystemExit("Expected select or check")
