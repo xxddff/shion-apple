@@ -26,6 +26,39 @@ final class ShionIOSUITests: XCTestCase {
     }
 
     @MainActor
+    func testSelectingAnOptionAndReadingStayInOneDiscussion() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--shion-demo-preview", "--shion-lang", "zh-Hans"]
+        app.launch()
+        func tap(_ id: String) {
+            let item = app.buttons[id].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 12), id + " " + app.debugDescription)
+            if !item.isHittable { app.swipeUp() }
+            item.tap()
+        }
+        let close = app.buttons["shion.reader.close"].firstMatch
+        XCTAssertTrue(app.buttons["shion.answer.table"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(close.exists)
+        tap("shion.answer.table")
+        tap("shion.answer.option.0")
+        tap("shion.answer.timeline")
+        tap("shion.answer.read")
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        let reading = XCTAttachment(screenshot: app.screenshot())
+        reading.name = "Source alongside a discussion"
+        reading.lifetime = .keepAlways
+        add(reading)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+        tap("shion.answer.ask")
+        let input = app.descendants(matching: .any).matching(identifier: "shion.discussion.input").firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        XCTAssertTrue((input.value as? String ?? "").contains("这个方案"), app.debugDescription)
+        XCTAssertTrue(app.buttons["shion.dictate"].firstMatch.exists)
+    }
+
+    @MainActor
     func testDiscussionContextAndSettings() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

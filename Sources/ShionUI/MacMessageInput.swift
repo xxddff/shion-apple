@@ -15,6 +15,7 @@ struct MacMessageInput: NSViewRepresentable {
     final class Editor: NSTextView {
         var submit: (() -> Void)?
         var pendingFocus = false
+        var isFloating = false
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if pendingFocus { requestFocus() }
@@ -29,6 +30,10 @@ struct MacMessageInput: NSViewRepresentable {
             }
         }
         override func keyDown(with event: NSEvent) {
+            if isFloating && event.keyCode == 53 && !hasMarkedText() {
+                window?.performClose(nil)
+                return
+            }
             if (event.keyCode == 36 || event.keyCode == 76) && !hasMarkedText() {
                 if event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.option) {
                     insertNewlineIgnoringFieldEditor(nil)
@@ -89,6 +94,7 @@ struct MacMessageInput: NSViewRepresentable {
         guard let editor = scroll.documentView as? Editor else { return }
         context.coordinator.value = $text
         editor.setAccessibilityLabel(placeholder)
+        editor.isFloating = compact
         editor.submit = submit
         editor.isEditable = enabled
         if editor.string != text && !editor.hasMarkedText() {

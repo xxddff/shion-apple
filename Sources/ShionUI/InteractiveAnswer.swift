@@ -42,6 +42,7 @@ struct InteractiveAnswer: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.shionLanguage) private var lang
     @State private var showTable = false
+    @State private var previewRow: String?
     @State private var localDecision: String?
     private var p: WorkspacePalette { WorkspacePalette(scheme) }
     private var options: [AnswerOption] { AnswerOption.choices(block) }
@@ -51,6 +52,7 @@ struct InteractiveAnswer: View {
         return options.first(where: { $0.id == marker.itemId })
     }
     private var active: AnswerOption? {
+        if entry.isEmpty, let previewRow, let item = options.first(where: { $0.id == previewRow }) { return item }
         if let selected { return selected }
         if let badge = block.timelineItems?.first(where: { $0.badge != nil }) {
             return options.first { $0.id == badge.itemId }
@@ -98,7 +100,12 @@ struct InteractiveAnswer: View {
                     }.disabled(decided).accessibilityIdentifier("shion.answer.decide")
                 }
                 .font(.system(size: 13, weight: .medium)).foregroundStyle(p.ink).buttonStyle(.plain)
-                .padding(.vertical, 3)
+                .padding(.vertical, 3).disabled(entry.isEmpty)
+            }
+        }
+        .onChange(of: entry) { _, value in
+            if !value.isEmpty, let id = previewRow, let item = options.first(where: { $0.id == id }) {
+                previewRow = nil; pick(item)
             }
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
@@ -222,6 +229,7 @@ struct InteractiveAnswer: View {
     }
 
     private func pick(_ item: AnswerOption, confirm: Bool = false) {
+        if entry.isEmpty { previewRow = item.id; return }
         if !quick, let file = store.readingFile, turn.contextReceipts.flatMap(\.items).contains(where: {
             $0.reference.source.kind == .library && $0.reference.source.sourceId == file.fileId &&
             ($0.state == .sent || $0.state == .truncated) && ($0.version == nil || $0.version == (file.etag ?? file.updatedAt))

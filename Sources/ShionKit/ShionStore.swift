@@ -268,9 +268,9 @@ public final class ShionStore {
         cards = s.cards; watches = s.watches.sorted { $0.updatedAt > $1.updatedAt }; referenceShelf = s.documents ?? []
         for p in s.extensionPanels { extensionPanels[p.extId] = p }
         if let sel = selectedThreadId, !allThreads.contains(where: { $0.threadId == sel }) {
-            selectedThreadId = sidebarThreads.first?.threadId
-        } else if selectedThreadId == nil {
-            selectedThreadId = sidebarThreads.first?.threadId
+            selectedThreadId = sidebarThreads.max { $0.updatedAt < $1.updatedAt }?.threadId
+        } else if selectedThreadId == nil && !composingNewDiscussion {
+            selectedThreadId = sidebarThreads.max { $0.updatedAt < $1.updatedAt }?.threadId
         }
         if let scr = activeScratchThreadId, !allThreads.contains(where: { $0.threadId == scr }) {
             activeScratchThreadId = nil
@@ -1075,7 +1075,9 @@ public final class ShionStore {
             allThreads.removeAll { $0.threadId == pid }
             migrateOptimisticTurns(fromThreadId: pid, toThread: s)
         }
-        if let i = allThreads.firstIndex(where: { $0.threadId == s.threadId }) { allThreads[i] = s } else { allThreads.insert(s, at: 0) }
+        if let i = allThreads.firstIndex(where: { $0.threadId == s.threadId }) {
+            allThreads[i] = s
+        } else { allThreads.insert(s, at: 0) }
         allThreads.sort { $0.updatedAt > $1.updatedAt }
         if s.mode == .scratch && s.originCardId == nil && s.originInsightId == nil && serverWelcomeSummary?.contextRouting != true { activeScratchThreadId = s.threadId }
         else if selectedThreadId == nil && (s.mode == .pinned || s.inWorkspace == true) { selectedThreadId = s.threadId }

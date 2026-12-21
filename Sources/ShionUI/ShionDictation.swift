@@ -33,7 +33,7 @@ private final class AudioPacket: @unchecked Sendable {
     init(_ buffer: AVAudioPCMBuffer) { source = buffer }
 }
 
-private final class DictationAudioSink: @unchecked Sendable {
+final class DictationAudioSink: @unchecked Sendable {
     private let converter: AVAudioConverter
     private let output: AVAudioFormat
     private let continuation: AsyncStream<AnalyzerInput>.Continuation

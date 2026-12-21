@@ -41,6 +41,16 @@ struct ConversationLog: View {
                         ConversationAnswerView(store: store, thread: thread, turn: turn, quick: quick, fork: fork)
                         HStack(alignment: .top, spacing: 8) {
                             ContextTrail(store: store, turn: turn)
+                            if !quick, store.readingFile == nil,
+                               let evidence = turn.contextReceipts.flatMap(\.items).first(where: {
+                                   $0.reference.source.kind == .library && ($0.state == .sent || $0.state == .truncated)
+                               }), store.libraryFiles.contains(where: { $0.fileId == evidence.reference.source.sourceId }) {
+                                Button { store.readBesideConversation(evidence.reference.source.sourceId, location: thread.location) } label: {
+                                    Image(systemName: "rectangle.split.2x1").font(.callout)
+                                }.buttonStyle(.plain).foregroundStyle(p.ink)
+                                    .accessibilityLabel(tr("desk.read")).help(tr("desk.read"))
+                                    .accessibilityIdentifier("shion.answer.read")
+                            }
                             if turn.id == messages.last?.id && turn.isComplete && !turn.contextReceipts.isEmpty &&
                                 turn.userPrompt != nil && turn.orderedResponses.first?.entryId != nil && !store.isDemoPreview {
                                 Button { correction = turn } label: {
@@ -174,14 +184,15 @@ private struct ConversationAnswerView: View {
             if response.isStreaming && response.text.isEmpty && quick {
                 ProgressView().controlSize(.small)
             }
-            if !response.toolActivities.isEmpty {
+            let tools = response.toolActivities.filter { $0.toolName != "shion_present" }
+            if !tools.isEmpty {
                 DisclosureGroup {
-                    ForEach(response.toolActivities) { activity in
+                    ForEach(tools) { activity in
                         Label(activity.toolName, systemImage: activity.isRunning ? "gearshape" : "checkmark.circle")
                             .font(.caption.monospaced())
                     }
                 } label: {
-                    Label(ShionL10n.string("desk.tools", language: lang) + " · \(response.toolActivities.count)", systemImage: "wrench.and.screwdriver")
+                    Label(ShionL10n.string("desk.tools", language: lang) + " · \(tools.count)", systemImage: "wrench.and.screwdriver")
                 }.font(.caption).foregroundStyle(.secondary)
             }
             if !response.text.isEmpty {
@@ -189,8 +200,8 @@ private struct ConversationAnswerView: View {
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(response.uiBlocks, id: \.blockId) { block in
-                if let entry = response.entryId, !AnswerOption.choices(block).isEmpty {
-                    InteractiveAnswer(store: store, thread: thread, turn: turn, block: block, entry: entry, quick: quick)
+                if !AnswerOption.choices(block).isEmpty {
+                    InteractiveAnswer(store: store, thread: thread, turn: turn, block: block, entry: response.entryId ?? "", quick: quick)
                 } else { ShionUIBlockView(block: block) }
             }
             if let mcp = response.mcpAppUi { McpAppWebView(descriptor: mcp) }

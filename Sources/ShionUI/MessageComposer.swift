@@ -64,6 +64,12 @@ struct MessageComposer: View {
     private var live: some View {
         layout
         .onChange(of: focusSignal) { _, _ in focused = true }
+        .onChange(of: dictation.phase) { _, phase in
+            if phase == .idle {
+                if quick { store.requestQuickAskFocus() } else { store.composerFocusRequest &+= 1 }
+            }
+        }
+        .onAppear { if quick && !store.isDemoPreview { focused = true } }
         .onChange(of: store.endpointGeneration) { _, _ in dictation.cancel(discard: true) }
         .onChange(of: scene) { _, value in if value == .background { dictation.stop() } }
         .onDisappear { dictation.stop() }
@@ -332,7 +338,7 @@ struct MessageComposer: View {
         let on = dictation.isActive
         return DeskIcon(tr(on ? "dictation.stop" : "dictation.start"), on ? "stop.circle.fill" : "mic") {
             if on { dictation.stop() } else { dictation.start(into: draft, locale: language) }
-        }.disabled(store.isDemoPreview || busy || dictation.phase == .finalizing)
+        }.disabled(busy || dictation.phase == .finalizing)
             .foregroundStyle(on ? Color.red : Color.secondary).accessibilityIdentifier("shion.dictate")
     }
 
@@ -355,7 +361,14 @@ struct MessageComposer: View {
         sending = true
         Task {
             defer { sending = false }
-            do { try await store.submitDraft(draft, thread: thread, quick: quick) }
+            do {
+                try await store.submitDraft(draft, thread: thread, quick: quick)
+                #if os(macOS)
+                if draft.routeQuestion == nil {
+                    if quick { store.requestQuickAskFocus() } else { store.composerFocusRequest &+= 1 }
+                }
+                #endif
+            }
             catch is CancellationError {} catch { store.recordClientError(error) }
         }
     }
