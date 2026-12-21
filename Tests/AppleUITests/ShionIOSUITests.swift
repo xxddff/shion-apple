@@ -3,6 +3,46 @@ import UIKit
 
 final class ShionIOSUITests: XCTestCase {
     @MainActor
+    func testInteractiveReplyChangesLocallyAndOnlyDraftsFollowUp() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--shion-openui-preview", "--shion-lang", "zh-Hans"]
+        app.launch()
+        defer { app.terminate() }
+        func button(_ label: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
+        }
+        func shot(_ name: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        let bars = button("柱状图")
+        XCTAssertTrue(bars.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["讲义共 58 份"].waitForExistence(timeout: 5), app.debugDescription)
+        shot("OpenUI-Table")
+        let slider = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@ AND value != nil", "到场人数")).firstMatch
+        XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
+        // The middle of 20...70 selects 45 regardless of the viewport.
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let handouts = app.staticTexts["讲义共 48 份"].firstMatch
+        XCTAssertTrue(handouts.waitForExistence(timeout: 5), app.debugDescription)
+        bars.tap()
+        XCTAssertTrue(bars.isSelected, app.debugDescription)
+        XCTAssertTrue(handouts.exists)
+        shot("OpenUI-Chart")
+        let ask = button("按这个人数追问")
+        if !ask.isHittable { app.swipeUp() }
+        ask.tap()
+        let draft = app.descendants(matching: .any).matching(identifier: "shion.discussion.input").firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        XCTAssertTrue((draft.value as? String)?.contains("45 人") == true, app.debugDescription)
+        XCTAssertTrue(bars.exists)
+    }
+
+    @MainActor
     func testFreshInstallOpensSetupAndRejectsAnInsecureOrigin() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

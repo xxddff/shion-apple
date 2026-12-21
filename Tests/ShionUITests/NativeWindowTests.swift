@@ -190,6 +190,28 @@ final class NativeWindowTests: XCTestCase {
                                 name: "46-inline-selected") { _ in }
     }
 
+    func testInteractiveReplyInWorkspaceAndQuickAsk() async throws {
+        let store = ShionStore.previewStore(language: .zhHans, interactive: true)
+        let thread = try XCTUnwrap(store.selectedThread)
+        let turn = try XCTUnwrap(store.turns(for: thread.threadId, branchId: thread.activeBranchId).first)
+        let response = try XCTUnwrap(turn.orderedResponses.first)
+        let parts = InteractiveSection.split(response.text, streaming: false)
+        guard let item = parts.first(where: { if case .program = $0.content { true } else { false } }),
+              case let .program(source) = item.content else { return XCTFail("No interactive surface") }
+        let key = ShionInteractiveEdits.Key(
+            branch: ShionBranchKey(threadId: thread.threadId, branchId: thread.activeBranchId),
+            turn: try XCTUnwrap(ShionInteractiveReply.scope(for: turn, model: response.modelId)),
+            model: response.modelId, after: "", index: item.id, program: source)
+        try await windowCapture(ShionRootWorkspaceView(store: store),
+                                size: CGSize(width: 1050, height: 860), name: "49-openui-table") { _ in }
+        store.interactiveEdits[key] = #"{"$n":63,"$show":"柱状图"}"#
+        try await windowCapture(ShionRootWorkspaceView(store: store),
+                                size: CGSize(width: 1050, height: 860), name: "50-openui-chart") { _ in }
+        store.resumeQuickAsk(thread.location)
+        try await windowCapture(QuickAskFloatingView(store: store).background(Color.white),
+                                size: CGSize(width: 628, height: 690), name: "51-openui-quick") { _ in }
+    }
+
     func testExpandedToolCallsUseOneLeadingColumn() async throws {
         let calls = [ShionToolActivity(id: "1", toolName: "shion_lookup_fact", isRunning: false),
                      ShionToolActivity(id: "2", toolName: "shion_search_memory_and_library", isRunning: false),

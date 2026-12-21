@@ -71,3 +71,7 @@ xcodebuild test-without-building -xctestrun "${runs[0]}" \
 xcrun xcresulttool get test-results summary --path "$result.xcresult" > "$result.json"
 xcrun xcresulttool get test-results tests --path "$result.xcresult" > "$result-tests.json"
 python3 -B -m scripts.simulator check "$family"
+if [[ "${CAPTURE_SCREENSHOTS:-false}" == true ]]; then
+  # Include the exact tested interaction, in addition to the launch frames.
+  xcrun xcresulttool export attachments --path "$result.xcresult" --output-path "$evidence/attachments"
+fi
