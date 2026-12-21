@@ -60,7 +60,8 @@ extension ShionStore {
         let block = ShionUIBlock(blockId: "study-plan", kind: .timeline, title: loc("后测安排","Follow-up test","遅延テスト"),
             anchorLabel: loc("结课","Last class","最終授業"), anchorTime: loc("4 月 8 日","Apr 8","4月8日"), timelineItems: items)
         let branch = ThreadBranchInfo(branchId: "main", label: "main", headEntryId: "a1",
-            bindings: [ContextBinding(source: source, label: name, linkedBy: .user)], optionLabels: [first, second])
+            bindings: [ContextBinding(source: source, label: name, linkedBy: .user)],
+            selection: AnswerSelection(entryId: "a1", blockId: block.blockId, itemId: "1"), optionLabels: [first, second])
         let summary = ThreadSummary(threadId: "thr-study", mode: .scratch, title: loc("后测间隔怎么定","Timing the follow-up test","遅延テストの間隔"),
             domain: .research, inWorkspace: true, primaryModel: .geminiApi, activeBranchId: "main", branches: [branch], updatedAt: time)
         upsertThread(summary)

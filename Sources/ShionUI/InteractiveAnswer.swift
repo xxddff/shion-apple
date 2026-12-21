@@ -41,21 +41,15 @@ struct InteractiveAnswer: View {
     let quick: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.shionLanguage) private var lang
+    @Environment(\.pauseAnswerFollow) private var pauseFollow
     @State private var showTable = false
     @State private var localDecision: String?
     private var p: WorkspacePalette { WorkspacePalette(scheme) }
     private var options: [AnswerOption] { AnswerOption.choices(block) }
-    private var selected: AnswerOption? {
+    private var active: AnswerOption? {
         let marker = store.composerDraft(for: thread).preview ?? thread.activeBranch?.selection
         guard let marker, marker.entryId == entry, marker.blockId == block.blockId else { return nil }
         return options.first(where: { $0.id == marker.itemId })
-    }
-    private var active: AnswerOption? {
-        if let selected { return selected }
-        if let badge = block.timelineItems?.first(where: { $0.badge != nil }) {
-            return options.first { $0.id == badge.itemId }
-        }
-        return options.first
     }
     private var decided: Bool {
         guard let active else { return false }
@@ -84,8 +78,8 @@ struct InteractiveAnswer: View {
                     }
                 } else { verticalList }
             } else { comparison }
-            Divider()
             if let active {
+                Divider()
                 if !active.detail.isEmpty && block.kind == .timeline {
                     Text(active.detail).font(.system(size: 14)).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
                 }
@@ -99,6 +93,8 @@ struct InteractiveAnswer: View {
                 }
                 .font(.system(size: 13, weight: .medium)).foregroundStyle(p.ink).buttonStyle(.plain)
                 .padding(.vertical, 3).disabled(entry.isEmpty)
+            } else if block.kind == .timeline && !showTable && options.contains(where: { !$0.detail.isEmpty }) {
+                Text(tr("desk.datePreview")).font(.caption).foregroundStyle(.secondary)
             }
         }
         .onChange(of: entry, initial: true) { _, value in
@@ -114,7 +110,10 @@ struct InteractiveAnswer: View {
     }
 
     private func segment(_ table: Bool, _ title: String) -> some View {
-        Button { showTable = table } label: {
+        Button {
+            if entry.isEmpty { pauseFollow() }
+            showTable = table
+        } label: {
             Text(tr(title)).font(.system(size: 12, weight: table == showTable ? .semibold : .regular))
                 .lineLimit(1).padding(.horizontal, 10).frame(minHeight: 27)
                 .background(table == showTable ? p.field : Color.clear, in: RoundedRectangle(cornerRadius: 7))
@@ -174,6 +173,7 @@ struct InteractiveAnswer: View {
                         Spacer(minLength: 0)
                     }.fixedSize(horizontal: false, vertical: true)
                 }.buttonStyle(WorkspaceButtonStyle(selected: marked))
+                .accessibilityAddTraits(marked ? .isSelected : [])
                 .accessibilityIdentifier("shion.answer.option." + item.id)
             }
         }
@@ -210,6 +210,7 @@ struct InteractiveAnswer: View {
                     }
                 }.buttonStyle(WorkspaceButtonStyle(selected: marked, inset: 7)).font(.callout)
                     .foregroundStyle(marked ? p.ink : Color.primary)
+                    .accessibilityAddTraits(marked ? .isSelected : [])
                     .accessibilityIdentifier("shion.answer.option." + item.id)
             }
         }
@@ -229,7 +230,11 @@ struct InteractiveAnswer: View {
     }
 
     private func pick(_ item: AnswerOption, confirm: Bool = false) {
-        if entry.isEmpty { store.composerDraft(for: thread).preview = choice(item); return }
+        if entry.isEmpty {
+            pauseFollow()
+            store.composerDraft(for: thread).preview = choice(item)
+            return
+        }
         if !quick, let file = store.readingFile, turn.contextReceipts.flatMap(\.items).contains(where: {
             $0.reference.source.kind == .library && $0.reference.source.sourceId == file.fileId &&
             ($0.state == .sent || $0.state == .truncated) && ($0.version == nil || $0.version == (file.etag ?? file.updatedAt))

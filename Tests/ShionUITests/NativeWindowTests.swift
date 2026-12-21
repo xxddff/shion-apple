@@ -147,10 +147,14 @@ final class NativeWindowTests: XCTestCase {
         ], threadId: thread.threadId, branchId: thread.activeBranchId)
         let answer = try XCTUnwrap(store.turnsByBranch[key]?.first?.orderedResponses.first)
         XCTAssertEqual(answer.orderedContent.map(\.id), ["text/", "block/dates", "text/dates", "block/rooms", "text/rooms"])
-        try await windowCapture(ShionRootWorkspaceView(store: store), size: CGSize(width: 1050, height: 932),
+        try await windowCapture(ShionRootWorkspaceView(store: store), size: CGSize(width: 1050, height: 800),
                                 name: "44-inline") { _ in }
-        try await windowCapture(ConversationLog(store: store, thread: thread, quick: true),
-                                size: CGSize(width: 628, height: 742), name: "45-inline-quick") { _ in }
+        store.resumeQuickAsk(thread.location)
+        try await windowCapture(QuickAskFloatingView(store: store).background(Color.white),
+                                size: CGSize(width: 628, height: 530), name: "45-inline-quick") { _ in }
+        store.composerDraft(for: thread).preview = AnswerSelection(entryId: "answer", blockId: table.blockId, itemId: "1")
+        try await windowCapture(ShionRootWorkspaceView(store: store), size: CGSize(width: 1050, height: 842),
+                                name: "46-inline-selected") { _ in }
     }
 
     func testExpandedToolCallsUseOneLeadingColumn() async throws {

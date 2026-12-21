@@ -1,6 +1,17 @@
 import SwiftUI
 import ShionKit
 
+private struct PauseAnswerFollowKey: EnvironmentKey {
+    static let defaultValue: @MainActor @Sendable () -> Void = {}
+}
+
+extension EnvironmentValues {
+    var pauseAnswerFollow: @MainActor @Sendable () -> Void {
+        get { self[PauseAnswerFollowKey.self] }
+        set { self[PauseAnswerFollowKey.self] = newValue }
+    }
+}
+
 /// Follow incoming tokens until the reader scrolls away. Expanding a source
 /// after generation must leave the reader at the item they opened.
 struct ConversationScrollArea<Content: View>: View {
@@ -18,7 +29,7 @@ struct ConversationScrollArea<Content: View>: View {
         } else {
             ScrollViewReader { reader in
                 ScrollView {
-                    content()
+                    content().environment(\.pauseAnswerFollow, { following = false })
                     Color.clear.frame(height: 1).id(bottom)
                 }
                 .onScrollPhaseChange { _, phase, context in

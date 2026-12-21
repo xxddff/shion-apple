@@ -11063,6 +11063,29 @@
           }
         }
       }
+    },
+    "desk.datePreview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a date for details or a follow-up."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点选日期可查看详情或追问。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日付を選ぶと詳細を確認したり、続けて質問したりできます。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
