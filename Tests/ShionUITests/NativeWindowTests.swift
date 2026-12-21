@@ -195,13 +195,11 @@ final class NativeWindowTests: XCTestCase {
         let thread = try XCTUnwrap(store.selectedThread)
         let turn = try XCTUnwrap(store.turns(for: thread.threadId, branchId: thread.activeBranchId).first)
         let response = try XCTUnwrap(turn.orderedResponses.first)
-        let parts = InteractiveSection.split(response.text, streaming: false)
-        guard let item = parts.first(where: { if case .program = $0.content { true } else { false } }),
-              case let .program(source) = item.content else { return XCTFail("No interactive surface") }
+        let parts = response.orderedContent
+        guard parts.count == 3, case let .interactive(view, _) = parts[1] else { return XCTFail("No interactive surface") }
         let key = ShionInteractiveEdits.Key(
             branch: ShionBranchKey(threadId: thread.threadId, branchId: thread.activeBranchId),
-            turn: try XCTUnwrap(ShionInteractiveReply.scope(for: turn, model: response.modelId)),
-            model: response.modelId, after: "", index: item.id, program: source)
+            turn: view.viewId, model: response.modelId, after: "", index: 0, program: view.source)
         try await windowCapture(ShionRootWorkspaceView(store: store),
                                 size: CGSize(width: 1050, height: 860), name: "49-openui-table") { _ in }
         store.interactiveEdits[key] = #"{"$n":63,"$show":"柱状图"}"#

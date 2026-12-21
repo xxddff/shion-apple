@@ -193,6 +193,12 @@ private struct ConversationAnswerView: View {
             let scope = ShionInteractiveReply.scope(for: turn, model: response.modelId)
             ForEach(segments) { part in
                 switch part {
+                case .interactive(let view, let fallback):
+                    let key = ShionInteractiveEdits.Key(
+                        branch: ShionBranchKey(threadId: turn.threadId, branchId: turn.branchId),
+                        turn: view.viewId, model: response.modelId, after: "", index: 0, program: view.source)
+                    ReplySurface(store: store, thread: thread, key: key, source: view.source,
+                                 quick: quick, fallback: fallback).id(key)
                 case .markdown(let previous, let text):
                     if let scope {
                         InteractiveReplyView(store: store, thread: thread, scope: scope,

@@ -167,38 +167,51 @@ class SwiftCodegen:
         self.emitted_blocks.append("\n".join(lines))
 
     def emit_tagged_enum(self, name: str, node: dict) -> None:
-        """Each wire variant has a discriminator and one equally named payload."""
+        """One required payload per tag, plus optional presentation metadata."""
         key = node["x-discriminator"]
         variants = []
+        optional_keys = []
         for option in node["oneOf"]:
             props = option["properties"]
             tag = props[key]["const"]
-            if set(props) != {key, tag} or set(option["required"]) != set(props):
+            if tag not in props or set(option["required"]) != {key, tag}:
                 raise ValueError(f"{name} must have exactly one payload per case")
-            variants.append((tag, self.resolve_type(props[tag], name + to_pascal(tag))))
+            extras = [(k, self.resolve_type(prop, name + to_pascal(k))) for k, prop in props.items()
+                      if k not in (key, tag)]
+            optional_keys.extend(k for k, _ in extras if k not in optional_keys)
+            variants.append((tag, self.resolve_type(props[tag], name + to_pascal(tag)), extras))
         self.emitted_names.add(name)
         lines = [f"/// {node['description']}", f"public enum {name}: Codable, Sendable, Equatable {{"]
-        lines.extend(f"    case {tag}({typ})" for tag, typ in variants)
-        names = ", ".join(tag for tag, _ in variants)
+        for tag, typ, extras in variants:
+            args = "".join(f", {k}: {t}? = nil" for k, t in extras)
+            lines.append(f"    case {tag}({typ}{args})")
+        names = ", ".join(tag for tag, _, _ in variants)
+        keys = ", ".join([key, names, *optional_keys])
         lines.extend([
-            f"    private enum Keys: String, CodingKey {{ case {key}, {names} }}",
+            f"    private enum Keys: String, CodingKey {{ case {keys} }}",
             f"    private enum Tag: String, Codable {{ case {names} }}",
             "",
             "    public init(from decoder: Decoder) throws {",
             "        let c = try decoder.container(keyedBy: Keys.self)",
-            "        guard c.allKeys.count == 2 else {",
-            '            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Expected exactly one payload"))',
-            "        }",
             f"        switch try c.decode(Tag.self, forKey: .{key}) {{",
         ])
-        for tag, typ in variants:
-            lines.append(f"        case .{tag}: self = .{tag}(try c.decode({typ}.self, forKey: .{tag}))")
+        for tag, typ, extras in variants:
+            allowed = ", ".join("." + k for k in [key, tag, *(k for k, _ in extras)])
+            lines.extend([f"        case .{tag}:",
+                          f"            guard c.allKeys.allSatisfy({{ [{allowed}].contains($0) }}) else {{",
+                          '                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unexpected payload for tag"))',
+                          "            }"])
+            # A malformed optional rendering hint must not hide the required payload.
+            args = "".join(f", {k}: try? c.decode({t}.self, forKey: .{k})" for k, t in extras)
+            lines.append(f"            self = .{tag}(try c.decode({typ}.self, forKey: .{tag}){args})")
         lines.extend(["        }", "    }", "", "    public func encode(to encoder: Encoder) throws {",
                       "        var c = encoder.container(keyedBy: Keys.self)", "        switch self {"])
-        for tag, _ in variants:
-            lines.extend([f"        case .{tag}(let value):",
+        for tag, _, extras in variants:
+            bindings = "".join(f", let {k}" for k, _ in extras)
+            lines.extend([f"        case .{tag}(let value{bindings}):",
                           f"            try c.encode(Tag.{tag}, forKey: .{key})",
                           f"            try c.encode(value, forKey: .{tag})"])
+            lines.extend(f"            try c.encodeIfPresent({k}, forKey: .{k})" for k, _ in extras)
         lines.extend(["        }", "    }", "}"])
         self.emitted_blocks.append("\n".join(lines))
 

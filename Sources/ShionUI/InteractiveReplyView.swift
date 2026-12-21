@@ -56,12 +56,13 @@ private struct ReplyFallback: View {
     }
 }
 
-private struct ReplySurface: View {
+struct ReplySurface: View {
     let store: ShionStore
     let thread: ThreadSummary
     let key: ShionInteractiveEdits.Key
     let source: String
     let quick: Bool
+    var fallback: String? = nil
 
     @Environment(\.openURL) private var openURL
     @Environment(\.pauseAnswerFollow) private var pauseFollow
@@ -86,7 +87,7 @@ private struct ReplySurface: View {
         Group {
             switch supported {
             case true:
-                // The fence is closed and validated. Later paragraphs can
+                // This display is complete and validated. Later paragraphs can
                 // stream without disabling or reconstructing this instance.
                 OpenUIView(source, isStreaming: false, state: state)
                     .openUILibrary(IntelligentUI.library)
@@ -100,7 +101,11 @@ private struct ReplySurface: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("shion.interactive.surface")
             case false:
-                ReplyFallback(source: source)
+                if let fallback, !fallback.isEmpty {
+                    Text(verbatim: fallback).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ReplyFallback(source: source)
+                }
             case nil:
                 ProgressView().controlSize(.small)
             }

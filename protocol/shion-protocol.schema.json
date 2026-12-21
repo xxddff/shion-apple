@@ -1322,6 +1322,17 @@
       "additionalProperties": false
     },
 
+    "ShionInteractiveView": {
+      "description": "A complete OpenUI Lang program bound to one text span. Keep the text as the readable alternative.",
+      "type": "object",
+      "required": ["view_id", "version", "source"],
+      "properties": {
+        "view_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "version": { "type": "integer", "minimum": 1 },
+        "source": { "type": "string", "minLength": 1, "maxLength": 16384 }
+      },
+      "additionalProperties": false
+    },
     "ThreadAnswerPart": {
       "description": "One public span in reading order. Render the original validated component in place.",
       "x-discriminator": "kind",
@@ -1329,7 +1340,11 @@
         {
           "type": "object",
           "required": ["kind", "text"],
-          "properties": { "kind": { "const": "text" }, "text": { "type": "string" } },
+          "properties": {
+            "kind": { "const": "text" },
+            "text": { "type": "string" },
+            "openui": { "$ref": "#/$defs/ShionInteractiveView" }
+          },
           "additionalProperties": false
         },
         {

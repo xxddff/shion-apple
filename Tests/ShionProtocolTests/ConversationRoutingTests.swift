@@ -575,6 +575,55 @@ extension ConversationRoutingTests {
 }
 
 extension ConversationRoutingTests {
+    @MainActor func testNativeOpenUIDisplaySurvivesStreamFinalReplayAndReopening() throws {
+        let store = try store { _, _ in throw ShionRESTError.invalidResponse }
+        let model = ModelFixtures.api
+        let view = ShionInteractiveView(viewId: "stable", version: 1, source: #"root = Col([Text("42")])"#)
+        let first = ThreadAnswerPart.text("Before")
+        let part = ThreadAnswerPart.text("\n\n42 items.\n\n", openui: view)
+        let data = try JSONEncoder().encode(part)
+        XCTAssertEqual(try JSONDecoder().decode(ThreadAnswerPart.self, from: data), part)
+        let parts = [first, part, .text("After")]
+        func send(_ event: ThreadStreamPayloadEventKind, _ text: String?, _ layout: [ThreadAnswerPart]?) throws {
+            let frame = ThreadStreamPayload(threadId: "research", branchId: "main", turnId: "t",
+                entryId: event == .turnComplete ? "e" : nil, modelId: model, eventKind: event, delta: text,
+                toolName: event == .toolCallEnd ? "shion_present" : nil, answerParts: layout)
+            store.apply(ServerEnvelope(v: shionProtocolVersion, cursor: "c", timestamp: "now",
+                type: .threadStream, payload: try ShionJSONValue.encodeModel(frame)))
+        }
+        func current() throws -> ShionModelStreamResponse {
+            try XCTUnwrap(store.turns(for: "research", branchId: "main").last?.responsesByModel[model])
+        }
+        try send(.toolCallEnd, nil, [first, part])
+        XCTAssertTrue(try current().isStreaming)
+        XCTAssertEqual(try current().orderedContent.last, .interactive(view, fallback: "42 items."))
+        try send(.textDelta, "After", nil)
+        let early = try current().orderedContent
+        XCTAssertEqual(early.map(\.id), ["text/", "interactive/stable", "text/interactive/stable"])
+        for _ in 0..<2 { try send(.turnComplete, "Before\n\n42 items.\n\nAfter", parts) }
+        XCTAssertEqual(try current().orderedContent, early)
+        XCTAssertFalse(try current().text.contains("Col("))
+        let restored = ShionStore.buildTurnsFromHistoryEntries([
+            ThreadHistoryEntry(entryId: "e", role: .assistant, content: "42 items.",
+                               answerParts: parts, modelId: model, createdAt: "now")
+        ], threadId: "research", branchId: "main")
+        XCTAssertEqual(restored.first?.responsesByModel[model]?.orderedContent, early)
+    }
+
+    func testInvalidOrNewerPresentationsKeepReadableText() throws {
+        let decoder = JSONDecoder()
+        for json in [
+            #"{"kind":"text","text":"read me","openui":{"version":1,"source":"incomplete"}}"#,
+            #"{"kind":"text","text":"read me","openui":{"version":99,"view_id":"v","source":"future"}}"#
+        ] {
+            let decoded = try decoder.decode(ThreadAnswerPart.self, from: Data(json.utf8))
+            let r = ShionModelStreamResponse(turnId: "t", modelId: .auto, answerParts: [decoded])
+            XCTAssertEqual(r.orderedContent, [.markdown(after: "", text: "read me")])
+        }
+        let mixed = #"{"kind":"text","text":"hi","block":{"block_id":"a","kind":"timeline"}}"#
+        XCTAssertThrowsError(try decoder.decode(ThreadAnswerPart.self, from: Data(mixed.utf8)))
+    }
+
     @MainActor func testInterleavedDisplaysReconcileStreamingSnapshotsAndHistory() throws {
         let store = try store { _, _ in throw ShionRESTError.invalidResponse }
         let a = ShionUIBlock(blockId: "a", kind: .timeline, title: "時間")

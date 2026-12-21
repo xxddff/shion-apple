@@ -32,10 +32,7 @@ extension ShionStore {
         let table = loc("表格", "Table", "表"), chart = loc("柱状图", "Bars", "棒グラフ")
         let east = loc("东馆", "East", "東館"), west = loc("西馆", "West", "西館")
         let spare = loc("余座", "Free seats", "空席")
-        let answer = """
-        \(lead)
-
-        ```shion-ui
+        let source = """
         root = Col([count, mode, view, printPlan, ask])
         $n = 55
         $show = "\(table)"
@@ -43,17 +40,20 @@ extension ShionStore {
         mode = SegmentedControl($show, ["\(table)", "\(chart)"])
         view = $show == "\(table)" ? seats : bars
         seats = Table(["\(loc("教室", "Room", "教室"))", "\(spare)"], [["\(east)", 40 - $n], ["\(west)", 60 - $n]])
-        bars = Chart("bar", [{room: "\(east)", value: 40 - $n}, {room: "\(west)", value: 60 - $n}], "room", ["value"], null, false, 148)
+        bars = Chart("bar", [{room: "\(east)", "\(spare)": 40 - $n}, {room: "\(west)", "\(spare)": 60 - $n}], "room", ["\(spare)"], null, false, 148)
         printPlan = Text("\(loc("讲义共 ", "Handouts: ", "資料 "))" + ($n + 3) + "\(loc(" 份", "", " 部"))")
         ask = Button("\(loc("按这个人数追问", "Ask about this group", "この人数で質問"))", @ToAssistant("\(loc("如果到场人数是 ", "For a group of ", "参加者が "))" + $n + "\(loc(" 人，怎么安排座位？", ", how should we arrange the seats?", " 人なら、どの席順がいいですか？"))"), "outline")
-        ```
-
-        \(tail)
         """
+        let fallback = loc("55 人到场时，东馆缺 15 座，西馆余 5 座，讲义共 58 份。",
+                           "At 55 people, East is 15 seats short and West has 5 free. Print 58 handouts.",
+                           "55人の場合、東館は15席不足、西館は5席余り、資料は58部です。")
+        let view = ShionInteractiveView(viewId: "rooms-1", version: 1, source: source)
+        let answer = [lead, fallback, tail].joined(separator: "\n\n")
         turnsByBranch[ShionBranchKey(threadId: id, branchId: "main")] = Self.buildTurnsFromHistoryEntries([
             ThreadHistoryEntry(entryId: "i0", role: .user, content: question, createdAt: time),
             ThreadHistoryEntry(entryId: "i1", role: .assistant, content: answer,
-                contextReceipts: [receipt], modelId: model, createdAt: time)
+                contextReceipts: [receipt], answerParts: [.text(lead), .text(fallback, openui: view), .text(tail)],
+                modelId: model, createdAt: time)
         ], threadId: id, branchId: "main")
     }
 }

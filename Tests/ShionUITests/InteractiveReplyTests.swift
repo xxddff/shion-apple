@@ -52,10 +52,11 @@ final class InteractiveReplyTests: XCTestCase {
             XCTAssertTrue(turn.contextAttachments.isEmpty)
             XCTAssertEqual(ShionInteractiveReply.scope(for: turn, model: response.modelId), "turn-preview-interactive")
             XCTAssertNil(ShionInteractiveReply.scope(for: turn, model: .auto))
-            let sections = InteractiveSection.split(response.text, streaming: false)
-            guard sections.count == 3, case let .program(source) = sections[1].content else {
+            let sections = response.orderedContent
+            guard sections.count == 3, case let .interactive(view, _) = sections[1] else {
                 return XCTFail("Missing interactive content")
             }
+            let source = view.source
             let parsed = parser.parse(LangText(source))
             XCTAssertTrue(InteractiveSection.accepts(source, library: parser), "\(parsed.meta.errors)")
             var state = Store()
