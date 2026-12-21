@@ -1,12 +1,12 @@
 # Shion for Apple
 
-使用 Swift 6.2 开发的原生客户端，支持 macOS、iOS 和 iPadOS 26.0 及以上。三端共享 [协议模型](Sources/ShionProtocol/GeneratedProtocol.swift)、[会话状态](Sources/ShionKit/ShionStore.swift) 和 [界面](Sources/ShionUI)。简体中文、日本語和英语由 [String Catalog](Sources/ShionKit/Resources/Localizable.xcstrings) 维护。
+使用 Swift 6.2 开发的原生客户端，支持搭载 Apple Silicon 的 Mac、iPhone 和 iPad，要求 macOS、iOS 或 iPadOS 26.0 及以上。三端共享 [协议模型](Sources/ShionProtocol/GeneratedProtocol.swift)、[会话状态](Sources/ShionKit/ShionStore.swift) 和 [界面](Sources/ShionUI)。简体中文、日本語和英语由 [String Catalog](Sources/ShionKit/Resources/Localizable.xcstrings) 维护。
 
 ## 在 Mac 上使用
 
 1. 打开对应提交的 [GitHub Actions 构建](https://github.com/xxddff/shion-apple/actions/workflows/ci.yml)，下载 `ShionMac-macOS-Release`。解压外层产物，进入含有 DMG、ZIP 和 `SHA256SUMS.txt` 的文件夹，运行 `shasum -a 256 -c SHA256SUMS.txt`。
 2. 打开 `ShionMac.dmg`，将 `ShionMac.app` 拖到「应用程序」。也可用 Finder 解压 `ShionMac-macOS.zip` 安装同一份 App。
-3. 安装包使用 Ad Hoc 本机签名，包含 Apple Silicon 和 Intel 两个架构，未经 Apple 公证。若 macOS 提示开发者无法验证，请先核对来源和完整性，再参考 [Apple 的单应用打开说明](https://support.apple.com/zh-cn/102445)。遇到文件损坏或校验失败时重新下载。
+3. Mac 安装包仅包含 Apple Silicon（`arm64`）代码，采用 Ad Hoc 本机签名，未经 Apple 公证。若 macOS 提示开发者无法验证，请先核对来源和完整性，再参考 [Apple 的单应用打开说明](https://support.apple.com/zh-cn/102445)。遇到文件损坏或校验失败时重新下载。
 4. 第一次启动会打开连接设置。填写你的 Shion HTTPS 地址和设备令牌。如果服务器使用 [Cloudflare Access 服务令牌](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)，同时填写 Client ID 和 Client Secret。通过授权 SSH 隧道连接时，地址可用 `http://127.0.0.1:8787`。
 5. 点「保存并连接」。Shion 会先读取启动信息，再校验 WebSocket 欢迎消息。两步都成功后才替换原连接。Mac 的凭据存储在登录钥匙串。更换签名或更新应用后，系统可能再次请求钥匙串访问。
 
@@ -48,7 +48,7 @@
 
 | Scheme | 本地用途 |
 |---|---|
-| `ShionMac` | 在 Mac 上运行主窗口、菜单栏和随手问浮窗 |
+| `ShionMac` | 在 Apple Silicon Mac 上运行主窗口、菜单栏和随手问浮窗 |
 | `ShionIOS` | 选择 iPhone 或 iPad 模拟器，运行主应用与分享、通知扩展，按 Command + U 跑界面测试 |
 
 应用图标在 [Apps/Shared/Shion.icon](Apps/Shared/Shion.icon)，可用 Icon Composer 替换。界面预览启动参数为 `--shion-demo-preview --shion-lang zh-Hans`，也可以选择 `ja` 或 `en`。预览使用内存中的示例数据，不读取设备凭证或本机扩展选择。要连接真实服务请移除预览参数。
@@ -75,6 +75,8 @@ open ShionApple.xcodeproj
 ```
 
 [共享协议](protocol/shion-protocol.schema.json) 修改后，运行 `python3 scripts/codegen_swift.py` 并同步服务端。用 `swift test --filter ConversationWireTests` 回放 Pi 服务端生成的合成会话。要导出三语静态快照，设置 `SHION_RENDER_SNAPSHOTS_DIR` 后运行 `swift test`。
+
+`ShionMac` 仅编译 `arm64`。[构建脚本](scripts/mac_archs.sh) 在签名前处理嵌入 App 的预编译框架和辅助程序，保持 Swift Package 缓存不变。CI 会逐一检查挂载的 DMG 和解压的 ZIP 中的 Mach-O 架构。
 
 [Apple 工作流](.github/workflows/ci.yml) 在主分支推送、面向主分支的合并请求、手动执行和版本标签时运行。完整手动执行会校验 Swift、Mac 归档的签名和启动、Xcode 工程解压后的 Scheme，以及 [iPhone 和 iPad 模拟器交互](scripts/verify_simulators.sh)。只有版本标签走单独的公开发布步骤。普通构建不会自动发布。
 

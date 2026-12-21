@@ -29,7 +29,7 @@ permissions:
 
 jobs:
   verify-test-and-build:
-    name: ${{ startsWith(github.ref, 'refs/tags/v') && 'Fast Release Packaging (Swift 6 Tests & Universal macOS DMG/ZIP)' || 'Swift 6 Tests, Release macOS Packaging & iOS Simulator Verification' }}
+    name: ${{ startsWith(github.ref, 'refs/tags/v') && 'Fast Release Packaging (Swift 6 Tests & Apple Silicon DMG/ZIP)' || 'Swift 6 Tests, Release macOS Packaging & iOS Simulator Verification' }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -172,7 +172,7 @@ jobs:
           xcodegen --version
           xcodegen generate
 
-      - name: Build Release macOS app (ShionMac Universal arm64 + x86_64)
+      - name: Build Release macOS app (ShionMac arm64)
         run: |
           xcodebuild \
             -project ShionApple.xcodeproj \
@@ -180,8 +180,8 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=macOS' \
             -derivedDataPath "${{ runner.temp }}/shion-mac-derived" \
-            ARCHS="arm64 x86_64" \
-            ONLY_ACTIVE_ARCH=NO \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -204,8 +204,7 @@ jobs:
           file "$SHION_MAC_APP_PATH/Contents/MacOS/ShionMac"
           ARCHS_LIST="$(lipo -archs "$SHION_MAC_APP_PATH/Contents/MacOS/ShionMac")"
           echo "lipo -archs: $ARCHS_LIST"
-          echo "$ARCHS_LIST" | grep -qw "arm64"
-          echo "$ARCHS_LIST" | grep -qw "x86_64"
+          test "$ARCHS_LIST" = arm64
 
           KIT_BUNDLE="$SHION_MAC_APP_PATH/Contents/Resources/ShionApple_ShionKit.bundle"
           if [ ! -d "$KIT_BUNDLE" ] && [ -d "$SHION_MAC_APP_PATH/ShionApple_ShionKit.bundle" ]; then
@@ -247,7 +246,7 @@ jobs:
           # Strip any extended attributes / Finder detritus before ad-hoc code signing
           xattr -cr "$SHION_MAC_APP_PATH"
 
-          # Ad-hoc sign so Apple Silicon (M1/M2/M3/M4) executes arm64 Mach-O without SIGKILL
+          # Sign only after the final architecture of each embedded executable is set.
           codesign --force --deep --sign - "$SHION_MAC_APP_PATH"
           codesign --verify --deep --strict --verbose=2 "$SHION_MAC_APP_PATH"
           codesign -dv --verbose=2 "$SHION_MAC_APP_PATH" 2>&1
@@ -300,6 +299,7 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT_POINT" "$RELEASE_DIR/ShionMac.dmg"
           trap 'hdiutil detach "$MOUNT_POINT" || true' EXIT
           codesign --verify --deep --strict --verbose=2 "$MOUNT_POINT/ShionMac.app"
+          bash scripts/mac_archs.sh verify "$MOUNT_POINT/ShionMac.app"
           cmp "$SHION_MAC_APP_PATH/Contents/MacOS/ShionMac" "$MOUNT_POINT/ShionMac.app/Contents/MacOS/ShionMac"
           test "$(readlink "$MOUNT_POINT/Applications")" = /Applications
           test "$(plutil -extract ShionBuildRevision raw -o - "$MOUNT_POINT/ShionMac.app/Contents/Info.plist")" = "$GITHUB_SHA"
@@ -312,6 +312,7 @@ jobs:
           # Verify extracted zip preserves valid ad-hoc signature
           ditto -x -k "${{ runner.temp }}/release-macos/ShionMac-macOS.zip" "$ZIP_VERIFY_DIR"
           codesign --verify --deep --strict --verbose=2 "$ZIP_VERIFY_DIR/ShionMac.app"
+          bash scripts/mac_archs.sh verify "$ZIP_VERIFY_DIR/ShionMac.app"
           # Exercise the actual archive after extraction on a clean runner.
           "$ZIP_VERIFY_DIR/ShionMac.app/Contents/MacOS/ShionMac" --shion-lang zh-Hans > "$RUNNER_TEMP/shion-launch.log" 2>&1 &
           APP_PID=$!
@@ -434,7 +435,7 @@ jobs:
           body: |
             ## Shion for macOS (${{ github.ref_name }}) — 原生桌面客户端安装包
 
-            面向 **Shion Agent Protocol (`v1.0`)** 的纯原生 Swift 6 + SwiftUI 桌面客户端，支持 **macOS 26.0 (Tahoe) 及更高版本**（Universal `arm64` + `x86_64` 通用二进制，已完成 Apple Silicon Ad-hoc 代码签名，内置简体中文 `zh-Hans`、日本語 `ja`、English `en` 多语言资源包）。
+            仅支持运行 **macOS 26.0 或更高版本的 Apple Silicon Mac**（`arm64`）。安装包采用 Ad Hoc 签名，未经 Apple 公证。内置简体中文、日本語和英语。
 
             ### 下载与直接安装（无需本地编译）
             1. 下载下方 **`ShionMac.dmg`**（推荐）或 `ShionMac-macOS.zip`。
