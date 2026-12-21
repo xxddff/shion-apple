@@ -34,5 +34,15 @@ if [[ "$mode" == shared ]]; then
   # The .xctestrun uses __TESTROOT__ relative paths. Keep permissions and framework links.
   runs=("$products"/*.xctestrun)
   [[ ${#runs[@]} == 1 && -s "${runs[0]}" ]]
-  ditto -c -k --norsrc "$products" "$RUNNER_TEMP/simulator-tests.zip"
+  # Skip intermediate object files and redundant copies of the apps' bundled resources.
+  stage="$RUNNER_TEMP/shion-test-runtime"
+  dest="$stage/Debug-iphonesimulator"
+  mkdir -p "$dest"
+  cp "${runs[0]}" "$stage/"
+  for item in "$products"/Debug-iphonesimulator/{*.app,*.appex,PackageFrameworks}; do
+    if [[ -d "$item" ]]; then
+      ditto "$item" "$dest/${item##*/}"
+    fi
+  done
+  ditto -c -k --norsrc "$stage" "$RUNNER_TEMP/simulator-tests.zip"
 fi

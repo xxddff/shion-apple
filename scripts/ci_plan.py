@@ -28,7 +28,8 @@ def for_path(path):
         return {"swift"}
     if path.startswith(("Tests/AppleUITests/", "Apps/ShionIOS/", "Apps/ShionShareExtension/",
                         "Apps/ShionNotificationExtension/", "Apps/Entitlements/")) or path in (
-            "scripts/verify_simulators.sh", "scripts/verify_frame.swift", "scripts/build_simulator.sh"):
+            "scripts/verify_simulators.sh", "scripts/verify_frame.swift", "scripts/build_simulator.sh",
+            "scripts/simulator.py"):
         return MOBILE
     if path == "scripts/package_xcode.sh":
         return {"xcode"}
@@ -76,6 +77,10 @@ def swift_match(name):
     return prefix + re.escape(name) + ("$" if "/" in name else "/")
 
 
+def ui_methods():
+    return re.findall(r"\bfunc (test\w+)\(", UI_SOURCE.read_text())
+
+
 def select(event, ref, inputs, paths=()):
     flags = {k for k, v in inputs.items() if v is True or v == "true"}
     shots = False
@@ -93,7 +98,7 @@ def select(event, ref, inputs, paths=()):
         if swift_filter:
             tasks.add("swift")
         if ui_test:
-            methods = re.findall(r"\bfunc (test\w+)\(", UI_SOURCE.read_text())
+            methods = ui_methods()
             if ui_test not in methods:
                 raise ValueError("Use one UI test method from " + ", ".join(methods))
             if not tasks & MOBILE:

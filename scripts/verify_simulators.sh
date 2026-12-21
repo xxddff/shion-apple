@@ -15,28 +15,6 @@ app="$products/Debug-iphonesimulator/ShionIOS.app"
 test -x "$app/ShionIOS"
 evidence="$temp/mobile-verification"
 shots="$evidence/screenshots"
-mkdir -p "$evidence"
-xcrun simctl list devices available -j | python3 -c '
-import sys, json, re
-devices = json.load(sys.stdin)["devices"]
-for family in sys.argv[1:]:
-    eligible = []
-    for runtime, entries in devices.items():
-        match = re.search(r"\.iOS-(\d+)-(\d+)", runtime)
-        if not match or int(match[1]) < 26:
-            continue
-        for item in entries:
-            name = item["name"]
-            if not name.startswith(family) or not item.get("isAvailable"):
-                continue
-            priority = 0 if name in ("iPhone 17 Pro","iPhone 16 Pro") or "11-inch" in name else 1
-            eligible.append((-int(match[1]), -int(match[2]), priority, name, item["udid"]))
-    if not eligible:
-        sys.exit(f"No supported {family} simulator available")
-    version, minor, _, name, udid = sorted(eligible)[0]
-    print(f"{family}|{udid}|{name}|{-version}.{-minor}")
-' "$family" > "$evidence/devices.txt"
-
 IFS='|' read -r selected udid name runtime < "$evidence/devices.txt"
 [[ "$selected" == "$family" && -n "$udid" ]]
 echo "Testing $name on iOS $runtime"
@@ -87,18 +65,7 @@ xcodebuild test-without-building -xctestrun "${runs[0]}" \
   -destination "platform=iOS Simulator,id=$udid" -resultBundlePath "$result.xcresult" \
   -parallel-testing-enabled NO "-only-testing:$target" \
   | tee "$result.log" | tail -n 55
-grep -Fq '** TEST SUCCEEDED **' "$result.log"
+# pipefail propagates xcodebuild errors. Check the structured report, not its console banner.
 xcrun xcresulttool get test-results summary --path "$result.xcresult" > "$result.json"
-python3 - "$result" "${UI_TEST:-}" <<'PY_RESULT'
-import json, re, sys
-from pathlib import Path
-base, method = sys.argv[1:]
-report = json.loads(Path(base + ".json").read_text())
-log = Path(base + ".log").read_text()
-methods = [method] if method else re.findall(r"\bfunc (test\w+)\(", Path("Tests/AppleUITests/ShionIOSUITests.swift").read_text())
-assert methods and report["result"] == "Passed" and report["failedTests"] == 0 and not report.get("skippedTests"), report
-assert report["passedTests"] == len(methods), report
-for name in methods:
-    assert re.search(r"\b" + re.escape(name) + r"\b.*passed", log), name
-print("Verified", base + ".json", report["passedTests"], "test(s) passed.")
-PY_RESULT
+xcrun xcresulttool get test-results tests --path "$result.xcresult" > "$result-tests.json"
+python3 -B -m scripts.simulator check "$family"
