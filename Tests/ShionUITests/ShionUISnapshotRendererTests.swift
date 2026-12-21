@@ -239,7 +239,9 @@ final class ShionUISnapshotRendererTests: XCTestCase {
         XCTAssertEqual(bitmapRep.pixelsHigh, expectedPixelHeight)
 
         let pngData = try XCTUnwrap(bitmapRep.representation(using: .png, properties: [:]))
-        XCTAssertGreaterThan(pngData.count, 20_000)
+        // The empty floating panel is only 74 pt tall. Bound the file check by
+        // area, in addition to the per-pixel contrast, opacity and size tests.
+        XCTAssertGreaterThan(pngData.count, min(20_000, expectedPixelWidth * expectedPixelHeight / 20), spec.filename)
         try pngData.write(to: destinationURL, options: .atomic)
     }
     #endif

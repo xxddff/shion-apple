@@ -14,6 +14,7 @@ struct DocumentDiscussionActions: View {
     let store: ShionStore
     let file: LibraryFileItem
     var alongside = false
+    @Environment(\.shionSnapshotRendering) private var snapshot
     @Environment(\.shionLanguage) private var lang
     private func tr(_ key: String) -> String { ShionL10n.string(key, language: lang) }
     private var links: [ThreadLocation] {
@@ -23,7 +24,9 @@ struct DocumentDiscussionActions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 10) {
-                if alongside, !links.isEmpty {
+                if snapshot && alongside {
+                    Label(tr("context.related") + " · \(links.count)", systemImage: "link")
+                } else if alongside, !links.isEmpty {
                     Menu {
                         ForEach(links.indices, id: \.self) { i in choice(links[i]) }
                     } label: { Label(tr("context.related") + " · \(links.count)", systemImage: "link").lineLimit(1) }.deskMenu()

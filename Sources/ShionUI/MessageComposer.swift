@@ -36,7 +36,12 @@ struct MessageComposer: View {
     private var focusSignal: Int { quick ? store.quickAskFocusTrigger : store.composerFocusRequest }
     private func tr(_ key: String) -> String { ShionL10n.string(key, language: lang) }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if snapshot { layout }
+        else { live }
+    }
+
+    private var layout: some View {
         VStack(alignment: .leading, spacing: quick ? 7 : 10) {
             RouteChoiceView(store: store, draft: draft)
             if let issue = dictation.issue {
@@ -54,6 +59,10 @@ struct MessageComposer: View {
             if quick { quickRow } else { desktopEntry }
         }
         .buttonStyle(.plain)
+    }
+
+    private var live: some View {
+        layout
         .onChange(of: focusSignal) { _, _ in focused = true }
         .onChange(of: store.endpointGeneration) { _, _ in dictation.cancel(discard: true) }
         .onChange(of: scene) { _, value in if value == .background { dictation.stop() } }
@@ -196,7 +205,12 @@ struct MessageComposer: View {
         }
     }
 
-    private var menu: some View {
+    @ViewBuilder private var menu: some View {
+        if snapshot { Image(systemName: "ellipsis").frame(width: 26, height: 28) }
+        else { liveMenu }
+    }
+
+    private var liveMenu: some View {
         Menu {
             Button { importFile = true } label: { Label(tr("desk.addfile"), systemImage: "paperclip") }
             Button { memo = true } label: { Label(tr("memo.title"), systemImage: "waveform") }

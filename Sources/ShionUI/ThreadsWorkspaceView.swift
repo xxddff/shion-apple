@@ -157,7 +157,8 @@ public struct ThreadsWorkspaceView: View {
             #endif
             Text(thread?.title ?? tr("desk.new")).font(.system(size: 15, weight: .semibold)).lineLimit(1)
                 .help(thread?.title ?? tr("desk.new"))
-            if let thread {
+            if snapshot && thread != nil { Image(systemName: "ellipsis").foregroundStyle(.secondary) }
+            else if let thread {
                 Menu { discussionActions(thread) } label: { Image(systemName: "ellipsis").frame(width: 24, height: 28) }
                     .deskMenu().accessibilityLabel(tr("desk.actions"))
             }

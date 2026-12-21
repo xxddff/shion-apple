@@ -106,6 +106,8 @@ public struct QuickAskFloatingView: View {
     private func header(_ thread: ThreadSummary) -> some View {
         HStack(spacing: 8) {
             ShionMark(size: 24)
+            if snapshot { Text(thread.title).lineLimit(1).foregroundStyle(.secondary) }
+            else {
             Menu {
                 Button(tr("context.auto")) { store.automaticQuickAsk() }
                 Button(tr("quickask.independent")) { store.resetScratchThread() }
@@ -121,6 +123,7 @@ public struct QuickAskFloatingView: View {
             }
             .buttonStyle(.plain).menuIndicator(.hidden)
             .foregroundStyle(.secondary).font(.system(size: 13))
+            }
             Spacer(minLength: 0)
             if let onExpand {
                 Button {
