@@ -40,6 +40,15 @@ final class ShionIOSUITests: XCTestCase {
         let close = app.buttons["shion.reader.close"].firstMatch
         XCTAssertTrue(app.buttons["shion.answer.table"].firstMatch.waitForExistence(timeout: 15))
         XCTAssertFalse(close.exists)
+        let title = app.descendants(matching: .any).matching(identifier: "shion.discussion.title").firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
+        let occupied = ["shion.new", "shion.quick.open", "shion.settings.open"]
+        for id in occupied {
+            let neighbor = app.buttons[id].firstMatch
+            XCTAssertTrue(neighbor.exists)
+            XCTAssertFalse(title.frame.insetBy(dx: 4, dy: 2).intersects(neighbor.frame.insetBy(dx: 4, dy: 2)),
+                           "Title under navigation controls \(title.frame), \(neighbor.frame)")
+        }
         tap("shion.answer.table")
         tap("shion.answer.option.0")
         tap("shion.answer.timeline")

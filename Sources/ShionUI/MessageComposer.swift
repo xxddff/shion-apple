@@ -14,6 +14,9 @@ struct MessageComposer: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.shionSnapshotRendering) private var snapshot
     @Environment(\.scenePhase) private var scene
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var widthClass
+    #endif
     @AppStorage("Shion.DictationLocale") private var dictationLocale = ""
     @State private var importFile = false
     @State private var memo = false
@@ -95,7 +98,11 @@ struct MessageComposer: View {
         return VStack(alignment: .leading, spacing: 9) {
             editor
             HStack(spacing: 5) {
+                #if os(iOS)
+                ContextChooser(store: store, thread: thread, next: $draft.references, adding: widthClass != .compact, compact: true)
+                #else
                 ContextChooser(store: store, thread: thread, next: $draft.references, adding: true)
+                #endif
                 menu
                 if draft.resolvingRoute { ProgressView().controlSize(.small) }
                 Spacer(minLength: 3)

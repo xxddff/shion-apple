@@ -14,6 +14,10 @@ public struct ThreadsWorkspaceView: View {
     @State private var editText = ""
     @State private var steering = false
     @State private var showAudits = false
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @State private var availableWidth: CGFloat = 375
+    #endif
     private var p: WorkspacePalette { WorkspacePalette(scheme) }
     private var thread: ThreadSummary? { store.selectedThread }
     private var branch: String { thread?.activeBranchId ?? "main" }
@@ -74,6 +78,9 @@ public struct ThreadsWorkspaceView: View {
         .background(p.paper)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if width > 0 { availableWidth = width }
+        }
         .toolbar { mobileHeader }
         #endif
         .task(id: identity) {
@@ -161,15 +168,23 @@ public struct ThreadsWorkspaceView: View {
             if let thread {
                 Menu { discussionActions(thread) } label: {
                     HStack(spacing: 4) {
-                        Text(thread.title).lineLimit(1).truncationMode(.tail).font(.headline)
+                        Text(thread.title).lineLimit(1).truncationMode(.tail)
+                            .font(.system(size: 16, weight: .semibold)).minimumScaleFactor(0.90)
                         Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
-                    }.foregroundStyle(.primary)
-                }.accessibilityLabel(thread.title + " · " + tr("desk.actions"))
-            } else { Text(tr("desk.new")).font(.headline) }
+                    }.foregroundStyle(.primary).frame(width: mobileTitleWidth).clipped()
+                }.menuIndicator(.hidden).accessibilityLabel(thread.title + " · " + tr("desk.actions"))
+                    .accessibilityIdentifier("shion.discussion.title")
+            } else { Text(tr("desk.new")).font(.headline).lineLimit(1).frame(maxWidth: mobileTitleWidth) }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            mobileContext
+        if widthClass != .compact {
+            ToolbarItem(placement: .topBarTrailing) { mobileContext }
         }
+    }
+
+    private var mobileTitleWidth: CGFloat {
+        // Leave separate hit regions for the two system button groups.
+        let margin: CGFloat = widthClass == .compact ? 264 : 378
+        return min(280, max(58, availableWidth - margin))
     }
 
     private var mobileContext: some View {
