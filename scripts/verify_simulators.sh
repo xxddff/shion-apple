@@ -63,15 +63,20 @@ if [[ -n "${UI_TEST:-}" ]]; then
   target="$target/ShionIOSUITests/$UI_TEST"
 fi
 result="$evidence/$family"
+status=0
 xcodebuild test-without-building -xctestrun "${runs[0]}" \
   -destination "platform=iOS Simulator,id=$udid" -resultBundlePath "$result.xcresult" \
   -parallel-testing-enabled NO "-only-testing:$target" \
-  | tee "$result.log" | tail -n 55
-# pipefail propagates xcodebuild errors. Check the structured report, not its console banner.
+  | tee "$result.log" | tail -n 55 || status=$?
+if [[ "${CAPTURE_SCREENSHOTS:-false}" == true && -d "$result.xcresult" ]]; then
+  # Include the exact tested interaction, even if a later assertion fails.
+  xcrun xcresulttool export attachments --path "$result.xcresult" --output-path "$evidence/attachments"
+fi
+if ((status)); then
+  grep -m 5 ' error: ' "$result.log" || true
+  exit "$status"
+fi
+# Check the structured report in addition to the exit status.
 xcrun xcresulttool get test-results summary --path "$result.xcresult" > "$result.json"
 xcrun xcresulttool get test-results tests --path "$result.xcresult" > "$result-tests.json"
 python3 -B -m scripts.simulator check "$family"
-if [[ "${CAPTURE_SCREENSHOTS:-false}" == true ]]; then
-  # Include the exact tested interaction, in addition to the launch frames.
-  xcrun xcresulttool export attachments --path "$result.xcresult" --output-path "$evidence/attachments"
-fi

@@ -103,7 +103,8 @@ public struct ComposerContextPillBar: View {
     }
 
     public var body: some View {
-        let captured = draft?.pills ?? []
+        // The built-in response format has its own one-turn chip.
+        let captured = (draft?.pills ?? []).filter { !ShionInteractiveReply.matches($0) }
         let choices = captured + store.availableContextPills.filter { item in !captured.contains { $0.pillId == item.pillId } }
         if !choices.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {

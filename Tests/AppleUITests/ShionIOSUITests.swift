@@ -22,8 +22,8 @@ final class ShionIOSUITests: XCTestCase {
         XCTAssertTrue(bars.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(app.staticTexts["讲义共 58 份"].waitForExistence(timeout: 5), app.debugDescription)
         shot("OpenUI-Table")
-        let slider = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@ AND value != nil", "到场人数")).firstMatch
+        // The adjustable track and its static caption share a label.
+        let slider = app.otherElements.matching(NSPredicate(format: "label == %@", "到场人数")).firstMatch
         XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
         // The middle of 20...70 selects 45 regardless of the viewport.
         slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -40,6 +40,17 @@ final class ShionIOSUITests: XCTestCase {
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
         XCTAssertTrue((draft.value as? String)?.contains("45 人") == true, app.debugDescription)
         XCTAssertTrue(bars.exists)
+        shot("OpenUI-Draft")
+
+        app.buttons["shion.composer.more"].firstMatch.tap()
+        let format = app.buttons["shion.composer.interactive"].firstMatch
+        XCTAssertTrue(format.waitForExistence(timeout: 5), app.debugDescription)
+        format.tap()
+        let remove = app.buttons["shion.composer.interactive.remove"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), app.debugDescription)
+        remove.tap()
+        XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
+        XCTAssertTrue((draft.value as? String)?.contains("45 人") == true)
     }
 
     @MainActor
