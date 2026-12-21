@@ -64,8 +64,12 @@ extension ShionStore {
         let summary = ThreadSummary(threadId: "thr-study", mode: .scratch, title: loc("后测间隔怎么定","Timing the follow-up test","遅延テストの間隔"),
             domain: .research, inWorkspace: true, primaryModel: .geminiApi, activeBranchId: "main", branches: [branch], updatedAt: time)
         upsertThread(summary)
+        let lead = loc("可以把后测放在结课后一周或两周。", "You can test one or two weeks after the last class.", "最終授業の1週間後と2週間後が候補です。")
+        let conclusion = loc("如果重点是长期保持，**我会选 4 月 22 日。**", "For longer-term retention, **I’d choose April 22.**", "長期的な定着を調べるなら、**4月22日をおすすめします。**")
         let answer = ShionModelStreamResponse(turnId: "t1", entryId: "a1", modelId: .geminiApi,
-            text: loc("**我会选第二种，4 月 22 日。**","**I’d choose the second option, April 22.**","**2つ目の4月22日をおすすめします。**"), uiBlocks: [block], isStreaming: false)
+            text: lead + "\n\n" + conclusion, uiBlocks: [block], answerParts: [
+                .init(kind: .text, text: lead), .init(kind: .block, blockId: block.blockId), .init(kind: .text, text: conclusion)
+            ], isStreaming: false)
         var turn = ShionConversationTurn(turnId: "t1", threadId: summary.threadId, branchId: "main",
             userPrompt: loc("4 月 8 日结课，后测放在哪天好？给我两个方案。","Class ends April 8. Give me two dates for a follow-up test.","4月8日に授業終了。遅延テストの日程を2つ提案して。"),
             modelOrder: [.geminiApi], responsesByModel: [.geminiApi: answer], isComplete: true, createdAt: time)

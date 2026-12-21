@@ -40,6 +40,12 @@ final class ShionIOSUITests: XCTestCase {
         let close = app.buttons["shion.reader.close"].firstMatch
         XCTAssertTrue(app.buttons["shion.answer.table"].firstMatch.waitForExistence(timeout: 15))
         XCTAssertFalse(close.exists)
+        let before = app.descendants(matching: .any).matching(identifier: "shion.answer.prose.first").firstMatch
+        let after = app.descendants(matching: .any).matching(identifier: "shion.answer.prose.study-plan").firstMatch
+        XCTAssertTrue(before.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(after.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertLessThan(before.frame.maxY, app.buttons["shion.answer.table"].firstMatch.frame.minY)
+        XCTAssertGreaterThan(after.frame.minY, app.buttons["shion.answer.ask"].firstMatch.frame.maxY)
         let title = app.descendants(matching: .any).matching(identifier: "shion.discussion.title").firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
         let occupied = ["shion.new", "shion.quick.open", "shion.settings.open"]

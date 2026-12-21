@@ -2,6 +2,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+import ShionProtocol
 @testable import ShionKit
 @testable import ShionUI
 
@@ -121,6 +122,35 @@ final class NativeWindowTests: XCTestCase {
         draft.setThinking("low", for: other.slotId)
         try await windowCapture(ModelChooser(store: store, draft: draft, comparison: true), size: CGSize(width: 384, height: 520),
                                 name: "43-compare-models") { _ in }
+    }
+
+    func testMultipleComponentsBetweenPublicParagraphs() async throws {
+        let store = ShionStore.previewStore(language: .zhHans)
+        let thread = try XCTUnwrap(store.selectedThread)
+        let key = ShionBranchKey(threadId: thread.threadId, branchId: thread.activeBranchId)
+        let timeline = ShionUIBlock(blockId: "dates", kind: .timeline, title: "后测日期", anchorLabel: "结课", anchorTime: "4 月 8 日",
+            timelineItems: [
+                .init(itemId: "0", timestampLabel: "4 月 15 日", title: "一周后", subtitle: "第一场后测，记录出席情况。"),
+                .init(itemId: "1", timestampLabel: "4 月 22 日", title: "两周后", subtitle: "第二场使用相同的教室。")
+            ])
+        let table = ShionUIBlock(blockId: "rooms", kind: .dataTable, title: "教室容量",
+            dataTable: .init(columns: ["教室", "座位", "容纳 52 人"], rows: [["东馆 201","40","缺 12 座"], ["西馆 305","60","余 8 座"]]))
+        let prose = ["两次后测相隔一周，分别安排在结课后第 7 天和第 14 天。",
+                     "再看场地。52 名参加者需要同时入座，两间教室中只有一间够用。", "建议两次都订 **西馆 305**，还可以留出 8 个座位。"]
+        let parts = [ThreadAnswerPart(kind: .text, text: prose[0]), .init(kind: .block, blockId: timeline.blockId),
+            .init(kind: .text, text: prose[1]), .init(kind: .block, blockId: table.blockId), .init(kind: .text, text: prose[2])]
+        let now = ShionTimestamp.nowString()
+        store.turnsByBranch[key] = ShionStore.buildTurnsFromHistoryEntries([
+            ThreadHistoryEntry(entryId: "ask", role: .user, content: "4 月 8 日结课，帮我安排两次后测和教室。", createdAt: now),
+            ThreadHistoryEntry(entryId: "answer", role: .assistant, content: prose.joined(separator: "\n\n"),
+                uiBlocks: [timeline, table], answerParts: parts, modelId: .geminiApi, createdAt: now)
+        ], threadId: thread.threadId, branchId: thread.activeBranchId)
+        let answer = try XCTUnwrap(store.turnsByBranch[key]?.first?.orderedResponses.first)
+        XCTAssertEqual(answer.orderedContent.map(\.id), ["text/", "block/dates", "text/dates", "block/rooms", "text/rooms"])
+        try await windowCapture(ShionRootWorkspaceView(store: store), size: CGSize(width: 1050, height: 932),
+                                name: "44-inline") { _ in }
+        try await windowCapture(ConversationLog(store: store, thread: thread, quick: true),
+                                size: CGSize(width: 628, height: 742), name: "45-inline-quick") { _ in }
     }
 
     func testExpandedToolCallsUseOneLeadingColumn() async throws {

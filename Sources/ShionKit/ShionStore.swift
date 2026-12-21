@@ -20,11 +20,13 @@ public struct ShionModelStreamResponse: Identifiable, Sendable, Equatable {
     public let turnId: String, modelId: ModelSlotId
     public var entryId: String?, text: String, thinkingText: String
     public var toolActivities: [ShionToolActivity], recalledFactsCount: Int?
+    public var answerParts: [ThreadAnswerPart]?
+    var trailingText = ""
     public var uiBlocks: [ShionUIBlock], mcpAppUi: McpAppResourceDescriptor?, isStreaming: Bool
 
-    public init(turnId: String, entryId: String? = nil, modelId: ModelSlotId, text: String = "", thinkingText: String = "", toolActivities: [ShionToolActivity] = [], recalledFactsCount: Int? = nil, uiBlocks: [ShionUIBlock] = [], mcpAppUi: McpAppResourceDescriptor? = nil, isStreaming: Bool = true) {
+    public init(turnId: String, entryId: String? = nil, modelId: ModelSlotId, text: String = "", thinkingText: String = "", toolActivities: [ShionToolActivity] = [], recalledFactsCount: Int? = nil, uiBlocks: [ShionUIBlock] = [], answerParts: [ThreadAnswerPart]? = nil, mcpAppUi: McpAppResourceDescriptor? = nil, isStreaming: Bool = true) {
         self.turnId = turnId; self.entryId = entryId; self.modelId = modelId; self.text = text; self.thinkingText = thinkingText
-        self.toolActivities = toolActivities; self.recalledFactsCount = recalledFactsCount; self.uiBlocks = uiBlocks; self.mcpAppUi = mcpAppUi; self.isStreaming = isStreaming
+        self.toolActivities = toolActivities; self.recalledFactsCount = recalledFactsCount; self.uiBlocks = uiBlocks; self.answerParts = answerParts; self.mcpAppUi = mcpAppUi; self.isStreaming = isStreaming
     }
 }
 
@@ -669,6 +671,7 @@ public final class ShionStore {
             for (model, response) in live.responsesByModel {
                 if !response.uiBlocks.isEmpty && restored[index].responsesByModel[model]?.uiBlocks.isEmpty == true {
                     restored[index].responsesByModel[model]?.uiBlocks = response.uiBlocks
+                    restored[index].responsesByModel[model]?.answerParts = response.answerParts
                 }
                 restored[index].responsesByModel[model]?.mcpAppUi = response.mcpAppUi
             }
@@ -726,7 +729,7 @@ public final class ShionStore {
                     entryId: entry.entryId,
                     modelId: slot,
                     text: entry.content,
-                    thinkingText: entry.thinking ?? "", uiBlocks: entry.uiBlocks ?? [],
+                    thinkingText: entry.thinking ?? "", uiBlocks: entry.uiBlocks ?? [], answerParts: entry.answerParts,
                     isStreaming: false
                 )
                 turn.contextReceipts = entry.contextReceipts ?? []
@@ -735,7 +738,7 @@ public final class ShionStore {
                     for answer in comparison {
                         turn.responsesByModel[answer.modelId] = ShionModelStreamResponse(
                             turnId: turn.turnId, entryId: entry.entryId, modelId: answer.modelId,
-                            text: answer.text, uiBlocks: answer.uiBlocks ?? [], isStreaming: false
+                            text: answer.text, uiBlocks: answer.uiBlocks ?? [], answerParts: answer.answerParts, isStreaming: false
                         )
                     }
                 }
@@ -1204,7 +1207,8 @@ public final class ShionStore {
         if !turn.modelOrder.contains(p.modelId) { turn.modelOrder.append(p.modelId) }
         var r = turn.responsesByModel[p.modelId] ?? ShionModelStreamResponse(turnId: p.turnId, entryId: p.entryId, modelId: p.modelId)
         if let eid = p.entryId { r.entryId = eid }
-        if let b = p.uiBlocks, !b.isEmpty { r.uiBlocks = b }
+        if let b = p.uiBlocks { r.uiBlocks = b }
+        if let parts = p.answerParts { r.receiveLayout(parts) }
         if let m = p.mcpAppUi { r.mcpAppUi = m }
         if let receipt = p.contextReceipt {
             turn.contextReceipts.removeAll { $0.modelId == receipt.modelId }
@@ -1212,7 +1216,7 @@ public final class ShionStore {
         }
 
         switch p.eventKind {
-        case .textDelta: if let d = p.delta { r.text.append(d) }
+        case .textDelta: if let d = p.delta { r.appendProse(d) }
         case .thinkingDelta: if let d = p.delta { r.thinkingText.append(d) }
         case .toolCallStart:
             let n = p.toolName ?? "tool"
@@ -1228,7 +1232,7 @@ public final class ShionStore {
         case .turnFailed:
             r.isStreaming = false
             for i in r.toolActivities.indices { r.toolActivities[i].isRunning = false }
-            if r.text.isEmpty { r.text = ShionL10n.string("context.interrupted") }
+            if r.text.isEmpty { r.appendProse(ShionL10n.string("context.interrupted")) }
         case .turnComplete:
             if let text = p.delta, !text.isEmpty { r.text = text }
             r.isStreaming = false

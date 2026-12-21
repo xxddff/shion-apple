@@ -184,19 +184,23 @@ private struct ConversationAnswerView: View {
                     }
                 }
             }
-            if response.isStreaming && response.text.isEmpty && quick {
+            if response.isStreaming && response.text.isEmpty && response.uiBlocks.isEmpty && quick {
                 ProgressView().controlSize(.small)
             }
             let tools = response.toolActivities.filter { $0.toolName != "shion_present" }
             if !tools.isEmpty { AnswerToolCalls(activities: tools) }
-            if !response.text.isEmpty {
-                ShionMarkdownView(response.text).font(.system(size: quick ? 14 : 15)).lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            ForEach(response.uiBlocks, id: \.blockId) { block in
-                if !AnswerOption.choices(block).isEmpty {
-                    InteractiveAnswer(store: store, thread: thread, turn: turn, block: block, entry: response.entryId ?? "", quick: quick)
-                } else { ShionUIBlockView(block: block) }
+            ForEach(response.orderedContent) { part in
+                switch part {
+                case .markdown(let previous, let text):
+                    ShionMarkdownView(text).font(.system(size: quick ? 14 : 15)).lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("shion.answer.prose." + (previous.isEmpty ? "first" : previous))
+                case .block(let block):
+                    if !AnswerOption.choices(block).isEmpty {
+                        InteractiveAnswer(store: store, thread: thread, turn: turn, block: block, entry: response.entryId ?? "", quick: quick)
+                    } else { ShionUIBlockView(block: block) }
+                }
             }
             if let mcp = response.mcpAppUi { McpAppWebView(descriptor: mcp) }
         }.frame(maxWidth: .infinity, alignment: .leading)

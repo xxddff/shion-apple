@@ -39,7 +39,7 @@ public struct QuickAskFloatingView: View {
         let turns = store.activeScratchTurns
         guard let last = turns.last else { return 92 }
         let length = last.orderedResponses.reduce(last.userPrompt?.count ?? 0) { $0 + $1.text.count }
-        let extra = last.orderedResponses.contains(where: { !$0.uiBlocks.isEmpty }) ? 220 : 0
+        let extra = min(2, last.orderedResponses.reduce(0) { $0 + $1.uiBlocks.count }) * 220
         return min(412, CGFloat(118 + extra + (length / 36) * 23 + (turns.count > 1 ? 44 : 0)))
     }
 

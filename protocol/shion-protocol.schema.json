@@ -1095,6 +1095,7 @@
         "tool_summary": { "type": "string" },
         "recalled_facts_count": { "type": "integer", "minimum": 0 },
         "context_receipt": { "$ref": "#/$defs/ContextReceipt" },
+        "answer_parts": { "type": "array", "description": "Ordered visible prefix snapshot after a presentation. Further text deltas follow this prefix. turn_complete replaces the entire presentation.", "items": { "$ref": "#/$defs/ThreadAnswerPart" } },
         "ui_blocks": {
           "type": "array",
           "items": { "$ref": "#/$defs/ShionUIBlock" }
@@ -1343,12 +1344,24 @@
       "additionalProperties": false
     },
 
+    "ThreadAnswerPart": {
+      "type": "object",
+      "description": "One public Markdown span or a reference to a native block in the same model response. No tool arguments, reasoning or executable UI.",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["text", "block"] },
+        "text": { "type": "string" },
+        "block_id": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
     "ThreadModelAnswer": {
       "type": "object",
       "required": ["model_id", "text"],
       "properties": {
         "model_id": { "$ref": "#/$defs/ModelSlotId" },
         "ui_blocks": { "type": "array", "items": { "$ref": "#/$defs/ShionUIBlock" } },
+        "answer_parts": { "type": "array", "items": { "$ref": "#/$defs/ThreadAnswerPart" } },
         "text": { "type": "string" }
       },
       "additionalProperties": false
@@ -1366,6 +1379,7 @@
         "context_receipts": { "type": "array", "items": { "$ref": "#/$defs/ContextReceipt" } },
         "comparison": { "type": "array", "items": { "$ref": "#/$defs/ThreadModelAnswer" } },
         "ui_blocks": { "type": "array", "items": { "$ref": "#/$defs/ShionUIBlock" } },
+        "answer_parts": { "type": "array", "items": { "$ref": "#/$defs/ThreadAnswerPart" } },
         "model_id": { "$ref": "#/$defs/ModelSlotId" },
         "created_at": { "type": "string", "format": "date-time" }
       },

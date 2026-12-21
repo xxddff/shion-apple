@@ -1981,10 +1981,12 @@ public struct ThreadStreamPayload: Codable, Sendable, Equatable {
     public let toolSummary: String?
     public let recalledFactsCount: Int?
     public let contextReceipt: ContextReceipt?
+    /// Ordered visible prefix snapshot after a presentation. Further text deltas follow this prefix. turn_complete replaces the entire presentation.
+    public let answerParts: [ThreadAnswerPart]?
     public let uiBlocks: [ShionUIBlock]?
     public let mcpAppUi: McpAppResourceDescriptor?
 
-    public init(threadId: String, branchId: String, turnId: String, entryId: String? = nil, modelId: ModelSlotId, eventKind: ThreadStreamPayloadEventKind, delta: String? = nil, toolName: String? = nil, toolSummary: String? = nil, recalledFactsCount: Int? = nil, contextReceipt: ContextReceipt? = nil, uiBlocks: [ShionUIBlock]? = nil, mcpAppUi: McpAppResourceDescriptor? = nil) {
+    public init(threadId: String, branchId: String, turnId: String, entryId: String? = nil, modelId: ModelSlotId, eventKind: ThreadStreamPayloadEventKind, delta: String? = nil, toolName: String? = nil, toolSummary: String? = nil, recalledFactsCount: Int? = nil, contextReceipt: ContextReceipt? = nil, answerParts: [ThreadAnswerPart]? = nil, uiBlocks: [ShionUIBlock]? = nil, mcpAppUi: McpAppResourceDescriptor? = nil) {
         self.threadId = threadId
         self.branchId = branchId
         self.turnId = turnId
@@ -1996,6 +1998,7 @@ public struct ThreadStreamPayload: Codable, Sendable, Equatable {
         self.toolSummary = toolSummary
         self.recalledFactsCount = recalledFactsCount
         self.contextReceipt = contextReceipt
+        self.answerParts = answerParts
         self.uiBlocks = uiBlocks
         self.mcpAppUi = mcpAppUi
     }
@@ -2012,6 +2015,7 @@ public struct ThreadStreamPayload: Codable, Sendable, Equatable {
         case toolSummary = "tool_summary"
         case recalledFactsCount = "recalled_facts_count"
         case contextReceipt = "context_receipt"
+        case answerParts = "answer_parts"
         case uiBlocks = "ui_blocks"
         case mcpAppUi = "mcp_app_ui"
     }
@@ -2470,20 +2474,47 @@ public struct ReferenceDocument: Codable, Sendable, Equatable {
     }
 }
 
+public enum ThreadAnswerPartKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case text = "text"
+    case block = "block"
+}
+
+/// One public Markdown span or a reference to a native block in the same model response. No tool arguments, reasoning or executable UI.
+public struct ThreadAnswerPart: Codable, Sendable, Equatable {
+    public let kind: ThreadAnswerPartKind
+    public let text: String?
+    public let blockId: String?
+
+    public init(kind: ThreadAnswerPartKind, text: String? = nil, blockId: String? = nil) {
+        self.kind = kind
+        self.text = text
+        self.blockId = blockId
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case kind = "kind"
+        case text = "text"
+        case blockId = "block_id"
+    }
+}
+
 public struct ThreadModelAnswer: Codable, Sendable, Equatable {
     public let modelId: ModelSlotId
     public let uiBlocks: [ShionUIBlock]?
+    public let answerParts: [ThreadAnswerPart]?
     public let text: String
 
-    public init(modelId: ModelSlotId, uiBlocks: [ShionUIBlock]? = nil, text: String) {
+    public init(modelId: ModelSlotId, uiBlocks: [ShionUIBlock]? = nil, answerParts: [ThreadAnswerPart]? = nil, text: String) {
         self.modelId = modelId
         self.uiBlocks = uiBlocks
+        self.answerParts = answerParts
         self.text = text
     }
 
     public enum CodingKeys: String, CodingKey {
         case modelId = "model_id"
         case uiBlocks = "ui_blocks"
+        case answerParts = "answer_parts"
         case text = "text"
     }
 }
@@ -2503,10 +2534,11 @@ public struct ThreadHistoryEntry: Codable, Sendable, Equatable {
     public let contextReceipts: [ContextReceipt]?
     public let comparison: [ThreadModelAnswer]?
     public let uiBlocks: [ShionUIBlock]?
+    public let answerParts: [ThreadAnswerPart]?
     public let modelId: ModelSlotId?
     public let createdAt: String
 
-    public init(entryId: String, parentEntryId: String? = nil, role: ThreadHistoryEntryRole, content: String, thinking: String? = nil, contextReceipts: [ContextReceipt]? = nil, comparison: [ThreadModelAnswer]? = nil, uiBlocks: [ShionUIBlock]? = nil, modelId: ModelSlotId? = nil, createdAt: String) {
+    public init(entryId: String, parentEntryId: String? = nil, role: ThreadHistoryEntryRole, content: String, thinking: String? = nil, contextReceipts: [ContextReceipt]? = nil, comparison: [ThreadModelAnswer]? = nil, uiBlocks: [ShionUIBlock]? = nil, answerParts: [ThreadAnswerPart]? = nil, modelId: ModelSlotId? = nil, createdAt: String) {
         self.entryId = entryId
         self.parentEntryId = parentEntryId
         self.role = role
@@ -2515,6 +2547,7 @@ public struct ThreadHistoryEntry: Codable, Sendable, Equatable {
         self.contextReceipts = contextReceipts
         self.comparison = comparison
         self.uiBlocks = uiBlocks
+        self.answerParts = answerParts
         self.modelId = modelId
         self.createdAt = createdAt
     }
@@ -2528,6 +2561,7 @@ public struct ThreadHistoryEntry: Codable, Sendable, Equatable {
         case contextReceipts = "context_receipts"
         case comparison = "comparison"
         case uiBlocks = "ui_blocks"
+        case answerParts = "answer_parts"
         case modelId = "model_id"
         case createdAt = "created_at"
     }

@@ -573,3 +573,83 @@ extension ConversationRoutingTests {
         XCTAssertEqual(store.quickDraft.promptText, "まだ入力中")
     }
 }
+
+extension ConversationRoutingTests {
+    @MainActor func testInterleavedDisplaysReconcileStreamingSnapshotsAndHistory() throws {
+        let store = try store { _, _ in throw ShionRESTError.invalidResponse }
+        let a = ShionUIBlock(blockId: "a", kind: .timeline, title: "時間")
+        let b = ShionUIBlock(blockId: "b", kind: .dataTable, title: "地点")
+        let publicText = "🗓️ 予定\n\n場所\n\n结论"
+        let parts = [ThreadAnswerPart(kind: .text, text: "🗓️ 予定"), .init(kind: .block, blockId: "a"),
+                     .init(kind: .text, text: "場所"), .init(kind: .block, blockId: "b"), .init(kind: .text, text: "结论")]
+        func send(_ event: ThreadStreamPayloadEventKind, text: String? = nil, prefix: Int? = nil, blocks: [ShionUIBlock]? = nil) throws {
+            let frame = ThreadStreamPayload(threadId: "research", branchId: "main", turnId: "multi",
+                entryId: event == .turnComplete ? "done" : nil, modelId: .geminiApi, eventKind: event, delta: text,
+                toolName: event == .toolCallEnd ? "shion_present" : nil,
+                answerParts: prefix.map { Array(parts.prefix($0)) }, uiBlocks: blocks)
+            store.apply(ServerEnvelope(v: "1.0", cursor: "c", timestamp: ShionTimestamp.nowString(),
+                type: .threadStream, payload: try ShionJSONValue.encodeModel(frame)))
+        }
+        let first = ShionAnswerSegment.markdown(after: "", text: "🗓️ 予定")
+        let middle = ShionAnswerSegment.markdown(after: "a", text: "場所")
+        let final = ShionAnswerSegment.markdown(after: "b", text: "结论")
+        func current() throws -> ShionModelStreamResponse {
+            try XCTUnwrap(store.turns(for: "research").last?.orderedResponses.first)
+        }
+        try send(.textDelta, text: "🗓️ 予定")
+        try send(.toolCallEnd, prefix: 2, blocks: [a])
+        XCTAssertEqual(try current().orderedContent, [first, .block(a)])
+        let stable = try current().orderedContent.last?.id
+        try send(.thinkingDelta, text: "private step")
+        try send(.textDelta, text: "場")
+        try send(.textDelta, text: "所")
+        XCTAssertEqual(try current().orderedContent, [first, .block(a), middle])
+        try send(.toolCallEnd, prefix: 4, blocks: [a, b])
+        try send(.toolCallEnd, prefix: 4, blocks: [a, b])
+        XCTAssertEqual(try current().orderedContent, [first, .block(a), middle, .block(b)])
+        try send(.textDelta, text: "结")
+        // The last token was lost. Completion and replay are authoritative.
+        try send(.turnComplete, text: publicText, prefix: 5, blocks: [a, b])
+        try send(.turnComplete, text: publicText, prefix: 5, blocks: [a, b])
+        let complete = try current()
+        XCTAssertEqual(complete.orderedContent, [first, .block(a), middle, .block(b), final])
+        XCTAssertEqual(complete.orderedContent[1].id, stable)
+        XCTAssertEqual(complete.text, publicText)
+        let entry = ThreadHistoryEntry(entryId: "done", role: .assistant, content: publicText, uiBlocks: [a,b],
+            answerParts: parts, modelId: .geminiApi, createdAt: ShionTimestamp.nowString())
+        let restored = ShionStore.buildTurnsFromHistoryEntries([entry], threadId: "research", branchId: "main")
+        XCTAssertEqual(restored.first?.orderedResponses.first?.orderedContent, complete.orderedContent)
+    }
+
+    @MainActor func testDisplayOnlyLegacyAndIncompleteLayouts() {
+        let block = ShionUIBlock(blockId: "m", kind: .metricStrip, title: "总数")
+        let link = ThreadAnswerPart(kind: .block, blockId: block.blockId)
+        var reply = ShionModelStreamResponse(turnId: "t", modelId: .geminiApi, text: "摘要", uiBlocks: [block],
+            answerParts: [link], isStreaming: false)
+        XCTAssertEqual(reply.orderedContent, [.block(block)])
+        reply.answerParts = nil
+        let fallback: [ShionAnswerSegment] = [.markdown(after: "", text: "摘要"), .block(block)]
+        XCTAssertEqual(reply.orderedContent, fallback)
+        reply.answerParts = [link,link]
+        reply.uiBlocks = [block,block]
+        XCTAssertEqual(reply.orderedContent, fallback)
+        reply.answerParts = [.init(kind: .block, blockId: "missing")]
+        XCTAssertEqual(reply.orderedContent, fallback)
+    }
+
+    @MainActor func testEachComparisonUsesItsOwnComponentOrder() {
+        let a = ShionUIBlock(blockId: "a", kind: .keyValueGrid, title: "装置")
+        let b = ShionUIBlock(blockId: "b", kind: .dataTable, title: "结果")
+        let columns = [
+            ThreadModelAnswer(modelId: .geminiApi, uiBlocks: [a], answerParts: [
+                .init(kind: .block, blockId: "a"), .init(kind: .text, text: "甲")], text: "甲"),
+            ThreadModelAnswer(modelId: .claudeOpus, uiBlocks: [b], answerParts: [
+                .init(kind: .text, text: "乙"), .init(kind: .block, blockId: "b")], text: "乙")
+        ]
+        let entry = ThreadHistoryEntry(entryId: "c", role: .assistant, content: "甲乙", comparison: columns,
+            modelId: .geminiApi, createdAt: ShionTimestamp.nowString())
+        let history = ShionStore.buildTurnsFromHistoryEntries([entry], threadId: "research", branchId: "main")
+        XCTAssertEqual(history.first?.orderedResponses.map(\.orderedContent),
+            [[.block(a), .markdown(after: "a", text: "甲")], [.markdown(after: "", text: "乙"), .block(b)]])
+    }
+}

@@ -42,7 +42,6 @@ struct InteractiveAnswer: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.shionLanguage) private var lang
     @State private var showTable = false
-    @State private var previewRow: String?
     @State private var localDecision: String?
     private var p: WorkspacePalette { WorkspacePalette(scheme) }
     private var options: [AnswerOption] { AnswerOption.choices(block) }
@@ -52,7 +51,6 @@ struct InteractiveAnswer: View {
         return options.first(where: { $0.id == marker.itemId })
     }
     private var active: AnswerOption? {
-        if entry.isEmpty, let previewRow, let item = options.first(where: { $0.id == previewRow }) { return item }
         if let selected { return selected }
         if let badge = block.timelineItems?.first(where: { $0.badge != nil }) {
             return options.first { $0.id == badge.itemId }
@@ -103,10 +101,12 @@ struct InteractiveAnswer: View {
                 .padding(.vertical, 3).disabled(entry.isEmpty)
             }
         }
-        .onChange(of: entry) { _, value in
-            if !value.isEmpty, let id = previewRow, let item = options.first(where: { $0.id == id }) {
-                previewRow = nil; pick(item)
-            }
+        .onChange(of: entry, initial: true) { _, value in
+            // Only the most recently previewed block owns the pending choice.
+            guard !value.isEmpty, let preview = store.composerDraft(for: thread).preview,
+                  preview.entryId.isEmpty, preview.blockId == block.blockId,
+                  let item = options.first(where: { $0.id == preview.itemId }) else { return }
+            pick(item)
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
         .background(LinearGradient(colors: [p.sidebar, p.tint], startPoint: .topLeading, endPoint: .bottomTrailing),
@@ -229,7 +229,7 @@ struct InteractiveAnswer: View {
     }
 
     private func pick(_ item: AnswerOption, confirm: Bool = false) {
-        if entry.isEmpty { previewRow = item.id; return }
+        if entry.isEmpty { store.composerDraft(for: thread).preview = choice(item); return }
         if !quick, let file = store.readingFile, turn.contextReceipts.flatMap(\.items).contains(where: {
             $0.reference.source.kind == .library && $0.reference.source.sourceId == file.fileId &&
             ($0.state == .sent || $0.state == .truncated) && ($0.version == nil || $0.version == (file.etag ?? file.updatedAt))
