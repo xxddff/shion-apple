@@ -19,13 +19,15 @@ public enum ShionInteractiveReply {
         item.sourceExtId == source && item.pillId == format
     }
 
-    /// The receipt takes precedence if the server excluded this attachment.
-    /// Its turn ID survives the live-to-history change of the local turn ID.
+    /// Only the v2 gateway that echoed our original snapshot ID needs fence
+    /// parsing. On a native gateway, even a literal example stays Markdown.
+    /// The receipt's turn ID survives the live-to-history change of the local turn ID.
     public static func scope(for turn: ShionConversationTurn, model: ModelSlotId) -> String? {
         if let receipt = turn.contextReceipts.first(where: { $0.modelId == model }) {
             let enabled = receipt.items.contains {
                 $0.reference.source.kind == .snapshot && $0.reference.source.sourceId == source + ":" + format &&
-                $0.origin == .user && $0.lifetime == .turn && ($0.state == .sent || $0.state == .truncated)
+                $0.version == "1" && $0.origin == .user && $0.lifetime == .turn &&
+                ($0.state == .sent || $0.state == .truncated)
             }
             return enabled ? receipt.turnId : nil
         }
@@ -34,14 +36,14 @@ public enum ShionInteractiveReply {
 
     private static let reference = """
     Shion interactive answer format v1 (OpenUI Lang 1.3). The user's selected output format is short prose in the user's language plus one or more standalone fenced shion-ui blocks when useful. Each block contains a complete local interactive view. Its root is a Col. One declaration per line. $variables start with literal defaults. Bind inputs to them and derive the visible values with expressions (+ - * / and condition ? yes : no). No scripts, network tools or mutations.
-    Available: Col(children), Row(children), Title(text), Text(text), Caption(text), Slider($value,min,max,step,label,unit), SegmentedControl($choice,options), Checkbox($checked,label), Table(columns,rows), Chart("bar"|"line"|"area"|"scatter"|"pie"|"donut",data,xKey,seriesKeys), Image(src,alt). Image sources are real image URLs from the supplied data. Every block has its own state.
+    Available: Col(children), Row(children), Title(text), Text(text), Caption(text), Slider($value,min,max,step,label,unit), SegmentedControl($choice,options), Checkbox($checked,label), Table(columns,rows), Chart("bar"|"line"|"area"|"scatter"|"pie"|"donut",data,xKey,seriesKeys), Image(src,alt). Use only fixed, supplied HTTPS image addresses outside expressions. Every block has its own state.
     Example answer for a reading goal, with a fully closed block:
-    \u{60}\u{60}\u{60}shion-ui
+    ```shion-ui
     root = Col([rate, progress])
     $pages = 20
     rate = Slider($pages, 5, 80, 5, "Pages per day", "")
     progress = Text("In 7 days: " + ($pages * 7) + " pages")
-    \u{60}\u{60}\u{60}
+    ```
     """
 }
 

@@ -188,6 +188,9 @@ schemes:
     build:
       targets:
         ShionMac: all
+    run:
+      commandLineArguments:
+        "--shion-openui-preview": false
   ShionIOS:
     build:
       targets:
@@ -195,6 +198,9 @@ schemes:
         ShionShareExtension: all
         ShionNotificationExtension: all
         ShionIOSUITests: [test]
+    run:
+      commandLineArguments:
+        "--shion-openui-preview": false
     test:
       targets:
         - ShionIOSUITests

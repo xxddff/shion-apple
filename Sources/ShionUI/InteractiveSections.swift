@@ -16,7 +16,7 @@ struct InteractiveSection: Identifiable, Equatable {
     let content: Content
     static let maxBytes = 16_384
 
-    static func split(_ text: String, streaming: Bool) -> [Self] {
+    static func split(_ text: String, streaming: Bool, interrupted: Bool = false) -> [Self] {
         let plain = [Self(id: 0, content: .prose(text))]
         guard text.contains("```shion-ui"), text.utf8.count <= 256 * 1024 else { return plain }
         var result: [Self] = []
@@ -49,7 +49,7 @@ struct InteractiveSection: Identifiable, Equatable {
                 fence = nil
                 if open.program {
                     let source = text[codeStart..<start].trimmingCharacters(in: .whitespacesAndNewlines)
-                    let usable = !source.isEmpty && source.utf8.count <= maxBytes && ordinal < 4
+                    let usable = !interrupted && !source.isEmpty && source.utf8.count <= maxBytes && ordinal < 4
                     let part: Content = usable ? .program(source) : .fallback(source)
                     result.append(Self(id: 2 * ordinal + 1, content: part))
                     ordinal += 1
@@ -79,9 +79,51 @@ struct InteractiveSection: Identifiable, Equatable {
     static func accepts(_ source: String, library: Library) -> Bool {
         guard !source.isEmpty, source.utf8.count <= maxBytes else { return false }
         let result = library.parse(LangText(source))
-        return result.root?.typeName == "Col" && !result.meta.incomplete &&
-            result.meta.errors.isEmpty && result.meta.unresolved.isEmpty &&
-            result.meta.orphaned.isEmpty && result.meta.statementCount <= 128 &&
-            result.queryStatements.isEmpty && result.mutationStatements.isEmpty
+        guard let root = result.root, root.typeName == "Col", !result.meta.incomplete,
+              result.meta.errors.isEmpty, result.meta.unresolved.isEmpty,
+              result.meta.orphaned.isEmpty, result.meta.statementCount <= 128,
+              result.queryStatements.isEmpty, result.mutationStatements.isEmpty else { return false }
+        if case .array(let rows)? = root.props["children"]?.kind, rows.count == 0 { return false }
+        return acceptsTree(root)
+    }
+
+    /// Walk the unevaluated tree, including the branches of expressions. An
+    /// automatic photo request must have a fixed source before any user input.
+    /// Limit expanded references too, since many children may share a statement.
+    private static func acceptsTree(_ root: ElementNode) -> Bool {
+        var remaining = 4096, elements = 128, photos = 8
+        func check(_ value: PropValue, depth: Int) -> Bool {
+            remaining -= 1
+            guard remaining >= 0, depth <= 48 else { return false }
+            switch value.kind {
+            case .element(let node):
+                elements -= 1
+                guard elements >= 0 else { return false }
+                if node.typeName == "Image" {
+                    photos -= 1
+                    guard photos >= 0, case .string(let src)? = node.props["src"]?.kind,
+                          acceptsPhoto(src.string) else { return false }
+                }
+                return node.props.entries.allSatisfy { check($0.value, depth: depth + 1) }
+            case .array(let values):
+                return values.items.allSatisfy { check($0, depth: depth + 1) }
+            case .object(let object):
+                // OpenUILang 1.3 exposes a deferred component as a Comp object.
+                // Images in an expression could select a new URL after an edit.
+                if object["k"] == .string("Comp"), object["name"] == .string("Image") { return false }
+                if object["type"] == .string("element"), object["typeName"] == .string("Image") { return false }
+                return object.entries.allSatisfy { check($0.value, depth: depth + 1) }
+            default:
+                return true
+            }
+        }
+        return check(PropValue(.element(root)), depth: 0)
+    }
+
+    private static func acceptsPhoto(_ source: String) -> Bool {
+        if source.lowercased().hasPrefix("data:image/") { return true }
+        guard let url = URL(string: source), url.scheme?.lowercased() == "https",
+              url.host?.isEmpty == false, url.user == nil, url.password == nil else { return false }
+        return true
     }
 }

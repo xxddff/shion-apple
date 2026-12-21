@@ -29,7 +29,7 @@ extension ShionModelStreamResponse {
         answerParts = parts
         trailingText = ""
         text = parts.compactMap { part -> String? in
-            if case let .text(value, _) = part { return value }
+            if case let .text(value, view) = part { return view == nil ? value : value.trimmingCharacters(in: .newlines) }
             return nil
         }.joined(separator: "\n\n")
     }
@@ -37,6 +37,12 @@ extension ShionModelStreamResponse {
     mutating func appendProse(_ delta: String) {
         text.append(delta)
         if !answerParts.isEmpty { trailingText.append(delta) }
+    }
+
+    mutating func interrupt() {
+        wasInterrupted = true
+        isStreaming = false
+        for i in toolActivities.indices { toolActivities[i].isRunning = false }
     }
 
     /// The ordered snapshot includes the actual component at each insertion
@@ -55,7 +61,7 @@ extension ShionModelStreamResponse {
         for item in answerParts {
             switch item {
             case .text(let value, let view):
-                if let view, view.version == 1, (1...128).contains(view.viewId.utf8.count),
+                if !wasInterrupted, let view, view.version == 1, (1...128).contains(view.viewId.utf8.count),
                    (1...16_384).contains(view.source.utf8.count), viewIDs.count < 4,
                    viewIDs.insert(view.viewId).inserted {
                     flush()

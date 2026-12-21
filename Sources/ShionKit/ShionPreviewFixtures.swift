@@ -27,7 +27,7 @@ extension ShionStore {
         store.installStudyPreview(language.resolved(), time: now)
         if interactive { store.installInteractivePreview(language.resolved(), time: now) }
         store.selectedThreadId = interactive ? "thr-interactive" : "thr-study"
-        store.activeScratchThreadId = "thr-scratch-1"
+        store.activeScratchThreadId = interactive ? "thr-interactive" : "thr-scratch-1"
         return store
     }
 }

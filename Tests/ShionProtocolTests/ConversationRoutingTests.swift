@@ -596,6 +596,7 @@ extension ConversationRoutingTests {
         }
         try send(.toolCallEnd, nil, [first, part])
         XCTAssertTrue(try current().isStreaming)
+        XCTAssertEqual(try current().text, "Before\n\n42 items.")
         XCTAssertEqual(try current().orderedContent.last, .interactive(view, fallback: "42 items."))
         try send(.textDelta, "After", nil)
         let early = try current().orderedContent
@@ -608,6 +609,23 @@ extension ConversationRoutingTests {
                                answerParts: parts, modelId: model, createdAt: "now")
         ], threadId: "research", branchId: "main")
         XCTAssertEqual(restored.first?.responsesByModel[model]?.orderedContent, early)
+    }
+
+    @MainActor func testInterruptedViewKeepsItsTextAndLosesControls() throws {
+        let store = try store { _, _ in throw ShionRESTError.invalidResponse }
+        let model = ModelFixtures.api
+        let view = ShionInteractiveView(viewId: "unfinished", version: 1, source: #"root = Col([Button("Continue")])"#)
+        let part = ThreadAnswerPart.text("55 people", openui: view)
+        for event in [ThreadStreamPayloadEventKind.toolCallEnd, .turnFailed] {
+            let frame = ThreadStreamPayload(threadId: "research", branchId: "main", turnId: "t",
+                modelId: model, eventKind: event, answerParts: event == .toolCallEnd ? [part] : nil)
+            store.apply(ServerEnvelope(v: shionProtocolVersion, cursor: "c", timestamp: "now",
+                type: .threadStream, payload: try ShionJSONValue.encodeModel(frame)))
+        }
+        let r = try XCTUnwrap(store.turns(for: "research", branchId: "main").last?.responsesByModel[model])
+        XCTAssertTrue(r.wasInterrupted)
+        XCTAssertFalse(r.isStreaming)
+        XCTAssertEqual(r.orderedContent, [.markdown(after: "", text: "55 people")])
     }
 
     func testInvalidOrNewerPresentationsKeepReadableText() throws {

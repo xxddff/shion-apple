@@ -203,7 +203,8 @@ private struct ConversationAnswerView: View {
                     if let scope {
                         InteractiveReplyView(store: store, thread: thread, scope: scope,
                             model: response.modelId, after: previous, text: text,
-                            streaming: response.isStreaming && part.id == segments.last?.id, quick: quick)
+                            streaming: response.isStreaming && part.id == segments.last?.id,
+                            interrupted: response.wasInterrupted, quick: quick)
                     } else {
                         ShionMarkdownView(text).font(.system(size: quick ? 14 : 15)).lineSpacing(4)
                             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)

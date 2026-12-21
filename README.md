@@ -1,6 +1,6 @@
 # Shion for Apple
 
-使用 Swift 6.2 开发的原生客户端，支持搭载 Apple Silicon 的 Mac、iPhone 和 iPad，要求 macOS、iOS 或 iPadOS 26.0 及以上。三端共享 [协议模型](Sources/ShionProtocol/GeneratedProtocol.swift)、[会话状态](Sources/ShionKit/ShionStore.swift) 和 [界面](Sources/ShionUI)。简体中文、日本語和英语由 [String Catalog](Sources/ShionKit/Resources/Localizable.xcstrings) 维护。
+使用 Swift 6.4 开发的原生客户端，支持搭载 Apple Silicon 的 Mac、iPhone 和 iPad，要求 macOS、iOS 或 iPadOS 26.0 及以上。三端共享 [协议模型](Sources/ShionProtocol/GeneratedProtocol.swift)、[会话状态](Sources/ShionKit/ShionStore.swift) 和 [界面](Sources/ShionUI)。简体中文、日本語和英语由 [String Catalog](Sources/ShionKit/Resources/Localizable.xcstrings) 维护。
 
 ## 在 Mac 上使用
 
@@ -16,13 +16,28 @@
 
 - 主窗口默认打开讨论。点击资料中的关联讨论，或回答旁的并排阅读按钮，进入同一窗口的阅读视图。收起资料保留同一讨论、分支、模型和草稿。Mac 使用 AppKit 的窗口、原生文本编辑器和 PDFKit。
 - 按 Option + Space 呼出随手问。可以直接输入，主动选择讨论，或独立新建。归属有歧义时，确认前不会把消息写入候选讨论。展开到主窗口不自动置顶，关闭浮窗不归档。未发完的内容保留在内存中。
-- 同一条回答中可以交替出现正文、时间轴、比较表、键值和指标。组件按模型给出的顺序逐个显示。生成中可预览，完成后可以针对任一组件追问。重新打开讨论或切换分支时保留原来的顺序。多模型对比的各列独立排版。每个组件来自客户端已注册的四种原生视图，模型可以在正文中自由排序和重复调用。
+- 同一条回答中可以交替出现正文、时间轴、比较表、键值和指标。组件按模型给出的顺序逐个显示。生成中可预览，完成后可以针对任一组件追问。重新打开讨论或切换分支时保留原来的顺序。多模型对比的各列独立排版。需要联动时可使用下文的交互回答。
 - 时间轴和比较表可以切换、点选、追问。点选只改变预览和相关追问的指代。「记为结论」保存本分支的决定。可在讨论菜单里修改或清除。选择「改归属」会把最后一问移至目标草稿，确认后再发。已有外部操作和服务器原始日志不会撤销。
 - 在工作区切换模型时沿用当前讨论和分支。新话题可以独立展开，再从插问返回。草稿和待发附件留在原分支，未发送的草稿只保存在本次进程中。
 - 在撰写区打开「管理上下文」。选择下一轮的资料，引用其他讨论的摘要或特定消息。固定会影响后续生成，关联用于查找讨论，屏蔽约束当前分支的后续读取。
 - 展开每轮下方的上下文，查看来源、引用理由、读取范围、期限、模型和用量。可以查看当前版本，原资料变化时会提示。单轮引用结束后，Shion 不再重发临时材料。模型已经写进回答的文字仍属于对话历史。
 - 在记忆管理中维护正式决定、带起止日期的例外和待确认提议。可以修正外部记忆、查看历史、按来源返回讨论或删除本地条目。屏蔽限制 Shion 再次读取，不代表外部服务已清除原数据。
 - 不采集电脑活动历史。资料库文件和主动引用的内容由你选择。
+
+## 交互回答
+
+试着问「东馆 40 座，西馆 60 座，预计 55 人，人数在 20 到 70 之间。用滑杆试算余座和多印 3 份的讲义数，能切换表格和柱状图。」配套网关允许模型在合适时自动插入交互区。要主动指定格式，在主窗口或随手问的 **更多操作（…）** 里选择 **交互回答**。选项只作用于下一条问题，点输入框上方的小标签可以取消。
+
+**离线体验**可以在 Xcode 的 Edit Scheme → Run → Arguments 中勾选 `--shion-openui-preview`，如需简体中文，另加 `--shion-lang zh-Hans`，或在 Mac 运行下面的命令。预览使用内存中的示例会话，发送键禁用。退出后去掉启动参数即可正常使用。
+
+```bash
+open -n "/Applications/ShionMac.app" --args --shion-openui-preview --shion-lang zh-Hans
+```
+
+- 把人数从 55 调到 63，讲义从 58 份变为 66 份，两间教室分别缺 23 和 3 个座位。切换表格和柱状图共用同一人数。点击「按这个人数追问」会把问题追加到草稿，正式会话中仍需按发送。
+- 每个完整区块收到后即能操作，后面的正文可以继续生成。试算只保存在本次进程的内存里，保留最近编辑的 48 个区块，按分支、模型和区块区分。退出后按回答的初始值重建。
+- [原生渲染层](Sources/ShionUI/InteractiveReplyView.swift) 使用 OpenUI 1.3.1。界面没有注册联网查询或写入工具。网页链接需点击，固定的 HTTPS 图片由设备直接加载，无需再点一次。没有图片来源审查或服务器图片代理。Mac 测试包沿用现有签名配置，未启用 App Sandbox。图片站点可以看到访问时间、出口 IP 和请求网址，重新打开讨论可能再次加载。
+- 网关通过 `answer_parts[].openui` 附带有版本的展示数据，`text` 保留初始值的文字答案。不支持的版本、无效内容和中断的原生区块显示文字。旧版 2.0 网关只能在主动选择格式时尝试使用 `shion-ui` 代码围栏，效果取决于模型是否按格式生成，原文会保留在该网关的对话历史。普通代码示例不自动启用。
 
 ## 客户端与网关
 
@@ -64,7 +79,7 @@
 
 ## 从 Git 构建
 
-安装 Xcode 26 及对应的模拟器运行时。源码检出后通过 [XcodeGen 配置](project.yml) 生成共享工程。
+安装 Xcode 27 和对应的模拟器运行时。CI 采用 Xcode 27.2。首次构建需要信任来自 `thesysdev/openui` 的 `OpenUIMacros`，请核对 [1.3.1 的锁定提交](https://github.com/thesysdev/openui/tree/57f519eccbf6d7e681901df889056d7d3e02a544)。源码检出后通过 [XcodeGen 配置](project.yml) 生成共享工程。
 
 ```bash
 python3 scripts/codegen_swift.py --check
@@ -80,7 +95,7 @@ open ShionApple.xcodeproj
 
 ## 在 GitHub Actions 按需运行
 
-打开 [Build & Verify Shion Apple](https://github.com/xxddff/shion-apple/actions/workflows/ci.yml)，选择 `feat/context-delivery` 分支。**留空只打 Mac 安装包。** 选中多项会在同一次运行中组合执行。只选测试不会生成 Mac 安装包。选择 `full` 跑完整回归，截图和真机归档仍需单独勾选。
+打开 [Build & Verify Shion Apple](https://github.com/xxddff/shion-apple/actions/workflows/ci.yml)，选择 `feat/openui-native` 分支。**留空只打 Mac 安装包。** 选中多项会在同一次运行中组合执行。只选测试不会生成 Mac 安装包。选择 `full` 跑完整回归，截图和真机归档仍需单独勾选。
 
 | 需要的结果 | 手动参数 | 产物或验证 |
 |---|---|---|
@@ -100,10 +115,10 @@ open ShionApple.xcodeproj
 网页若仍显示旧分支的参数，可在本仓库使用 [GitHub CLI](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) 指定分支。以下命令各自独立，按需选一条。
 
 ```bash
-gh workflow run ci.yml --ref feat/context-delivery -f mac=true
-gh workflow run ci.yml --ref feat/context-delivery -f swift_filter=UploadStorageTests
-gh workflow run ci.yml --ref feat/context-delivery -f ipad=true -f ui_test=testProviderModelAndThinkingSelection
-gh workflow run ci.yml --ref feat/context-delivery -f mac=true -f xcode=true
+gh workflow run ci.yml --ref feat/openui-native -f mac=true
+gh workflow run ci.yml --ref feat/openui-native -f swift_filter=UploadStorageTests
+gh workflow run ci.yml --ref feat/openui-native -f iphone=true -f ipad=true -f ui_test=testInteractiveReplyChangesLocallyAndOnlyDraftsFollowUp -f capture_screenshots=true
+gh workflow run ci.yml --ref feat/openui-native -f mac=true -f xcode=true
 ```
 
 向 `main` 推送或向它提交 PR 时，[选择规则](scripts/ci_plan.py)按改动范围决定任务。纯文档改动只使用 Linux。Mac 专属改动跳过手机和平板，共享代码、依赖、工程或未知改动保留完整回归。手动任务互不取消。仅推送 `v*` 标签时，协议检查、Swift 测试和 Mac 打包都通过后才能公开发布。

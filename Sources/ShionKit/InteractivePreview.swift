@@ -9,19 +9,11 @@ extension ShionStore {
             switch language { case .zhHans: zh; case .ja: ja; default: en }
         }
         let model = ModelSlotId(rawValue: "pi/google/gemini-4-neon")
-        let format = ShionInteractiveReply.attachment(language: language)
         let id = "thr-interactive"
         let branch = ThreadBranchInfo(branchId: "main", label: "main", headEntryId: "i1")
         upsertThread(ThreadSummary(threadId: id, mode: .scratch,
             title: loc("教室和讲义", "Rooms and handouts", "教室と配布資料"), domain: .research,
             inWorkspace: true, primaryModel: model, activeBranchId: "main", branches: [branch], updatedAt: time))
-        let receipt = ContextReceipt(turnId: "turn-preview-interactive", modelId: model, provider: "google",
-            model: "Gemini", items: [
-                ContextUse(reference: ContextReference(source: ContextSource(
-                    kind: .snapshot, sourceId: format.sourceExtId + ":" + format.pillId), level: .excerpt),
-                    label: format.label, origin: .user, lifetime: .turn, reason: "snapshot", state: .sent,
-                    version: format.snapshotId, chars: format.contentText?.count ?? 0, resolvable: false)
-            ], calls: 1)
         let question = loc("预计 55 人，教室够坐吗？人数还会变，讲义多印 3 份。",
                            "We expect 55 people. Which room will fit if that changes? Print 3 extra handouts.",
                            "55人の予定です。人数が変わっても入れる教室は？ 資料は予備を3部。")
@@ -52,7 +44,7 @@ extension ShionStore {
         turnsByBranch[ShionBranchKey(threadId: id, branchId: "main")] = Self.buildTurnsFromHistoryEntries([
             ThreadHistoryEntry(entryId: "i0", role: .user, content: question, createdAt: time),
             ThreadHistoryEntry(entryId: "i1", role: .assistant, content: answer,
-                contextReceipts: [receipt], answerParts: [.text(lead), .text(fallback, openui: view), .text(tail)],
+                answerParts: [.text(lead), .text("\n\n" + fallback + "\n\n", openui: view), .text(tail)],
                 modelId: model, createdAt: time)
         ], threadId: id, branchId: "main")
     }

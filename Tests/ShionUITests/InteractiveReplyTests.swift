@@ -36,6 +36,7 @@ final class InteractiveReplyTests: XCTestCase {
             XCTAssertEqual(InteractiveSection.split(quoted, streaming: false).map(\.content), [.prose(quoted)])
         }
         XCTAssertEqual(InteractiveSection.split(start + code, streaming: false).first?.content, .fallback(code))
+        XCTAssertEqual(InteractiveSection.split(block, streaming: false, interrupted: true).first?.content, .fallback(code))
         let long = String(repeating: "大", count: 6_000)
         XCTAssertEqual(InteractiveSection.split(start + long + end, streaming: false).first?.content, .fallback(long))
         let many = Array(repeating: block, count: 5).joined(separator: "\n")
@@ -43,15 +44,14 @@ final class InteractiveReplyTests: XCTestCase {
     }
 
     @MainActor
-    func testPreviewRestoresTheFormatFromItsReceiptAndUsesLocalBindings() throws {
+    func testAutomaticPreviewWorksWithoutAFormatReceiptAndUsesLocalBindings() throws {
         let parser = try OpenUILang.Library(json: LangText(IntelligentUI.library.specJSON))
         for lang in ShionLanguage.concreteCases {
             let store = ShionStore.previewStore(language: lang, interactive: true)
             let turn = try XCTUnwrap(store.turns(for: "thr-interactive", branchId: "main").first)
             let response = try XCTUnwrap(turn.orderedResponses.first)
             XCTAssertTrue(turn.contextAttachments.isEmpty)
-            XCTAssertEqual(ShionInteractiveReply.scope(for: turn, model: response.modelId), "turn-preview-interactive")
-            XCTAssertNil(ShionInteractiveReply.scope(for: turn, model: .auto))
+            XCTAssertNil(ShionInteractiveReply.scope(for: turn, model: response.modelId))
             let sections = response.orderedContent
             guard sections.count == 3, case let .interactive(view, _) = sections[1] else {
                 return XCTFail("Missing interactive content")
@@ -103,6 +103,26 @@ final class InteractiveReplyTests: XCTestCase {
         }; return false })
     }
 
+    func testOnlyDeliveredLegacyFormatReceiptsEnableFences() {
+        let format = ShionInteractiveReply.attachment(language: .zhHans)
+        let model = ModelSlotId(rawValue: "pi/shion-mock/alpha")
+        var turn = ShionConversationTurn(turnId: "history", threadId: "a", branchId: "main")
+        func scope(_ state: ContextUseState, _ version: String) -> String? {
+            let use = ContextUse(reference: ContextReference(source: ContextSource(
+                kind: .snapshot, sourceId: format.sourceExtId + ":" + format.pillId), level: .excerpt),
+                label: format.label, origin: .user, lifetime: .turn, reason: "snapshot", state: state,
+                version: version, chars: 100, resolvable: false)
+            turn.contextReceipts = [ContextReceipt(turnId: "live", modelId: model, provider: "mock",
+                model: "Alpha", items: [use], calls: 1)]
+            return ShionInteractiveReply.scope(for: turn, model: model)
+        }
+        XCTAssertEqual(scope(.sent, "1"), "live")
+        XCTAssertNil(ShionInteractiveReply.scope(for: turn, model: .auto))
+        XCTAssertNil(scope(.overBudget, "1"))
+        XCTAssertNil(scope(.blocked, "1"))
+        XCTAssertNil(scope(.sent, "native-v1"))
+    }
+
     @MainActor
     func testValidationAndPrivateEditsStayScoped() throws {
         let parser = try OpenUILang.Library(json: LangText(IntelligentUI.library.specJSON))
@@ -123,5 +143,41 @@ final class InteractiveReplyTests: XCTestCase {
         XCTAssertNil(store.interactiveEdits[key("main", .auto, "a", 3)])
         store.interactiveEdits.clear()
         XCTAssertNil(store.interactiveEdits[key()])
+    }
+
+    func testAutomaticPhotosAcceptFixedAddressesAndRejectBindings() throws {
+        let parser = try OpenUILang.Library(json: LangText(IntelligentUI.library.specJSON))
+        let fixed = #"Image("https://images.example.org/1.jpg?w=80","封面")"#
+        let count = #"$n = 4"#
+        let control = #"Slider($n,1,6,1,"人数","")"#
+        func checked(_ image: String) -> Bool {
+            InteractiveSection.accepts("root = Col([\(control), \(image)])\n" + count, library: parser)
+        }
+        XCTAssertTrue(checked(fixed))
+        XCTAssertTrue(checked(#"Image("data:image/png;base64,QQ==","本地")"#))
+        XCTAssertFalse(checked(#"Image("https://images.example.org/?q=" + $n,"封面")"#))
+        XCTAssertFalse(checked(#"Image("file:///private.jpg","本地")"#))
+        XCTAssertFalse(checked(#"Image("https://user:pw@images.example.org/p.jpg","封面")"#))
+        XCTAssertFalse(checked("$n > 1 ? \(fixed) : Text(\"none\")"))
+        XCTAssertFalse(checked(Array(repeating: fixed, count: 9).joined(separator: ",")))
+        XCTAssertFalse(InteractiveSection.accepts("root = Col([])", library: parser))
+    }
+
+    @MainActor
+    func testFollowUpOnlyAppendsToTheTargetDraft() throws {
+        let store = ShionStore.previewStore(language: .zhHans, interactive: true)
+        let thread = try XCTUnwrap(store.selectedThread)
+        let main = store.composerDraft(for: thread)
+        main.promptText = "已有的文字"
+        store.quickDraft.promptText = "随手问"
+        XCTAssertFalse(store.draftInteractiveFollowUp("\n  ", for: thread, quick: false))
+        XCTAssertFalse(store.draftInteractiveFollowUp(String(repeating: "大", count: 1500), for: thread, quick: true))
+        XCTAssertTrue(store.draftInteractiveFollowUp("  63 人呢？ ", for: thread, quick: false))
+        XCTAssertEqual(main.promptText, "已有的文字\n63 人呢？")
+        XCTAssertEqual(store.quickDraft.promptText, "随手问")
+        XCTAssertTrue(store.draftInteractiveFollowUp("还有多少余座？", for: thread, quick: true))
+        XCTAssertEqual(store.quickDraft.promptText, "随手问\n还有多少余座？")
+        XCTAssertEqual(main.promptText, "已有的文字\n63 人呢？")
+        XCTAssertTrue(store.emittedEnvelopes.isEmpty)
     }
 }

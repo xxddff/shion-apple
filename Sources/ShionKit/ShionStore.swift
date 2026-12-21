@@ -21,6 +21,7 @@ public struct ShionModelStreamResponse: Identifiable, Sendable, Equatable {
     public var entryId: String?, text: String, thinkingText: String
     public var toolActivities: [ShionToolActivity], recalledFactsCount: Int?
     public internal(set) var answerParts: [ThreadAnswerPart]
+    public internal(set) var wasInterrupted = false
     var trailingText = ""
     public var mcpAppUi: McpAppResourceDescriptor?, isStreaming: Bool
 
@@ -887,7 +888,10 @@ public final class ShionStore {
         for (k, var turns) in turnsByBranch where k.threadId == threadId {
             for i in turns.indices where !turns[i].isComplete {
                 turns[i].isComplete = true
-                for (m, var r) in turns[i].responsesByModel { r.isStreaming = false; turns[i].responsesByModel[m] = r }
+                for (m, var r) in turns[i].responsesByModel where r.isStreaming {
+                    r.interrupt()
+                    turns[i].responsesByModel[m] = r
+                }
             }
             turnsByBranch[k] = turns
         }
@@ -1201,11 +1205,11 @@ public final class ShionStore {
         case .contextUpdated: break
         case .compactionUpdated: return
         case .turnFailed:
-            r.isStreaming = false
-            for i in r.toolActivities.indices { r.toolActivities[i].isRunning = false }
+            r.interrupt()
             if r.text.isEmpty { r.appendProse(ShionL10n.string("context.interrupted")) }
         case .turnComplete:
             if let text = p.delta, !text.isEmpty { r.text = text }
+            r.wasInterrupted = false
             r.isStreaming = false
         }
         turn.responsesByModel[p.modelId] = r

@@ -16,11 +16,12 @@ struct InteractiveReplyView: View {
     let after: String
     let text: String
     let streaming: Bool
+    let interrupted: Bool
     let quick: Bool
     @Environment(\.shionLanguage) private var lang
 
     var body: some View {
-        ForEach(InteractiveSection.split(text, streaming: streaming)) { section in
+        ForEach(InteractiveSection.split(text, streaming: streaming, interrupted: interrupted)) { section in
             switch section.content {
             case .prose(let value):
                 ShionMarkdownView(value).font(.system(size: quick ? 14 : 15)).lineSpacing(4)
@@ -119,12 +120,8 @@ struct ReplySurface: View {
     private func handle(_ event: OpenUIActionEvent) {
         switch event {
         case .continueConversation(let message, _, _):
-            let proposal = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !proposal.isEmpty, proposal.utf8.count <= 4_096 else { return }
+            guard store.draftInteractiveFollowUp(message, for: thread, quick: quick) else { return }
             pauseFollow()
-            let draft = quick ? store.quickDraft : store.composerDraft(for: thread)
-            draft.promptText = [draft.promptText, proposal].filter { !$0.isEmpty }.joined(separator: "\n")
-            if quick { store.requestQuickAskFocus() } else { store.composerFocusRequest &+= 1 }
         case .openURL(let url, _):
             guard ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
                   url.host?.isEmpty == false, url.user == nil, url.password == nil else { return }
@@ -132,5 +129,19 @@ struct ReplySurface: View {
         case .custom:
             break
         }
+    }
+}
+
+extension ShionStore {
+    /// Keep the user's existing text. Form data and action context are not
+    /// forwarded to the gateway. Only pressing Send submits this draft.
+    @discardableResult
+    func draftInteractiveFollowUp(_ message: String, for thread: ThreadSummary, quick: Bool) -> Bool {
+        let proposal = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !proposal.isEmpty, proposal.utf8.count <= 4_096 else { return false }
+        let draft = quick ? quickDraft : composerDraft(for: thread)
+        draft.promptText = [draft.promptText, proposal].filter { !$0.isEmpty }.joined(separator: "\n")
+        if quick { requestQuickAskFocus() } else { composerFocusRequest &+= 1 }
+        return true
     }
 }
