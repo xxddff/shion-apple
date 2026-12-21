@@ -3,7 +3,6 @@ import AppKit
 import SwiftUI
 import ShionProtocol
 import ShionKit
-import ShionUI
 
 @MainActor
 final class QuickAskVibrancyPanel: NSPanel {
@@ -22,7 +21,7 @@ public final class QuickAskPanelController {
     private var preferredHeight: CGFloat = 66
     private let onNavigateToPinnedThread: @MainActor @Sendable (String) -> Void
     private var openWorkspaceHandler: (@MainActor () -> Void)?
-    private var panel: QuickAskVibrancyPanel?
+    private(set) var panel: QuickAskVibrancyPanel?
     public private(set) var isVisible = false
 
     public init(store: ShionStore, onNavigateToPinnedThread: @escaping @MainActor @Sendable (String) -> Void = { _ in }) {

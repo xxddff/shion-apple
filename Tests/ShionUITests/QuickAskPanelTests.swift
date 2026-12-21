@@ -1,0 +1,102 @@
+#if os(macOS)
+import AppKit
+import XCTest
+@testable import ShionKit
+@testable import ShionUI
+
+@MainActor final class QuickAskPanelTests: XCTestCase {
+    private func input(in view: NSView) -> NSTextView? {
+        if let editor = view as? NSTextView, editor.isEditable, editor.enclosingScrollView != nil { return editor }
+        for child in view.subviews { if let editor = input(in: child) { return editor } }
+        return nil
+    }
+
+    private func settle(_ panel: NSPanel) async throws {
+        try await Task.sleep(for: .milliseconds(230))
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+    }
+
+    private func inspect(_ panel: NSPanel, name: String, expectSingle: Bool = false) throws {
+        let root = try XCTUnwrap(panel.contentView)
+        let editor = try XCTUnwrap(input(in: root))
+        let scroll = try XCTUnwrap(editor.enclosingScrollView)
+        let container = try XCTUnwrap(editor.textContainer)
+        let manager = try XCTUnwrap(editor.layoutManager)
+        manager.ensureLayout(for: container)
+        var used = manager.usedRect(for: container)
+        used.origin.x += editor.textContainerOrigin.x
+        used.origin.y += editor.textContainerOrigin.y
+        let box = editor.convert(used, to: root)
+        let clip = scroll.contentView.bounds
+        print("Input geometry \(name), panel \(root.bounds), scroll \(scroll.frame), insets \(scroll.contentInsets), clip \(clip), editor \(editor.frame), visible \(editor.visibleRect), text in panel \(box), vertical \(scroll.hasVerticalScroller)")
+        if let dir = ProcessInfo.processInfo.environment["SHION_RENDER_SNAPSHOTS_DIR"], !dir.isEmpty {
+            let path = URL(fileURLWithPath: dir, isDirectory: true)
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+            let bitmap = try XCTUnwrap(root.bitmapImageRepForCachingDisplay(in: root.bounds))
+            root.cacheDisplay(in: root.bounds, to: bitmap)
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: path.appendingPathComponent(name + ".png"))
+        }
+        if expectSingle {
+            XCTAssertLessThanOrEqual(panel.frame.height, 76, name)
+            XCTAssertLessThanOrEqual(abs(clip.minY), 0.51, name)
+            XCTAssertLessThanOrEqual(editor.frame.height, clip.height + 1, name)
+            if !editor.string.isEmpty {
+                XCTAssertLessThanOrEqual(abs(box.midY - root.bounds.midY), 3.0, name)
+                XCTAssertGreaterThanOrEqual(used.minY, editor.visibleRect.minY - 0.5, name)
+                XCTAssertLessThanOrEqual(used.maxY, editor.visibleRect.maxY + 0.5, name)
+            }
+            XCTAssertFalse(scroll.hasVerticalScroller, name)
+        }
+    }
+
+    func testRealFloatingPanelWithInputMethodAndWrapping() async throws {
+        _ = NSApplication.shared
+        let store = ShionStore.previewStore(language: .zhHans)
+        store.activeScratchThreadId = nil
+        let controller = QuickAskPanelController(store: store)
+        controller.showPanel()
+        defer { controller.hidePanel() }
+        let panel = try XCTUnwrap(controller.panel)
+        try await settle(panel)
+        try inspect(panel, name: "30-quick-empty", expectSingle: true)
+        let editor = try XCTUnwrap(input(in: try XCTUnwrap(panel.contentView)))
+        panel.makeFirstResponder(editor)
+        let jp = "にほう"
+        let replace = NSRange(location: NSNotFound, length: 0)
+        editor.setMarkedText(jp, selectedRange: NSRange(location: jp.utf16.count, length: 0), replacementRange: replace)
+        try await settle(panel)
+        try inspect(panel, name: "31-quick-jp-marked", expectSingle: true)
+        editor.insertText(jp, replacementRange: replace)
+        try await settle(panel)
+        XCTAssertEqual(store.quickDraft.promptText, jp)
+        try inspect(panel, name: "32-quick-jp", expectSingle: true)
+        store.quickDraft.promptText = "那第二种呢？"
+        try await settle(panel)
+        try inspect(panel, name: "33-quick-zh", expectSingle: true)
+        store.quickDraft.promptText = "第一行\n第二行\n第三行"
+        try await settle(panel)
+        try inspect(panel, name: "34-quick-three")
+        XCTAssertGreaterThan(panel.frame.height, 90)
+        XCTAssertFalse(try XCTUnwrap(editor.enclosingScrollView).hasVerticalScroller)
+        store.quickDraft.promptText = String(repeating: "自然に折り返すテキスト。", count: 6)
+        try await settle(panel)
+        try inspect(panel, name: "35-quick-wrap")
+        XCTAssertGreaterThan(panel.frame.height, 90)
+        store.quickDraft.promptText = String(repeating: "Longer text for overflow\n", count: 16) + "End"
+        try await settle(panel)
+        try inspect(panel, name: "36-quick-overflow")
+        XCTAssertTrue(try XCTUnwrap(editor.enclosingScrollView).hasVerticalScroller)
+        XCTAssertLessThanOrEqual(panel.frame.height, 195)
+        store.quickDraft.promptText = "Back to one line"
+        try await settle(panel)
+        try inspect(panel, name: "37-quick-shrink", expectSingle: true)
+        controller.hidePanel()
+        controller.showPanel()
+        try await settle(panel)
+        try inspect(panel, name: "38-quick-reopen", expectSingle: true)
+        XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+    }
+}
+#endif
