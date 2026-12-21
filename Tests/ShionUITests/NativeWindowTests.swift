@@ -103,6 +103,19 @@ final class NativeWindowTests: XCTestCase {
         }
     }
 
+    func testExpandedToolCallsUseOneLeadingColumn() async throws {
+        let calls = [ShionToolActivity(id: "1", toolName: "shion_lookup_fact", isRunning: false),
+                     ShionToolActivity(id: "2", toolName: "shion_search_memory_and_library", isRunning: false),
+                     ShionToolActivity(id: "3", toolName: "shion_read_context", isRunning: true)]
+        for width in [CGFloat(744), 232] {
+            let view = AnswerToolCalls(activities: calls, expanded: true)
+                .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Color.white)
+            try await windowCapture(view, size: CGSize(width: width, height: 148),
+                                    name: "tools-\(Int(width))") { _ in }
+        }
+    }
+
     func testMainEditorDoesNotPaintHintUnderPinyin() async throws {
         let store = ShionStore.previewStore(language: .zhHans)
         let root = ShionRootWorkspaceView(store: store)

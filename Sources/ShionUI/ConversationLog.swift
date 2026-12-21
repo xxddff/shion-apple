@@ -185,16 +185,7 @@ private struct ConversationAnswerView: View {
                 ProgressView().controlSize(.small)
             }
             let tools = response.toolActivities.filter { $0.toolName != "shion_present" }
-            if !tools.isEmpty {
-                DisclosureGroup {
-                    ForEach(tools) { activity in
-                        Label(activity.toolName, systemImage: activity.isRunning ? "gearshape" : "checkmark.circle")
-                            .font(.caption.monospaced())
-                    }
-                } label: {
-                    Label(ShionL10n.string("desk.tools", language: lang) + " · \(tools.count)", systemImage: "wrench.and.screwdriver")
-                }.font(.caption).foregroundStyle(.secondary)
-            }
+            if !tools.isEmpty { AnswerToolCalls(activities: tools) }
             if !response.text.isEmpty {
                 ShionMarkdownView(response.text).font(.system(size: quick ? 14 : 15)).lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
@@ -206,6 +197,42 @@ private struct ConversationAnswerView: View {
             }
             if let mcp = response.mcpAppUi { McpAppWebView(descriptor: mcp) }
         }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct AnswerToolCalls: View {
+    let activities: [ShionToolActivity]
+    @Environment(\.shionLanguage) private var lang
+    @State private var expanded: Bool
+
+    init(activities: [ShionToolActivity], expanded: Bool = false) {
+        self.activities = activities
+        _expanded = State(initialValue: expanded)
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(activities) { activity in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: activity.isRunning ? "gearshape" : "checkmark.circle")
+                            .frame(width: 16)
+                        Text(verbatim: activity.toolName)
+                            .font(.caption.monospaced())
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 5)
+        } label: {
+            Label(ShionL10n.string("desk.toolCalls", language: lang) + " · \(activities.count)",
+                  systemImage: "wrench.and.screwdriver")
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

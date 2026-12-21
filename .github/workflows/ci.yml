@@ -145,6 +145,20 @@ jobs:
             swift test --parallel
           fi
 
+      - name: Capture native window checks before packaging and mobile tests
+        if: always() && steps.mode.outputs.run_screenshots == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: shion-mac-window-checks
+          path: |
+            ${{ runner.temp }}/shion-ui-screenshots/2?-live-*.png
+            ${{ runner.temp }}/shion-ui-screenshots/3?-quick-*.png
+            ${{ runner.temp }}/shion-ui-screenshots/4?-*.png
+            ${{ runner.temp }}/shion-ui-screenshots/collection-*.png
+            ${{ runner.temp }}/shion-ui-screenshots/tools-*.png
+          retention-days: 7
+          if-no-files-found: warn
+
       - name: Generate Xcode project with XcodeGen
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
