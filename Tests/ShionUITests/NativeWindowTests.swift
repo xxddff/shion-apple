@@ -158,6 +158,119 @@ final class NativeWindowTests: XCTestCase {
                                 name: "43-compare-models") { _ in }
     }
 
+    func testObjectGraphFromPaperAndDiscussion() async throws {
+        let store = ShionStore.previewStore(language: .zhHans)
+        let file = ShionObjectGraph.ID.file("file-pdf-1")
+        let branch = ShionObjectGraph.ID.discussion("thr-study", "main")
+        for (root, width) in [(file, CGFloat(815)), (branch, CGFloat(620))] {
+            try await windowCapture(ObjectGraphView(store: store, root: root),
+                                    size: CGSize(width: width, height: 630),
+                                    name: "graph-\(Int(width))") { view in
+                XCTAssertGreaterThan(view.bounds.height, 400)
+                XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+            }
+        }
+    }
+
+    private actor RelationDemo: ShionHTTPExecuting {
+        let snapshot: Data
+        let details: [String: Data]
+        private(set) var reads = Set<String>()
+        init(snapshot: GraphRelationSnapshot, details: [GraphRelationDetail]) throws {
+            self.snapshot = try JSONEncoder().encode(snapshot)
+            self.details = Dictionary(uniqueKeysWithValues: try details.map {
+                ($0.record.relationId, try JSONEncoder().encode($0))
+            })
+        }
+
+        init(snapshot: GraphRelationSnapshot, changes: [GraphChangeDetail]) throws {
+            self.snapshot = try JSONEncoder().encode(snapshot)
+            self.details = Dictionary(uniqueKeysWithValues: try changes.map {
+                ($0.change.changeId, try JSONEncoder().encode($0))
+            })
+        }
+
+        func execute(_ request: URLRequest, bodyData: Data?) async throws -> (Data, HTTPURLResponse) {
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertNil(bodyData)
+            reads.insert(url.lastPathComponent)
+            let data = url.lastPathComponent == "relations" ? snapshot : try XCTUnwrap(details[url.lastPathComponent])
+            return (data, try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+        }
+    }
+
+    func testRelationReviewWindows() async throws {
+        struct Fixture: Decodable {
+            let files: [LibraryFileItem]
+            let snapshot: GraphRelationSnapshot
+            let details: [GraphRelationDetail]
+        }
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let url = tests.appendingPathComponent("ShionProtocolTests/Fixtures/graph-review.json")
+        let sample = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
+        let http = try RelationDemo(snapshot: sample.snapshot, details: sample.details)
+        let store = ShionStore(endpointConfig: .init(baseURL: try XCTUnwrap(URL(string: "https://shion.example.org"))),
+                               keychainStore: .inMemory(), httpExecutor: http)
+        let welcome = ServerWelcomePayload(presence: .idle, pendingCardCount: 0, activeWatchCount: 0,
+                                           modelCatalog: ModelCatalog(models: [], staleSources: []))
+        store.applyBootstrap(.init(relationReview: true, welcome: welcome, threads: [], insights: [], libraryFiles: sample.files,
+                                   audits: [], cards: [], watches: [], extensionPanels: []))
+        let file = ShionObjectGraph.ID.file("lib_graph_november")
+        store.graphRoot = file
+        await store.reloadGraphRelations()
+        try await windowCapture(ObjectGraphView(store: store, root: file),
+                                size: CGSize(width: 780, height: 760), name: "graph-candidates") { _ in
+            XCTAssertEqual(store.graphRelations?.records.filter { $0.state == .pending }.count, 3)
+        }
+        for row in sample.snapshot.records where row.line == 3 || row.line == 4 {
+            let selection = GraphReviewSelection(recordID: row.relationId, fileID: row.fileId)
+            try await windowCapture(GraphReviewDesk(store: store, selection: selection),
+                                    size: CGSize(width: 535, height: 675), name: "graph-review-\(row.line)") { _ in
+                let reads = await http.reads
+                XCTAssertTrue(reads.contains(row.relationId))
+            }
+        }
+        XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+    }
+
+    func testChatGraphProposalWindows() async throws {
+        struct Fixture: Decodable {
+            let files: [LibraryFileItem]
+            let threads: [ThreadSummary]
+            let snapshot: GraphRelationSnapshot
+            let details: [GraphChangeDetail]
+        }
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let url = tests.appendingPathComponent("ShionProtocolTests/Fixtures/graph-maintenance.json")
+        let sample = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
+        let http = try RelationDemo(snapshot: sample.snapshot, changes: sample.details)
+        let store = ShionStore(endpointConfig: .init(baseURL: try XCTUnwrap(URL(string: "https://shion.example.org"))),
+                               keychainStore: .inMemory(), httpExecutor: http)
+        let welcome = ServerWelcomePayload(presence: .idle, pendingCardCount: 0, activeWatchCount: 0,
+                                           modelCatalog: ModelCatalog(models: [], staleSources: []))
+        store.applyBootstrap(.init(relationReview: true, welcome: welcome, threads: sample.threads, insights: [],
+                                   libraryFiles: sample.files, audits: [], cards: [], watches: [], extensionPanels: []))
+        let first = try XCTUnwrap(sample.threads.first)
+        let root = ShionObjectGraph.ID.discussion(first.threadId, first.activeBranchId)
+        store.graphRoot = root
+        await store.reloadGraphRelations()
+        try await windowCapture(ObjectGraphView(store: store, root: root),
+                                size: CGSize(width: 780, height: 760), name: "graph-chat-proposals") { _ in
+            XCTAssertEqual(store.graphRelations?.maintenance?.changes.count, 4)
+        }
+        for item in sample.details {
+            let change = item.change
+            let selection = GraphReviewSelection(recordID: nil, fileID: nil, changeID: change.changeId)
+            try await windowCapture(GraphReviewDesk(store: store, selection: selection),
+                                    size: CGSize(width: 535, height: 675), name: "graph-chat-\(change.action.rawValue)") { _ in
+                let reads = await http.reads
+                XCTAssertTrue(reads.contains(change.changeId))
+            }
+        }
+        XCTAssertTrue(store.emittedEnvelopes.isEmpty)
+    }
+
     func testMultipleComponentsBetweenPublicParagraphs() async throws {
         let store = ShionStore.previewStore(language: .zhHans)
         let thread = try XCTUnwrap(store.selectedThread)

@@ -18,6 +18,8 @@ struct ConversationScrollArea<Content: View>: View {
     @Environment(\.shionLanguage) private var lang
     @Environment(\.shionSnapshotRendering) private var isSnapshot
     let turns: [ShionConversationTurn]
+    let jump: String?
+    let didJump: () -> Void
     @ViewBuilder let content: () -> Content
     @State private var following = true
     @State private var interacting = false
@@ -54,9 +56,15 @@ struct ConversationScrollArea<Content: View>: View {
                     }
                 }
                 .onChange(of: turns.last?.turnId, initial: true) { _, last in
-                    guard last != nil, turns.count > 1 || turns.last?.isComplete == false else { return }
+                    guard jump == nil, last != nil, turns.count > 1 || turns.last?.isComplete == false else { return }
                     following = true
                     reader.scrollTo(bottom, anchor: .bottom)
+                }
+                .onChange(of: jump, initial: true) { _, target in
+                    guard let target else { return }
+                    following = false
+                    reader.scrollTo(target, anchor: .top)
+                    didJump()
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if !following {

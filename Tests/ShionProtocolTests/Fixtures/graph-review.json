@@ -1,0 +1,207 @@
+{
+  "files": [
+    {
+      "file_id": "lib_graph_november",
+      "filename": "11月9日-组会纪要.md",
+      "relative_path": "lib_graph_november_11月9日-组会纪要.md",
+      "mime_type": "text/markdown",
+      "size_bytes": 292,
+      "etag": "\"sha256-0e3151463ab1d98e2bea3fe54c5f601fccf62775bca261931a44177d032f8db6\"",
+      "media_kind": "markdown",
+      "index_status": "indexed",
+      "download_path": "/api/v1/library/files/lib_graph_november/content",
+      "webdav_path": "/lib_graph_november_11月9日-组会纪要.md",
+      "created_at": "2026-12-21T18:21:38.350Z",
+      "updated_at": "2026-12-21T18:21:38.350Z",
+      "summary": "记忆保持研究组会 2026-11-09 [09:12] 实验二属于记忆保持研究。 [14:22] 田中老师建议将实验二的后测间隔改为三周。 [16:05] 为减少短期熟悉感的影响，组会决定把实验二的后测间隔从一周改为两周。 [18:37] 小林负责实验二。",
+      "transcript_markdown": "记忆保持研究组会　2026-11-09\n[09:12] 实验二属于记忆保持研究。\n[14:22] 田中老师建议将实验二的后测间隔改为三周。\n[16:05] 为减少短期熟悉感的影响，组会决定把实验二的后测间隔从一周改为两周。\n[18:37] 小林负责实验二。"
+    },
+    {
+      "file_id": "lib_graph_october",
+      "filename": "10月12日-实验方案.md",
+      "relative_path": "lib_graph_october_10月12日-实验方案.md",
+      "mime_type": "text/markdown",
+      "size_bytes": 51,
+      "etag": "\"sha256-140844a1b947ef4df18a3d05b179ba0881247a05542879a9d43948a060bc79cf\"",
+      "media_kind": "markdown",
+      "index_status": "indexed",
+      "download_path": "/api/v1/library/files/lib_graph_october/content",
+      "webdav_path": "/lib_graph_october_10月12日-实验方案.md",
+      "created_at": "2026-12-21T18:21:38.347Z",
+      "updated_at": "2026-12-21T18:21:38.348Z",
+      "summary": "组会确认，实验二的后测间隔为一周。",
+      "transcript_markdown": "组会确认，实验二的后测间隔为一周。"
+    }
+  ],
+  "snapshot": {
+    "today": "2026-12-22",
+    "processing": [],
+    "failed": [],
+    "records": [
+      {
+        "relation_id": "dae6cef8bff5f3fb2bc58b34debb773a3d604767cc0b92c405886d4e41f5fed9",
+        "revision": "fbd826ca492a346f9e8b93bdfad2e55e9ed04df7d1385a75fccd71e598e6496f",
+        "file_id": "lib_graph_november",
+        "file_revision": "\"sha256-0e3151463ab1d98e2bea3fe54c5f601fccf62775bca261931a44177d032f8db6\"",
+        "line": 2,
+        "state": "accepted",
+        "kind": "statement",
+        "subject": "实验二",
+        "predicate": "属于",
+        "object": "记忆保持研究",
+        "recorded_at": "2026-12-21T18:21:38.350Z",
+        "effective_on": "2026-11-09",
+        "subject_key": "lab:exp2",
+        "object_key": "lab:study"
+      },
+      {
+        "relation_id": "02d46ab92f9ed99cca7a9e39cc62e5fc834329c601562d4facb861912f33ec43",
+        "revision": "00b0f3d9995167617f41d28f3dd3ddf2754b01238f1925b7b36a920c40a57913",
+        "file_id": "lib_graph_november",
+        "file_revision": "\"sha256-0e3151463ab1d98e2bea3fe54c5f601fccf62775bca261931a44177d032f8db6\"",
+        "line": 3,
+        "state": "pending",
+        "kind": "proposal",
+        "subject": "实验二",
+        "predicate": "后测间隔",
+        "object": "三周",
+        "recorded_at": "2026-12-21T18:21:38.350Z"
+      },
+      {
+        "relation_id": "0407281de26dc7082020259d57add76e2a56c2022d9adc30a01a9d93bf97603c",
+        "revision": "2b50ddf071a8d5ce003daba6fc34454c33cb794efc3f3ba4451126e4988be333",
+        "file_id": "lib_graph_november",
+        "file_revision": "\"sha256-0e3151463ab1d98e2bea3fe54c5f601fccf62775bca261931a44177d032f8db6\"",
+        "line": 4,
+        "state": "pending",
+        "kind": "statement",
+        "subject": "实验二",
+        "predicate": "后测间隔",
+        "object": "两周",
+        "recorded_at": "2026-12-21T18:21:38.350Z"
+      },
+      {
+        "relation_id": "48c717a0e47f2cb55941868deb25566a9d7738152d9af0ce4d24d690cd99f8a6",
+        "revision": "9d09970c409a834062a5e4e38378ea45d10dfba440995e808b39467dc8ab9475",
+        "file_id": "lib_graph_november",
+        "file_revision": "\"sha256-0e3151463ab1d98e2bea3fe54c5f601fccf62775bca261931a44177d032f8db6\"",
+        "line": 5,
+        "state": "pending",
+        "kind": "statement",
+        "subject": "小林",
+        "predicate": "负责",
+        "object": "实验二",
+        "recorded_at": "2026-12-21T18:21:38.350Z"
+      },
+      {
+        "relation_id": "25aaa79ea17a97589fea3237468df216fc95728077fb2dc67dc57d46c178fd4d",
+        "revision": "c5b33485fe3d29c0c2e87d7fcfa3b7f17b029a052eaea6c15e54b9de1503beae",
+        "file_id": "lib_graph_october",
+        "file_revision": "\"sha256-140844a1b947ef4df18a3d05b179ba0881247a05542879a9d43948a060bc79cf\"",
+        "line": 1,
+        "state": "accepted",
+        "kind": "statement",
+        "subject": "实验二",
+        "predicate": "后测间隔",
+        "object": "一周",
+        "recorded_at": "2026-12-21T18:21:38.349Z",
+        "effective_on": "2026-10-12",
+        "subject_key": "lab:exp2",
+        "object_key": "lab:oneweek"
+      }
+    ]
+  },
+  "details": [
+    {
+      "record": {
+        "relation_id": "dae6cef8bff5f3fb2bc58b34debb773a3d604767cc0b92c405886d4e41f5fed9",
+        "revision": "fbd826ca492a346f9e8b93bdfad2e55e9ed04df7d1385a75fccd71e598e6496f",
+        "file_id": "lib_graph_november",
+        "file_revision": "\"sha256-0e3151463ab1d98e2bea3fe54c5f601fccf62775bca261931a44177d032f8db6\"",
+        "line": 2,
+        "state": "accepted",
+        "kind": "statement",
+        "subject": "实验二",
+        "predicate": "属于",
+        "object": "记忆保持研究",
+        "recorded_at": "2026-12-21T18:21:38.350Z",
+        "effective_on": "2026-11-09",
+        "subject_key": "lab:exp2",
+        "object_key": "lab:study"
+      },
+      "quote": "实验二属于记忆保持研究。",
+      "changes": []
+    },
+    {
+      "record": {
+        "relation_id": "02d46ab92f9ed99cca7a9e39cc62e5fc834329c601562d4facb861912f33ec43",
+        "revision": "00b0f3d9995167617f41d28f3dd3ddf2754b01238f1925b7b36a920c40a57913",
+        "file_id": "lib_graph_november",
+        "file_revision": "\"sha256-0e3151463ab1d98e2bea3fe54c5f601fccf62775bca261931a44177d032f8db6\"",
+        "line": 3,
+        "state": "pending",
+        "kind": "proposal",
+        "subject": "实验二",
+        "predicate": "后测间隔",
+        "object": "三周",
+        "recorded_at": "2026-12-21T18:21:38.350Z"
+      },
+      "quote": "田中老师建议将实验二的后测间隔改为三周。",
+      "changes": []
+    },
+    {
+      "record": {
+        "relation_id": "0407281de26dc7082020259d57add76e2a56c2022d9adc30a01a9d93bf97603c",
+        "revision": "2b50ddf071a8d5ce003daba6fc34454c33cb794efc3f3ba4451126e4988be333",
+        "file_id": "lib_graph_november",
+        "file_revision": "\"sha256-0e3151463ab1d98e2bea3fe54c5f601fccf62775bca261931a44177d032f8db6\"",
+        "line": 4,
+        "state": "pending",
+        "kind": "statement",
+        "subject": "实验二",
+        "predicate": "后测间隔",
+        "object": "两周",
+        "recorded_at": "2026-12-21T18:21:38.350Z"
+      },
+      "quote": "为减少短期熟悉感的影响，组会决定把实验二的后测间隔从一周改为两周。",
+      "changes": []
+    },
+    {
+      "record": {
+        "relation_id": "48c717a0e47f2cb55941868deb25566a9d7738152d9af0ce4d24d690cd99f8a6",
+        "revision": "9d09970c409a834062a5e4e38378ea45d10dfba440995e808b39467dc8ab9475",
+        "file_id": "lib_graph_november",
+        "file_revision": "\"sha256-0e3151463ab1d98e2bea3fe54c5f601fccf62775bca261931a44177d032f8db6\"",
+        "line": 5,
+        "state": "pending",
+        "kind": "statement",
+        "subject": "小林",
+        "predicate": "负责",
+        "object": "实验二",
+        "recorded_at": "2026-12-21T18:21:38.350Z"
+      },
+      "quote": "小林负责实验二。",
+      "changes": []
+    },
+    {
+      "record": {
+        "relation_id": "25aaa79ea17a97589fea3237468df216fc95728077fb2dc67dc57d46c178fd4d",
+        "revision": "c5b33485fe3d29c0c2e87d7fcfa3b7f17b029a052eaea6c15e54b9de1503beae",
+        "file_id": "lib_graph_october",
+        "file_revision": "\"sha256-140844a1b947ef4df18a3d05b179ba0881247a05542879a9d43948a060bc79cf\"",
+        "line": 1,
+        "state": "accepted",
+        "kind": "statement",
+        "subject": "实验二",
+        "predicate": "后测间隔",
+        "object": "一周",
+        "recorded_at": "2026-12-21T18:21:38.349Z",
+        "effective_on": "2026-10-12",
+        "subject_key": "lab:exp2",
+        "object_key": "lab:oneweek"
+      },
+      "quote": "组会确认，实验二的后测间隔为一周。",
+      "changes": []
+    }
+  ]
+}

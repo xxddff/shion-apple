@@ -51,9 +51,12 @@ extension ShionStore {
             anchorLabel: loc("结课","Last class","最終授業"), anchorTime: loc("4 月 8 日","Apr 8","4月8日"), timelineItems: items)
         let branch = ThreadBranchInfo(branchId: "main", label: "main", headEntryId: "a1",
             bindings: [ContextBinding(source: source, label: name, linkedBy: .user)],
+            decision: loc("4 月 22 日做两周后测。", "Test after two weeks on April 22.", "4月22日に2週間後のテストを実施。"),
             selection: AnswerSelection(entryId: "a1", blockId: block.blockId, itemId: "1"), optionLabels: [first, second])
+        let alternative = ThreadBranchInfo(branchId: "week", label: loc("一周方案", "One-week plan", "1週間案"),
+            headEntryId: "root", bindings: [ContextBinding(source: source, label: name, pinnedBy: .user)])
         let summary = ThreadSummary(threadId: "thr-study", mode: .scratch, title: loc("后测间隔怎么定","Timing the follow-up test","遅延テストの間隔"),
-            domain: .research, inWorkspace: true, primaryModel: previewAPI, activeBranchId: "main", branches: [branch], updatedAt: time)
+            domain: .research, inWorkspace: true, primaryModel: previewAPI, activeBranchId: "main", branches: [branch, alternative], updatedAt: time)
         upsertThread(summary)
         let lead = loc("可以把后测放在结课后一周或两周。", "You can test one or two weeks after the last class.", "最終授業の1週間後と2週間後が候補です。")
         let conclusion = loc("如果重点是长期保持，**我会选 4 月 22 日。**", "For longer-term retention, **I’d choose April 22.**", "長期的な定着を調べるなら、**4月22日をおすすめします。**")

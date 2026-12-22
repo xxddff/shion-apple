@@ -1,0 +1,446 @@
+{
+  "snapshot": {
+    "today": "2026-12-22",
+    "processing": [],
+    "failed": [],
+    "records": [
+      {
+        "relation_id": "e863a72249704cceee754707de3da843edb0954a69bd75a5f3af1a87d28659fd",
+        "revision": "6fa31c6ef73c96d851f1986e6abeac085f58adba9faaf143a6e0a6285ca0d4a6",
+        "file_id": "lib_graph_initial",
+        "file_revision": "\"sha256-44ee57a215d920c879308cec66237ecb268ed4e593fce975196a14798dac35e7\"",
+        "line": 1,
+        "state": "accepted",
+        "kind": "statement",
+        "subject": "小林",
+        "predicate": "负责",
+        "object": "实验二",
+        "recorded_at": "2026-12-22T08:06:30.023Z",
+        "effective_on": "2026-10-12",
+        "subject_key": "lab:assistant1",
+        "object_key": "lab:exp2"
+      },
+      {
+        "relation_id": "4500682ca90cad1ffeab91453bcb3ad9a4d222f12e48a6243f245d103a2563a1",
+        "revision": "59a001081c9415d89bb9a01553362709c81d03e33ac3fa13fca357e009296990",
+        "file_id": "lib_graph_initial",
+        "file_revision": "\"sha256-44ee57a215d920c879308cec66237ecb268ed4e593fce975196a14798dac35e7\"",
+        "line": 2,
+        "state": "accepted",
+        "kind": "statement",
+        "subject": "林遥",
+        "predicate": "负责",
+        "object": "随访问卷",
+        "recorded_at": "2026-12-22T08:06:30.023Z",
+        "effective_on": "2026-10-12",
+        "subject_key": "lab:lin",
+        "object_key": "lab:survey"
+      },
+      {
+        "relation_id": "dacbab8c35a7cfeca9cdb9973c116429fa255eb87259f7cec9c2672685e01ad6",
+        "revision": "b33b1e5f676a312a2fddf54ea804e4c01382f300da378b5466f89fb2c6050393",
+        "file_id": "lib_graph_initial",
+        "file_revision": "\"sha256-44ee57a215d920c879308cec66237ecb268ed4e593fce975196a14798dac35e7\"",
+        "line": 3,
+        "state": "accepted",
+        "kind": "statement",
+        "subject": "实验二",
+        "predicate": "后测间隔",
+        "object": "一周",
+        "recorded_at": "2026-12-22T08:06:30.023Z",
+        "effective_on": "2026-10-12",
+        "subject_key": "lab:exp2",
+        "object_key": "lab:oneweek"
+      },
+      {
+        "relation_id": "73c9c4c03fa985e09a0501d22fc78858217d45baf11c9b591ecb2f9664a14e37",
+        "revision": "79ee20164f057e6731748ecc904f28fce76e637f01bb053dd260beedda580e32",
+        "file_id": "lib_graph_initial",
+        "file_revision": "\"sha256-44ee57a215d920c879308cec66237ecb268ed4e593fce975196a14798dac35e7\"",
+        "line": 4,
+        "state": "accepted",
+        "kind": "statement",
+        "subject": "实验二",
+        "predicate": "属于",
+        "object": "记忆保持研究",
+        "recorded_at": "2026-12-22T08:06:30.023Z",
+        "effective_on": "2026-10-12",
+        "subject_key": "lab:exp2",
+        "object_key": "lab:research"
+      }
+    ],
+    "maintenance": {
+      "changes": [
+        {
+          "change_id": "50c8de716a6655ea622c76b40f913ce1fc567e5703deab95edc5502c86d9d52e",
+          "revision": "a533a96f68f9363a17958f677e3f61e88eaa52749a83d32af8462d4fddf0f846",
+          "action": "correct",
+          "state": "pending",
+          "origin": {
+            "thread_id": "thr_194e2db2-261",
+            "branch_id": "main",
+            "entry_id": "a13c8029"
+          },
+          "answer_id": "a0f54720",
+          "source": {
+            "kind": "thread",
+            "source_id": "thr_194e2db2-261",
+            "branch_id": "main"
+          },
+          "line": 5,
+          "before": "实验二 → 后测间隔 → 一周",
+          "after": "实验二 → 后测间隔 → 两周",
+          "affected": 0,
+          "requires": [],
+          "created_at": "2026-12-22T08:06:30.070Z",
+          "model_id": "pi/shion-mock/alpha"
+        },
+        {
+          "change_id": "1495dc56d13d2c8e3e7ed8602524b38c7b7e2cb6ea6a27ffa974dd42b20d93ec",
+          "revision": "baf8e3024ff0f1fed973cd0644a89f47177575d1b9b5d3ff6f277ed5591813ec",
+          "action": "merge",
+          "state": "pending",
+          "origin": {
+            "thread_id": "thr_194e2db2-261",
+            "branch_id": "main",
+            "entry_id": "a13c8029"
+          },
+          "answer_id": "a0f54720",
+          "source": {
+            "kind": "thread",
+            "source_id": "thr_194e2db2-261",
+            "branch_id": "main"
+          },
+          "line": 4,
+          "before": "小林",
+          "after": "林遥",
+          "affected": 1,
+          "requires": [],
+          "created_at": "2026-12-22T08:06:30.070Z",
+          "model_id": "pi/shion-mock/alpha"
+        },
+        {
+          "change_id": "e8be15e04f3c3693449b8d7505be44f3388c23a4fa0a8c09e532a4c147d6a713",
+          "revision": "06472c3a3aa1139506bcb6bf1f2126c82387c0837003dcd1f7a7d5996421923e",
+          "action": "link",
+          "state": "pending",
+          "origin": {
+            "thread_id": "thr_194e2db2-261",
+            "branch_id": "main",
+            "entry_id": "a13c8029"
+          },
+          "answer_id": "a0f54720",
+          "source": {
+            "kind": "thread",
+            "source_id": "thr_194e2db2-261",
+            "branch_id": "main"
+          },
+          "line": 3,
+          "before": "",
+          "after": "追踪研究 → 资助 → 实验二",
+          "affected": 0,
+          "requires": [
+            "b2aa49c3aa8c724a7724e8e487f25665b86b91b6429bbe1cce2c0527fc348cdd"
+          ],
+          "created_at": "2026-12-22T08:06:30.070Z",
+          "model_id": "pi/shion-mock/alpha"
+        },
+        {
+          "change_id": "b2aa49c3aa8c724a7724e8e487f25665b86b91b6429bbe1cce2c0527fc348cdd",
+          "revision": "3df01fa49dbb75d179e3743cd73f37735af6a9e6e88cb4955241e12dfccd889b",
+          "action": "create_object",
+          "state": "pending",
+          "origin": {
+            "thread_id": "thr_194e2db2-261",
+            "branch_id": "main",
+            "entry_id": "a13c8029"
+          },
+          "answer_id": "a0f54720",
+          "source": {
+            "kind": "thread",
+            "source_id": "thr_194e2db2-261",
+            "branch_id": "main"
+          },
+          "line": 2,
+          "before": "",
+          "after": "追踪研究 · 项目",
+          "affected": 0,
+          "requires": [],
+          "created_at": "2026-12-22T08:06:30.070Z",
+          "model_id": "pi/shion-mock/alpha"
+        }
+      ],
+      "entities": [
+        {
+          "key": "lab:assistant1",
+          "label": "小林",
+          "category": "entity",
+          "aliases": [],
+          "change_ids": []
+        },
+        {
+          "key": "lab:exp2",
+          "label": "实验二",
+          "category": "entity",
+          "aliases": [],
+          "change_ids": []
+        },
+        {
+          "key": "lab:lin",
+          "label": "林遥",
+          "category": "entity",
+          "aliases": [],
+          "change_ids": []
+        },
+        {
+          "key": "lab:survey",
+          "label": "随访问卷",
+          "category": "entity",
+          "aliases": [],
+          "change_ids": []
+        },
+        {
+          "key": "lab:oneweek",
+          "label": "一周",
+          "category": "entity",
+          "aliases": [],
+          "change_ids": []
+        },
+        {
+          "key": "lab:research",
+          "label": "记忆保持研究",
+          "category": "entity",
+          "aliases": [],
+          "change_ids": []
+        }
+      ],
+      "arcs": [
+        {
+          "from_key": "lab:assistant1",
+          "to_key": "lab:exp2",
+          "predicate": "负责",
+          "claim_id": "e863a72249704cceee754707de3da843edb0954a69bd75a5f3af1a87d28659fd"
+        },
+        {
+          "from_key": "lab:lin",
+          "to_key": "lab:survey",
+          "predicate": "负责",
+          "claim_id": "4500682ca90cad1ffeab91453bcb3ad9a4d222f12e48a6243f245d103a2563a1"
+        },
+        {
+          "from_key": "lab:exp2",
+          "to_key": "lab:oneweek",
+          "predicate": "后测间隔",
+          "claim_id": "dacbab8c35a7cfeca9cdb9973c116429fa255eb87259f7cec9c2672685e01ad6"
+        },
+        {
+          "from_key": "lab:exp2",
+          "to_key": "lab:research",
+          "predicate": "属于",
+          "claim_id": "73c9c4c03fa985e09a0501d22fc78858217d45baf11c9b591ecb2f9664a14e37"
+        }
+      ]
+    }
+  },
+  "details": [
+    {
+      "change": {
+        "change_id": "50c8de716a6655ea622c76b40f913ce1fc567e5703deab95edc5502c86d9d52e",
+        "revision": "a533a96f68f9363a17958f677e3f61e88eaa52749a83d32af8462d4fddf0f846",
+        "action": "correct",
+        "state": "pending",
+        "origin": {
+          "thread_id": "thr_194e2db2-261",
+          "branch_id": "main",
+          "entry_id": "a13c8029"
+        },
+        "answer_id": "a0f54720",
+        "source": {
+          "kind": "thread",
+          "source_id": "thr_194e2db2-261",
+          "branch_id": "main"
+        },
+        "line": 5,
+        "before": "实验二 → 后测间隔 → 一周",
+        "after": "实验二 → 后测间隔 → 两周",
+        "affected": 0,
+        "requires": [],
+        "created_at": "2026-12-22T08:06:30.070Z",
+        "model_id": "pi/shion-mock/alpha"
+      },
+      "reason": "第5行明确说明“实验二的后测间隔一周是我记错了，正确的是两周。”，提议将实验二的后测间隔由一周更正为两周，待确认。",
+      "quote": "实验二的后测间隔一周是我记错了，正确的是两周。",
+      "impact": []
+    },
+    {
+      "change": {
+        "change_id": "1495dc56d13d2c8e3e7ed8602524b38c7b7e2cb6ea6a27ffa974dd42b20d93ec",
+        "revision": "baf8e3024ff0f1fed973cd0644a89f47177575d1b9b5d3ff6f277ed5591813ec",
+        "action": "merge",
+        "state": "pending",
+        "origin": {
+          "thread_id": "thr_194e2db2-261",
+          "branch_id": "main",
+          "entry_id": "a13c8029"
+        },
+        "answer_id": "a0f54720",
+        "source": {
+          "kind": "thread",
+          "source_id": "thr_194e2db2-261",
+          "branch_id": "main"
+        },
+        "line": 4,
+        "before": "小林",
+        "after": "林遥",
+        "affected": 1,
+        "requires": [],
+        "created_at": "2026-12-22T08:06:30.070Z",
+        "model_id": "pi/shion-mock/alpha"
+      },
+      "reason": "第4行明确说明“小林和林遥是同一位助教，以林遥为准。”，提议将小林合并到林遥，保留林遥，待确认。",
+      "quote": "小林和林遥是同一位助教，以林遥为准。",
+      "impact": [
+        "小林 → 负责 → 实验二 ⇒ 林遥 → 负责 → 实验二"
+      ]
+    },
+    {
+      "change": {
+        "change_id": "e8be15e04f3c3693449b8d7505be44f3388c23a4fa0a8c09e532a4c147d6a713",
+        "revision": "06472c3a3aa1139506bcb6bf1f2126c82387c0837003dcd1f7a7d5996421923e",
+        "action": "link",
+        "state": "pending",
+        "origin": {
+          "thread_id": "thr_194e2db2-261",
+          "branch_id": "main",
+          "entry_id": "a13c8029"
+        },
+        "answer_id": "a0f54720",
+        "source": {
+          "kind": "thread",
+          "source_id": "thr_194e2db2-261",
+          "branch_id": "main"
+        },
+        "line": 3,
+        "before": "",
+        "after": "追踪研究 → 资助 → 实验二",
+        "affected": 0,
+        "requires": [
+          "b2aa49c3aa8c724a7724e8e487f25665b86b91b6429bbe1cce2c0527fc348cdd"
+        ],
+        "created_at": "2026-12-22T08:06:30.070Z",
+        "model_id": "pi/shion-mock/alpha"
+      },
+      "reason": "第3行明确说明“追踪研究资助实验二。”，提议添加该资助关系，待确认。",
+      "quote": "追踪研究资助实验二。",
+      "impact": []
+    },
+    {
+      "change": {
+        "change_id": "b2aa49c3aa8c724a7724e8e487f25665b86b91b6429bbe1cce2c0527fc348cdd",
+        "revision": "3df01fa49dbb75d179e3743cd73f37735af6a9e6e88cb4955241e12dfccd889b",
+        "action": "create_object",
+        "state": "pending",
+        "origin": {
+          "thread_id": "thr_194e2db2-261",
+          "branch_id": "main",
+          "entry_id": "a13c8029"
+        },
+        "answer_id": "a0f54720",
+        "source": {
+          "kind": "thread",
+          "source_id": "thr_194e2db2-261",
+          "branch_id": "main"
+        },
+        "line": 2,
+        "before": "",
+        "after": "追踪研究 · 项目",
+        "affected": 0,
+        "requires": [],
+        "created_at": "2026-12-22T08:06:30.070Z",
+        "model_id": "pi/shion-mock/alpha"
+      },
+      "reason": "第2行明确说明“新项目叫追踪研究。”，现有清单中没有该项目，提议新建，待确认。",
+      "quote": "新项目叫追踪研究。",
+      "impact": []
+    }
+  ],
+  "files": [
+    {
+      "file_id": "lib_graph_initial",
+      "filename": "开题记录.md",
+      "relative_path": "lib_graph_initial_开题记录.md",
+      "mime_type": "text/markdown",
+      "size_bytes": 128,
+      "etag": "\"sha256-44ee57a215d920c879308cec66237ecb268ed4e593fce975196a14798dac35e7\"",
+      "media_kind": "markdown",
+      "index_status": "indexed",
+      "download_path": "/api/v1/library/files/lib_graph_initial/content",
+      "webdav_path": "/lib_graph_initial_开题记录.md",
+      "created_at": "2026-12-22T08:06:30.021Z",
+      "updated_at": "2026-12-22T08:06:30.022Z",
+      "summary": "小林 负责 实验二。 林遥 负责 随访问卷。 实验二 后测间隔 一周。 实验二 属于 记忆保持研究。",
+      "transcript_markdown": "小林 负责 实验二。\n林遥 负责 随访问卷。\n实验二 后测间隔 一周。\n实验二 属于 记忆保持研究。"
+    }
+  ],
+  "threads": [
+    {
+      "thread_id": "thr_194e2db2-261",
+      "mode": "pinned",
+      "primary_model": "auto",
+      "title": "组会 · 实验二",
+      "domain": "general",
+      "active_branch_id": "main",
+      "branches": [
+        {
+          "branch_id": "main",
+          "label": "main",
+          "head_entry_id": "a0f54720",
+          "abstract": "整理今天的组会更新，把需要维护的对象和关系逐项交给我确认。 新项目叫追踪研究。 追踪研究资助实验二。 小林和林遥是同一位助教，以林遥为准。 实验二的后测间隔一周是我记错了，正确的是两周。"
+        }
+      ],
+      "updated_at": "2026-12-22T08:06:30.069Z"
+    }
+  ],
+  "history": {
+    "thread_id": "thr_194e2db2-261",
+    "branch_id": "main",
+    "entries": [
+      {
+        "entry_id": "a13c8029",
+        "parent_entry_id": "a1da1539",
+        "role": "user",
+        "content": "整理今天的组会更新，把需要维护的对象和关系逐项交给我确认。\n新项目叫追踪研究。\n追踪研究资助实验二。\n小林和林遥是同一位助教，以林遥为准。\n实验二的后测间隔一周是我记错了，正确的是两周。",
+        "created_at": "2026-12-22T08:06:30.044Z"
+      },
+      {
+        "entry_id": "a0f54720",
+        "parent_entry_id": "2234f443",
+        "role": "assistant",
+        "content": "根据组会更新，已提交四项提议：新建项目“追踪研究”、添加其资助实验二的关系、将小林合并到林遥、将实验二的后测间隔从一周更正为两周。均待你逐项确认，尚未生效。",
+        "model_id": "pi/shion-mock/alpha",
+        "context_receipts": [
+          {
+            "turn_id": "turn_aa338a9c-0e57-483f-a720-c3cd8b0a17de",
+            "model_id": "pi/shion-mock/alpha",
+            "provider": "shion-mock",
+            "model": "alpha",
+            "calls": 5,
+            "items": [],
+            "thinking_level": "medium",
+            "input_tokens": 20527,
+            "output_tokens": 229,
+            "cache_read_tokens": 16229,
+            "elapsed_ms": 27,
+            "graph_change_ids": [
+              "b2aa49c3aa8c724a7724e8e487f25665b86b91b6429bbe1cce2c0527fc348cdd",
+              "e8be15e04f3c3693449b8d7505be44f3388c23a4fa0a8c09e532a4c147d6a713",
+              "1495dc56d13d2c8e3e7ed8602524b38c7b7e2cb6ea6a27ffa974dd42b20d93ec",
+              "50c8de716a6655ea622c76b40f913ce1fc567e5703deab95edc5502c86d9d52e"
+            ]
+          }
+        ],
+        "created_at": "2026-12-22T08:06:30.067Z"
+      }
+    ]
+  }
+}

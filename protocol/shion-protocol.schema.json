@@ -291,6 +291,165 @@
       },
       "additionalProperties": false
     },
+    "GraphChangeAction": {"type": "string", "enum": ["create_object", "link", "merge", "correct"]},
+    "GraphChangeState": {"type": "string", "enum": ["pending", "accepted", "dismissed", "withdrawn", "stale"]},
+    "GraphChangeDecision": {"type": "string", "enum": ["approve", "dismiss", "withdraw", "restore"]},
+    "GraphChange": {
+      "type": "object",
+      "required": ["change_id", "revision", "action", "state", "origin", "answer_id", "source", "line", "before", "after", "affected", "requires", "created_at", "model_id"],
+      "properties": {
+        "change_id": {"type": "string"},
+        "revision": {"type": "string"},
+        "action": {"$ref": "#/$defs/GraphChangeAction"},
+        "state": {"$ref": "#/$defs/GraphChangeState"},
+        "origin": {"$ref": "#/$defs/ThreadLocation"},
+        "answer_id": {"type": "string"},
+        "source": {"$ref": "#/$defs/ContextSource"},
+        "line": {"type": "integer", "minimum": 0},
+        "before": {"type": "string"},
+        "after": {"type": "string"},
+        "affected": {"type": "integer", "minimum": 0},
+        "requires": {"type": "array", "items": {"type": "string"}},
+        "created_at": {"type": "string"},
+        "model_id": {"type": "string"},
+        "file_revision": {"type": "string"},
+        "reviewed_at": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "GraphChangeDetail": {
+      "type": "object",
+      "required": ["change", "reason", "quote", "impact"],
+      "properties": {
+        "change": {"$ref": "#/$defs/GraphChange"},
+        "reason": {"type": "string"},
+        "quote": {"type": "string"},
+        "impact": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "GraphChangeReview": {
+      "type": "object",
+      "required": ["action", "expected_revision"],
+      "properties": {
+        "action": {"$ref": "#/$defs/GraphChangeDecision"},
+        "expected_revision": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "GraphEntity": {
+      "type": "object",
+      "required": ["key", "label", "category", "aliases", "change_ids"],
+      "properties": {
+        "key": {"type": "string"},
+        "label": {"type": "string"},
+        "category": {"type": "string"},
+        "aliases": {"type": "array", "items": {"type": "string"}},
+        "change_ids": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "GraphArc": {
+      "type": "object",
+      "required": ["from_key", "to_key", "predicate"],
+      "properties": {
+        "from_key": {"type": "string"},
+        "to_key": {"type": "string"},
+        "predicate": {"type": "string"},
+        "claim_id": {"type": "string"},
+        "change_id": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "GraphMaintenance": {
+      "type": "object",
+      "required": ["changes", "entities", "arcs"],
+      "properties": {
+        "changes": {"type": "array", "items": {"$ref": "#/$defs/GraphChange"}},
+        "entities": {"type": "array", "items": {"$ref": "#/$defs/GraphEntity"}},
+        "arcs": {"type": "array", "items": {"$ref": "#/$defs/GraphArc"}}
+      },
+      "additionalProperties": false
+    },
+    "GraphRelationState": {"type": "string", "enum": ["pending", "accepted", "planned", "past", "noted", "dismissed", "withdrawn"]},
+    "GraphRelationKind": {"type": "string", "enum": ["statement", "proposal"]},
+    "GraphReviewAction": {"type": "string", "enum": ["confirm", "correct", "note", "amend", "dismiss", "withdraw", "restore"]},
+    "GraphRelation": {
+      "type": "object",
+      "required": ["relation_id", "revision", "file_id", "file_revision", "line", "state", "kind", "subject", "predicate", "object", "recorded_at"],
+      "properties": {
+        "relation_id": {"type": "string"},
+        "revision": {"type": "string"},
+        "file_id": {"type": "string"},
+        "file_revision": {"type": "string"},
+        "line": {"type": "integer", "minimum": 1},
+        "state": {"$ref": "#/$defs/GraphRelationState"},
+        "kind": {"$ref": "#/$defs/GraphRelationKind"},
+        "subject": {"type": "string"},
+        "predicate": {"type": "string"},
+        "object": {"type": "string"},
+        "recorded_at": {"type": "string"},
+        "subject_key": {"type": "string"},
+        "object_key": {"type": "string"},
+        "effective_on": {"type": "string"},
+        "ends_before": {"type": "string"},
+        "correction": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "GraphRelationChange": {
+      "type": "object",
+      "required": ["action", "at", "subject", "predicate", "object"],
+      "properties": {
+        "action": {"$ref": "#/$defs/GraphReviewAction"},
+        "at": {"type": "string"},
+        "subject": {"type": "string"},
+        "predicate": {"type": "string"},
+        "object": {"type": "string"},
+        "note": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "GraphRelationDetail": {
+      "type": "object",
+      "required": ["record", "quote", "changes"],
+      "properties": {
+        "record": {"$ref": "#/$defs/GraphRelation"},
+        "quote": {"type": "string"},
+        "changes": {"type": "array", "items": {"$ref": "#/$defs/GraphRelationChange"}}
+      },
+      "additionalProperties": false
+    },
+    "GraphRelationSnapshot": {
+      "type": "object",
+      "required": ["today", "records"],
+      "properties": {
+        "today": {"type": "string"},
+        "maintenance": {"$ref": "#/$defs/GraphMaintenance"},
+        "records": {"type": "array", "items": {"$ref": "#/$defs/GraphRelation"}},
+        "processing": {"type":"array","items":{"type":"string"}},
+        "failed": {"type":"array","items":{"type":"string"}}
+      },
+      "additionalProperties": false
+    },
+    "GraphRelationReview": {
+      "type": "object",
+      "required": ["action", "expected_revision"],
+      "properties": {
+        "action": {"$ref": "#/$defs/GraphReviewAction"},
+        "expected_revision": {"type": "string"},
+        "subject": {"type": "string"},
+        "predicate": {"type": "string"},
+        "object": {"type": "string"},
+        "subject_key": {"type": "string"},
+        "object_key": {"type": "string"},
+        "effective_on": {"type": "string"},
+        "replaces_id": {"type": "string"},
+        "replaces_revision": {"type": "string"},
+        "note": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
     "MemoryExclusion": {
       "type": "object",
       "required": ["memory_id"],
@@ -426,6 +585,7 @@
         "thinking_level": { "type": "string" },
         "items": { "type": "array", "items": { "$ref": "#/$defs/ContextUse" } },
         "calls": { "type": "integer" },
+        "graph_change_ids": { "type": "array", "items": { "type": "string" } },
         "saved_subjects": { "type": "array", "items": { "type": "string" } },
         "input_tokens": { "type": "integer" },
         "cache_read_tokens": { "type": "integer" },
@@ -1406,6 +1566,7 @@
       "required": ["welcome", "threads", "insights", "library_files", "audits", "cards", "watches", "extension_panels"],
       "properties": {
         "event_cursor": { "type": "string", "description": "Resume the WebSocket after this REST snapshot." },
+        "relation_review": { "type": "boolean", "description": "Owner-only relationship review API is enabled." },
         "welcome": { "$ref": "#/$defs/ServerWelcomePayload" },
         "threads": { "type": "array", "items": { "$ref": "#/$defs/ThreadSummary" } },
         "insights": { "type": "array", "items": { "$ref": "#/$defs/InsightItem" } },

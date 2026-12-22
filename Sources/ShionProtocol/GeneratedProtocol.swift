@@ -544,6 +544,380 @@ public struct FactUpdate: Codable, Sendable, Equatable {
     }
 }
 
+public enum GraphChangeAction: String, Codable, Sendable, Equatable, CaseIterable {
+    case createObject = "create_object"
+    case link = "link"
+    case merge = "merge"
+    case correct = "correct"
+}
+
+public enum GraphChangeState: String, Codable, Sendable, Equatable, CaseIterable {
+    case pending = "pending"
+    case accepted = "accepted"
+    case dismissed = "dismissed"
+    case withdrawn = "withdrawn"
+    case stale = "stale"
+}
+
+public enum GraphChangeDecision: String, Codable, Sendable, Equatable, CaseIterable {
+    case approve = "approve"
+    case dismiss = "dismiss"
+    case withdraw = "withdraw"
+    case restore = "restore"
+}
+
+public struct GraphChange: Codable, Sendable, Equatable {
+    public let changeId: String
+    public let revision: String
+    public let action: GraphChangeAction
+    public let state: GraphChangeState
+    public let origin: ThreadLocation
+    public let answerId: String
+    public let source: ContextSource
+    public let line: Int
+    public let before: String
+    public let after: String
+    public let affected: Int
+    public let requires: [String]
+    public let createdAt: String
+    public let modelId: String
+    public let fileRevision: String?
+    public let reviewedAt: String?
+
+    public init(changeId: String, revision: String, action: GraphChangeAction, state: GraphChangeState, origin: ThreadLocation, answerId: String, source: ContextSource, line: Int, before: String, after: String, affected: Int, requires: [String], createdAt: String, modelId: String, fileRevision: String? = nil, reviewedAt: String? = nil) {
+        self.changeId = changeId
+        self.revision = revision
+        self.action = action
+        self.state = state
+        self.origin = origin
+        self.answerId = answerId
+        self.source = source
+        self.line = line
+        self.before = before
+        self.after = after
+        self.affected = affected
+        self.requires = requires
+        self.createdAt = createdAt
+        self.modelId = modelId
+        self.fileRevision = fileRevision
+        self.reviewedAt = reviewedAt
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case changeId = "change_id"
+        case revision = "revision"
+        case action = "action"
+        case state = "state"
+        case origin = "origin"
+        case answerId = "answer_id"
+        case source = "source"
+        case line = "line"
+        case before = "before"
+        case after = "after"
+        case affected = "affected"
+        case requires = "requires"
+        case createdAt = "created_at"
+        case modelId = "model_id"
+        case fileRevision = "file_revision"
+        case reviewedAt = "reviewed_at"
+    }
+}
+
+public struct GraphChangeDetail: Codable, Sendable, Equatable {
+    public let change: GraphChange
+    public let reason: String
+    public let quote: String
+    public let impact: [String]
+
+    public init(change: GraphChange, reason: String, quote: String, impact: [String]) {
+        self.change = change
+        self.reason = reason
+        self.quote = quote
+        self.impact = impact
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case change = "change"
+        case reason = "reason"
+        case quote = "quote"
+        case impact = "impact"
+    }
+}
+
+public struct GraphChangeReview: Codable, Sendable, Equatable {
+    public let action: GraphChangeDecision
+    public let expectedRevision: String
+
+    public init(action: GraphChangeDecision, expectedRevision: String) {
+        self.action = action
+        self.expectedRevision = expectedRevision
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case action = "action"
+        case expectedRevision = "expected_revision"
+    }
+}
+
+public struct GraphEntity: Codable, Sendable, Equatable {
+    public let key: String
+    public let label: String
+    public let category: String
+    public let aliases: [String]
+    public let changeIds: [String]
+
+    public init(key: String, label: String, category: String, aliases: [String], changeIds: [String]) {
+        self.key = key
+        self.label = label
+        self.category = category
+        self.aliases = aliases
+        self.changeIds = changeIds
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case key = "key"
+        case label = "label"
+        case category = "category"
+        case aliases = "aliases"
+        case changeIds = "change_ids"
+    }
+}
+
+public struct GraphArc: Codable, Sendable, Equatable {
+    public let fromKey: String
+    public let toKey: String
+    public let predicate: String
+    public let claimId: String?
+    public let changeId: String?
+
+    public init(fromKey: String, toKey: String, predicate: String, claimId: String? = nil, changeId: String? = nil) {
+        self.fromKey = fromKey
+        self.toKey = toKey
+        self.predicate = predicate
+        self.claimId = claimId
+        self.changeId = changeId
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case fromKey = "from_key"
+        case toKey = "to_key"
+        case predicate = "predicate"
+        case claimId = "claim_id"
+        case changeId = "change_id"
+    }
+}
+
+public struct GraphMaintenance: Codable, Sendable, Equatable {
+    public let changes: [GraphChange]
+    public let entities: [GraphEntity]
+    public let arcs: [GraphArc]
+
+    public init(changes: [GraphChange], entities: [GraphEntity], arcs: [GraphArc]) {
+        self.changes = changes
+        self.entities = entities
+        self.arcs = arcs
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case changes = "changes"
+        case entities = "entities"
+        case arcs = "arcs"
+    }
+}
+
+public enum GraphRelationState: String, Codable, Sendable, Equatable, CaseIterable {
+    case pending = "pending"
+    case accepted = "accepted"
+    case planned = "planned"
+    case past = "past"
+    case noted = "noted"
+    case dismissed = "dismissed"
+    case withdrawn = "withdrawn"
+}
+
+public enum GraphRelationKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case statement = "statement"
+    case proposal = "proposal"
+}
+
+public enum GraphReviewAction: String, Codable, Sendable, Equatable, CaseIterable {
+    case confirm = "confirm"
+    case correct = "correct"
+    case note = "note"
+    case amend = "amend"
+    case dismiss = "dismiss"
+    case withdraw = "withdraw"
+    case restore = "restore"
+}
+
+public struct GraphRelation: Codable, Sendable, Equatable {
+    public let relationId: String
+    public let revision: String
+    public let fileId: String
+    public let fileRevision: String
+    public let line: Int
+    public let state: GraphRelationState
+    public let kind: GraphRelationKind
+    public let subject: String
+    public let predicate: String
+    public let object: String
+    public let recordedAt: String
+    public let subjectKey: String?
+    public let objectKey: String?
+    public let effectiveOn: String?
+    public let endsBefore: String?
+    public let correction: String?
+
+    public init(relationId: String, revision: String, fileId: String, fileRevision: String, line: Int, state: GraphRelationState, kind: GraphRelationKind, subject: String, predicate: String, object: String, recordedAt: String, subjectKey: String? = nil, objectKey: String? = nil, effectiveOn: String? = nil, endsBefore: String? = nil, correction: String? = nil) {
+        self.relationId = relationId
+        self.revision = revision
+        self.fileId = fileId
+        self.fileRevision = fileRevision
+        self.line = line
+        self.state = state
+        self.kind = kind
+        self.subject = subject
+        self.predicate = predicate
+        self.object = object
+        self.recordedAt = recordedAt
+        self.subjectKey = subjectKey
+        self.objectKey = objectKey
+        self.effectiveOn = effectiveOn
+        self.endsBefore = endsBefore
+        self.correction = correction
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case relationId = "relation_id"
+        case revision = "revision"
+        case fileId = "file_id"
+        case fileRevision = "file_revision"
+        case line = "line"
+        case state = "state"
+        case kind = "kind"
+        case subject = "subject"
+        case predicate = "predicate"
+        case object = "object"
+        case recordedAt = "recorded_at"
+        case subjectKey = "subject_key"
+        case objectKey = "object_key"
+        case effectiveOn = "effective_on"
+        case endsBefore = "ends_before"
+        case correction = "correction"
+    }
+}
+
+public struct GraphRelationChange: Codable, Sendable, Equatable {
+    public let action: GraphReviewAction
+    public let at: String
+    public let subject: String
+    public let predicate: String
+    public let object: String
+    public let note: String?
+
+    public init(action: GraphReviewAction, at: String, subject: String, predicate: String, object: String, note: String? = nil) {
+        self.action = action
+        self.at = at
+        self.subject = subject
+        self.predicate = predicate
+        self.object = object
+        self.note = note
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case action = "action"
+        case at = "at"
+        case subject = "subject"
+        case predicate = "predicate"
+        case object = "object"
+        case note = "note"
+    }
+}
+
+public struct GraphRelationDetail: Codable, Sendable, Equatable {
+    public let record: GraphRelation
+    public let quote: String
+    public let changes: [GraphRelationChange]
+
+    public init(record: GraphRelation, quote: String, changes: [GraphRelationChange]) {
+        self.record = record
+        self.quote = quote
+        self.changes = changes
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case record = "record"
+        case quote = "quote"
+        case changes = "changes"
+    }
+}
+
+public struct GraphRelationSnapshot: Codable, Sendable, Equatable {
+    public let today: String
+    public let maintenance: GraphMaintenance?
+    public let records: [GraphRelation]
+    public let processing: [String]?
+    public let failed: [String]?
+
+    public init(today: String, maintenance: GraphMaintenance? = nil, records: [GraphRelation], processing: [String]? = nil, failed: [String]? = nil) {
+        self.today = today
+        self.maintenance = maintenance
+        self.records = records
+        self.processing = processing
+        self.failed = failed
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case today = "today"
+        case maintenance = "maintenance"
+        case records = "records"
+        case processing = "processing"
+        case failed = "failed"
+    }
+}
+
+public struct GraphRelationReview: Codable, Sendable, Equatable {
+    public let action: GraphReviewAction
+    public let expectedRevision: String
+    public let subject: String?
+    public let predicate: String?
+    public let object: String?
+    public let subjectKey: String?
+    public let objectKey: String?
+    public let effectiveOn: String?
+    public let replacesId: String?
+    public let replacesRevision: String?
+    public let note: String?
+
+    public init(action: GraphReviewAction, expectedRevision: String, subject: String? = nil, predicate: String? = nil, object: String? = nil, subjectKey: String? = nil, objectKey: String? = nil, effectiveOn: String? = nil, replacesId: String? = nil, replacesRevision: String? = nil, note: String? = nil) {
+        self.action = action
+        self.expectedRevision = expectedRevision
+        self.subject = subject
+        self.predicate = predicate
+        self.object = object
+        self.subjectKey = subjectKey
+        self.objectKey = objectKey
+        self.effectiveOn = effectiveOn
+        self.replacesId = replacesId
+        self.replacesRevision = replacesRevision
+        self.note = note
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case action = "action"
+        case expectedRevision = "expected_revision"
+        case subject = "subject"
+        case predicate = "predicate"
+        case object = "object"
+        case subjectKey = "subject_key"
+        case objectKey = "object_key"
+        case effectiveOn = "effective_on"
+        case replacesId = "replaces_id"
+        case replacesRevision = "replaces_revision"
+        case note = "note"
+    }
+}
+
 public struct MemoryExclusion: Codable, Sendable, Equatable {
     public let memoryId: String
 
@@ -830,6 +1204,7 @@ public struct ContextReceipt: Codable, Sendable, Equatable {
     public let thinkingLevel: String?
     public let items: [ContextUse]
     public let calls: Int
+    public let graphChangeIds: [String]?
     public let savedSubjects: [String]?
     public let inputTokens: Int?
     public let cacheReadTokens: Int?
@@ -837,7 +1212,7 @@ public struct ContextReceipt: Codable, Sendable, Equatable {
     public let elapsedMs: Int?
     public let recallUnavailable: Bool?
 
-    public init(turnId: String, modelId: ModelSlotId, provider: String, model: String, thinkingLevel: String? = nil, items: [ContextUse], calls: Int, savedSubjects: [String]? = nil, inputTokens: Int? = nil, cacheReadTokens: Int? = nil, outputTokens: Int? = nil, elapsedMs: Int? = nil, recallUnavailable: Bool? = nil) {
+    public init(turnId: String, modelId: ModelSlotId, provider: String, model: String, thinkingLevel: String? = nil, items: [ContextUse], calls: Int, graphChangeIds: [String]? = nil, savedSubjects: [String]? = nil, inputTokens: Int? = nil, cacheReadTokens: Int? = nil, outputTokens: Int? = nil, elapsedMs: Int? = nil, recallUnavailable: Bool? = nil) {
         self.turnId = turnId
         self.modelId = modelId
         self.provider = provider
@@ -845,6 +1220,7 @@ public struct ContextReceipt: Codable, Sendable, Equatable {
         self.thinkingLevel = thinkingLevel
         self.items = items
         self.calls = calls
+        self.graphChangeIds = graphChangeIds
         self.savedSubjects = savedSubjects
         self.inputTokens = inputTokens
         self.cacheReadTokens = cacheReadTokens
@@ -861,6 +1237,7 @@ public struct ContextReceipt: Codable, Sendable, Equatable {
         case thinkingLevel = "thinking_level"
         case items = "items"
         case calls = "calls"
+        case graphChangeIds = "graph_change_ids"
         case savedSubjects = "saved_subjects"
         case inputTokens = "input_tokens"
         case cacheReadTokens = "cache_read_tokens"
@@ -2596,6 +2973,8 @@ public struct ThreadEntriesResponse: Codable, Sendable, Equatable {
 public struct BootstrapSnapshotResponse: Codable, Sendable, Equatable {
     /// Resume the WebSocket after this REST snapshot.
     public let eventCursor: String?
+    /// Owner-only relationship review API is enabled.
+    public let relationReview: Bool?
     public let welcome: ServerWelcomePayload
     public let threads: [ThreadSummary]
     public let insights: [InsightItem]
@@ -2606,8 +2985,9 @@ public struct BootstrapSnapshotResponse: Codable, Sendable, Equatable {
     public let documents: [ReferenceDocument]?
     public let extensionPanels: [ExtensionPanelStatePayload]
 
-    public init(eventCursor: String? = nil, welcome: ServerWelcomePayload, threads: [ThreadSummary], insights: [InsightItem], libraryFiles: [LibraryFileItem], audits: [SilentAuditEntry], cards: [ShionCard], watches: [LongHorizonWatch], documents: [ReferenceDocument]? = nil, extensionPanels: [ExtensionPanelStatePayload]) {
+    public init(eventCursor: String? = nil, relationReview: Bool? = nil, welcome: ServerWelcomePayload, threads: [ThreadSummary], insights: [InsightItem], libraryFiles: [LibraryFileItem], audits: [SilentAuditEntry], cards: [ShionCard], watches: [LongHorizonWatch], documents: [ReferenceDocument]? = nil, extensionPanels: [ExtensionPanelStatePayload]) {
         self.eventCursor = eventCursor
+        self.relationReview = relationReview
         self.welcome = welcome
         self.threads = threads
         self.insights = insights
@@ -2621,6 +3001,7 @@ public struct BootstrapSnapshotResponse: Codable, Sendable, Equatable {
 
     public enum CodingKeys: String, CodingKey {
         case eventCursor = "event_cursor"
+        case relationReview = "relation_review"
         case welcome = "welcome"
         case threads = "threads"
         case insights = "insights"

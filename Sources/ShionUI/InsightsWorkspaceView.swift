@@ -143,6 +143,12 @@ public struct InsightsWorkspaceView: View {
                 }
             }
 
+            if insight.status != .archived {
+                Button { store.graphRoot = .insight(insight.insightId) } label: {
+                    Label(tr("graph.title"), systemImage: "point.3.connected.trianglepath.dotted")
+                }.buttonStyle(.plain).foregroundStyle(WorkspacePalette(scheme).ink)
+                    .accessibilityIdentifier("shion.graph.insight")
+            }
             ObjectDiscussions(store: store, source: ContextSource(kind: .insight, sourceId: insight.insightId))
             Text(insight.summary).font(.body).foregroundStyle(.secondary)
             if let detail = insight.markdownDetail, !detail.isEmpty {

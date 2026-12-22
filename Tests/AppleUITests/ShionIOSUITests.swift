@@ -163,6 +163,32 @@ final class ShionIOSUITests: XCTestCase {
     }
 
     @MainActor
+    func testPaperGraphFindsSeminarThroughInsight() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--shion-demo-preview", "--shion-lang", "zh-Hans"]
+        app.launch()
+        func find(_ identifier: String) -> XCUIElement {
+            let element = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+            XCTAssertTrue(element.waitForExistence(timeout: 12), identifier + " " + app.debugDescription)
+            return element
+        }
+        let read = find("shion.answer.read")
+        if !read.isHittable { app.swipeUp() }
+        read.tap()
+        find("shion.graph.file").tap()
+        let search = find("shion.graph.search")
+        search.tap()
+        search.typeText("Weekly")
+        find("shion.graph.path").tap()
+        XCTAssertTrue(app.staticTexts["Weekly_Lab_Seminar_2026_12.m4a"].firstMatch.waitForExistence(timeout: 8))
+        find("shion.graph.back").tap()
+        XCTAssertTrue(app.staticTexts["第 8 周随访流失条件化导致的对撞偏倚风险"].firstMatch.waitForExistence(timeout: 8))
+        find("shion.graph.close").tap()
+        XCTAssertTrue(find("shion.reader.close").isHittable)
+    }
+
+    @MainActor
     func testProviderModelAndThinkingSelection() {
         continueAfterFailure = false
         let app = XCUIApplication()
