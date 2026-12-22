@@ -133,7 +133,10 @@ struct GraphReviewDesk: View {
             case 1: return change.state == .accepted
             default: return change.state != .pending && change.state != .accepted
             }
-        }.sorted { $0.createdAt == $1.createdAt ? $0.line < $1.line : $0.createdAt > $1.createdAt }
+        }.sorted {
+            if selection.focusIDs != nil || $0.createdAt == $1.createdAt { return $0.line < $1.line }
+            return $0.createdAt > $1.createdAt
+        }
     }
 
     var body: some View {
@@ -150,11 +153,15 @@ struct GraphReviewDesk: View {
                         Text(tr("history")).tag(2)
                     }.pickerStyle(.segmented).padding(.horizontal)
                     List {
-                        if rows.isEmpty && changes.isEmpty { Text(tr("empty")).foregroundStyle(.secondary) }
+                        if rows.isEmpty && changes.isEmpty {
+                            Text(tr("empty")).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("shion.review.empty")
+                        }
                         if !changes.isEmpty {
                             Section(ShionL10n.string("graph.change.fromChat", language: lang)) {
                                 ForEach(changes, id: \.changeId) { change in
                                     NavigationLink(value: "change/" + change.changeId) { GraphChangeRow(item: change) }
+                                        .accessibilityIdentifier("shion.change.open." + change.action.rawValue)
                                 }
                             }
                         }
@@ -185,6 +192,7 @@ struct GraphReviewDesk: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(ShionL10n.string("context.done", language: lang)) { dismiss() }
+                            .accessibilityIdentifier("shion.review.close")
                     }
                 }
             }

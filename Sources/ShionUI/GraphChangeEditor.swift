@@ -95,6 +95,7 @@ struct GraphChangeEditor: View {
                 Button(tr("withdraw"), role: .destructive) { submit(.withdraw) }
             } else {
                 Button(tr("accept.merge")) { submit(.approve) }
+                    .accessibilityIdentifier("shion.change.confirmMerge")
             }
         } message: { _ in
             if let item = detail?.change { Text(verbatim: item.transition) }
@@ -170,6 +171,7 @@ struct GraphChangeEditor: View {
                     .accessibilityIdentifier("shion.change.approve")
                 } else {
                     Label(tr("wait"), systemImage: "lock")
+                        .accessibilityIdentifier("shion.change.dependency")
                     ForEach(c.requires, id: \.self) { id in
                         if let prior = store.graphRelations?.maintenance?.changes.first(where: { $0.changeId == id }) {
                             Text(verbatim: prior.after).font(.callout)
@@ -181,6 +183,7 @@ struct GraphChangeEditor: View {
                 Button(tr("withdraw"), role: .destructive) { confirmation = .withdraw }
             case .dismissed:
                 Button(tr("restore")) { submit(.restore) }
+                    .accessibilityIdentifier("shion.change.restore")
             case .withdrawn, .stale:
                 Text(tr(c.state == .stale ? "staleHint" : "closed")).foregroundStyle(.secondary)
             }

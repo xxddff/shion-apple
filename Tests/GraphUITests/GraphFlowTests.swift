@@ -1,0 +1,140 @@
+import XCTest
+
+/// Dedicated schemes run on a clean Mac or simulator with an isolated, seeded
+/// gateway. Connect through the normal settings sheet and use only visible UI.
+final class GraphFlowTests: XCTestCase {
+    @MainActor
+    func testReviewChatProposals() throws {
+        continueAfterFailure = false
+        let token = try XCTUnwrap(ProcessInfo.processInfo.environment["SHION_GRAPH_UI_TOKEN"],
+                                  "Start a fresh local graph test gateway before running this scheme.")
+        let app = XCUIApplication()
+        app.launchArguments = ["--shion-lang", "zh-Hans"]
+        app.launch()
+        defer { app.terminate() }
+
+        func element(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+
+        func capture(_ name: String) {
+            #if os(macOS)
+            let shot = app.windows.firstMatch.screenshot()
+            #else
+            let shot = app.screenshot()
+            #endif
+            let attachment = XCTAttachment(screenshot: shot)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+
+        @discardableResult
+        func find(_ id: String, timeout: TimeInterval = 12) -> XCUIElement {
+            let item = element(id)
+            if !item.waitForExistence(timeout: timeout) {
+                capture("Missing " + id)
+                XCTFail("Missing \(id)\n" + app.debugDescription)
+            }
+            return item
+        }
+
+        func press(_ item: XCUIElement) {
+            #if os(macOS)
+            item.click()
+            #else
+            item.tap()
+            #endif
+        }
+
+        func open(_ action: String, quote: String) {
+            press(find("shion.change.open." + action))
+            let evidence = find("shion.change.quote")
+            XCTAssertTrue([evidence.label, evidence.value as? String ?? ""].contains(where: { $0.contains(quote) }),
+                          "Expected the original words \(quote). \(evidence.debugDescription)")
+        }
+
+        func submit(_ id: String = "approve") {
+            press(find("shion.change." + id))
+            XCTAssertTrue(element("shion.change.quote").waitForNonExistence(timeout: 10), app.debugDescription)
+            find("shion.review.close")
+        }
+
+        let address = find("shion.settings.address", timeout: 25)
+        press(address)
+        address.typeText("http://127.0.0.1:18088")
+        let bearer = find("shion.settings.token")
+        press(bearer)
+        bearer.typeText(token)
+        press(find("shion.settings.connect"))
+        find("shion.settings.success")
+        press(find("shion.settings.done"))
+
+        let receipt = find("shion.answer.graphChanges", timeout: 20)
+        #if os(iOS)
+        if !receipt.isHittable { app.swipeUp() }
+        #endif
+        capture("01-chat")
+        press(receipt)
+        for action in ["create_object", "link", "merge", "correct"] {
+            find("shion.change.open." + action)
+        }
+        capture("02-review")
+        open("create_object", quote: "新项目叫追踪研究")
+        capture("03-create")
+        submit()
+        open("link", quote: "追踪研究资助实验二")
+        find("shion.change.approve")
+        capture("04-link")
+        submit()
+        open("merge", quote: "小林和林遥是同一位助教")
+        let merge = find("shion.change.approve")
+        capture("05-merge")
+        press(merge)
+        let confirmation = element("shion.change.confirmMerge")
+        if confirmation.waitForExistence(timeout: 3) {
+            capture("06-confirm-merge")
+            press(confirmation)
+        } else {
+            // System dialogs can strip custom identifiers on the action buttons.
+            let button = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "确认合并", "shion.change.approve")).firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 4), app.debugDescription)
+            capture("06-confirm-merge")
+            press(button)
+        }
+        XCTAssertTrue(element("shion.change.quote").waitForNonExistence(timeout: 10))
+        open("correct", quote: "正确的是两周")
+        capture("07-correct")
+        submit("dismiss")
+        find("shion.review.empty")
+
+        func selectTab(_ name: String) {
+            let tab = app.descendants(matching: .any).matching(identifier: name).firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 8), app.debugDescription)
+            press(tab)
+        }
+        selectTab("历史记录")
+        open("correct", quote: "正确的是两周")
+        find("shion.change.restore")
+        capture("08-restore")
+        submit("restore")
+        selectTab("待核对")
+        open("correct", quote: "正确的是两周")
+        submit()
+        find("shion.review.empty")
+        selectTab("已确认")
+        for action in ["create_object", "link", "merge", "correct"] {
+            find("shion.change.open." + action)
+        }
+        capture("09-confirmed")
+        press(find("shion.review.close"))
+        let experiment = find("shion.graph.entity.lab:exp2")
+        capture("10-discussion")
+        press(experiment)
+        find("shion.graph.entity.lab:lin")
+        XCTAssertFalse(element("shion.graph.entity.lab:assistant1").exists)
+        capture("11-experiment")
+        press(find("shion.graph.close"))
+        find("shion.answer.graphChanges")
+    }
+}

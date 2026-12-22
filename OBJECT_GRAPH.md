@@ -52,3 +52,7 @@ swift test --filter 'NativeWindowTests/test(ObjectGraph|RelationReview|ChatGraph
 [协议样本](Tests/ShionProtocolTests/Fixtures/object-graph.json)使用隔离 SQLite 库、合成论文和固定的模型输出。关闭自动召回后，依次验证仅关联、单轮引用、固定后两模型对比、屏蔽、解除屏蔽并取消固定、解除关联并重启。六个检查点累计匹配的回答数依次为 **0、1、2、2、2、2**。同一回答内多个模型收到这篇论文只计一条，仍可看到对应模型。最后一步只读取历史。
 
 [提议详情](Sources/ShionUI/GraphChangeEditor.swift) · [核对列表](Sources/ShionUI/GraphReviewView.swift) · [客户端核对与同步](Sources/ShionKit/ShionGraphReview.swift) · [聊天提议联测](Tests/ShionProtocolTests/GraphMaintenanceTests.swift) · [提取候选联测](Tests/ShionProtocolTests/GraphReviewTests.swift)
+
+## 原生联测
+
+`ShionGraphMac` 和 `ShionGraphIOS` 两个 Xcode 方案共用 [GraphFlowTests](Tests/GraphUITests/GraphFlowTests.swift)。这组测试专用于全新环境。配套测试网关只监听 `127.0.0.1:18088`，使用独立的合成资料库。通过 Xcode 测试进程环境提供 `SHION_GRAPH_UI_TOKEN`。测试从正常的首次配置页面登录，经过回答、提议列表、逐项核对、合并确认、忽略和恢复，再回到关系网。截图保存在测试结果的附件中。应用启动流程不读取测试凭据。

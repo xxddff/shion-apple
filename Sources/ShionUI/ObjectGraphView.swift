@@ -347,6 +347,7 @@ private struct GraphExplorer: View {
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(edge.nextTurn == .blocked)
+                .accessibilityIdentifier(neighborIdentifier(node.id))
             relation(edge)
             if !edge.answers.isEmpty {
                 let count = ShionL10n.format("graph.answers", edge.answers.count, language: lang)
@@ -364,6 +365,11 @@ private struct GraphExplorer: View {
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .background(p.paper, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func neighborIdentifier(_ id: Graph.ID) -> String {
+        if case .entity(let key) = id { return "shion.graph.entity." + key }
+        return "shion.graph.neighbor"
     }
 
     @ViewBuilder private func relation(_ edge: Graph.Edge) -> some View {
