@@ -28,7 +28,13 @@ struct ConversationLog: View {
             return "root"
         }
         let visible = quick && !older ? Array(messages.suffix(1)) : messages
-        return ConversationScrollArea(turns: visible) {
+        let target = store.graphAnswerTarget
+        let requested = !quick && target?.threadId == thread.threadId && target?.branchId == thread.activeBranchId
+            ? target?.entryId : nil
+        let jump = requested.flatMap { entry in
+            visible.first(where: { $0.responsesByModel.values.contains { $0.entryId == entry } })?.turnId
+        }
+        return ConversationScrollArea(turns: visible, jump: jump, didJump: { store.graphAnswerTarget = nil }) {
             VStack(alignment: .leading, spacing: quick ? 12 : 25) {
                 if quick && messages.count > 1 {
                     Button { older.toggle() } label: {
@@ -42,6 +48,20 @@ struct ConversationLog: View {
                 ForEach(visible) { turn in
                     VStack(alignment: .leading, spacing: 10) {
                         ConversationAnswerView(store: store, thread: thread, turn: turn, quick: quick, fork: fork)
+                        if !quick && turn.isComplete && store.relationReviewEnabled {
+                            let ids = turn.contextReceipts.flatMap { $0.graphChangeIds ?? [] }
+                            if !ids.isEmpty {
+                                Button {
+                                    store.graphRoot = .discussion(thread.threadId, thread.activeBranchId)
+                                    store.reviewChangeIDs = ids
+                                } label: {
+                                    Label(ShionL10n.format("graph.change.answer", ids.count, language: lang),
+                                          systemImage: "point.3.connected.trianglepath.dotted")
+                                }
+                                .font(.callout.weight(.medium)).buttonStyle(.plain).foregroundStyle(p.ink)
+                                .accessibilityIdentifier("shion.answer.graphChanges")
+                            }
+                        }
                         HStack(alignment: .top, spacing: 8) {
                             ContextTrail(store: store, turn: turn)
                             if !quick, store.readingFile == nil,
@@ -62,7 +82,7 @@ struct ConversationLog: View {
                                     .accessibilityIdentifier("shion.answer.move")
                             }
                         }
-                    }
+                    }.id(turn.turnId)
                     if let id = turn.orderedResponses.first?.entryId { forAsides(groups[id] ?? []) }
                 }
             }

@@ -124,6 +124,19 @@ public final class ShionStore {
     public var selectedInsightId: String?
     public var selectedLibraryFileId: String?
     public var activeCitationTarget: ShionCitationTarget?
+    public var graphRoot: ShionObjectGraph.ID? {
+        didSet { if graphRoot != oldValue { resetRelationReview(); reviewChangeIDs = [] } }
+    }
+    public var reviewChangeIDs: [String] = []
+    public private(set) var relationReviewEnabled = false
+    internal var relationSnapshot: GraphRelationSnapshot?
+    internal var loadedRelationScope: ShionRelationScope?
+    internal var relationRequest: UUID?
+    public internal(set) var relationError: String?
+    public var graphAnswerTarget: ThreadLocation?
+    // Text deltas do not change the graph. Refresh it for finalized receipts
+    // and history replacements, including background loads by another window.
+    public internal(set) var receiptRevision: UInt64 = 0
 
     public private(set) var quickAskFocusTrigger: Int = 0
     public private(set) var settingsOpenTrigger: Int = 0
@@ -277,6 +290,8 @@ public final class ShionStore {
         for thread in allThreads { syncModelIfIdle(thread) }
         insights = s.insights.sorted { ($0.pinned ?? false) != ($1.pinned ?? false) ? ($0.pinned ?? false) : $0.updatedAt > $1.updatedAt }
         libraryFiles = s.libraryFiles.sorted { $0.updatedAt > $1.updatedAt }
+        relationReviewEnabled = s.relationReview == true
+        if !relationReviewEnabled { resetRelationReview() }
         audits = s.audits.sorted { $0.createdAt > $1.createdAt }
         cards = s.cards; watches = s.watches.sorted { $0.updatedAt > $1.updatedAt }; referenceShelf = s.documents ?? []
         for p in s.extensionPanels { extensionPanels[p.extId] = p }
@@ -440,6 +455,10 @@ public final class ShionStore {
     private func resetServerState() {
         endpointGeneration &+= 1
         interactiveEdits.clear()
+        graphRoot = nil
+        graphAnswerTarget = nil
+        relationReviewEnabled = false
+        resetRelationReview()
         drafts.removeAll()
         loadingHistoryBranches.removeAll()
         dirtyBranches.removeAll()
@@ -680,6 +699,7 @@ public final class ShionStore {
             return !turn.turnId.hasPrefix("hist-") && ids.isDisjoint(with: entries)
         })
         turnsByBranch[key] = restored
+        receiptRevision &+= 1
     }
 
     public static func buildTurnsFromHistoryEntries(_ entries: [ThreadHistoryEntry], threadId: String, branchId: String) -> [ShionConversationTurn] {
@@ -1226,6 +1246,7 @@ public final class ShionStore {
             turn.isComplete = expectedModels.allSatisfy { turn.responsesByModel[$0]?.isStreaming == false }
         }
         turns[idx] = turn; turnsByBranch[key] = turns
+        if p.eventKind == .turnComplete { receiptRevision &+= 1 }
         if p.eventKind == .turnComplete, turn.userPrompt == nil { requestHistoryRefresh(key) }
     }
 

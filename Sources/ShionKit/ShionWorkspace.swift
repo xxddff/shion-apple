@@ -141,6 +141,7 @@ extension ShionStore {
         upsertThread(updated)
         if action == .retract {
             turnsByBranch[ShionBranchKey(threadId: thread.threadId, branchId: thread.activeBranchId)] = nil
+            receiptRevision &+= 1
             if updated.archived != true { await loadThreadHistoryIfNeeded(threadId: thread.threadId, branchId: thread.activeBranchId) }
         }
     }

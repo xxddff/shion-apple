@@ -219,6 +219,11 @@ public struct ThreadsWorkspaceView: View {
     #endif
 
     @ViewBuilder private func discussionActions(_ thread: ThreadSummary) -> some View {
+        if thread.activeBranch != nil, !thread.threadId.hasPrefix("pending-") {
+            Button { store.graphRoot = .discussion(thread.threadId, thread.activeBranchId) } label: {
+                Label(tr("graph.title"), systemImage: "point.3.connected.trianglepath.dotted")
+            }.accessibilityIdentifier("shion.graph.discussion")
+        }
         Button(tr("desk.rename")) { editText = thread.title; editor = .title }
         Button(tr(thread.mode == .pinned ? "desk.unpin" : "desk.pin")) {
             perform { try await store.pinThread(threadId: thread.threadId, pinned: thread.mode != .pinned) }

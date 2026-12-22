@@ -35,6 +35,9 @@ struct DocumentDiscussionActions: View {
                         Label(tr("desk.read"), systemImage: "rectangle.split.2x1")
                     }.accessibilityIdentifier("shion.library.read")
                 }
+                DeskIcon(tr("graph.title"), "point.3.connected.trianglepath.dotted") {
+                    store.graphRoot = .file(file.fileId)
+                }.accessibilityIdentifier("shion.graph.file")
                 Spacer(minLength: 0)
                 Button { store.beginDiscussion(about: file) } label: {
                     Label(tr("desk.newFrom"), systemImage: "square.and.pencil").lineLimit(1)
@@ -90,6 +93,11 @@ struct ReadingColumn: View {
                 DeskIcon(tr("desk.files"), "books.vertical") { store.focusLibrary(file.fileId) }
                 Text(file.filename).font(.system(size: 14, weight: .semibold)).lineLimit(1).help(file.filename)
                 Spacer(minLength: 0)
+                if compact {
+                    DeskIcon(tr("graph.title"), "point.3.connected.trianglepath.dotted") {
+                        store.graphRoot = .file(file.fileId)
+                    }.accessibilityIdentifier("shion.graph.file")
+                }
                 if let local {
                     DeskIcon(tr("library.open_quicklook"), "eye") { preview = local }
                 }

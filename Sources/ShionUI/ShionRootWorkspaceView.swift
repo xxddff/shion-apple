@@ -39,6 +39,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
 
     public var body: some View {
         let activeLang = lang
+        @Bindable var workspace = store
         VStack(spacing: 0) {
             if let err = store.lastError {
                 HStack(spacing: 10) {
@@ -55,6 +56,13 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         .tint(WorkspacePalette(colorScheme).ink)
         .onChange(of: store.sidebarSearchRequest) { _, _ in searchDiscussions = true }
         .onChange(of: store.readingFileId) { _, id in if id != nil { columns = .detailOnly } }
+        .sheet(item: $workspace.graphRoot) { root in
+            ObjectGraphView(store: store, root: root)
+                .environment(\.shionLanguage, activeLang)
+                #if os(macOS)
+                .frame(minWidth: 748, idealWidth: 850, minHeight: 485, idealHeight: 610)
+                #endif
+        }
         .sheet(isPresented: $searchDiscussions) {
             DiscussionPicker(store: store) { searchDiscussions = false }
                 .environment(\.shionLanguage, activeLang)

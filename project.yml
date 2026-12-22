@@ -133,6 +133,33 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "1,2"
 
+  ShionGraphMacUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - Tests/GraphUITests
+    dependencies:
+      - target: ShionMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.shion.mac.graph-ui-tests
+        TEST_TARGET_NAME: ShionMac
+        GENERATE_INFOPLIST_FILE: YES
+
+  ShionGraphIOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Tests/GraphUITests
+    dependencies:
+      - target: ShionIOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.shion.ios.graph-ui-tests
+        TEST_TARGET_NAME: ShionIOS
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+
   ShionShareExtension:
     type: app-extension
     platform: iOS
@@ -184,6 +211,22 @@ targets:
         product: ShionKit
 
 schemes:
+  ShionGraphMac:
+    build:
+      targets:
+        ShionMac: all
+        ShionGraphMacUITests: [test]
+    test:
+      targets:
+        - ShionGraphMacUITests
+  ShionGraphIOS:
+    build:
+      targets:
+        ShionIOS: all
+        ShionGraphIOSUITests: [test]
+    test:
+      targets:
+        - ShionGraphIOSUITests
   ShionMac:
     build:
       targets:
