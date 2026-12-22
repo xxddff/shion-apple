@@ -1,6 +1,23 @@
 import Foundation
 import TUSKit
 import ShionProtocol
+
+// Service credentials must remain on the configured origin. In particular,
+// return a Cloudflare login redirect to the UI rather than following it.
+final class ShionRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
+    static let sharedSession = session()
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    static func session() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 300
+        return URLSession(configuration: configuration, delegate: ShionRedirectPolicy(), delegateQueue: nil)
+    }
+}
 #if canImport(CryptoKit)
 import CryptoKit
 #endif
@@ -10,7 +27,7 @@ public enum ShionRESTError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidResponse: "Received non-HTTP response."
-        case .httpStatus(let c, let b): "HTTP \(c): \(b)"
+        case .httpStatus(let c, _): "HTTP \(c)"
         case .fileNotFound(let p): "File not found: \(p)"
         case .uploadFailed(let d): "TUS upload failed: \(d)"
         case .decodingFailed(let d): "Decode failed: \(d)"
@@ -38,11 +55,7 @@ extension ShionHTTPExecuting {
 public struct URLSessionHTTPExecutor: ShionHTTPExecuting, Sendable {
     private let session: URLSession
     public init(session: URLSession? = nil) {
-        if let session { self.session = session } else {
-            let cfg = URLSessionConfiguration.ephemeral
-            cfg.timeoutIntervalForRequest = 60; cfg.timeoutIntervalForResource = 300
-            self.session = URLSession(configuration: cfg)
-        }
+        self.session = session ?? ShionRedirectPolicy.sharedSession
     }
     public func execute(_ request: URLRequest, bodyData: Data?) async throws -> (Data, HTTPURLResponse) {
         let (data, resp) = try await (bodyData != nil ? session.upload(for: request, from: bodyData!) : session.data(for: request))
@@ -97,7 +110,7 @@ public struct TUSKitFileUploader: ShionTUSUploading, Sendable {
             .appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        let client = try TUSClient(server: config.tusUploadsURL(), storageDirectory: dir, session: URLSession(configuration: .ephemeral), chunkSize: chunkSize)
+        let client = try TUSClient(server: config.tusUploadsURL(), storageDirectory: dir, session: ShionRedirectPolicy.session(), chunkSize: chunkSize)
         var meta: [String: String] = ["filename": filename, "mimeType": mimeType]
         if let sha256 { meta["sha256"] = sha256 }
         if let sourceHint { meta["sourceHint"] = sourceHint.rawValue }
@@ -123,28 +136,18 @@ public struct TUSKitFileUploader: ShionTUSUploading, Sendable {
         } onCancel: {
             bridge.cancel()
         }
-        let remoteId = Self.resolveAttachmentId(uploadedURL: completed.url, responseHeaders: completed.headers)
+        let remoteId = try Self.resolveAttachmentId(uploadedURL: completed.url, responseHeaders: completed.headers)
         return AttachmentRef(attachmentId: remoteId, filename: filename, mimeType: mimeType, sizeBytes: size, sha256: sha256, sourceHint: sourceHint)
     }
 
-    public static func resolveAttachmentId(uploadedURL: URL, responseHeaders: [String: String]?) -> String {
-        if let headers = responseHeaders {
-            for (key, rawValue) in headers where key.caseInsensitiveCompare("x-shion-file-id") == .orderedSame {
-                let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    return trimmed
-                }
-            }
+    public static func resolveAttachmentId(uploadedURL: URL, responseHeaders: [String: String]?) throws -> String {
+        let id = uploadedURL.lastPathComponent
+        guard id.range(of: "^lib_[0-9a-f]{32}$", options: .regularExpression) == id.startIndex..<id.endIndex else {
+            throw ShionRESTError.invalidResponse
         }
-        let rawLast = uploadedURL.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
-        if rawLast.hasPrefix("lib_"), rawLast.count > 4 {
-            return rawLast
-        }
-        let sanitized = rawLast.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "", options: .regularExpression)
-        if !sanitized.isEmpty {
-            return "lib_\(sanitized.prefix(16))"
-        }
-        return "att-\(UUID().uuidString.lowercased())"
+        if let header = responseHeaders?.first(where: { $0.key.lowercased() == "x-shion-file-id" })?.value,
+           header != id { throw ShionRESTError.invalidResponse }
+        return id
     }
 
     public static func computeSHA256(of fileURL: URL) -> String? {
@@ -257,13 +260,13 @@ private final class TUSDelegateBridge: TUSClientDelegate, @unchecked Sendable {
 }
 
 private struct CardResolveResponse: Decodable {
-    let ok: Bool?
-    let card: ShionCard?
+    let ok: Bool
+    let card: ShionCard
 }
 
 private struct AuditUndoResponse: Decodable {
-    let ok: Bool?
-    let audit: SilentAuditEntry?
+    let ok: Bool
+    let audit: SilentAuditEntry
 }
 
 public struct ShionRESTClient: Sendable {
@@ -292,26 +295,87 @@ public struct ShionRESTClient: Sendable {
         try await request(ThreadEntriesResponse.self, url: config.threadEntriesURL(threadId: threadId, branchId: branchId))
     }
 
-    @discardableResult
-    public func resolveCard(_ payload: CardResolvePayload) async throws -> ShionCard? {
-        let (data, resp) = try await executor.execute(config.authenticatedRequest(url: config.cardResolveURL(cardId: payload.cardId), method: "POST"), bodyData: try JSONEncoder().encode(payload))
-        guard (200..<300).contains(resp.statusCode) else { throw ShionRESTError.httpStatus(resp.statusCode, body: String(data: data, encoding: .utf8) ?? "") }
-        let decoder = JSONDecoder()
-        if let wrapped = try? decoder.decode(CardResolveResponse.self, from: data), let card = wrapped.card {
-            return card
-        }
-        return try? decoder.decode(ShionCard.self, from: data)
+    public func fetchModelCatalog(force: Bool) async throws -> ModelCatalog {
+        let url = config.baseURL.appendingPathComponent("api/v1/models")
+            .appending(queryItems: [URLQueryItem(name: "refresh", value: force ? "true" : "false")])
+        return try await request(ModelCatalog.self, url: url)
+    }
+
+    public func resolveContext(_ input: ContextRouteRequest) async throws -> ContextRoute {
+        let url = config.baseURL.appendingPathComponent("api/v1/threads/resolve")
+        return try await request(ContextRoute.self, url: url, method: "POST", body: input)
+    }
+
+    public func updateWorkspace(threadId: String, edit: ThreadWorkspaceEdit) async throws -> ThreadSummary {
+        let url = config.baseURL.appendingPathComponent("api/v1/threads")
+            .appendingPathComponent(threadId).appendingPathComponent("workspace")
+        return try await request(ThreadSummary.self, url: url, method: "POST", body: edit)
+    }
+
+    public func updateContext(threadId: String, change: ContextChange) async throws -> ThreadSummary {
+        let url = config.baseURL.appendingPathComponent("api/v1/threads")
+            .appendingPathComponent(threadId).appendingPathComponent("context")
+        return try await request(ThreadSummary.self, url: url, method: "POST", body: change)
+    }
+
+    public func discover(query: String, current: ThreadLocation? = nil, discussionsOnly: Bool = false) async throws -> [ContextPreview] {
+        let url = config.baseURL.appendingPathComponent("api/v1/threads/discover")
+        return try await request([ContextPreview].self, url: url, method: "POST",
+            body: ContextDiscoveryRequest(query: query, current: current, discussionsOnly: discussionsOnly))
+    }
+
+    public func findDiscussions(in location: ThreadLocation, query: String) async throws -> [ContextPreview] {
+        let url = config.baseURL.appendingPathComponent("api/v1/threads")
+            .appendingPathComponent(location.threadId).appendingPathComponent("context/search")
+        return try await request([ContextPreview].self, url: url, method: "POST",
+                                 body: ContextSearchRequest(branchId: location.branchId, query: query))
+    }
+
+    public func readContext(in location: ThreadLocation, reference: ContextReference) async throws -> ContextPreview {
+        let url = config.baseURL.appendingPathComponent("api/v1/threads")
+            .appendingPathComponent(location.threadId).appendingPathComponent("context/read")
+        return try await request(ContextPreview.self, url: url, method: "POST",
+                                 body: ContextReadRequest(branchId: location.branchId, reference: reference))
+    }
+
+    public func facts(on day: String? = nil) async throws -> [PersonalFact] {
+        var url = config.baseURL.appendingPathComponent("api/v1/facts")
+        if let day { url.append(queryItems: [URLQueryItem(name: "on", value: day)]) }
+        return try await request([PersonalFact].self, url: url)
+    }
+
+    public func saveFact(_ update: FactUpdate) async throws -> PersonalFact {
+        try await request(PersonalFact.self, url: config.baseURL.appendingPathComponent("api/v1/facts"), method: "POST", body: update)
+    }
+
+    private struct MemoryAcknowledgement: Decodable { let ok: Bool }
+
+    public func removeFact(_ fact: PersonalFact) async throws {
+        var url = config.baseURL.appendingPathComponent("api/v1/facts").appendingPathComponent(fact.factId)
+        url.append(queryItems: [URLQueryItem(name: "revision", value: String(fact.revision))])
+        guard try await request(MemoryAcknowledgement.self, url: url, method: "DELETE").ok else { throw ShionRESTError.invalidResponse }
+    }
+
+    public func excludeMemory(_ id: String) async throws {
+        let url = config.baseURL.appendingPathComponent("api/v1/facts/exclude")
+        guard try await request(MemoryAcknowledgement.self, url: url, method: "POST",
+                                body: MemoryExclusion(memoryId: id)).ok else { throw ShionRESTError.invalidResponse }
     }
 
     @discardableResult
-    public func undoSilentAction(_ payload: AuditUndoPayload) async throws -> SilentAuditEntry? {
-        let (data, resp) = try await executor.execute(config.authenticatedRequest(url: config.auditUndoURL(auditId: payload.auditId), method: "POST"), bodyData: try JSONEncoder().encode(payload))
-        guard (200..<300).contains(resp.statusCode) else { throw ShionRESTError.httpStatus(resp.statusCode, body: String(data: data, encoding: .utf8) ?? "") }
-        let decoder = JSONDecoder()
-        if let wrapped = try? decoder.decode(AuditUndoResponse.self, from: data), let audit = wrapped.audit {
-            return audit
-        }
-        return try? decoder.decode(SilentAuditEntry.self, from: data)
+    public func resolveCard(_ payload: CardResolvePayload) async throws -> ShionCard {
+        let result = try await request(CardResolveResponse.self, url: config.cardResolveURL(cardId: payload.cardId),
+                                       method: "POST", body: payload)
+        guard result.ok, result.card.cardId == payload.cardId else { throw ShionRESTError.invalidResponse }
+        return result.card
+    }
+
+    @discardableResult
+    public func undoSilentAction(_ payload: AuditUndoPayload) async throws -> SilentAuditEntry {
+        let result = try await request(AuditUndoResponse.self, url: config.auditUndoURL(auditId: payload.auditId),
+                                       method: "POST", body: payload)
+        guard result.ok, result.audit.auditId == payload.auditId else { throw ShionRESTError.invalidResponse }
+        return result.audit
     }
 
     public func uploadFile(fileURL: URL, mimeType: String? = nil, sourceHint: AttachmentRefSourceHint? = nil, onProgress: (@Sendable (UploadProgress) -> Void)? = nil) async throws -> AttachmentRef {

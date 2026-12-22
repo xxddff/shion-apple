@@ -15,15 +15,20 @@ public struct LibraryWorkspaceView: View {
     @Environment(\.shionLanguage) private var lang
     @Environment(\.shionSnapshotRendering) private var isSnapshot
 
+    @Environment(\.colorScheme) private var scheme
     @State private var searchText = ""
     @State private var selectedMediaFilter: LibraryFileItemMediaKind?
     @State private var showWatchesExpanded = false
     @State private var showFileImporter = false
+    @State private var memo = false
     @State private var isUploading = false
     @State private var uploadFraction = 0.0
     @State private var quickLookURL: URL?
 
-    public init(store: ShionStore) { self.store = store }
+    public init(store: ShionStore, search: String = "") {
+        self.store = store
+        _searchText = State(initialValue: search)
+    }
     private func tr(_ key: String) -> String { ShionL10n.string(key, language: lang) }
 
     private var filteredFiles: [LibraryFileItem] {
@@ -35,33 +40,40 @@ public struct LibraryWorkspaceView: View {
     }
 
     private var selectedFile: LibraryFileItem? {
-        store.selectedLibraryFileId.flatMap { id in store.libraryFiles.first { $0.fileId == id } } ?? filteredFiles.first
+        store.selectedLibraryFileId.flatMap { id in filteredFiles.first { $0.fileId == id } } ?? filteredFiles.first
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
+        CollectionPage {
             libraryToolbarHeader
             if !store.activeWatches.isEmpty { Divider(); collapsibleWatchesStrip }
-            Divider()
-
+        } results: {
             if filteredFiles.isEmpty {
-                ContentUnavailableView(tr("library.empty_title"), systemImage: "books.vertical", description: Text(tr("library.empty_desc")))
+                if store.libraryFiles.isEmpty {
+                    CollectionPlaceholder(symbol: "books.vertical", title: tr("library.empty_title"),
+                        subtitle: tr("library.empty_desc"), actionTitle: tr("library.choose")) { showFileImporter = true }
+                } else {
+                    CollectionPlaceholder(symbol: "magnifyingglass", title: tr("collection.noMatches"),
+                        subtitle: tr("collection.narrowed"), actionTitle: tr("collection.clear")) {
+                            searchText = ""; selectedMediaFilter = nil
+                        }
+                }
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 0) {
-                        ScrollView {
+                        ShionScrollArea {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(filteredFiles, id: \.fileId) { f in
                                     Button { store.selectedLibraryFileId = f.fileId } label: { fileRow(f, isSelected: f.fileId == selectedFile?.fileId) }.buttonStyle(.plain)
                                 }
                             }.padding(12)
-                        }.frame(width: 300)
+                        }.frame(width: 270)
                         Divider()
                         if let file = selectedFile {
-                            LibraryCitationReaderPane(file: file, store: store) { quickLookURL = $0 }
+                            LibraryCitationReaderPane(file: file, store: store) { quickLookURL = $0 }.frame(minWidth: 340)
                         }
                     }
-                    ScrollView {
+                    ShionScrollArea {
                         VStack(alignment: .leading, spacing: 12) {
                             ForEach(filteredFiles, id: \.fileId) { f in
                                 Button { store.selectedLibraryFileId = f.fileId } label: { fileRow(f, isSelected: f.fileId == selectedFile?.fileId) }.buttonStyle(.plain)
@@ -73,31 +85,44 @@ public struct LibraryWorkspaceView: View {
             }
         }
         .navigationTitle(tr("workspace.section.library"))
+        .sheet(isPresented: $memo) { VoiceMemoSheet(store: store, attachTo: nil) }
         .modifier(LibraryLiveSheetModifiers(isSnapshot: isSnapshot, quickLookURL: $quickLookURL, showFileImporter: $showFileImporter, onUpload: uploadToLibrary))
     }
 
     private var libraryToolbarHeader: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                ShionTextInput(tr("library.search_placeholder"), text: $searchText)
-                Button { showFileImporter = true } label: { Label(tr("library.upload_button"), systemImage: "icloud.and.arrow.up") }
-                    .buttonStyle(.borderedProminent).controlSize(.small)
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                #if os(macOS)
+                Text(tr("workspace.section.library")).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                Spacer(minLength: 0)
+                #endif
+                CollectionSearch(placeholder: tr("library.search_placeholder"), query: $searchText)
+                    #if os(macOS)
+                    .frame(maxWidth: 340)
+                    #endif
+                DeskIcon(tr("memo.title"), "waveform.badge.mic") { memo = true }
+                    .accessibilityIdentifier("shion.library.memo")
+                Button { showFileImporter = true } label: {
+                    Label(tr("library.upload_button"), systemImage: "icloud.and.arrow.up")
+                        #if os(iOS)
+                        .labelStyle(.iconOnly)
+                        #endif
+                }.buttonStyle(.borderedProminent).tint(WorkspacePalette(scheme).accent)
+                    .accessibilityIdentifier("shion.library.import")
             }
+            .padding(.horizontal, 20).padding(.vertical, 12)
             if isUploading {
                 ProgressView(value: uploadFraction) { Text(ShionL10n.format("library.uploading_tus", Int(uploadFraction * 100), language: lang)).font(.caption2) }
+                    .padding(.horizontal, 20).padding(.bottom, 8)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    Button { selectedMediaFilter = nil } label: { Text(tr("library.filter.all")).font(.caption.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 4).shionGlassPill(isActive: selectedMediaFilter == nil) }.buttonStyle(.plain)
-                    ForEach([LibraryFileItemMediaKind.pdf, .audio, .office, .markdown, .image], id: \.self) { kind in
-                        Button { selectedMediaFilter = kind } label: {
-                            Label(kind.displayTitle(in: lang), systemImage: kind.symbolName).font(.caption.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 4).shionGlassPill(isActive: selectedMediaFilter == kind)
-                        }.buttonStyle(.plain)
-                    }
+            CollectionFilters {
+                CollectionFilter(title: tr("library.filter.all"), selected: selectedMediaFilter == nil) { selectedMediaFilter = nil }
+                ForEach([LibraryFileItemMediaKind.pdf, .audio, .office, .markdown, .image], id: \.self) { kind in
+                    CollectionFilter(title: kind.displayTitle(in: lang), symbol: kind.symbolName,
+                                     selected: selectedMediaFilter == kind) { selectedMediaFilter = kind }
                 }
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
     }
 
     private var collapsibleWatchesStrip: some View {
@@ -133,21 +158,21 @@ public struct LibraryWorkspaceView: View {
     private func fileRow(_ file: LibraryFileItem, isSelected: Bool) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Image(systemName: file.mediaKind.symbolName).foregroundStyle(isSelected ? .white : Color.accentColor)
-                Text(file.filename).font(.subheadline.weight(.semibold)).foregroundStyle(isSelected ? .white : .primary).lineLimit(1)
+                Image(systemName: file.mediaKind.symbolName).foregroundStyle(WorkspacePalette(scheme).ink)
+                Text(file.filename).font(.subheadline.weight(.semibold)).foregroundStyle(isSelected ? WorkspacePalette(scheme).ink : Color.primary).lineLimit(1)
                 Spacer()
-                Text(file.indexStatus.displayTitle(in: lang)).font(.caption2).foregroundStyle(isSelected ? .white.opacity(0.85) : .secondary)
+                Text(file.indexStatus.displayTitle(in: lang)).font(.caption2).foregroundStyle(Color.secondary)
             }
-            if let s = file.summary, !s.isEmpty { Text(s).font(.caption).foregroundStyle(isSelected ? .white.opacity(0.85) : .secondary).lineLimit(2) }
+            if let s = file.summary, !s.isEmpty { Text(s).font(.caption).foregroundStyle(Color.secondary).lineLimit(2) }
             HStack(spacing: 8) {
                 Text(ByteCountFormatter.string(fromByteCount: Int64(file.sizeBytes), countStyle: .file))
                 if let p = file.pageCount { Text("\(p)p") }
                 if let ins = file.extractedInsightsCount, ins > 0 { Text(ShionL10n.format("library.insights_extracted", ins, language: lang)) }
                 if let tasks = file.omnifocusTasksCount, tasks > 0 { Text(ShionL10n.format("library.omnifocus_routed", tasks, language: lang)) }
-            }.font(.caption2).foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
+            }.font(.caption2).foregroundStyle(Color.secondary)
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(isSelected ? Color.accentColor : ShionTheme.cardSurface, in: RoundedRectangle(cornerRadius: 10))
+        .background(isSelected ? WorkspacePalette(scheme).mist : Color.clear, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func uploadToLibrary(_ url: URL) {
@@ -218,6 +243,7 @@ public struct LibraryCitationReaderPane: View {
                 Button(role: .destructive) { Task { try? await store.deleteLibraryFile(fileId: file.fileId) } } label: { Image(systemName: "trash") }.buttonStyle(.bordered).controlSize(.small)
             }
 
+            DocumentDiscussionActions(store: store, file: file)
             if let summary = file.summary, !summary.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(ShionL10n.string("library.summary_header", language: lang)).font(.caption2.weight(.bold)).foregroundStyle(.secondary)
@@ -239,7 +265,7 @@ public struct LibraryCitationReaderPane: View {
             case .audio:
                 if !isSnapshot, let player { VideoPlayer(player: player).frame(height: 110).clipShape(RoundedRectangle(cornerRadius: 12)) }
                 if let transcript = file.transcriptMarkdown, !transcript.isEmpty {
-                    ScrollView {
+                    ShionScrollArea {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(ShionL10n.string("library.transcript_header", language: lang)).font(.caption.weight(.bold)).foregroundStyle(.secondary)
                             ShionMarkdownView(transcript)
@@ -249,7 +275,7 @@ public struct LibraryCitationReaderPane: View {
             default:
                 if isLoading { ProgressView(ShionL10n.string("library.loading_file", language: lang)) }
                 if let transcript = file.transcriptMarkdown, !transcript.isEmpty {
-                    ScrollView { ShionMarkdownView(transcript).padding(12) }.shionCardChrome(cornerRadius: 12)
+                    ShionScrollArea { ShionMarkdownView(transcript).padding(12) }.shionCardChrome(cornerRadius: 12)
                 } else if let url = localCachedURL {
                     Button { onOpenQuickLook(url) } label: { Label(ShionL10n.string("library.open_quicklook", language: lang), systemImage: "doc.viewfinder") }.buttonStyle(.borderedProminent)
                 }
@@ -281,12 +307,27 @@ public struct LibraryCitationReaderPane: View {
 }
 
 @MainActor
-private final class NativePDFCitationCoordinator {
+final class NativePDFCitationCoordinator {
     var tracker = ShionPDFCitationJumpTracker()
+    private var lastPhrase: String?
+    func highlight(in view: PDFView, _ phrase: String?) {
+        guard lastPhrase != phrase else { return }
+        lastPhrase = phrase
+        view.highlightedSelections = nil
+        guard let phrase, phrase.count >= 2, let document = view.document else { return }
+        for term in ShionReadingHighlight.searchTerms(phrase) {
+            if let first = document.findString(term, withOptions: [.caseInsensitive, .widthInsensitive]).first {
+                view.highlightedSelections = [first]
+                view.go(to: first)
+                break
+            }
+        }
+    }
 
     func apply(to pdfView: PDFView, fileURL: URL, citationTarget: ShionCitationTarget?) {
         if tracker.checkDocumentReload(fileURL: fileURL) || pdfView.document == nil {
             pdfView.document = PDFDocument(url: fileURL)
+            lastPhrase = nil
         }
         guard let doc = pdfView.document,
               let pageNumber = tracker.pageToJump(for: citationTarget, documentPageCount: doc.pageCount),
@@ -298,9 +339,11 @@ private final class NativePDFCitationCoordinator {
 }
 
 #if os(macOS)
-private struct NativePDFCitationView: NSViewRepresentable {
+struct NativePDFCitationView: NSViewRepresentable {
     let fileURL: URL
     let citationTarget: ShionCitationTarget?
+    var reader: ReaderSelection? = nil
+    var phrase: String? = nil
 
     func makeCoordinator() -> NativePDFCitationCoordinator { NativePDFCitationCoordinator() }
     func makeNSView(context: Context) -> PDFView {
@@ -310,13 +353,17 @@ private struct NativePDFCitationView: NSViewRepresentable {
         return v
     }
     func updateNSView(_ v: PDFView, context: Context) {
+        reader?.pdf = v
         context.coordinator.apply(to: v, fileURL: fileURL, citationTarget: citationTarget)
+        context.coordinator.highlight(in: v, phrase)
     }
 }
 #else
-private struct NativePDFCitationView: UIViewRepresentable {
+struct NativePDFCitationView: UIViewRepresentable {
     let fileURL: URL
     let citationTarget: ShionCitationTarget?
+    var reader: ReaderSelection? = nil
+    var phrase: String? = nil
 
     func makeCoordinator() -> NativePDFCitationCoordinator { NativePDFCitationCoordinator() }
     func makeUIView(context: Context) -> PDFView {
@@ -326,7 +373,9 @@ private struct NativePDFCitationView: UIViewRepresentable {
         return v
     }
     func updateUIView(_ v: PDFView, context: Context) {
+        reader?.pdf = v
         context.coordinator.apply(to: v, fileURL: fileURL, citationTarget: citationTarget)
+        context.coordinator.highlight(in: v, phrase)
     }
 }
 #endif

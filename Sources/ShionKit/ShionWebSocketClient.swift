@@ -69,14 +69,14 @@ public final class URLSessionWebSocketConnection: ShionWebSocketConnection, Send
 
 public struct URLSessionWebSocketTransport: ShionWebSocketTransport, Sendable {
     private let session: URLSession
-    public init(session: URLSession = .shared) { self.session = session }
+    public init(session: URLSession? = nil) { self.session = session ?? ShionRedirectPolicy.sharedSession }
     public func connect(request: URLRequest) async throws -> any ShionWebSocketConnection {
         let t = session.webSocketTask(with: request); t.resume(); return URLSessionWebSocketConnection(task: t)
     }
 }
 
 public actor ShionWebSocketClient {
-    public nonisolated static let protocolVersion = "1.0"
+    public nonisolated static let protocolVersion = shionProtocolVersion
 
     private var endpointConfig: ShionEndpointConfig
     private var clientMetadata: ShionClientMetadata
@@ -91,9 +91,15 @@ public actor ShionWebSocketClient {
     private var receiveLoopTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var isManuallyStopped = false
+    private var generation: UInt64 = 0
+    private struct Reply {
+        let registration: UUID
+        let continuation: CheckedContinuation<ServerEnvelope, any Error>
+        var timeout: Task<Void, Never>?
+    }
     private var envelopeContinuations: [UUID: AsyncStream<ServerEnvelope>.Continuation] = [:]
     private var stateContinuations: [UUID: AsyncStream<ShionConnectionState>.Continuation] = [:]
-    private var pendingReplies: [String: CheckedContinuation<ServerEnvelope, any Error>] = [:]
+    private var pendingReplies: [String: Reply] = [:]
 
     public init(config: ShionEndpointConfig, metadata: ShionClientMetadata = ShionClientMetadata(), initialCursor: String? = nil, keychainStore: ShionKeychainStore? = nil, reconnectPolicy: ShionReconnectPolicy = ShionReconnectPolicy(), transport: any ShionWebSocketTransport = URLSessionWebSocketTransport()) {
         self.endpointConfig = config; self.clientMetadata = metadata; self.keychainStore = keychainStore
@@ -123,7 +129,8 @@ public actor ShionWebSocketClient {
     private nonisolated static func shouldPersistCursor(for env: ServerEnvelope) -> Bool {
         guard env.type == .threadStream else { return true }
         guard let stream = try? env.payload.decodeModel(ThreadStreamPayload.self) else { return false }
-        return stream.eventKind != .textDelta && stream.eventKind != .thinkingDelta
+        return stream.eventKind != .textDelta && stream.eventKind != .thinkingDelta &&
+            stream.eventKind != .contextUpdated && stream.eventKind != .turnFailed
     }
 
     public func updateApnsToken(_ token: String?, environment: ClientHelloPayloadApnsEnvironment? = nil) {
@@ -133,11 +140,15 @@ public actor ShionWebSocketClient {
     }
 
     public func connect() async throws {
+        generation &+= 1
+        let attempt = generation
         isManuallyStopped = false; reconnectTask?.cancel(); reconnectTask = nil
-        await tearDown()
         setState(.connecting)
-        do { try await openAndHello() }
+        await tearDown()
+        guard attempt == generation else { throw CancellationError() }
+        do { try await openAndHello(attempt) }
         catch {
+            guard attempt == generation else { throw CancellationError() }
             if reconnectPolicy.enabled && !isManuallyStopped { scheduleReconnect() } else { setState(.disconnected) }
             throw error
         }
@@ -146,8 +157,10 @@ public actor ShionWebSocketClient {
     public func start() async { try? await connect() }
 
     public func disconnect() async {
+        generation &+= 1
         isManuallyStopped = true; reconnectTask?.cancel(); reconnectTask = nil
-        await tearDown(); failAll(ShionWebSocketError.connectionClosed); setState(.disconnected)
+        setState(.disconnected)
+        await tearDown()
     }
 
     public func send(_ envelope: ClientEnvelope) async throws {
@@ -158,30 +171,59 @@ public actor ShionWebSocketClient {
     public func request<P: Encodable & Sendable>(type: ClientEnvelopeType, payload: P, id: String = UUID().uuidString, timeoutSeconds: Double = 15.0) async throws -> ServerEnvelope {
         let env = ClientEnvelope(v: Self.protocolVersion, id: id, timestamp: ShionTimestamp.nowString(), type: type, payload: try ShionJSONValue.encodeModel(payload))
         guard let conn = activeConnection, connectionState == .connected else { throw ShionWebSocketError.notConnected }
-        let text = try encode(env)
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { cont in
-                self.pendingReplies[id] = cont
-                Task { do { try await conn.sendText(text) } catch { self.failOne(id, error) } }
-                if timeoutSeconds > 0 {
-                    Task {
-                        try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
-                        self.failOne(id, ShionWebSocketError.timeout(requestId: id))
-                    }
-                }
-            }
-        } onCancel: { Task { await self.failOne(id, CancellationError()) } }
+        return try await awaitResponse(env, via: conn, timeoutSeconds: timeoutSeconds)
     }
 
-    private func openAndHello() async throws {
-        let conn = try await transport.connect(request: endpointConfig.authenticatedRequest(url: endpointConfig.webSocketURL(), method: "GET", contentType: nil))
+    private func awaitResponse(_ env: ClientEnvelope, via conn: any ShionWebSocketConnection, timeoutSeconds: Double) async throws -> ServerEnvelope {
+        let id = env.id
+        let text = try encode(env)
+        try Task.checkCancellation()
+        guard pendingReplies[id] == nil else { throw ShionWebSocketError.invalidFrame("Duplicate request id") }
+        let registration = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                var pending = Reply(registration: registration, continuation: cont)
+                if timeoutSeconds > 0 && timeoutSeconds.isFinite {
+                    pending.timeout = Task {
+                        do { try await Task.sleep(for: .seconds(timeoutSeconds)) } catch { return }
+                        self.failOne(id, registration, ShionWebSocketError.timeout(requestId: id))
+                    }
+                }
+                self.pendingReplies[id] = pending
+                Task {
+                    guard self.pendingReplies[id]?.registration == registration else { return }
+                    do { try await conn.sendText(text) }
+                    catch { self.failOne(id, registration, error) }
+                }
+            }
+        } onCancel: { Task { await self.failOne(id, registration, CancellationError()) } }
+    }
+
+    private func openAndHello(_ attempt: UInt64) async throws {
+        try Task.checkCancellation()
+        var upgrade = endpointConfig.authenticatedRequest(url: endpointConfig.webSocketURL(), method: "GET", contentType: nil)
+        upgrade.setValue(clientMetadata.platform.rawValue, forHTTPHeaderField: "X-Shion-Platform")
+        let conn = try await transport.connect(request: upgrade)
+        guard attempt == generation, !isManuallyStopped, !Task.isCancelled else {
+            await conn.close()
+            throw CancellationError()
+        }
         let cid = UUID(); activeConnection = conn; activeConnectionId = cid
         let hello = ClientHelloPayload(deviceId: clientMetadata.deviceId, platform: clientMetadata.platform, appVersion: clientMetadata.appVersion, apnsDeviceToken: clientMetadata.apnsDeviceToken, apnsEnvironment: clientMetadata.apnsEnvironment, lastEventCursor: lastEventCursor)
         let env = ClientEnvelope(v: Self.protocolVersion, id: "hello-\(UUID().uuidString.lowercased())", timestamp: ShionTimestamp.nowString(), type: .clientHello, payload: try ShionJSONValue.encodeModel(hello))
-        do { try await conn.sendText(try encode(env)) }
-        catch { await conn.close(); if activeConnectionId == cid { activeConnection = nil; activeConnectionId = nil }; throw error }
-        setState(.connected)
         receiveLoopTask = Task { await self.receiveLoop(cid: cid, conn: conn) }
+        do {
+            let welcome = try await awaitResponse(env, via: conn, timeoutSeconds: 12)
+            guard welcome.type == .serverWelcome, welcome.v == Self.protocolVersion,
+                  (try? welcome.payload.decodeModel(ServerWelcomePayload.self)) != nil else {
+                throw ShionWebSocketError.invalidFrame("Invalid server greeting")
+            }
+            guard activeConnectionId == cid, !isManuallyStopped else { throw ShionWebSocketError.connectionClosed }
+        } catch {
+            if activeConnectionId == cid { await tearDown() }
+            throw error
+        }
+        setState(.connected)
     }
 
     private func receiveLoop(cid: UUID, conn: any ShionWebSocketConnection) async {
@@ -190,13 +232,16 @@ public actor ShionWebSocketClient {
                 let raw = try await conn.receiveText()
                 guard activeConnectionId == cid else { return }
                 if let d = raw.data(using: .utf8), let env = try? JSONDecoder().decode(ServerEnvelope.self, from: d) {
+                    guard env.v == Self.protocolVersion else { throw ShionWebSocketError.invalidFrame("Unsupported Shion protocol") }
                     if !env.cursor.isEmpty {
                         lastEventCursor = env.cursor
                         if Self.shouldPersistCursor(for: env) {
                             try? keychainStore?.saveLastEventCursor(env.cursor)
                         }
                     }
-                    if let r = env.replyTo, let w = pendingReplies.removeValue(forKey: r) {
+                    if let r = env.replyTo, let reply = pendingReplies.removeValue(forKey: r) {
+                        reply.timeout?.cancel()
+                        let w = reply.continuation
                         if env.type == .serverError, let se = try? env.payload.decodeModel(ServerErrorPayload.self) { w.resume(throwing: ShionWebSocketError.serverError(se)) }
                         else { w.resume(returning: env) }
                     }
@@ -204,8 +249,10 @@ public actor ShionWebSocketClient {
                 }
             } catch {
                 guard activeConnectionId == cid else { return }
-                activeConnection = nil; activeConnectionId = nil; await conn.close(); failAll(ShionWebSocketError.connectionClosed)
+                activeConnection = nil; activeConnectionId = nil
+                failAll(ShionWebSocketError.connectionClosed)
                 if !isManuallyStopped && reconnectPolicy.enabled { scheduleReconnect() } else { setState(.disconnected) }
+                await conn.close()
                 return
             }
         }
@@ -214,25 +261,49 @@ public actor ShionWebSocketClient {
     private func scheduleReconnect() {
         guard reconnectTask == nil, !isManuallyStopped, reconnectPolicy.enabled else { return }
         setState(.reconnecting)
+        let reconnectGeneration = generation
         reconnectTask = Task {
             var attempt = 1
-            while !Task.isCancelled && !self.isManuallyStopped {
+            while !Task.isCancelled && !self.isManuallyStopped && self.generation == reconnectGeneration {
                 if let max = self.reconnectPolicy.maxAttempts, attempt > max { self.reconnectTask = nil; self.setState(.disconnected); return }
                 guard (try? await Task.sleep(nanoseconds: UInt64(self.reconnectPolicy.delaySeconds(forAttempt: attempt) * 1_000_000_000))) != nil, !Task.isCancelled, !self.isManuallyStopped else { return }
-                if (try? await self.openAndHello()) != nil { self.reconnectTask = nil; return }
+                if (try? await self.openAndHello(reconnectGeneration)) != nil,
+                   self.generation == reconnectGeneration, self.activeConnectionId != nil {
+                    self.reconnectTask = nil
+                    return
+                }
                 attempt += 1
             }
         }
     }
 
-    private func tearDown() async { receiveLoopTask?.cancel(); receiveLoopTask = nil; let p = activeConnection; activeConnection = nil; activeConnectionId = nil; await p?.close() }
+    private func tearDown() async {
+        receiveLoopTask?.cancel()
+        receiveLoopTask = nil
+        let previous = activeConnection
+        activeConnection = nil
+        activeConnectionId = nil
+        failAll(ShionWebSocketError.connectionClosed)
+        await previous?.close()
+    }
     private func encode(_ e: ClientEnvelope) throws -> String {
         guard let s = String(data: try JSONEncoder().encode(e), encoding: .utf8) else { throw ShionWebSocketError.encodingFailed("UTF-8") }
         return s
     }
     private func setState(_ s: ShionConnectionState) { guard connectionState != s else { return }; connectionState = s; for c in stateContinuations.values { c.yield(s) } }
-    private func failOne(_ id: String, _ err: any Error) { pendingReplies.removeValue(forKey: id)?.resume(throwing: err) }
-    private func failAll(_ err: any Error) { let all = pendingReplies; pendingReplies.removeAll(); for (_, c) in all { c.resume(throwing: err) } }
+    private func failOne(_ id: String, _ key: UUID, _ error: any Error) {
+        guard pendingReplies[id]?.registration == key, let reply = pendingReplies.removeValue(forKey: id) else { return }
+        reply.timeout?.cancel()
+        reply.continuation.resume(throwing: error)
+    }
+    private func failAll(_ error: any Error) {
+        let all = pendingReplies
+        pendingReplies.removeAll()
+        for reply in all.values {
+            reply.timeout?.cancel()
+            reply.continuation.resume(throwing: error)
+        }
+    }
     private func removeEnvCont(_ id: UUID) { envelopeContinuations.removeValue(forKey: id) }
     private func removeStateCont(_ id: UUID) { stateContinuations.removeValue(forKey: id) }
 }

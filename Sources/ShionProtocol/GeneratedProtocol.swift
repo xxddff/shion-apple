@@ -58,6 +58,8 @@ public enum ShionJSONValue: Codable, Sendable, Equatable {
     }
 }
 
+public let shionProtocolVersion = "2.0"
+
 public enum ClientPlatform: String, Codable, Sendable, Equatable, CaseIterable {
     case macos = "macos"
     case ios = "ios"
@@ -72,17 +74,19 @@ public enum DomainTag: String, Codable, Sendable, Equatable, CaseIterable {
     case general = "general"
 }
 
-/// Logical model slot routed via Pi providers (OpenAI Codex, pi-claude-code, agy Gemini, or Azure API).
-public enum ModelSlotId: String, Codable, Sendable, Equatable, CaseIterable {
-    case auto = "auto"
-    case gptCodex = "gpt-codex"
-    case gpt63Astra = "gpt-6.3-astra"
-    case claudeOpus = "claude-opus"
-    case claudeSonnet = "claude-sonnet"
-    case geminiNeon = "gemini-neon"
-    case geminiCarbon = "gemini-carbon"
-    case geminiHydrogen = "gemini-hydrogen"
-    case azureTriage = "azure-triage"
+/// Automatic selection or a provider-qualified ID from the active model catalog.
+public struct ModelSlotId: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        guard value.utf8.count <= 300, value.range(of: "^(?:auto|pi/[a-zA-Z0-9._-]+/[a-zA-Z0-9._+:/-]+)$", options: .regularExpression) == value.startIndex..<value.endIndex else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid model ID"))
+        }
+        rawValue = value
+    }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+    public static let auto = Self(rawValue: "auto")
 }
 
 /// Autonomy classification for incoming events (all pending tasks/decisions route directly to OmniFocus #Shion).
@@ -363,15 +367,19 @@ public struct ShionUIBlock: Codable, Sendable, Equatable {
     public let blockId: String
     public let kind: ShionUIBlockKind
     public let title: String?
+    public let anchorLabel: String?
+    public let anchorTime: String?
     public let timelineItems: [TimelineBlockItem]?
     public let keyValues: [KeyValueBlockItem]?
     public let dataTable: DataTableBlockPayload?
     public let metrics: [MetricBlockItem]?
 
-    public init(blockId: String, kind: ShionUIBlockKind, title: String? = nil, timelineItems: [TimelineBlockItem]? = nil, keyValues: [KeyValueBlockItem]? = nil, dataTable: DataTableBlockPayload? = nil, metrics: [MetricBlockItem]? = nil) {
+    public init(blockId: String, kind: ShionUIBlockKind, title: String? = nil, anchorLabel: String? = nil, anchorTime: String? = nil, timelineItems: [TimelineBlockItem]? = nil, keyValues: [KeyValueBlockItem]? = nil, dataTable: DataTableBlockPayload? = nil, metrics: [MetricBlockItem]? = nil) {
         self.blockId = blockId
         self.kind = kind
         self.title = title
+        self.anchorLabel = anchorLabel
+        self.anchorTime = anchorTime
         self.timelineItems = timelineItems
         self.keyValues = keyValues
         self.dataTable = dataTable
@@ -382,6 +390,8 @@ public struct ShionUIBlock: Codable, Sendable, Equatable {
         case blockId = "block_id"
         case kind = "kind"
         case title = "title"
+        case anchorLabel = "anchor_label"
+        case anchorTime = "anchor_time"
         case timelineItems = "timeline_items"
         case keyValues = "key_values"
         case dataTable = "data_table"
@@ -441,28 +451,577 @@ public struct McpAppResourceDescriptor: Codable, Sendable, Equatable {
     }
 }
 
-/// scratch threads auto-hide after 12h of inactivity while still distilling conclusions to Hindsight; pinned threads persist in sidebar.
+public enum FactKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case standing = "standing"
+    case exception = "exception"
+    case proposal = "proposal"
+}
+
+public struct FactVersion: Codable, Sendable, Equatable {
+    public let revision: Int
+    public let kind: FactKind
+    public let value: String
+    public let startsOn: String
+    public let endsOn: String?
+    public let recordedAt: String
+    public let source: ThreadLocation?
+
+    public init(revision: Int, kind: FactKind, value: String, startsOn: String, endsOn: String? = nil, recordedAt: String, source: ThreadLocation? = nil) {
+        self.revision = revision
+        self.kind = kind
+        self.value = value
+        self.startsOn = startsOn
+        self.endsOn = endsOn
+        self.recordedAt = recordedAt
+        self.source = source
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case revision = "revision"
+        case kind = "kind"
+        case value = "value"
+        case startsOn = "starts_on"
+        case endsOn = "ends_on"
+        case recordedAt = "recorded_at"
+        case source = "source"
+    }
+}
+
+public struct PersonalFact: Codable, Sendable, Equatable {
+    public let factId: String
+    public let subject: String
+    public let revision: Int
+    public let effective: FactVersion?
+    public let versions: [FactVersion]
+
+    public init(factId: String, subject: String, revision: Int, effective: FactVersion? = nil, versions: [FactVersion]) {
+        self.factId = factId
+        self.subject = subject
+        self.revision = revision
+        self.effective = effective
+        self.versions = versions
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case factId = "fact_id"
+        case subject = "subject"
+        case revision = "revision"
+        case effective = "effective"
+        case versions = "versions"
+    }
+}
+
+public struct FactUpdate: Codable, Sendable, Equatable {
+    public let subject: String
+    public let value: String
+    public let kind: FactKind
+    public let expectedRevision: Int
+    public let startsOn: String?
+    public let endsOn: String?
+    public let source: ThreadLocation?
+    public let replacesMemoryId: String?
+
+    public init(subject: String, value: String, kind: FactKind, expectedRevision: Int, startsOn: String? = nil, endsOn: String? = nil, source: ThreadLocation? = nil, replacesMemoryId: String? = nil) {
+        self.subject = subject
+        self.value = value
+        self.kind = kind
+        self.expectedRevision = expectedRevision
+        self.startsOn = startsOn
+        self.endsOn = endsOn
+        self.source = source
+        self.replacesMemoryId = replacesMemoryId
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case subject = "subject"
+        case value = "value"
+        case kind = "kind"
+        case expectedRevision = "expected_revision"
+        case startsOn = "starts_on"
+        case endsOn = "ends_on"
+        case source = "source"
+        case replacesMemoryId = "replaces_memory_id"
+    }
+}
+
+public struct MemoryExclusion: Codable, Sendable, Equatable {
+    public let memoryId: String
+
+    public init(memoryId: String) {
+        self.memoryId = memoryId
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case memoryId = "memory_id"
+    }
+}
+
+public struct ThreadLocation: Codable, Sendable, Equatable {
+    public let threadId: String
+    public let branchId: String
+    public let entryId: String?
+
+    public init(threadId: String, branchId: String, entryId: String? = nil) {
+        self.threadId = threadId
+        self.branchId = branchId
+        self.entryId = entryId
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case threadId = "thread_id"
+        case branchId = "branch_id"
+        case entryId = "entry_id"
+    }
+}
+
+public enum ContextSourceKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case thread = "thread"
+    case library = "library"
+    case memory = "memory"
+    case insight = "insight"
+    case snapshot = "snapshot"
+}
+
+public struct ContextSource: Codable, Sendable, Equatable {
+    public let kind: ContextSourceKind
+    public let sourceId: String
+    public let branchId: String?
+
+    public init(kind: ContextSourceKind, sourceId: String, branchId: String? = nil) {
+        self.kind = kind
+        self.sourceId = sourceId
+        self.branchId = branchId
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case kind = "kind"
+        case sourceId = "source_id"
+        case branchId = "branch_id"
+    }
+}
+
+public enum ContextReferenceLevel: String, Codable, Sendable, Equatable, CaseIterable {
+    case summary = "summary"
+    case overview = "overview"
+    case excerpt = "excerpt"
+}
+
+public struct ContextReference: Codable, Sendable, Equatable {
+    public let source: ContextSource
+    public let level: ContextReferenceLevel?
+    public let entryId: String?
+    public let offset: Int?
+    public let limit: Int?
+
+    public init(source: ContextSource, level: ContextReferenceLevel? = nil, entryId: String? = nil, offset: Int? = nil, limit: Int? = nil) {
+        self.source = source
+        self.level = level
+        self.entryId = entryId
+        self.offset = offset
+        self.limit = limit
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case source = "source"
+        case level = "level"
+        case entryId = "entry_id"
+        case offset = "offset"
+        case limit = "limit"
+    }
+}
+
+/// On-demand current source version. Never serialized as part of a context receipt.
+public struct ContextPreview: Codable, Sendable, Equatable {
+    public let reference: ContextReference
+    public let label: String
+    public let body: String
+    public let version: String?
+    public let truncated: Bool?
+    public let resolvable: Bool
+
+    public init(reference: ContextReference, label: String, body: String, version: String? = nil, truncated: Bool? = nil, resolvable: Bool) {
+        self.reference = reference
+        self.label = label
+        self.body = body
+        self.version = version
+        self.truncated = truncated
+        self.resolvable = resolvable
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case reference = "reference"
+        case label = "label"
+        case body = "body"
+        case version = "version"
+        case truncated = "truncated"
+        case resolvable = "resolvable"
+    }
+}
+
+public struct ContextReadRequest: Codable, Sendable, Equatable {
+    public let branchId: String
+    public let reference: ContextReference
+
+    public init(branchId: String, reference: ContextReference) {
+        self.branchId = branchId
+        self.reference = reference
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case branchId = "branch_id"
+        case reference = "reference"
+    }
+}
+
+/// User-initiated discovery before or during a discussion. The current branch supplies exclusions.
+public struct ContextDiscoveryRequest: Codable, Sendable, Equatable {
+    public let query: String
+    public let current: ThreadLocation?
+    public let discussionsOnly: Bool?
+
+    public init(query: String, current: ThreadLocation? = nil, discussionsOnly: Bool? = nil) {
+        self.query = query
+        self.current = current
+        self.discussionsOnly = discussionsOnly
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case query = "query"
+        case current = "current"
+        case discussionsOnly = "discussions_only"
+    }
+}
+
+public struct ContextSearchRequest: Codable, Sendable, Equatable {
+    public let branchId: String
+    public let query: String
+
+    public init(branchId: String, query: String) {
+        self.branchId = branchId
+        self.query = query
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case branchId = "branch_id"
+        case query = "query"
+    }
+}
+
+public enum BindingActor: String, Codable, Sendable, Equatable, CaseIterable {
+    case user = "user"
+    case agent = "agent"
+}
+
+public struct ContextBinding: Codable, Sendable, Equatable {
+    public let source: ContextSource
+    public let label: String
+    public let pinnedBy: BindingActor?
+    public let pinnedAt: String?
+    public let linkedBy: BindingActor?
+    public let blocked: Bool?
+
+    public init(source: ContextSource, label: String, pinnedBy: BindingActor? = nil, pinnedAt: String? = nil, linkedBy: BindingActor? = nil, blocked: Bool? = nil) {
+        self.source = source
+        self.label = label
+        self.pinnedBy = pinnedBy
+        self.pinnedAt = pinnedAt
+        self.linkedBy = linkedBy
+        self.blocked = blocked
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case source = "source"
+        case label = "label"
+        case pinnedBy = "pinned_by"
+        case pinnedAt = "pinned_at"
+        case linkedBy = "linked_by"
+        case blocked = "blocked"
+    }
+}
+
+public enum ContextChangeAction: String, Codable, Sendable, Equatable, CaseIterable {
+    case pin = "pin"
+    case unpin = "unpin"
+    case link = "link"
+    case unlink = "unlink"
+    case block = "block"
+    case unblock = "unblock"
+}
+
+public struct ContextChange: Codable, Sendable, Equatable {
+    public let branchId: String
+    public let source: ContextSource
+    public let action: ContextChangeAction
+
+    public init(branchId: String, source: ContextSource, action: ContextChangeAction) {
+        self.branchId = branchId
+        self.source = source
+        self.action = action
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case branchId = "branch_id"
+        case source = "source"
+        case action = "action"
+    }
+}
+
+public enum ContextUseOrigin: String, Codable, Sendable, Equatable, CaseIterable {
+    case user = "user"
+    case agent = "agent"
+    case automatic = "automatic"
+}
+
+public enum ContextUseLifetime: String, Codable, Sendable, Equatable, CaseIterable {
+    case turn = "turn"
+    case pinned = "pinned"
+}
+
+public enum ContextUseState: String, Codable, Sendable, Equatable, CaseIterable {
+    case sent = "sent"
+    case blocked = "blocked"
+    case unavailable = "unavailable"
+    case overBudget = "over_budget"
+    case truncated = "truncated"
+}
+
+public struct ContextUse: Codable, Sendable, Equatable {
+    public let reference: ContextReference
+    public let label: String
+    public let origin: ContextUseOrigin
+    public let lifetime: ContextUseLifetime
+    public let reason: String
+    public let state: ContextUseState
+    public let version: String?
+    public let chars: Int
+    public let resolvable: Bool?
+
+    public init(reference: ContextReference, label: String, origin: ContextUseOrigin, lifetime: ContextUseLifetime, reason: String, state: ContextUseState, version: String? = nil, chars: Int, resolvable: Bool? = nil) {
+        self.reference = reference
+        self.label = label
+        self.origin = origin
+        self.lifetime = lifetime
+        self.reason = reason
+        self.state = state
+        self.version = version
+        self.chars = chars
+        self.resolvable = resolvable
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case reference = "reference"
+        case label = "label"
+        case origin = "origin"
+        case lifetime = "lifetime"
+        case reason = "reason"
+        case state = "state"
+        case version = "version"
+        case chars = "chars"
+        case resolvable = "resolvable"
+    }
+}
+
+/// Metadata at Pi's provider boundary. Never includes the injected text.
+public struct ContextReceipt: Codable, Sendable, Equatable {
+    public let turnId: String
+    public let modelId: ModelSlotId
+    public let provider: String
+    public let model: String
+    public let thinkingLevel: String?
+    public let items: [ContextUse]
+    public let calls: Int
+    public let savedSubjects: [String]?
+    public let inputTokens: Int?
+    public let cacheReadTokens: Int?
+    public let outputTokens: Int?
+    public let elapsedMs: Int?
+    public let recallUnavailable: Bool?
+
+    public init(turnId: String, modelId: ModelSlotId, provider: String, model: String, thinkingLevel: String? = nil, items: [ContextUse], calls: Int, savedSubjects: [String]? = nil, inputTokens: Int? = nil, cacheReadTokens: Int? = nil, outputTokens: Int? = nil, elapsedMs: Int? = nil, recallUnavailable: Bool? = nil) {
+        self.turnId = turnId
+        self.modelId = modelId
+        self.provider = provider
+        self.model = model
+        self.thinkingLevel = thinkingLevel
+        self.items = items
+        self.calls = calls
+        self.savedSubjects = savedSubjects
+        self.inputTokens = inputTokens
+        self.cacheReadTokens = cacheReadTokens
+        self.outputTokens = outputTokens
+        self.elapsedMs = elapsedMs
+        self.recallUnavailable = recallUnavailable
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case turnId = "turn_id"
+        case modelId = "model_id"
+        case provider = "provider"
+        case model = "model"
+        case thinkingLevel = "thinking_level"
+        case items = "items"
+        case calls = "calls"
+        case savedSubjects = "saved_subjects"
+        case inputTokens = "input_tokens"
+        case cacheReadTokens = "cache_read_tokens"
+        case outputTokens = "output_tokens"
+        case elapsedMs = "elapsed_ms"
+        case recallUnavailable = "recall_unavailable"
+    }
+}
+
+/// A pointer to one rendered choice, scoped to the visible branch.
+public struct AnswerSelection: Codable, Sendable, Equatable {
+    public let entryId: String
+    public let blockId: String
+    public let itemId: String
+
+    public init(entryId: String, blockId: String, itemId: String) {
+        self.entryId = entryId
+        self.blockId = blockId
+        self.itemId = itemId
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case entryId = "entry_id"
+        case blockId = "block_id"
+        case itemId = "item_id"
+    }
+}
+
+public enum ThreadWorkspaceEditAction: String, Codable, Sendable, Equatable, CaseIterable {
+    case `open` = "open"
+    case rename = "rename"
+    case select = "select"
+    case deselect = "deselect"
+    case decide = "decide"
+    case clearDecision = "clear_decision"
+    case retract = "retract"
+}
+
+public struct ThreadWorkspaceEdit: Codable, Sendable, Equatable {
+    public let branchId: String
+    public let action: ThreadWorkspaceEditAction
+    public let text: String?
+    public let selection: AnswerSelection?
+    public let expectedEntryId: String?
+
+    public init(branchId: String, action: ThreadWorkspaceEditAction, text: String? = nil, selection: AnswerSelection? = nil, expectedEntryId: String? = nil) {
+        self.branchId = branchId
+        self.action = action
+        self.text = text
+        self.selection = selection
+        self.expectedEntryId = expectedEntryId
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case branchId = "branch_id"
+        case action = "action"
+        case text = "text"
+        case selection = "selection"
+        case expectedEntryId = "expected_entry_id"
+    }
+}
+
+public enum ContextRouteRequestOrigin: String, Codable, Sendable, Equatable, CaseIterable {
+    case quick = "quick"
+    case discussion = "discussion"
+    case fresh = "fresh"
+}
+
+public struct ContextRouteRequest: Codable, Sendable, Equatable {
+    public let origin: ContextRouteRequestOrigin
+    public let content: String
+    public let current: ThreadLocation?
+    public let fileIds: [String]?
+    public let model: ModelSlotId?
+
+    public init(origin: ContextRouteRequestOrigin, content: String, current: ThreadLocation? = nil, fileIds: [String]? = nil, model: ModelSlotId? = nil) {
+        self.origin = origin
+        self.content = content
+        self.current = current
+        self.fileIds = fileIds
+        self.model = model
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case origin = "origin"
+        case content = "content"
+        case current = "current"
+        case fileIds = "file_ids"
+        case model = "model"
+    }
+}
+
+public enum ContextRouteAction: String, Codable, Sendable, Equatable, CaseIterable {
+    case create = "create"
+    case resume = "resume"
+    case aside = "aside"
+    case clarify = "clarify"
+}
+
+public struct ContextRoute: Codable, Sendable, Equatable {
+    public let action: ContextRouteAction
+    public let reason: String
+    public let target: ThreadLocation?
+    public let choices: [ThreadLocation]?
+    public let skipRecall: Bool?
+
+    public init(action: ContextRouteAction, reason: String, target: ThreadLocation? = nil, choices: [ThreadLocation]? = nil, skipRecall: Bool? = nil) {
+        self.action = action
+        self.reason = reason
+        self.target = target
+        self.choices = choices
+        self.skipRecall = skipRecall
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case action = "action"
+        case reason = "reason"
+        case target = "target"
+        case choices = "choices"
+        case skipRecall = "skip_recall"
+    }
+}
+
+/// Scratch threads auto-hide after inactivity. Pinned threads stay in the sidebar.
 public enum ThreadCreatePayloadMode: String, Codable, Sendable, Equatable, CaseIterable {
     case scratch = "scratch"
     case pinned = "pinned"
 }
 
 public struct ThreadCreatePayload: Codable, Sendable, Equatable {
-    /// scratch threads auto-hide after 12h of inactivity while still distilling conclusions to Hindsight; pinned threads persist in sidebar.
+    /// Scratch threads auto-hide after inactivity. Pinned threads stay in the sidebar.
     public let mode: ThreadCreatePayloadMode
     public let title: String?
     public let domain: DomainTag?
     public let primaryModel: ModelSlotId?
+    public let thinkingLevel: String?
     public let initialPrompt: String?
+    public let compareEfforts: [ModelEffort]?
+    public let inWorkspace: Bool?
+    public let linkedSource: ContextSource?
+    public let compareModels: [ModelSlotId]?
+    public let returnTo: ThreadLocation?
+    public let contextRefs: [ContextReference]?
+    public let skipRecall: Bool?
     public let attachments: [AttachmentRef]?
     public let contextAttachments: [ContextAttachment]?
 
-    public init(mode: ThreadCreatePayloadMode, title: String? = nil, domain: DomainTag? = nil, primaryModel: ModelSlotId? = nil, initialPrompt: String? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil) {
+    public init(mode: ThreadCreatePayloadMode, title: String? = nil, domain: DomainTag? = nil, primaryModel: ModelSlotId? = nil, thinkingLevel: String? = nil, initialPrompt: String? = nil, compareEfforts: [ModelEffort]? = nil, inWorkspace: Bool? = nil, linkedSource: ContextSource? = nil, compareModels: [ModelSlotId]? = nil, returnTo: ThreadLocation? = nil, contextRefs: [ContextReference]? = nil, skipRecall: Bool? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil) {
         self.mode = mode
         self.title = title
         self.domain = domain
         self.primaryModel = primaryModel
+        self.thinkingLevel = thinkingLevel
         self.initialPrompt = initialPrompt
+        self.compareEfforts = compareEfforts
+        self.inWorkspace = inWorkspace
+        self.linkedSource = linkedSource
+        self.compareModels = compareModels
+        self.returnTo = returnTo
+        self.contextRefs = contextRefs
+        self.skipRecall = skipRecall
         self.attachments = attachments
         self.contextAttachments = contextAttachments
     }
@@ -472,7 +1031,15 @@ public struct ThreadCreatePayload: Codable, Sendable, Equatable {
         case title = "title"
         case domain = "domain"
         case primaryModel = "primary_model"
+        case thinkingLevel = "thinking_level"
         case initialPrompt = "initial_prompt"
+        case compareEfforts = "compare_efforts"
+        case inWorkspace = "in_workspace"
+        case linkedSource = "linked_source"
+        case compareModels = "compare_models"
+        case returnTo = "return_to"
+        case contextRefs = "context_refs"
+        case skipRecall = "skip_recall"
         case attachments = "attachments"
         case contextAttachments = "context_attachments"
     }
@@ -484,16 +1051,26 @@ public struct ThreadPromptPayload: Codable, Sendable, Equatable {
     public let branchId: String?
     public let content: String
     public let modelOverride: ModelSlotId?
+    public let thinkingLevel: String?
+    public let compareEfforts: [ModelEffort]?
+    public let selection: AnswerSelection?
+    public let contextRefs: [ContextReference]?
+    public let skipRecall: Bool?
     /// When non-empty, runs up to 3 subscription models in parallel and synthesizes agreement/divergence.
     public let compareModels: [ModelSlotId]?
     public let attachments: [AttachmentRef]?
     public let contextAttachments: [ContextAttachment]?
 
-    public init(threadId: String, branchId: String? = nil, content: String, modelOverride: ModelSlotId? = nil, compareModels: [ModelSlotId]? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil) {
+    public init(threadId: String, branchId: String? = nil, content: String, modelOverride: ModelSlotId? = nil, thinkingLevel: String? = nil, compareEfforts: [ModelEffort]? = nil, selection: AnswerSelection? = nil, contextRefs: [ContextReference]? = nil, skipRecall: Bool? = nil, compareModels: [ModelSlotId]? = nil, attachments: [AttachmentRef]? = nil, contextAttachments: [ContextAttachment]? = nil) {
         self.threadId = threadId
         self.branchId = branchId
         self.content = content
         self.modelOverride = modelOverride
+        self.thinkingLevel = thinkingLevel
+        self.compareEfforts = compareEfforts
+        self.selection = selection
+        self.contextRefs = contextRefs
+        self.skipRecall = skipRecall
         self.compareModels = compareModels
         self.attachments = attachments
         self.contextAttachments = contextAttachments
@@ -504,6 +1081,11 @@ public struct ThreadPromptPayload: Codable, Sendable, Equatable {
         case branchId = "branch_id"
         case content = "content"
         case modelOverride = "model_override"
+        case thinkingLevel = "thinking_level"
+        case compareEfforts = "compare_efforts"
+        case selection = "selection"
+        case contextRefs = "context_refs"
+        case skipRecall = "skip_recall"
         case compareModels = "compare_models"
         case attachments = "attachments"
         case contextAttachments = "context_attachments"
@@ -721,7 +1303,7 @@ public enum LibraryFileItemIndexStatus: String, Codable, Sendable, Equatable, Ca
     case failed = "failed"
 }
 
-/// Unified VPS File Library item backed by /srv/shion-library (WebDAV + HTTP Range) and indexed via shion-hindsight built-in parsers.
+/// Unified VPS File Library item backed by /srv/shion-library (WebDAV + HTTP Range) and indexed by the configured memory service.
 public struct LibraryFileItem: Codable, Sendable, Equatable {
     public let fileId: String
     public let filename: String
@@ -1093,7 +1675,7 @@ public struct CardResolvePayload: Codable, Sendable, Equatable {
 
 public struct AuditUndoPayload: Codable, Sendable, Equatable {
     public let auditId: String
-    /// Optional feedback fed into Hindsight Mental Models so Shion calibrates future routing.
+    /// Optional user feedback for future routing.
     public let reason: String?
 
     public init(auditId: String, reason: String? = nil) {
@@ -1219,34 +1801,69 @@ public struct ServerEnvelope: Codable, Sendable, Equatable {
     }
 }
 
-public enum ModelSlotStatusProvider: String, Codable, Sendable, Equatable, CaseIterable {
-    case openaiAcp = "openai_acp"
-    case anthropicAcp = "anthropic_acp"
-    case googleAcp = "google_acp"
-    case azureApi = "azure_api"
-}
-
 public struct ModelSlotStatus: Codable, Sendable, Equatable {
     public let slotId: ModelSlotId
     public let displayName: String
-    public let provider: ModelSlotStatusProvider
     public let available: Bool
     public let quotaNote: String?
+    public let providerId: String
+    public let modelIdentifier: String
+    public let thinkingLevels: [String]
+    public let defaultThinking: String?
 
-    public init(slotId: ModelSlotId, displayName: String, provider: ModelSlotStatusProvider, available: Bool, quotaNote: String? = nil) {
+    public init(slotId: ModelSlotId, displayName: String, available: Bool, quotaNote: String? = nil, providerId: String, modelIdentifier: String, thinkingLevels: [String], defaultThinking: String? = nil) {
         self.slotId = slotId
         self.displayName = displayName
-        self.provider = provider
         self.available = available
         self.quotaNote = quotaNote
+        self.providerId = providerId
+        self.modelIdentifier = modelIdentifier
+        self.thinkingLevels = thinkingLevels
+        self.defaultThinking = defaultThinking
     }
 
     public enum CodingKeys: String, CodingKey {
         case slotId = "slot_id"
         case displayName = "display_name"
-        case provider = "provider"
         case available = "available"
         case quotaNote = "quota_note"
+        case providerId = "provider_id"
+        case modelIdentifier = "model_identifier"
+        case thinkingLevels = "thinking_levels"
+        case defaultThinking = "default_thinking"
+    }
+}
+
+public struct ModelCatalog: Codable, Sendable, Equatable {
+    public let models: [ModelSlotStatus]
+    public let refreshedAt: String?
+    public let staleSources: [String]
+
+    public init(models: [ModelSlotStatus], refreshedAt: String? = nil, staleSources: [String]) {
+        self.models = models
+        self.refreshedAt = refreshedAt
+        self.staleSources = staleSources
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case models = "models"
+        case refreshedAt = "refreshed_at"
+        case staleSources = "stale_sources"
+    }
+}
+
+public struct ModelEffort: Codable, Sendable, Equatable {
+    public let modelId: ModelSlotId
+    public let level: String
+
+    public init(modelId: ModelSlotId, level: String) {
+        self.modelId = modelId
+        self.level = level
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case modelId = "model_id"
+        case level = "level"
     }
 }
 
@@ -1257,17 +1874,17 @@ public struct ServerWelcomePayload: Codable, Sendable, Equatable {
     public let recentUndoableCount: Int?
     public let insightCount: Int?
     public let libraryFileCount: Int?
-    public let models: [ModelSlotStatus]
+    public let modelCatalog: ModelCatalog
     public let extensions: [LoadedExtensionCapability]?
 
-    public init(presence: ShionPresenceState, pendingCardCount: Int, activeWatchCount: Int, recentUndoableCount: Int? = nil, insightCount: Int? = nil, libraryFileCount: Int? = nil, models: [ModelSlotStatus], extensions: [LoadedExtensionCapability]? = nil) {
+    public init(presence: ShionPresenceState, pendingCardCount: Int, activeWatchCount: Int, recentUndoableCount: Int? = nil, insightCount: Int? = nil, libraryFileCount: Int? = nil, modelCatalog: ModelCatalog, extensions: [LoadedExtensionCapability]? = nil) {
         self.presence = presence
         self.pendingCardCount = pendingCardCount
         self.activeWatchCount = activeWatchCount
         self.recentUndoableCount = recentUndoableCount
         self.insightCount = insightCount
         self.libraryFileCount = libraryFileCount
-        self.models = models
+        self.modelCatalog = modelCatalog
         self.extensions = extensions
     }
 
@@ -1278,7 +1895,7 @@ public struct ServerWelcomePayload: Codable, Sendable, Equatable {
         case recentUndoableCount = "recent_undoable_count"
         case insightCount = "insight_count"
         case libraryFileCount = "library_file_count"
-        case models = "models"
+        case modelCatalog = "model_catalog"
         case extensions = "extensions"
     }
 }
@@ -1325,7 +1942,9 @@ public enum ThreadStreamPayloadEventKind: String, Codable, Sendable, Equatable, 
     case toolCallStart = "tool_call_start"
     case toolCallEnd = "tool_call_end"
     case memoryRecalled = "memory_recalled"
+    case contextUpdated = "context_updated"
     case compactionUpdated = "compaction_updated"
+    case turnFailed = "turn_failed"
     case turnComplete = "turn_complete"
 }
 
@@ -1340,10 +1959,12 @@ public struct ThreadStreamPayload: Codable, Sendable, Equatable {
     public let toolName: String?
     public let toolSummary: String?
     public let recalledFactsCount: Int?
-    public let uiBlocks: [ShionUIBlock]?
+    public let contextReceipt: ContextReceipt?
+    /// Ordered visible prefix snapshot after a presentation. Further text deltas follow this prefix. turn_complete replaces the entire presentation.
+    public let answerParts: [ThreadAnswerPart]?
     public let mcpAppUi: McpAppResourceDescriptor?
 
-    public init(threadId: String, branchId: String, turnId: String, entryId: String? = nil, modelId: ModelSlotId, eventKind: ThreadStreamPayloadEventKind, delta: String? = nil, toolName: String? = nil, toolSummary: String? = nil, recalledFactsCount: Int? = nil, uiBlocks: [ShionUIBlock]? = nil, mcpAppUi: McpAppResourceDescriptor? = nil) {
+    public init(threadId: String, branchId: String, turnId: String, entryId: String? = nil, modelId: ModelSlotId, eventKind: ThreadStreamPayloadEventKind, delta: String? = nil, toolName: String? = nil, toolSummary: String? = nil, recalledFactsCount: Int? = nil, contextReceipt: ContextReceipt? = nil, answerParts: [ThreadAnswerPart]? = nil, mcpAppUi: McpAppResourceDescriptor? = nil) {
         self.threadId = threadId
         self.branchId = branchId
         self.turnId = turnId
@@ -1354,7 +1975,8 @@ public struct ThreadStreamPayload: Codable, Sendable, Equatable {
         self.toolName = toolName
         self.toolSummary = toolSummary
         self.recalledFactsCount = recalledFactsCount
-        self.uiBlocks = uiBlocks
+        self.contextReceipt = contextReceipt
+        self.answerParts = answerParts
         self.mcpAppUi = mcpAppUi
     }
 
@@ -1369,7 +1991,8 @@ public struct ThreadStreamPayload: Codable, Sendable, Equatable {
         case toolName = "tool_name"
         case toolSummary = "tool_summary"
         case recalledFactsCount = "recalled_facts_count"
-        case uiBlocks = "ui_blocks"
+        case contextReceipt = "context_receipt"
+        case answerParts = "answer_parts"
         case mcpAppUi = "mcp_app_ui"
     }
 }
@@ -1378,12 +2001,22 @@ public struct ThreadBranchInfo: Codable, Sendable, Equatable {
     public let branchId: String
     public let label: String
     public let headEntryId: String
+    public let bindings: [ContextBinding]?
+    public let abstract: String?
+    public let decision: String?
+    public let selection: AnswerSelection?
+    public let optionLabels: [String]?
     public let parentEntryId: String?
 
-    public init(branchId: String, label: String, headEntryId: String, parentEntryId: String? = nil) {
+    public init(branchId: String, label: String, headEntryId: String, bindings: [ContextBinding]? = nil, abstract: String? = nil, decision: String? = nil, selection: AnswerSelection? = nil, optionLabels: [String]? = nil, parentEntryId: String? = nil) {
         self.branchId = branchId
         self.label = label
         self.headEntryId = headEntryId
+        self.bindings = bindings
+        self.abstract = abstract
+        self.decision = decision
+        self.selection = selection
+        self.optionLabels = optionLabels
         self.parentEntryId = parentEntryId
     }
 
@@ -1391,6 +2024,11 @@ public struct ThreadBranchInfo: Codable, Sendable, Equatable {
         case branchId = "branch_id"
         case label = "label"
         case headEntryId = "head_entry_id"
+        case bindings = "bindings"
+        case abstract = "abstract"
+        case decision = "decision"
+        case selection = "selection"
+        case optionLabels = "option_labels"
         case parentEntryId = "parent_entry_id"
     }
 }
@@ -1406,22 +2044,30 @@ public struct ThreadSummary: Codable, Sendable, Equatable {
     public let title: String
     public let domain: DomainTag
     public let pinnedConsensusSummary: String?
+    public let inWorkspace: Bool?
     public let originCardId: String?
     public let originInsightId: String?
+    public let returnTo: ThreadLocation?
+    public let primaryModel: ModelSlotId?
+    public let thinkingLevel: String?
     public let activeBranchId: String
     public let branches: [ThreadBranchInfo]?
     public let autoArchiveAt: String?
     public let updatedAt: String
     public let archived: Bool?
 
-    public init(threadId: String, mode: ThreadSummaryMode, title: String, domain: DomainTag, pinnedConsensusSummary: String? = nil, originCardId: String? = nil, originInsightId: String? = nil, activeBranchId: String, branches: [ThreadBranchInfo]? = nil, autoArchiveAt: String? = nil, updatedAt: String, archived: Bool? = nil) {
+    public init(threadId: String, mode: ThreadSummaryMode, title: String, domain: DomainTag, pinnedConsensusSummary: String? = nil, inWorkspace: Bool? = nil, originCardId: String? = nil, originInsightId: String? = nil, returnTo: ThreadLocation? = nil, primaryModel: ModelSlotId? = nil, thinkingLevel: String? = nil, activeBranchId: String, branches: [ThreadBranchInfo]? = nil, autoArchiveAt: String? = nil, updatedAt: String, archived: Bool? = nil) {
         self.threadId = threadId
         self.mode = mode
         self.title = title
         self.domain = domain
         self.pinnedConsensusSummary = pinnedConsensusSummary
+        self.inWorkspace = inWorkspace
         self.originCardId = originCardId
         self.originInsightId = originInsightId
+        self.returnTo = returnTo
+        self.primaryModel = primaryModel
+        self.thinkingLevel = thinkingLevel
         self.activeBranchId = activeBranchId
         self.branches = branches
         self.autoArchiveAt = autoArchiveAt
@@ -1435,8 +2081,12 @@ public struct ThreadSummary: Codable, Sendable, Equatable {
         case title = "title"
         case domain = "domain"
         case pinnedConsensusSummary = "pinned_consensus_summary"
+        case inWorkspace = "in_workspace"
         case originCardId = "origin_card_id"
         case originInsightId = "origin_insight_id"
+        case returnTo = "return_to"
+        case primaryModel = "primary_model"
+        case thinkingLevel = "thinking_level"
         case activeBranchId = "active_branch_id"
         case branches = "branches"
         case autoArchiveAt = "auto_archive_at"
@@ -1800,6 +2450,55 @@ public struct ReferenceDocument: Codable, Sendable, Equatable {
     }
 }
 
+/// One public span in reading order. Render the original validated component in place.
+public enum ThreadAnswerPart: Codable, Sendable, Equatable {
+    case text(String)
+    case block(ShionUIBlock)
+    private enum Keys: String, CodingKey { case kind, text, block }
+    private enum Tag: String, Codable { case text, block }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        guard c.allKeys.count == 2 else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Expected exactly one payload"))
+        }
+        switch try c.decode(Tag.self, forKey: .kind) {
+        case .text: self = .text(try c.decode(String.self, forKey: .text))
+        case .block: self = .block(try c.decode(ShionUIBlock.self, forKey: .block))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .text(let value):
+            try c.encode(Tag.text, forKey: .kind)
+            try c.encode(value, forKey: .text)
+        case .block(let value):
+            try c.encode(Tag.block, forKey: .kind)
+            try c.encode(value, forKey: .block)
+        }
+    }
+}
+
+public struct ThreadModelAnswer: Codable, Sendable, Equatable {
+    public let modelId: ModelSlotId
+    public let answerParts: [ThreadAnswerPart]?
+    public let text: String
+
+    public init(modelId: ModelSlotId, answerParts: [ThreadAnswerPart]? = nil, text: String) {
+        self.modelId = modelId
+        self.answerParts = answerParts
+        self.text = text
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case modelId = "model_id"
+        case answerParts = "answer_parts"
+        case text = "text"
+    }
+}
+
 public enum ThreadHistoryEntryRole: String, Codable, Sendable, Equatable, CaseIterable {
     case user = "user"
     case assistant = "assistant"
@@ -1812,15 +2511,21 @@ public struct ThreadHistoryEntry: Codable, Sendable, Equatable {
     public let role: ThreadHistoryEntryRole
     public let content: String
     public let thinking: String?
+    public let contextReceipts: [ContextReceipt]?
+    public let comparison: [ThreadModelAnswer]?
+    public let answerParts: [ThreadAnswerPart]?
     public let modelId: ModelSlotId?
     public let createdAt: String
 
-    public init(entryId: String, parentEntryId: String? = nil, role: ThreadHistoryEntryRole, content: String, thinking: String? = nil, modelId: ModelSlotId? = nil, createdAt: String) {
+    public init(entryId: String, parentEntryId: String? = nil, role: ThreadHistoryEntryRole, content: String, thinking: String? = nil, contextReceipts: [ContextReceipt]? = nil, comparison: [ThreadModelAnswer]? = nil, answerParts: [ThreadAnswerPart]? = nil, modelId: ModelSlotId? = nil, createdAt: String) {
         self.entryId = entryId
         self.parentEntryId = parentEntryId
         self.role = role
         self.content = content
         self.thinking = thinking
+        self.contextReceipts = contextReceipts
+        self.comparison = comparison
+        self.answerParts = answerParts
         self.modelId = modelId
         self.createdAt = createdAt
     }
@@ -1831,6 +2536,9 @@ public struct ThreadHistoryEntry: Codable, Sendable, Equatable {
         case role = "role"
         case content = "content"
         case thinking = "thinking"
+        case contextReceipts = "context_receipts"
+        case comparison = "comparison"
+        case answerParts = "answer_parts"
         case modelId = "model_id"
         case createdAt = "created_at"
     }
@@ -1857,6 +2565,8 @@ public struct ThreadEntriesResponse: Codable, Sendable, Equatable {
 
 /// Typed REST response returned by GET /api/v1/bootstrap on initial client sync.
 public struct BootstrapSnapshotResponse: Codable, Sendable, Equatable {
+    /// Resume the WebSocket after this REST snapshot.
+    public let eventCursor: String?
     public let welcome: ServerWelcomePayload
     public let threads: [ThreadSummary]
     public let insights: [InsightItem]
@@ -1867,7 +2577,8 @@ public struct BootstrapSnapshotResponse: Codable, Sendable, Equatable {
     public let documents: [ReferenceDocument]?
     public let extensionPanels: [ExtensionPanelStatePayload]
 
-    public init(welcome: ServerWelcomePayload, threads: [ThreadSummary], insights: [InsightItem], libraryFiles: [LibraryFileItem], audits: [SilentAuditEntry], cards: [ShionCard], watches: [LongHorizonWatch], documents: [ReferenceDocument]? = nil, extensionPanels: [ExtensionPanelStatePayload]) {
+    public init(eventCursor: String? = nil, welcome: ServerWelcomePayload, threads: [ThreadSummary], insights: [InsightItem], libraryFiles: [LibraryFileItem], audits: [SilentAuditEntry], cards: [ShionCard], watches: [LongHorizonWatch], documents: [ReferenceDocument]? = nil, extensionPanels: [ExtensionPanelStatePayload]) {
+        self.eventCursor = eventCursor
         self.welcome = welcome
         self.threads = threads
         self.insights = insights
@@ -1880,6 +2591,7 @@ public struct BootstrapSnapshotResponse: Codable, Sendable, Equatable {
     }
 
     public enum CodingKeys: String, CodingKey {
+        case eventCursor = "event_cursor"
         case welcome = "welcome"
         case threads = "threads"
         case insights = "insights"

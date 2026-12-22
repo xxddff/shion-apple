@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://shion.local/schemas/v1/shion-protocol.schema.json",
-  "title": "ShionProtocolV1",
+  "$id": "https://shion.local/schemas/v2/shion-protocol.schema.json",
+  "title": "ShionProtocolV2",
   "description": "Shared wire protocol contract between shion-server (private TypeScript/Pi backend) and shion-apple (open-source SwiftUI macOS 26+ / iOS 26+ client). Generates both TypeScript types and Swift 6 Codable/Sendable models.",
   "type": "object",
   "oneOf": [
@@ -12,7 +12,7 @@
   "$defs": {
     "ProtocolVersion": {
       "type": "string",
-      "const": "1.0"
+      "const": "2.0"
     },
     "ClientPlatform": {
       "type": "string",
@@ -24,18 +24,10 @@
     },
     "ModelSlotId": {
       "type": "string",
-      "description": "Logical model slot routed via Pi providers (OpenAI Codex, pi-claude-code, agy Gemini, or Azure API).",
-      "enum": [
-        "auto",
-        "gpt-codex",
-        "gpt-6.3-astra",
-        "claude-opus",
-        "claude-sonnet",
-        "gemini-neon",
-        "gemini-carbon",
-        "gemini-hydrogen",
-        "azure-triage"
-      ]
+      "description": "Automatic selection or a provider-qualified ID from the active model catalog.",
+      "maxLength": 300,
+      "pattern": "^(?:auto|pi/[a-zA-Z0-9._-]+/[a-zA-Z0-9._+:/-]+)$",
+      "x-known-values": ["auto"]
     },
     "AutonomyTier": {
       "type": "string",
@@ -220,6 +212,8 @@
           "enum": ["timeline", "key_value_grid", "data_table", "metric_strip"]
         },
         "title": { "type": "string" },
+        "anchor_label": { "type": "string" },
+        "anchor_time": { "type": "string" },
         "timeline_items": { "type": "array", "items": { "$ref": "#/$defs/TimelineBlockItem" } },
         "key_values": { "type": "array", "items": { "$ref": "#/$defs/KeyValueBlockItem" } },
         "data_table": { "$ref": "#/$defs/DataTableBlockPayload" },
@@ -255,6 +249,240 @@
       "additionalProperties": false
     },
 
+    "FactKind": { "type": "string", "enum": ["standing", "exception", "proposal"] },
+    "FactVersion": {
+      "type": "object",
+      "required": ["revision", "kind", "value", "starts_on", "recorded_at"],
+      "properties": {
+        "revision": { "type": "integer" },
+        "kind": { "$ref": "#/$defs/FactKind" },
+        "value": { "type": "string" },
+        "starts_on": { "type": "string", "format": "date" },
+        "ends_on": { "type": "string", "format": "date" },
+        "recorded_at": { "type": "string" },
+        "source": { "$ref": "#/$defs/ThreadLocation" }
+      },
+      "additionalProperties": false
+    },
+    "PersonalFact": {
+      "type": "object",
+      "required": ["fact_id", "subject", "revision", "versions"],
+      "properties": {
+        "fact_id": { "type": "string" },
+        "subject": { "type": "string" },
+        "revision": { "type": "integer" },
+        "effective": { "$ref": "#/$defs/FactVersion" },
+        "versions": { "type": "array", "items": { "$ref": "#/$defs/FactVersion" } }
+      },
+      "additionalProperties": false
+    },
+    "FactUpdate": {
+      "type": "object",
+      "required": ["subject", "value", "kind", "expected_revision"],
+      "properties": {
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "value": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "kind": { "$ref": "#/$defs/FactKind" },
+        "expected_revision": { "type": "integer", "minimum": 0 },
+        "starts_on": { "type": "string", "format": "date" },
+        "ends_on": { "type": "string", "format": "date" },
+        "source": { "$ref": "#/$defs/ThreadLocation" },
+        "replaces_memory_id": { "type": "string", "maxLength": 1024 }
+      },
+      "additionalProperties": false
+    },
+    "MemoryExclusion": {
+      "type": "object",
+      "required": ["memory_id"],
+      "properties": {
+        "memory_id": { "type": "string", "maxLength": 1024 }
+      },
+      "additionalProperties": false
+    },
+    "ThreadLocation": {
+      "type": "object",
+      "required": ["thread_id", "branch_id"],
+      "properties": {
+        "thread_id": { "type": "string" },
+        "branch_id": { "type": "string" },
+        "entry_id": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "ContextSource": {
+      "type": "object",
+      "required": ["kind", "source_id"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["thread", "library", "memory", "insight", "snapshot"] },
+        "source_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "branch_id": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "ContextReference": {
+      "type": "object",
+      "required": ["source"],
+      "properties": {
+        "source": { "$ref": "#/$defs/ContextSource" },
+        "level": { "type": "string", "enum": ["summary", "overview", "excerpt"] },
+        "entry_id": { "type": "string" },
+        "offset": { "type": "integer", "minimum": 0 },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 12000 }
+      },
+      "additionalProperties": false
+    },
+    "ContextPreview": {
+      "type": "object",
+      "description": "On-demand current source version. Never serialized as part of a context receipt.",
+      "required": ["reference", "label", "body", "resolvable"],
+      "properties": {
+        "reference": { "$ref": "#/$defs/ContextReference" },
+        "label": { "type": "string" },
+        "body": { "type": "string" },
+        "version": { "type": "string" },
+        "truncated": { "type": "boolean" },
+        "resolvable": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "ContextReadRequest": {
+      "type": "object",
+      "required": ["branch_id", "reference"],
+      "properties": {
+        "branch_id": { "type": "string" },
+        "reference": { "$ref": "#/$defs/ContextReference" }
+      },
+      "additionalProperties": false
+    },
+    "ContextDiscoveryRequest": {
+      "type": "object",
+      "description": "User-initiated discovery before or during a discussion. The current branch supplies exclusions.",
+      "required": ["query"],
+      "properties": {
+        "query": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "current": { "$ref": "#/$defs/ThreadLocation" },
+        "discussions_only": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "ContextSearchRequest": {
+      "type": "object",
+      "required": ["branch_id", "query"],
+      "properties": {
+        "branch_id": { "type": "string" },
+        "query": { "type": "string", "minLength": 1, "maxLength": 512 }
+      },
+      "additionalProperties": false
+    },
+    "BindingActor": { "type": "string", "enum": ["user", "agent"] },
+    "ContextBinding": {
+      "type": "object",
+      "required": ["source", "label"],
+      "properties": {
+        "source": { "$ref": "#/$defs/ContextSource" },
+        "label": { "type": "string" },
+        "pinned_by": { "$ref": "#/$defs/BindingActor" },
+        "pinned_at": { "type": "string", "format": "date-time" },
+        "linked_by": { "$ref": "#/$defs/BindingActor" },
+        "blocked": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "ContextChange": {
+      "type": "object",
+      "required": ["branch_id", "source", "action"],
+      "properties": {
+        "branch_id": { "type": "string" },
+        "source": { "$ref": "#/$defs/ContextSource" },
+        "action": { "type": "string", "enum": ["pin", "unpin", "link", "unlink", "block", "unblock"] }
+      },
+      "additionalProperties": false
+    },
+    "ContextUse": {
+      "type": "object",
+      "required": ["reference", "label", "origin", "lifetime", "reason", "state", "chars"],
+      "properties": {
+        "reference": { "$ref": "#/$defs/ContextReference" },
+        "label": { "type": "string" },
+        "origin": { "type": "string", "enum": ["user", "agent", "automatic"] },
+        "lifetime": { "type": "string", "enum": ["turn", "pinned"] },
+        "reason": { "type": "string" },
+        "state": { "type": "string", "enum": ["sent", "blocked", "unavailable", "over_budget", "truncated"] },
+        "version": { "type": "string" },
+        "chars": { "type": "integer", "minimum": 0 },
+        "resolvable": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "ContextReceipt": {
+      "type": "object",
+      "description": "Metadata at Pi's provider boundary. Never includes the injected text.",
+      "required": ["turn_id", "model_id", "provider", "model", "items", "calls"],
+      "properties": {
+        "turn_id": { "type": "string" },
+        "model_id": { "$ref": "#/$defs/ModelSlotId" },
+        "provider": { "type": "string" },
+        "model": { "type": "string" },
+        "thinking_level": { "type": "string" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/ContextUse" } },
+        "calls": { "type": "integer" },
+        "saved_subjects": { "type": "array", "items": { "type": "string" } },
+        "input_tokens": { "type": "integer" },
+        "cache_read_tokens": { "type": "integer" },
+        "output_tokens": { "type": "integer" },
+        "elapsed_ms": { "type": "integer" },
+        "recall_unavailable": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "AnswerSelection": {
+      "type": "object",
+      "description": "A pointer to one rendered choice, scoped to the visible branch.",
+      "required": ["entry_id", "block_id", "item_id"],
+      "properties": {
+        "entry_id": { "type": "string" },
+        "block_id": { "type": "string" },
+        "item_id": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "ThreadWorkspaceEdit": {
+      "type": "object",
+      "required": ["branch_id", "action"],
+      "properties": {
+        "branch_id": { "type": "string" },
+        "action": { "type": "string", "enum": ["open", "rename", "select", "deselect", "decide", "clear_decision", "retract"] },
+        "text": { "type": "string" },
+        "selection": { "$ref": "#/$defs/AnswerSelection" },
+        "expected_entry_id": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "ContextRouteRequest": {
+      "type": "object",
+      "required": ["origin", "content"],
+      "properties": {
+        "origin": { "type": "string", "enum": ["quick", "discussion", "fresh"] },
+        "content": { "type": "string" },
+        "current": { "$ref": "#/$defs/ThreadLocation" },
+        "file_ids": { "type": "array", "items": { "type": "string" } },
+        "model": { "$ref": "#/$defs/ModelSlotId" }
+      },
+      "additionalProperties": false
+    },
+    "ContextRoute": {
+      "type": "object",
+      "required": ["action", "reason"],
+      "properties": {
+        "action": { "type": "string", "enum": ["create", "resume", "aside", "clarify"] },
+        "reason": { "type": "string" },
+        "target": { "$ref": "#/$defs/ThreadLocation" },
+        "choices": { "type": "array", "items": { "$ref": "#/$defs/ThreadLocation" } },
+        "skip_recall": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+
     "ThreadCreatePayload": {
       "type": "object",
       "required": ["mode"],
@@ -262,12 +490,20 @@
         "mode": {
           "type": "string",
           "enum": ["scratch", "pinned"],
-          "description": "scratch threads auto-hide after 12h of inactivity while still distilling conclusions to Hindsight; pinned threads persist in sidebar."
+          "description": "Scratch threads auto-hide after inactivity. Pinned threads stay in the sidebar."
         },
         "title": { "type": "string" },
         "domain": { "$ref": "#/$defs/DomainTag" },
         "primary_model": { "$ref": "#/$defs/ModelSlotId" },
+        "thinking_level": { "type": "string" },
         "initial_prompt": { "type": "string" },
+        "compare_efforts": { "type": "array", "items": { "$ref": "#/$defs/ModelEffort" }, "maxItems": 3 },
+        "in_workspace": { "type": "boolean" },
+        "linked_source": { "$ref": "#/$defs/ContextSource" },
+        "compare_models": { "type": "array", "items": { "$ref": "#/$defs/ModelSlotId" }, "maxItems": 3 },
+        "return_to": { "$ref": "#/$defs/ThreadLocation" },
+        "context_refs": { "type": "array", "items": { "$ref": "#/$defs/ContextReference" }, "maxItems": 12 },
+        "skip_recall": { "type": "boolean" },
         "attachments": {
           "type": "array",
           "items": { "$ref": "#/$defs/AttachmentRef" }
@@ -288,6 +524,11 @@
         "branch_id": { "type": "string", "description": "Targets a specific fork branch in Pi's JSONL session tree; defaults to active head." },
         "content": { "type": "string" },
         "model_override": { "$ref": "#/$defs/ModelSlotId" },
+        "thinking_level": { "type": "string" },
+        "compare_efforts": { "type": "array", "items": { "$ref": "#/$defs/ModelEffort" }, "maxItems": 3 },
+        "selection": { "$ref": "#/$defs/AnswerSelection" },
+        "context_refs": { "type": "array", "items": { "$ref": "#/$defs/ContextReference" }, "maxItems": 12 },
+        "skip_recall": { "type": "boolean" },
         "compare_models": {
           "type": "array",
           "description": "When non-empty, runs up to 3 subscription models in parallel and synthesizes agreement/divergence.",
@@ -417,7 +658,7 @@
 
     "LibraryFileItem": {
       "type": "object",
-      "description": "Unified VPS File Library item backed by /srv/shion-library (WebDAV + HTTP Range) and indexed via shion-hindsight built-in parsers.",
+      "description": "Unified VPS File Library item backed by /srv/shion-library (WebDAV + HTTP Range) and indexed by the configured memory service.",
       "required": ["file_id", "filename", "relative_path", "mime_type", "size_bytes", "media_kind", "index_status", "created_at", "updated_at"],
       "properties": {
         "file_id": { "type": "string" },
@@ -634,7 +875,7 @@
       "required": ["audit_id"],
       "properties": {
         "audit_id": { "type": "string" },
-        "reason": { "type": "string", "description": "Optional feedback fed into Hindsight Mental Models so Shion calibrates future routing." }
+        "reason": { "type": "string", "description": "Optional user feedback for future routing." }
       },
       "additionalProperties": false
     },
@@ -734,20 +975,42 @@
 
     "ModelSlotStatus": {
       "type": "object",
-      "required": ["slot_id", "display_name", "provider", "available"],
+      "required": ["slot_id", "display_name", "available", "provider_id", "model_identifier", "thinking_levels"],
       "properties": {
         "slot_id": { "$ref": "#/$defs/ModelSlotId" },
         "display_name": { "type": "string" },
-        "provider": { "type": "string", "enum": ["openai_acp", "anthropic_acp", "google_acp", "azure_api"] },
         "available": { "type": "boolean" },
-        "quota_note": { "type": "string" }
+        "quota_note": { "type": "string" },
+        "provider_id": { "type": "string" },
+        "model_identifier": { "type": "string" },
+        "thinking_levels": { "type": "array", "items": { "type": "string" } },
+        "default_thinking": { "type": "string" }
       },
       "additionalProperties": false
     },
 
+    "ModelCatalog": {
+      "type": "object",
+      "required": ["models", "stale_sources"],
+      "properties": {
+        "models": { "type": "array", "items": { "$ref": "#/$defs/ModelSlotStatus" } },
+        "refreshed_at": { "type": "string" },
+        "stale_sources": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "ModelEffort": {
+      "type": "object",
+      "required": ["model_id", "level"],
+      "properties": {
+        "model_id": { "$ref": "#/$defs/ModelSlotId" },
+        "level": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
     "ServerWelcomePayload": {
       "type": "object",
-      "required": ["presence", "pending_card_count", "active_watch_count", "models"],
+      "required": ["presence", "pending_card_count", "active_watch_count", "model_catalog"],
       "properties": {
         "presence": { "$ref": "#/$defs/ShionPresenceState" },
         "pending_card_count": { "type": "integer", "minimum": 0 },
@@ -755,10 +1018,7 @@
         "recent_undoable_count": { "type": "integer", "minimum": 0 },
         "insight_count": { "type": "integer", "minimum": 0 },
         "library_file_count": { "type": "integer", "minimum": 0 },
-        "models": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/ModelSlotStatus" }
-        },
+        "model_catalog": { "$ref": "#/$defs/ModelCatalog" },
         "extensions": {
           "type": "array",
           "items": { "$ref": "#/$defs/LoadedExtensionCapability" }
@@ -806,7 +1066,9 @@
             "tool_call_start",
             "tool_call_end",
             "memory_recalled",
+            "context_updated",
             "compaction_updated",
+            "turn_failed",
             "turn_complete"
           ]
         },
@@ -814,10 +1076,8 @@
         "tool_name": { "type": "string" },
         "tool_summary": { "type": "string" },
         "recalled_facts_count": { "type": "integer", "minimum": 0 },
-        "ui_blocks": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/ShionUIBlock" }
-        },
+        "context_receipt": { "$ref": "#/$defs/ContextReceipt" },
+        "answer_parts": { "type": "array", "description": "Ordered visible prefix snapshot after a presentation. Further text deltas follow this prefix. turn_complete replaces the entire presentation.", "items": { "$ref": "#/$defs/ThreadAnswerPart" } },
         "mcp_app_ui": { "$ref": "#/$defs/McpAppResourceDescriptor" }
       },
       "additionalProperties": false
@@ -830,6 +1090,11 @@
         "branch_id": { "type": "string" },
         "label": { "type": "string" },
         "head_entry_id": { "type": "string" },
+        "bindings": { "type": "array", "items": { "$ref": "#/$defs/ContextBinding" } },
+        "abstract": { "type": "string" },
+        "decision": { "type": "string" },
+        "selection": { "$ref": "#/$defs/AnswerSelection" },
+        "option_labels": { "type": "array", "items": { "type": "string" } },
         "parent_entry_id": { "type": "string" }
       },
       "additionalProperties": false
@@ -844,8 +1109,12 @@
         "title": { "type": "string" },
         "domain": { "$ref": "#/$defs/DomainTag" },
         "pinned_consensus_summary": { "type": "string" },
+        "in_workspace": { "type": "boolean" },
         "origin_card_id": { "type": "string" },
         "origin_insight_id": { "type": "string" },
+        "return_to": { "$ref": "#/$defs/ThreadLocation" },
+        "primary_model": { "$ref": "#/$defs/ModelSlotId" },
+        "thinking_level": { "type": "string" },
         "active_branch_id": { "type": "string" },
         "branches": {
           "type": "array",
@@ -1053,6 +1322,34 @@
       "additionalProperties": false
     },
 
+    "ThreadAnswerPart": {
+      "description": "One public span in reading order. Render the original validated component in place.",
+      "x-discriminator": "kind",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "text"],
+          "properties": { "kind": { "const": "text" }, "text": { "type": "string" } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "block"],
+          "properties": { "kind": { "const": "block" }, "block": { "$ref": "#/$defs/ShionUIBlock" } },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ThreadModelAnswer": {
+      "type": "object",
+      "required": ["model_id", "text"],
+      "properties": {
+        "model_id": { "$ref": "#/$defs/ModelSlotId" },
+        "answer_parts": { "type": "array", "items": { "$ref": "#/$defs/ThreadAnswerPart" } },
+        "text": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
     "ThreadHistoryEntry": {
       "type": "object",
       "description": "Persisted conversation turn entry returned by GET /api/v1/threads/{threadId}/entries.",
@@ -1063,6 +1360,9 @@
         "role": { "type": "string", "enum": ["user", "assistant"] },
         "content": { "type": "string" },
         "thinking": { "type": "string" },
+        "context_receipts": { "type": "array", "items": { "$ref": "#/$defs/ContextReceipt" } },
+        "comparison": { "type": "array", "items": { "$ref": "#/$defs/ThreadModelAnswer" } },
+        "answer_parts": { "type": "array", "items": { "$ref": "#/$defs/ThreadAnswerPart" } },
         "model_id": { "$ref": "#/$defs/ModelSlotId" },
         "created_at": { "type": "string", "format": "date-time" }
       },
@@ -1089,6 +1389,7 @@
       "description": "Typed REST response returned by GET /api/v1/bootstrap on initial client sync.",
       "required": ["welcome", "threads", "insights", "library_files", "audits", "cards", "watches", "extension_panels"],
       "properties": {
+        "event_cursor": { "type": "string", "description": "Resume the WebSocket after this REST snapshot." },
         "welcome": { "$ref": "#/$defs/ServerWelcomePayload" },
         "threads": { "type": "array", "items": { "$ref": "#/$defs/ThreadSummary" } },
         "insights": { "type": "array", "items": { "$ref": "#/$defs/InsightItem" } },

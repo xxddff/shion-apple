@@ -172,7 +172,7 @@ final class ShionTransportAndKeychainTests: XCTestCase {
                 presence: .idle,
                 pendingCardCount: 0,
                 activeWatchCount: 0,
-                models: [ModelSlotStatus(slotId: .auto, displayName: "Auto", provider: .openaiAcp, available: true)]
+                modelCatalog: ModelFixtures.catalog([.auto])
             ),
             threads: [],
             insights: [],
@@ -283,6 +283,157 @@ final class ShionTransportAndKeychainTests: XCTestCase {
         XCTAssertEqual(headers["Authorization"], "Bearer tok-cache")
     }
 
+    func testEndpointValidationAndOriginBoundCredentials() throws {
+        for invalid in ["http://example.org", "https://a:b@example.org", "https://", "https://example.org:65536",
+                        "https://example.org/api", "https://example.org?x=y", "file:///tmp", "http://127.0.0.1.example.org"] {
+            XCTAssertNil(ShionEndpointConfig.serverURL(invalid), invalid)
+        }
+        let url = try XCTUnwrap(ShionEndpointConfig.serverURL("  HTTPS://example.org/ "))
+        XCTAssertNotNil(ShionEndpointConfig.serverURL("http://127.0.0.1:8787"))
+        let config = ShionEndpointConfig(baseURL: url, cfAccessClientId: "test", cfAccessClientSecret: "example", deviceBearerToken: "test")
+        let foreign = config.authenticatedRequest(url: try XCTUnwrap(URL(string: "https://other.example.org/")))
+        XCTAssertNil(foreign.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertNil(foreign.value(forHTTPHeaderField: "CF-Access-Client-Secret"))
+        XCTAssertEqual(config.webSocketURL().scheme, "wss")
+        XCTAssertEqual(config.authenticatedRequest(url: config.webSocketURL()).value(forHTTPHeaderField: "Authorization"), "Bearer test")
+    }
+
+    private static let welcome = ServerWelcomePayload(
+        presence: .idle, pendingCardCount: 0, activeWatchCount: 0,
+        modelCatalog: ModelFixtures.catalog([.auto, ModelFixtures.api])
+    )
+
+    private static func respondToHello(_ connection: MockWebSocketConnection, valid: Bool = true) async throws {
+        for _ in 0..<400 {
+            if let hello = try await connection.recordedOutboundEnvelopes().first {
+                XCTAssertEqual(hello.type, .clientHello)
+                let reply = ServerEnvelope(
+                    v: shionProtocolVersion, cursor: "42", replyTo: hello.id, timestamp: ShionTimestamp.nowString(),
+                    type: valid ? .serverWelcome : .serverPresence, payload: try ShionJSONValue.encodeModel(welcome)
+                )
+                try await connection.pushServerEnvelope(reply)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        throw ShionWebSocketError.notConnected
+    }
+
+    private static func bootstrapExecutor(status: Int) -> MockHTTPExecutor {
+        MockHTTPExecutor { request, _ in
+            let snapshot = BootstrapSnapshotResponse(
+                welcome: Self.welcome, threads: [], insights: [], libraryFiles: [],
+                audits: [], cards: [], watches: [], extensionPanels: []
+            )
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: try XCTUnwrap(request.url), statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil
+            ))
+            return (try JSONEncoder().encode(snapshot), response)
+        }
+    }
+
+    @MainActor
+    func testRejectedBootstrapKeepsPreviousEndpointAndNeverOpensSocket() async throws {
+        for status in [302, 401, 403] {
+            let storage = ShionKeychainStore.inMemory()
+            let old = ShionEndpointConfig(baseURL: try XCTUnwrap(URL(string: "https://old.example.org")))
+            let next = ShionEndpointConfig(baseURL: try XCTUnwrap(URL(string: "https://next.example.org")))
+            try storage.saveEndpointConfig(old)
+            let transport = MockWebSocketTransport()
+            let store = ShionStore(keychainStore: storage, reconnectPolicy: .disabled, webSocketTransport: transport,
+                                   httpExecutor: Self.bootstrapExecutor(status: status))
+            do {
+                try await store.verifyAndConnect(next)
+                XCTFail("Unverified endpoint was accepted")
+            } catch ShionRESTError.httpStatus(let code, _) {
+                XCTAssertEqual(code, status)
+            }
+            XCTAssertEqual(store.endpointConfig, old)
+            XCTAssertEqual(try storage.loadEndpointConfig(), old)
+            XCTAssertEqual(store.connectionState, .disconnected)
+            let upgrade = await transport.lastUpgradeRequest
+            XCTAssertNil(upgrade)
+        }
+    }
+
+    @MainActor
+    func testStoreWaitsForVerifiedGreetingAndSwitchesOriginsAtomically() async throws {
+        let storage = ShionKeychainStore.inMemory()
+        let old = ShionEndpointConfig(baseURL: try XCTUnwrap(URL(string: "https://old.example.org")))
+        let next = ShionEndpointConfig(baseURL: try XCTUnwrap(URL(string: "https://next.example.org")))
+        try storage.saveEndpointConfig(old)
+        try storage.saveLastEventCursor("previous-server")
+        let transport = MockWebSocketTransport()
+        let store = ShionStore(keychainStore: storage, reconnectPolicy: .disabled, webSocketTransport: transport,
+                               httpExecutor: Self.bootstrapExecutor(status: 200))
+        store.selectedThreadId = "previous-selection"
+        let operation = Task { try await store.verifyAndConnect(next) }
+        try await Self.respondToHello(transport.connection)
+        try await operation.value
+        let sent = try await transport.connection.recordedOutboundEnvelopes()
+        XCTAssertNil(try sent[0].payload.decodeModel(ClientHelloPayload.self).lastEventCursor)
+        XCTAssertEqual(store.connectionState, .connected)
+        XCTAssertEqual(try storage.loadEndpointConfig(), next)
+        XCTAssertNil(store.selectedThreadId)
+        XCTAssertEqual(store.availableModels.map(\.slotId), [.auto, ModelFixtures.api])
+        await store.disconnect()
+        XCTAssertEqual(store.connectionState, .disconnected)
+    }
+
+    @MainActor
+    func testWrongGreetingLeavesCredentialsUntouched() async throws {
+        let storage = ShionKeychainStore.inMemory()
+        let next = ShionEndpointConfig(baseURL: try XCTUnwrap(URL(string: "http://127.0.0.1:8787")))
+        let transport = MockWebSocketTransport()
+        let store = ShionStore(keychainStore: storage, reconnectPolicy: .disabled, webSocketTransport: transport,
+                               httpExecutor: Self.bootstrapExecutor(status: 200))
+        let operation = Task { try await store.verifyAndConnect(next) }
+        try await Self.respondToHello(transport.connection, valid: false)
+        do {
+            try await operation.value
+            XCTFail("Expected an invalid greeting")
+        } catch ShionWebSocketError.invalidFrame {}
+        XCTAssertNil(try storage.loadEndpointConfig())
+        XCTAssertEqual(store.connectionState, .disconnected)
+    }
+
+    #if os(macOS)
+    func testMacLoginKeychainAcrossInstances() throws {
+        let service = "org.shion.tests.local.\(UUID().uuidString)"
+        let key = "test-endpoint"
+        let first = MacLoginKeychain(service: service)
+        defer { try? first.delete(key) }
+        try first.write(Data("first".utf8), account: key)
+        let second = MacLoginKeychain(service: service)
+        XCTAssertEqual(try second.read(key), Data("first".utf8))
+        try second.write(Data("next".utf8), account: key)
+        XCTAssertEqual(try first.read(key), Data("next".utf8))
+        try first.delete(key)
+        XCTAssertNil(try second.read(key))
+    }
+    #endif
+
+    @MainActor
+    func testClientAdvertisesItsPlatformInBothTheUpgradeAndHello() async throws {
+        for platform in [ClientPlatform.macos, .ios, .ipados] {
+            let config = ShionEndpointConfig(baseURL: try XCTUnwrap(URL(string: "https://shion.example.org")))
+            let transport = MockWebSocketTransport()
+            let store = ShionStore(keychainStore: .inMemory(), clientMetadata: ShionClientMetadata(platform: platform),
+                                   reconnectPolicy: .disabled, webSocketTransport: transport,
+                                   httpExecutor: Self.bootstrapExecutor(status: 200))
+            let operation = Task { try await store.verifyAndConnect(config) }
+            try await Self.respondToHello(transport.connection)
+            try await operation.value
+            let upgrade = await transport.lastUpgradeRequest
+            let envelopes = try await transport.connection.recordedOutboundEnvelopes()
+            let hello = try XCTUnwrap(envelopes.first).payload.decodeModel(ClientHelloPayload.self)
+            XCTAssertEqual(store.clientPlatform, platform)
+            XCTAssertEqual(hello.platform, platform)
+            XCTAssertEqual(upgrade?.value(forHTTPHeaderField: "X-Shion-Platform"), platform.rawValue)
+            await store.disconnect()
+        }
+    }
+
     func testWebSocketHandshakeCursorAndReplyCorrelation() async throws {
         let policy = ShionReconnectPolicy(initialDelaySeconds: 1.0, maxDelaySeconds: 10.0, multiplier: 2.0)
         XCTAssertEqual(policy.delaySeconds(forAttempt: 1), 1.0)
@@ -306,7 +457,9 @@ final class ShionTransportAndKeychainTests: XCTestCase {
             transport: transport
         )
 
-        try await client.connect()
+        async let connection: Void = client.connect()
+        try await Self.respondToHello(transport.connection)
+        try await connection
         let rawUpgradeReq = await transport.lastUpgradeRequest
         let upgradeReq = try XCTUnwrap(rawUpgradeReq)
         XCTAssertEqual(upgradeReq.url?.absoluteString, "wss://shion.example.org/api/v1/ws")
@@ -327,7 +480,7 @@ final class ShionTransportAndKeychainTests: XCTestCase {
         try await Task.sleep(nanoseconds: 30_000_000)
         try await transport.connection.pushServerEnvelope(
             ServerEnvelope(
-                v: "1.0",
+                v: shionProtocolVersion,
                 cursor: "cur_resume_43",
                 replyTo: "req-corr-77",
                 timestamp: "2026-12-19T12:00:00Z",
@@ -344,7 +497,7 @@ final class ShionTransportAndKeychainTests: XCTestCase {
         await client.disconnect()
     }
 
-    func testRESTWrapperEnvelopesBareFallbackThreadEntriesAndTUSFileIdExtraction() async throws {
+    func testRESTRequiresTypedAcknowledgementsAndServerIssuedFileIDs() async throws {
         let sampleCard = ShionCard(
             cardId: "card-wrap-1",
             piUiRequestId: "ui-wrap-1",
@@ -369,7 +522,7 @@ final class ShionTransportAndKeychainTests: XCTestCase {
             branchId: "fork-lkj",
             entries: [
                 ThreadHistoryEntry(entryId: "e-1", role: .user, content: "Compare priors", createdAt: "2026-12-19T11:00:00Z"),
-                ThreadHistoryEntry(entryId: "e-2", parentEntryId: "e-1", role: .assistant, content: "LKJ(2) stabilizes slopes.", thinking: "Checking N=48", modelId: .claudeOpus, createdAt: "2026-12-19T11:00:05Z")
+                ThreadHistoryEntry(entryId: "e-2", parentEntryId: "e-1", role: .assistant, content: "LKJ(2) stabilizes slopes.", thinking: "Checking N=48", modelId: ModelFixtures.opus, createdAt: "2026-12-19T11:00:05Z")
             ]
         )
 
@@ -407,12 +560,15 @@ final class ShionTransportAndKeychainTests: XCTestCase {
         let wrappedAudit = try await rest.undoSilentAction(AuditUndoPayload(auditId: "aud-wrap-1", reason: "Wrong project"))
         XCTAssertEqual(wrappedAudit, sampleAudit)
 
-        // 2. Bare fallback responses
         useWrappedBox.set(false)
-        let bareCard = try await rest.resolveCard(CardResolvePayload(cardId: "card-wrap-1", resolution: .approve))
-        XCTAssertEqual(bareCard, sampleCard)
-        let bareAudit = try await rest.undoSilentAction(AuditUndoPayload(auditId: "aud-wrap-1"))
-        XCTAssertEqual(bareAudit, sampleAudit)
+        do {
+            _ = try await rest.resolveCard(CardResolvePayload(cardId: "card-wrap-1", resolution: .approve))
+            XCTFail("Accepted an unwrapped card")
+        } catch ShionRESTError.decodingFailed {}
+        do {
+            _ = try await rest.undoSilentAction(AuditUndoPayload(auditId: "aud-wrap-1"))
+            XCTFail("Accepted an unwrapped audit")
+        } catch ShionRESTError.decodingFailed {}
 
         // 3. `fetchThreadEntries` with and without `branch_id`
         let entriesDefault = try await rest.fetchThreadEntries(threadId: "thr-101")
@@ -423,21 +579,12 @@ final class ShionTransportAndKeychainTests: XCTestCase {
         XCTAssertTrue(recordedURLs.contains("https://shion.example.org/api/v1/threads/thr-101/entries"))
         XCTAssertTrue(recordedURLs.contains("https://shion.example.org/api/v1/threads/thr-101/entries?branch_id=fork-lkj"))
 
-        // 4. `TUSKitFileUploader.resolveAttachmentId` X-Shion-File-Id & deterministic `lib_<prefix16>` fallback
-        let uploadURL = try XCTUnwrap(URL(string: "https://shion.example.org/api/v1/uploads/9f8e7d6c5b4a3210ffeeddcc"))
-        XCTAssertEqual(
-            TUSKitFileUploader.resolveAttachmentId(uploadedURL: uploadURL, responseHeaders: ["x-shion-file-id": "lib_server_explicit"]),
-            "lib_server_explicit"
-        )
-        XCTAssertEqual(
-            TUSKitFileUploader.resolveAttachmentId(uploadedURL: uploadURL, responseHeaders: nil),
-            "lib_9f8e7d6c5b4a3210"
-        )
-        let alreadyPrefixedURL = try XCTUnwrap(URL(string: "https://shion.example.org/api/v1/uploads/lib_existing1234"))
-        XCTAssertEqual(
-            TUSKitFileUploader.resolveAttachmentId(uploadedURL: alreadyPrefixedURL, responseHeaders: nil),
-            "lib_existing1234"
-        )
+        let id = "lib_9f8e7d6c5b4a3210ffeeddcc11112222"
+        let url = config.tusUploadsURL().appendingPathComponent(id)
+        XCTAssertEqual(try TUSKitFileUploader.resolveAttachmentId(uploadedURL: url, responseHeaders: ["x-shion-file-id": id]), id)
+        XCTAssertEqual(try TUSKitFileUploader.resolveAttachmentId(uploadedURL: url, responseHeaders: nil), id)
+        XCTAssertThrowsError(try TUSKitFileUploader.resolveAttachmentId(uploadedURL: url, responseHeaders: ["X-Shion-File-Id": "lib_other"]))
+        XCTAssertThrowsError(try TUSKitFileUploader.resolveAttachmentId(uploadedURL: config.tusUploadsURL().appendingPathComponent("raw-upload"), responseHeaders: nil))
     }
 
     func testLibraryFileContentURLRejectsCrossOriginDownloadPaths() throws {

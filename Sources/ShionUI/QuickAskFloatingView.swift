@@ -1,139 +1,156 @@
 import Foundation
 import SwiftUI
-import ShionProtocol
 import ShionKit
+import ShionProtocol
 
-/// Floating `Option+Space` Quick Ask View with Liquid Glass chrome, Slot 2 Context Pill Bar,
-/// 3-model comparison toggle, 1-tap voice capture, and `Pin as Topic`.
 public struct QuickAskFloatingView: View {
     public let store: ShionStore
-    public var onPinnedToWorkspace: (@MainActor (String) -> Void)?
-    public var onClosePanel: (@MainActor () -> Void)?
-    public var onOpenSettings: (@MainActor () -> Void)?
-
+    private let onExpand: (@MainActor (String) -> Void)?
+    private let onClosePanel: (@MainActor () -> Void)?
+    private let onOpenSettings: (@MainActor () -> Void)?
+    private let onHeight: (@MainActor (CGFloat) -> Void)?
+    @State private var dictation: ShionDictation
+    @State private var expanding = false
     @Environment(\.shionLanguage) private var lang
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
-    @Environment(\.colorScheme) private var colorScheme
-    @FocusState private var isPromptFocused: Bool
-    @State private var promptText = ""
-    @State private var primaryModel: ModelSlotId = .auto
-    @State private var showCompare = false
-    @State private var compareModels: [ModelSlotId] = []
-    @State private var audioRecorder = ShionAudioRecorder()
-
-    public init(store: ShionStore, onPinnedToWorkspace: (@MainActor (String) -> Void)? = nil, onClosePanel: (@MainActor () -> Void)? = nil, onOpenSettings: (@MainActor () -> Void)? = nil) {
-        self.store = store; self.onPinnedToWorkspace = onPinnedToWorkspace; self.onClosePanel = onClosePanel; self.onOpenSettings = onOpenSettings
-    }
-
+    @Environment(\.shionSnapshotRendering) private var snapshot
+    @Environment(\.colorScheme) private var scheme
+    private var p: WorkspacePalette { WorkspacePalette(scheme) }
+    private var draft: ShionComposerDraft { store.quickDraft }
+    private var thread: ThreadSummary? { store.activeScratchThread }
     private func tr(_ key: String) -> String { ShionL10n.string(key, language: lang) }
 
-    public var body: some View {
+    public init(store: ShionStore, dictation: ShionDictation? = nil,
+                onExpand: (@MainActor (String) -> Void)? = nil,
+                onClosePanel: (@MainActor () -> Void)? = nil,
+                onOpenSettings: (@MainActor () -> Void)? = nil,
+                onHeight: (@MainActor (CGFloat) -> Void)? = nil) {
+        self.store = store
+        _dictation = State(initialValue: dictation ?? ShionDictation())
+        self.onExpand = onExpand; self.onClosePanel = onClosePanel; self.onOpenSettings = onOpenSettings
+        self.onHeight = onHeight
+    }
+
+    private var lastQuestion: ThreadSummary? {
+        guard let id = store.previousQuickThreadId, !store.startFreshQuickAsk else { return nil }
+        return store.threads.first { $0.threadId == id && !$0.threadId.hasPrefix("pending-") }
+    }
+
+    private var answerHeight: CGFloat {
         let turns = store.activeScratchTurns
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Image(systemName: "bolt.horizontal.circle.fill").font(.title3).foregroundStyle(Color.accentColor)
-                Text(tr("mac.quickask.panel_title")).font(.headline)
-                Spacer()
-                ShionModelPicker(selection: $primaryModel)
-                Button { showCompare.toggle() } label: {
-                    Text(compareModels.count > 1 ? ShionL10n.format("quickask.compare_count", compareModels.count, language: lang) : tr("quickask.compare")).font(.caption.weight(.semibold))
-                }.buttonStyle(.bordered).controlSize(.small)
-                if let onClosePanel {
-                    Button { onClosePanel() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain)
-                }
-            }
-
-            ComposerContextPillBar(store: store)
-
-            if showCompare {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(ModelSlotId.comparableCases, id: \.self) { slot in
-                            let selected = compareModels.contains(slot)
-                            Button { compareModels = ShionCompareModelSelection.toggle(slot, in: compareModels) } label: {
-                                Text(slot.shortLabel(in: lang)).font(.caption2.weight(selected ? .bold : .regular)).padding(.horizontal, 8).padding(.vertical, 4).shionGlassPill(isActive: selected)
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-
-            HStack(spacing: 8) {
-                if isSnapshot {
-                    ShionTextInput(tr("quickask.placeholder"), text: $promptText)
-                } else {
-                    TextField(tr("quickask.placeholder"), text: $promptText).textFieldStyle(.roundedBorder).focused($isPromptFocused).onSubmit { sendQuickPrompt() }
-                }
-                Button { toggleVoiceMemo() } label: {
-                    Image(systemName: audioRecorder.isRecording ? "stop.circle.fill" : "mic.fill").foregroundStyle(audioRecorder.isRecording ? .red : .primary)
-                }.buttonStyle(.bordered)
-                Button { sendQuickPrompt() } label: { Image(systemName: "arrow.up.circle.fill") }
-                    .buttonStyle(.borderedProminent).disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    if turns.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(tr("quickask.empty_title")).font(.subheadline.weight(.semibold))
-                            Text(tr("quickask.empty_desc")).font(.caption).foregroundStyle(.secondary)
-                        }.padding(12).frame(maxWidth: .infinity, alignment: .leading).shionCardChrome(cornerRadius: 12)
-                    } else {
-                        ForEach(turns) { ConversationTurnCardView(turn: $0) }
-                    }
-                }
-            }
-
-            HStack {
-                if let scratch = store.activeScratchThread {
-                    Button { store.resetScratchThread() } label: { Label(tr("quickask.new_scratch"), systemImage: "sparkles").font(.caption) }
-                        .buttonStyle(.bordered).controlSize(.small)
-                    Spacer()
-                    Button {
-                        Task {
-                            do { try await store.pinThread(threadId: scratch.threadId, pinned: true, title: scratch.title); onPinnedToWorkspace?(scratch.threadId) }
-                            catch { store.recordClientError(error) }
-                        }
-                    } label: { Label(tr("quickask.pin_as_topic"), systemImage: "pin.fill").font(.caption.weight(.semibold)) }
-                    .buttonStyle(.borderedProminent).controlSize(.small)
-                } else {
-                    Spacer()
-                    if !store.isConfigured, let onOpenSettings {
-                        Button(tr("workspace.toolbar.settings")) { onOpenSettings() }.buttonStyle(.bordered).controlSize(.small)
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(isSnapshot ? ShionTheme.windowBackground(for: colorScheme) : Color.clear)
-        .task(id: store.activeScratchThread.map { "\($0.threadId)::\($0.activeBranchId)" } ?? "none") {
-            guard !isSnapshot, let scratch = store.activeScratchThread else { return }
-            await store.loadThreadHistoryIfNeeded(threadId: scratch.threadId, branchId: scratch.activeBranchId)
-        }
-        .onAppear { guard !isSnapshot else { return }; isPromptFocused = true }
-        .onChange(of: store.quickAskFocusTrigger) { _, _ in guard !isSnapshot else { return }; isPromptFocused = true }
+        guard let last = turns.last else { return 92 }
+        let length = last.orderedResponses.reduce(last.userPrompt?.count ?? 0) { $0 + $1.text.count }
+        let extra = min(2, last.orderedResponses.reduce(0) { $0 + $1.uiBlocks.count }) * 220
+        return min(412, CGFloat(118 + extra + (length / 36) * 23 + (turns.count > 1 ? 44 : 0)))
     }
 
-    private func sendQuickPrompt() {
-        let content = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !content.isEmpty else { return }
-        promptText = ""
-        let compare = compareModels.count > 1 ? compareModels : nil
-        Task { do { try await store.sendQuickAsk(prompt: content, primaryModel: primaryModel, compareModels: compare) } catch { store.recordClientError(error) } }
+    public var body: some View {
+        VStack(spacing: 0) {
+            if let thread, draft.routeQuestion == nil {
+                header(thread)
+                ReturnToDiscussion(store: store, thread: thread, quick: true)
+                ConversationLog(store: store, thread: thread, quick: true)
+                    .id(thread.threadId + "/" + thread.activeBranchId)
+                    #if os(macOS)
+                    .frame(height: answerHeight)
+                    #else
+                    .frame(minHeight: 128)
+                    #endif
+                Divider()
+            }
+            if let error = store.lastError {
+                HStack {
+                    Text(error.message).font(.caption).lineLimit(3).textSelection(.enabled)
+                    Spacer()
+                    DeskIcon(tr("workspace.dismiss"), "xmark") { store.dismissError() }
+                }.padding(.horizontal, 18).padding(.top, 8)
+            }
+            MessageComposer(store: store, thread: thread, draft: draft, dictation: dictation,
+                            quick: true, onClose: onClosePanel)
+                .padding(.horizontal, 16).padding(.vertical, thread == nil ? 16 : 11)
+                .background(thread == nil ? p.paper : p.field)
+                .disabled(expanding)
+            if thread == nil && draft.routeQuestion == nil {
+                if let file = store.readingFile, store.quickSourceId == file.fileId,
+                   draft.references.isEmpty && draft.pills.isEmpty && !dictation.isActive {
+                    Button { store.useQuickSource(file) } label: {
+                        Label(tr("desk.reference") + " · " + file.filename, systemImage: "quote.opening").lineLimit(1)
+                    }.buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(p.ink)
+                        .padding(.horizontal, 21).padding(.bottom, 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("shion.quick.useReading")
+                } else if let lastQuestion, draft.promptText.isEmpty && !dictation.isActive {
+                    Button { store.resumeQuickAsk(lastQuestion.location) } label: {
+                        Label(ShionL10n.format("quickask.resume", lastQuestion.title, language: lang),
+                              systemImage: "clock.arrow.circlepath").lineLimit(1)
+                    }.buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 21).padding(.bottom, 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !store.isConfigured && !store.isDemoPreview, let onOpenSettings {
+                    Button(tr("workspace.toolbar.settings"), action: onOpenSettings).padding(.bottom, 14)
+                }
+            }
+        }
+        .background(p.paper).tint(p.ink)
+        #if os(macOS)
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            if !snapshot { onHeight?(height) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(p.paper).ignoresSafeArea()
+        #else
+        .presentationDetents(thread == nil ? [.medium, .large] : [.large])
+        .presentationDragIndicator(.visible)
+        #endif
+        .onDisappear { dictation.cancel() }
+        .onChange(of: thread?.threadId) { _, _ in dictation.stop() }
+        .task(id: thread?.location.threadId.appending(thread?.activeBranchId ?? "")) {
+            guard !snapshot, let thread else { return }
+            await store.loadThreadHistoryIfNeeded(threadId: thread.threadId, branchId: thread.activeBranchId)
+        }
     }
 
-    private func toggleVoiceMemo() {
-        if audioRecorder.isRecording {
-            guard let url = audioRecorder.stopRecording() else { return }
-            Task {
-                do {
-                    let ref = try await store.uploadAttachment(fileURL: url, sourceHint: .voiceMemo)
-                    try await store.sendQuickAsk(prompt: ref.filename, primaryModel: primaryModel, attachments: [ref])
-                } catch { store.recordClientError(error) }
+    private func header(_ thread: ThreadSummary) -> some View {
+        HStack(spacing: 8) {
+            ShionMark(size: 24)
+            if snapshot { Text(thread.title).lineLimit(1).foregroundStyle(.secondary) }
+            else {
+            Menu {
+                Button(tr("context.auto")) { store.automaticQuickAsk() }
+                Button(tr("quickask.independent")) { store.resetScratchThread() }
+                Divider()
+                ForEach(store.threads.filter { !$0.threadId.hasPrefix("pending-") }.prefix(24), id: \.threadId) { t in
+                    Button(t.title) { store.resumeQuickAsk(t.location) }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(thread.title).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2)
+                }.frame(maxWidth: 220, alignment: .leading)
             }
-        } else {
-            do { try audioRecorder.startRecording() } catch { store.recordClientError(error) }
-        }
+            .buttonStyle(.plain).menuIndicator(.hidden)
+            .foregroundStyle(.secondary).font(.system(size: 13))
+            }
+            Spacer(minLength: 0)
+            if let onExpand {
+                Button {
+                    expanding = true
+                    Task {
+                        defer { expanding = false }
+                        do { onExpand(try await store.expandQuickAsk()) }
+                        catch { store.recordClientError(error) }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(tr("quickask.expand"))
+                        Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption2)
+                    }.font(.system(size: 13, weight: .medium)).foregroundStyle(p.ink)
+                }.buttonStyle(WorkspaceButtonStyle(inset: 4)).fixedSize()
+                    .disabled(expanding || draft.resolvingRoute || dictation.isActive || draft.isUploading || thread.threadId.hasPrefix("pending-"))
+                    .accessibilityIdentifier("shion.quick.expand")
+            }
+            if let onClosePanel { DeskIcon(tr("quickask.close"), "xmark", action: onClosePanel).accessibilityIdentifier("shion.quick.close") }
+        }.padding(.leading, 17).padding(.trailing, 11).padding(.vertical, 8)
     }
 }

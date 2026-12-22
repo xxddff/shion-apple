@@ -62,18 +62,18 @@ final class ShionUITests: XCTestCase {
         XCTAssertEqual(store.activeCitationTarget?.seekSeconds, 862)
 
         // 2. Extension panel navigation & return to core section.
-        store.focusExtensionPanel("skysight")
-        XCTAssertEqual(store.selectedExtensionPanelId, "skysight")
+        store.focusExtensionPanel("demo-methods")
+        XCTAssertEqual(store.selectedExtensionPanelId, "demo-methods")
         store.activeWorkspaceSection = .conversation
         XCTAssertNil(store.selectedExtensionPanelId)
 
         // 3. Creating a pinned topic immediately navigates to `.conversation` and reconciles on `thread.updated`.
         let initialSidebarCount = store.sidebarThreads.count
-        _ = try await store.createThread(
+        let creationRequestId = try await store.createThread(
             mode: .pinned,
             title: "新纵向队列敏感性分析",
             domain: .research,
-            primaryModel: .claudeOpus,
+            primaryModel: ModelSlotId(rawValue: "pi/antigravity-acp-cli/claude-opus-5-5"),
             initialPrompt: "对比随机斜率与分层先验"
         )
 
@@ -90,10 +90,18 @@ final class ShionUITests: XCTestCase {
             activeBranchId: "main",
             updatedAt: "2026-12-19T10:30:00Z"
         )
+        // A broadcast for a different client must leave this pending draft alone.
+        let remote = ThreadSummary(threadId: "thr-other-device", mode: .pinned, title: "Other", domain: .research,
+                                   activeBranchId: "main", updatedAt: "2026-12-19T10:29:59Z")
+        store.apply(ServerEnvelope(v: shionProtocolVersion, cursor: "cur_remote", timestamp: remote.updatedAt, type: .threadUpdated,
+                                   payload: try ShionJSONValue.encodeModel(remote)))
+        XCTAssertEqual(store.selectedThreadId, optimisticId)
+        XCTAssertTrue(store.turns(for: remote.threadId).isEmpty)
         store.apply(
             ServerEnvelope(
-                v: "1.0",
+                v: shionProtocolVersion,
                 cursor: "cur_new_topic_1",
+                replyTo: creationRequestId,
                 timestamp: "2026-12-19T10:30:00Z",
                 type: .threadUpdated,
                 payload: try ShionJSONValue.encodeModel(serverConfirmed)
@@ -135,7 +143,7 @@ final class ShionUITests: XCTestCase {
             activeBranchId: "main",
             updatedAt: "2026-12-19T09:00:00Z"
         )
-        store.apply(ServerEnvelope(v: "1.0", cursor: "cur_seed_1", timestamp: "2026-12-19T09:00:00Z", type: .threadUpdated, payload: try ShionJSONValue.encodeModel(seedThread)))
+        store.apply(ServerEnvelope(v: shionProtocolVersion, cursor: "cur_seed_1", timestamp: "2026-12-19T09:00:00Z", type: .threadUpdated, payload: try ShionJSONValue.encodeModel(seedThread)))
 
         do {
             try await store.sendPrompt(threadId: "thr-live-1", content: "Are we online?")
@@ -169,7 +177,7 @@ final class ShionUITests: XCTestCase {
         XCTAssertTrue(store.availableContextPills.contains { $0.pillId == "pill-mock-1" })
         store.apply(
             ServerEnvelope(
-                v: "1.0",
+                v: shionProtocolVersion,
                 cursor: "cur_ext_1",
                 timestamp: "2026-12-19T10:00:00Z",
                 type: .extEvent,
@@ -211,13 +219,13 @@ final class ShionUITests: XCTestCase {
         var selection: [ModelSlotId] = []
         selection = ShionCompareModelSelection.toggle(.auto, in: selection)
         XCTAssertTrue(selection.isEmpty)
-        selection = ShionCompareModelSelection.toggle(.gptCodex, in: selection)
-        selection = ShionCompareModelSelection.toggle(.claudeOpus, in: selection)
-        selection = ShionCompareModelSelection.toggle(.geminiNeon, in: selection)
-        selection = ShionCompareModelSelection.toggle(.gpt63Astra, in: selection)
-        XCTAssertEqual(selection, [.gptCodex, .claudeOpus, .geminiNeon])
-        selection = ShionCompareModelSelection.toggle(.claudeOpus, in: selection)
-        XCTAssertEqual(selection, [.gptCodex, .geminiNeon])
+        selection = ShionCompareModelSelection.toggle(ModelSlotId(rawValue: "pi/openai-codex/gpt-6.2-sol"), in: selection)
+        selection = ShionCompareModelSelection.toggle(ModelSlotId(rawValue: "pi/antigravity-acp-cli/claude-opus-5-5"), in: selection)
+        selection = ShionCompareModelSelection.toggle(ModelSlotId(rawValue: "pi/antigravity-acp-cli/gemini-4-neon"), in: selection)
+        selection = ShionCompareModelSelection.toggle(ModelSlotId(rawValue: "pi/openai-codex/gpt-6.3-astra"), in: selection)
+        XCTAssertEqual(selection, [ModelSlotId(rawValue: "pi/openai-codex/gpt-6.2-sol"), ModelSlotId(rawValue: "pi/antigravity-acp-cli/claude-opus-5-5"), ModelSlotId(rawValue: "pi/antigravity-acp-cli/gemini-4-neon")])
+        selection = ShionCompareModelSelection.toggle(ModelSlotId(rawValue: "pi/antigravity-acp-cli/claude-opus-5-5"), in: selection)
+        XCTAssertEqual(selection, [ModelSlotId(rawValue: "pi/openai-codex/gpt-6.2-sol"), ModelSlotId(rawValue: "pi/antigravity-acp-cli/gemini-4-neon")])
 
         let diff = """
         --- a/extensions/checker/index.ts
@@ -317,7 +325,7 @@ final class ShionUITests: XCTestCase {
         }
         _ = ExtensionSlotControlsMenuContent(store: store)
         _ = ComposerContextPillBar(store: store)
-        _ = ExtensionPanelView(extId: "skysight", store: store)
+        _ = ExtensionPanelView(extId: "demo-methods", store: store)
 
         let blocks: [ShionUIBlock] = [
             ShionUIBlock(blockId: "b1", kind: .timeline, timelineItems: [TimelineBlockItem(itemId: "1", timestampLabel: "09:00", title: "Read")]),

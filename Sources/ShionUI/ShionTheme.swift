@@ -67,10 +67,31 @@ public struct ShionMarkdownView: View {
         if isSnapshot {
             ShionTheme.inlineMarkdownText(markdown).font(.callout)
         } else {
-            StructuredText(markdown: markdown, syntaxExtensions: [.math])
+            let prepared = ConversationText.prepare(markdown)
+            StructuredText(markdown: prepared.source, syntaxExtensions: prepared.hasMath ? [.math] : [])
                 .textual.structuredTextStyle(.gitHub)
                 .textual.overflowMode(.wrap)
                 .textual.textSelection(.enabled)
+        }
+    }
+}
+
+/// ImageRenderer does not rasterize AppKit scroll content. Draw the same
+/// children in a clipped, top-aligned viewport during snapshot tests.
+struct ShionScrollArea<Content: View>: View {
+    @Environment(\.shionSnapshotRendering) private var isSnapshot
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        if isSnapshot {
+            GeometryReader { proxy in
+                content()
+                    .frame(width: proxy.size.width, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                    .clipped()
+            }
+        } else {
+            ScrollView { content() }
         }
     }
 }
@@ -165,23 +186,6 @@ public struct ShionTextInput: View {
     }
 }
 
-/// Snapshot-safe model picker: renders native `Picker` in live app and pure SwiftUI pill inside headless `ImageRenderer`.
-public struct ShionModelPicker: View {
-    @Binding public var selection: ModelSlotId
-    @Environment(\.shionLanguage) private var lang
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
-    public init(selection: Binding<ModelSlotId>) { self._selection = selection }
-    public var body: some View {
-        if isSnapshot {
-            Label(selection.shortLabel(in: lang), systemImage: "cpu").font(.caption.weight(.semibold))
-                .padding(.horizontal, 10).padding(.vertical, 5).shionGlassPill()
-        } else {
-            Picker("", selection: $selection) { ForEach(ModelSlotId.interactiveCases, id: \.self) { Text($0.shortLabel(in: lang)).tag($0) } }
-                .labelsHidden().frame(maxWidth: 150)
-        }
-    }
-}
-
 extension DomainTag {
     public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("domain.\(rawValue)", language: lang) }
     public var symbolName: String { switch self { case .research: "graduationcap"; case .academicAdmin: "building.columns"; case .points: "star.circle"; case .tooling: "wrench.and.screwdriver"; case .general: "sparkles" } }
@@ -190,15 +194,9 @@ extension DomainTag {
 
 extension ModelSlotId {
     public func shortLabel(in lang: ShionLanguage) -> String {
-        switch self {
-        case .auto: ShionL10n.string("model.auto", language: lang)
-        case .gptCodex: "GPT Codex"; case .gpt63Astra: "GPT-6.3 Astra"; case .claudeOpus: "Claude Opus"; case .claudeSonnet: "Claude Sonnet"
-        case .geminiNeon: "Gemini Neon"; case .geminiCarbon: "Gemini Carbon"; case .geminiHydrogen: "Gemini Hydrogen"
-        case .azureTriage: ShionL10n.string("model.azure_triage", language: lang)
-        }
+        if self == .auto { return ShionL10n.string("model.auto", language: lang) }
+        return rawValue.split(separator: "/").last.map(String.init) ?? rawValue
     }
-    public static var interactiveCases: [ModelSlotId] { [.auto, .claudeOpus, .claudeSonnet, .gptCodex, .gpt63Astra, .geminiNeon, .geminiCarbon, .geminiHydrogen] }
-    public static var comparableCases: [ModelSlotId] { [.claudeOpus, .claudeSonnet, .gptCodex, .gpt63Astra, .geminiNeon, .geminiCarbon] }
 }
 
 extension ShionPresenceState {

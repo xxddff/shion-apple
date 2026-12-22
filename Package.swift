@@ -16,7 +16,9 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/square/Valet.git", from: "5.1.1"),
         .package(url: "https://github.com/tus/TUSKit.git", from: "3.7.0"),
-        .package(url: "https://github.com/gonzalezreal/textual.git", from: "0.5.0")
+        .package(url: "https://github.com/gonzalezreal/textual.git", from: "0.5.0"),
+        // Pin the same renderer used by Textual for layout preflight.
+        .package(url: "https://github.com/gonzalezreal/swiftui-math", exact: "0.1.0")
     ],
     targets: [
         .target(
@@ -40,14 +42,16 @@ let package = Package(
             dependencies: [
                 "ShionProtocol",
                 "ShionKit",
-                .product(name: "Textual", package: "textual")
+                .product(name: "Textual", package: "textual"),
+                .product(name: "SwiftUIMath", package: "swiftui-math")
             ],
             path: "Sources/ShionUI"
         ),
         .testTarget(
             name: "ShionProtocolTests",
             dependencies: ["ShionProtocol", "ShionKit"],
-            path: "Tests/ShionProtocolTests"
+            path: "Tests/ShionProtocolTests",
+            resources: [.copy("Fixtures")]
         ),
         .testTarget(
             name: "ShionUITests",

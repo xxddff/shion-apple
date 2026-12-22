@@ -166,11 +166,68 @@ class SwiftCodegen:
         lines.append("}")
         self.emitted_blocks.append("\n".join(lines))
 
+    def emit_tagged_enum(self, name: str, node: dict) -> None:
+        """Each wire variant has a discriminator and one equally named payload."""
+        key = node["x-discriminator"]
+        variants = []
+        for option in node["oneOf"]:
+            props = option["properties"]
+            tag = props[key]["const"]
+            if set(props) != {key, tag} or set(option["required"]) != set(props):
+                raise ValueError(f"{name} must have exactly one payload per case")
+            variants.append((tag, self.resolve_type(props[tag], name + to_pascal(tag))))
+        self.emitted_names.add(name)
+        lines = [f"/// {node['description']}", f"public enum {name}: Codable, Sendable, Equatable {{"]
+        lines.extend(f"    case {tag}({typ})" for tag, typ in variants)
+        names = ", ".join(tag for tag, _ in variants)
+        lines.extend([
+            f"    private enum Keys: String, CodingKey {{ case {key}, {names} }}",
+            f"    private enum Tag: String, Codable {{ case {names} }}",
+            "",
+            "    public init(from decoder: Decoder) throws {",
+            "        let c = try decoder.container(keyedBy: Keys.self)",
+            "        guard c.allKeys.count == 2 else {",
+            '            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Expected exactly one payload"))',
+            "        }",
+            f"        switch try c.decode(Tag.self, forKey: .{key}) {{",
+        ])
+        for tag, typ in variants:
+            lines.append(f"        case .{tag}: self = .{tag}(try c.decode({typ}.self, forKey: .{tag}))")
+        lines.extend(["        }", "    }", "", "    public func encode(to encoder: Encoder) throws {",
+                      "        var c = encoder.container(keyedBy: Keys.self)", "        switch self {"])
+        for tag, _ in variants:
+            lines.extend([f"        case .{tag}(let value):",
+                          f"            try c.encode(Tag.{tag}, forKey: .{key})",
+                          f"            try c.encode(value, forKey: .{tag})"])
+        lines.extend(["        }", "    }", "}"])
+        self.emitted_blocks.append("\n".join(lines))
+
     def generate(self) -> str:
         for name, node in self.defs.items():
             if "const" in node:
-                continue
-            if "enum" in node and node.get("type") == "string":
+                self.emitted_blocks.append(f"public let shion{name} = {json.dumps(node['const'])}")
+            elif "x-discriminator" in node:
+                self.emit_tagged_enum(name, node)
+            elif "x-known-values" in node and node.get("type") == "string":
+                constants = [(escape_ident(to_camel(v)), json.dumps(v)) for v in node["x-known-values"]]
+                self.emitted_names.add(name)
+                self.emitted_blocks.append("\n".join([
+                    "/// " + node.get("description", ""),
+                    f"public struct {name}: RawRepresentable, Codable, Hashable, Sendable {{",
+                    "    public let rawValue: String",
+                    "    public init(rawValue: String) { self.rawValue = rawValue }",
+                    "    public init(from decoder: Decoder) throws {",
+                    "        let value = try decoder.singleValueContainer().decode(String.self)",
+                    f'        guard value.utf8.count <= {node["maxLength"]}, value.range(of: {json.dumps(node["pattern"])}, options: .regularExpression) == value.startIndex..<value.endIndex else {{',
+                    '            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid model ID"))',
+                    "        }",
+                    "        rawValue = value",
+                    "    }",
+                    "    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }",
+                    *[f"    public static let {key} = Self(rawValue: {raw})" for key, raw in constants],
+                    "}"
+                ]))
+            elif "enum" in node and node.get("type") == "string":
                 self.emit_string_enum(name, node["enum"], node.get("description"))
             elif node.get("type") == "object" and "properties" in node:
                 self.emit_struct(name, node)

@@ -61,22 +61,29 @@ struct ShionMacApp: App {
     private func tr(_ key: String) -> String { ShionL10n.string(key, language: lang) }
 
     var body: some Scene {
-        WindowGroup(Text(tr("mac.window_title")), id: "workspace") {
+        Window(Text(tr("mac.window_title")), id: "workspace") {
             let opener = openWindow
             ShionRootWorkspaceView(store: store, initialSection: store.activeWorkspaceSection) {
                 MacIntegrationsSettingsSection(hotKey: globalHotKey, sparkle: sparkleUpdater)
             }
-            .frame(minWidth: 940, minHeight: 620)
+            .frame(minWidth: 780, minHeight: 550)
             .onChange(of: ShionLocaleManager.shared.resolvedLanguage) { _, newLang in
                 configureNotifications(language: newLang); quickAskController.refreshPanelLocalization()
             }
             .task {
                 quickAskController.setOpenWorkspaceHandler { opener(id: "workspace") }
+                store.quickPanelHandler = { [weak quickAskController] in quickAskController?.togglePanel() }
                 configureNotifications(language: lang)
                 if store.isConfigured && store.connectionState == .disconnected { await store.connect() }
             }
         }
+        .defaultSize(width: 1080, height: 735)
+        .windowStyle(.hiddenTitleBar)
         .commands {
+            CommandGroup(replacing: .newItem) {
+                Button(tr("desk.new")) { openWindow(id: "workspace"); store.beginDiscussion() }.keyboardShortcut("n")
+                Button(tr("desk.search")) { openWindow(id: "workspace"); store.sidebarSearchRequest &+= 1 }.keyboardShortcut("k")
+            }
             CommandMenu(Text(tr("workspace.app_name"))) {
                 Button("\(tr("mac.cmd.toggle_quickask")) (⌥Space)") { quickAskController.togglePanel() }
                 if sparkleUpdater.hasConfiguredFeedURL {

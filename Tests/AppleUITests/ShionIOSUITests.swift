@@ -1,0 +1,141 @@
+import XCTest
+import UIKit
+
+final class ShionIOSUITests: XCTestCase {
+    @MainActor
+    func testFreshInstallOpensSetupAndRejectsAnInsecureOrigin() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--shion-lang", "en", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"]
+        let pad = model?.hasPrefix("iPad") ?? (UIDevice.current.userInterfaceIdiom == .pad)
+        let platform = pad ? "ipados" : "ios"
+        let status = app.descendants(matching: .any).matching(identifier: "shion.settings.transport." + platform).firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 20), "Expected " + platform + " in device metadata")
+        let field = app.textFields["shion.settings.address"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
+        field.tap()
+        field.typeText("http://shion.invalid")
+        XCTAssertTrue(app.staticTexts["shion.settings.invalid"].waitForExistence(timeout: 8))
+        let setup = XCTAttachment(screenshot: app.screenshot())
+        setup.name = "First launch and URL validation"
+        setup.lifetime = .keepAlways
+        add(setup)
+        app.terminate()
+    }
+
+    @MainActor
+    func testSelectingAnOptionAndReadingStayInOneDiscussion() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--shion-demo-preview", "--shion-lang", "zh-Hans"]
+        app.launch()
+        func tap(_ id: String) {
+            let item = app.buttons[id].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 12), id + " " + app.debugDescription)
+            if !item.isHittable { app.swipeUp() }
+            item.tap()
+        }
+        let close = app.buttons["shion.reader.close"].firstMatch
+        XCTAssertTrue(app.buttons["shion.answer.table"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(close.exists)
+        let before = app.descendants(matching: .any).matching(identifier: "shion.answer.prose.first").firstMatch
+        let after = app.descendants(matching: .any).matching(identifier: "shion.answer.prose.study-plan").firstMatch
+        XCTAssertTrue(before.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(after.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertLessThan(before.frame.maxY, app.buttons["shion.answer.table"].firstMatch.frame.minY)
+        XCTAssertGreaterThan(after.frame.minY, app.buttons["shion.answer.ask"].firstMatch.frame.maxY)
+        let title = app.descendants(matching: .any).matching(identifier: "shion.discussion.title").firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
+        let occupied = ["shion.new", "shion.quick.open", "shion.settings.open"]
+        for id in occupied {
+            let neighbor = app.buttons[id].firstMatch
+            XCTAssertTrue(neighbor.exists)
+            XCTAssertFalse(title.frame.insetBy(dx: 4, dy: 2).intersects(neighbor.frame.insetBy(dx: 4, dy: 2)),
+                           "Title under navigation controls \(title.frame), \(neighbor.frame)")
+        }
+        tap("shion.answer.table")
+        tap("shion.answer.option.0")
+        tap("shion.answer.timeline")
+        tap("shion.answer.read")
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        let reading = XCTAttachment(screenshot: app.screenshot())
+        reading.name = "Source alongside a discussion"
+        reading.lifetime = .keepAlways
+        add(reading)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+        tap("shion.answer.ask")
+        let input = app.descendants(matching: .any).matching(identifier: "shion.discussion.input").firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        XCTAssertTrue((input.value as? String ?? "").contains("这个方案"), app.debugDescription)
+        XCTAssertTrue(app.buttons["shion.dictate"].firstMatch.exists)
+    }
+
+    @MainActor
+    func testProviderModelAndThinkingSelection() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--shion-demo-preview", "--shion-lang", "zh-Hans"]
+        app.launch()
+        func tap(_ id: String) {
+            let item = app.buttons[id].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 12), id + " " + app.debugDescription)
+            item.tap()
+        }
+        tap("shion.model.choose")
+        tap("shion.models.choose.pi/antigravity-acp-cli/claude-opus-5-5")
+        tap("shion.models.level.high")
+        XCTAssertFalse(app.buttons["shion.models.level.xhigh"].exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Antigravity Claude with supported reasoning levels"
+        shot.lifetime = .keepAlways
+        add(shot)
+        tap("shion.models.done")
+        let current = app.buttons["shion.model.choose"].firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout: 10))
+        let title = current.value as? String ?? ""
+        XCTAssertTrue(title.contains("Opus") && title.contains("高"), title)
+    }
+
+    @MainActor
+    func testDiscussionContextAndSettings() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--shion-demo-preview", "--shion-lang", "zh-Hans"]
+        app.launch()
+
+        func button(_ identifier: String) -> XCUIElement {
+            let control = app.buttons[identifier].firstMatch
+            XCTAssertTrue(control.waitForExistence(timeout: 20), identifier)
+            XCTAssertTrue(control.isHittable, identifier)
+            return control
+        }
+
+        button("shion.discussions.open").tap()
+        button("shion.discussion.thr-scratch-1").tap()
+        button("shion.context.manage").tap()
+        let done = button("shion.context.done")
+        let manager = XCTAttachment(screenshot: app.screenshot())
+        manager.name = "Context manager"
+        manager.lifetime = .keepAlways
+        add(manager)
+        button("shion.memory.open").tap()
+        button("shion.memory.add").tap()
+        XCTAssertTrue(app.textFields["shion.memory.subject"].waitForExistence(timeout: 15))
+        let save = app.buttons["shion.memory.save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 15))
+        XCTAssertFalse(save.isEnabled)
+        button("shion.memory.cancel").tap()
+        button("shion.memory.done").tap()
+        done.tap()
+        button("shion.settings.open").tap()
+        button("shion.settings.done").tap()
+        button("shion.quick.open").tap()
+        XCTAssertTrue(app.textFields["shion.quick.input"].waitForExistence(timeout: 15))
+        button("shion.quick.close").tap()
+        XCTAssertTrue(app.buttons["shion.discussions.open"].waitForExistence(timeout: 15))
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+}

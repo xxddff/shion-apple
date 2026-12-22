@@ -56,7 +56,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
 
         specs.append(
             SnapshotSpec(
-                filename: "22-macos-skysight-extension-panel-dark.png",
+                filename: "22-macos-methods-extension-panel-dark.png",
                 language: .en,
                 width: 1360,
                 height: 860,
@@ -64,11 +64,24 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 layoutMode: .desktopSplit,
                 makeView: { _ in
                     let panelStore = ShionStore.previewStore(language: .en)
-                    panelStore.focusExtensionPanel("skysight")
+                    panelStore.focusExtensionPanel("demo-methods")
                     return AnyView(ShionRootWorkspaceView(store: panelStore))
                 }
             )
         )
+
+        specs.append(SnapshotSpec(filename: "23-reading-zh.png", language: .zhHans, width: 1110, height: 740,
+                                  colorScheme: .light, layoutMode: .desktopSplit, makeView: { _ in
+            let sample = ShionStore.previewStore(language: .zhHans)
+            sample.readBesideConversation("file-pdf-1", location: sample.selectedThread?.location)
+            return AnyView(ShionRootWorkspaceView(store: sample))
+        }))
+        specs.append(SnapshotSpec(filename: "24-empty-quick-zh.png", language: .zhHans, width: 628, height: 74,
+                                  colorScheme: .light, layoutMode: .desktopSplit, makeView: { _ in
+            let sample = ShionStore.previewStore(language: .zhHans)
+            sample.activeScratchThreadId = nil
+            return AnyView(QuickAskFloatingView(store: sample, onClosePanel: {}))
+        }))
 
         for spec in specs {
             let store = try XCTUnwrap(storesByLanguage[spec.language])
@@ -226,7 +239,9 @@ final class ShionUISnapshotRendererTests: XCTestCase {
         XCTAssertEqual(bitmapRep.pixelsHigh, expectedPixelHeight)
 
         let pngData = try XCTUnwrap(bitmapRep.representation(using: .png, properties: [:]))
-        XCTAssertGreaterThan(pngData.count, 20_000)
+        // The empty floating panel is only 74 pt tall. Bound the file check by
+        // area, in addition to the per-pixel contrast, opacity and size tests.
+        XCTAssertGreaterThan(pngData.count, min(20_000, expectedPixelWidth * expectedPixelHeight / 20), spec.filename)
         try pngData.write(to: destinationURL, options: .atomic)
     }
     #endif

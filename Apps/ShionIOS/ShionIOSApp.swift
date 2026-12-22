@@ -85,10 +85,15 @@ struct ShionIOSApp: App {
                 .task {
                     appDelegate.store = store
                     guard !isDemoPreviewMode else { return }
-                    if ((try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) ?? false) {
+                    if store.isConfigured && store.connectionState == .disconnected { await store.connect() }
+                }
+                .task(id: store.connectionState) {
+                    #if !targetEnvironment(simulator)
+                    guard !isDemoPreviewMode, store.connectionState == .connected else { return }
+                    if (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) == true {
                         UIApplication.shared.registerForRemoteNotifications()
                     }
-                    if store.isConfigured && store.connectionState == .disconnected { await store.connect() }
+                    #endif
                 }
         }
     }

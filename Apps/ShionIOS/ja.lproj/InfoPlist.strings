@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "デバイス上で音声を編集可能な下書きに変換します。録音には「ボイスメモ」を選択します。";
+"NSSpeechRecognitionUsageDescription" = "音声はデバイス上でテキストに変換されます。音声入力の録音はアップロードされません。";

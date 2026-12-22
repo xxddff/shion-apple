@@ -100,7 +100,8 @@ final class ShionExtensionSupportTests: XCTestCase {
         let executor = CallbackHTTPExecutor { request, body in
             capture.store(request: request, body: body)
             let http = try XCTUnwrap(HTTPURLResponse(url: try XCTUnwrap(request.url), statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil))
-            return (Data("{\"ok\":true}".utf8), http)
+            let body = #"{"ok":true,"card":{"card_id":"card-bg-9","kind":"extension_approval","domain":"tooling","status":"resolved","title":"Extension","summary":"Approved","created_at":"2026-12-19T12:00:00Z"}}"#
+            return (Data(body.utf8), http)
         }
 
         let userInfo: [AnyHashable: Any] = [
