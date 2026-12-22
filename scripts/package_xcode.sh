@@ -5,9 +5,7 @@ stage="$RUNNER_TEMP/shion-source"
 output="$RUNNER_TEMP/shion-xcode"
 mkdir -p "$stage/ShionApple" "$output"
 git archive HEAD | tar -xf - -C "$stage/ShionApple"
-if [[ -f Package.resolved ]]; then
-  cp Package.resolved "$stage/ShionApple/Package.resolved"
-fi
+test -s "$stage/ShionApple/Package.resolved"
 project="ShionApple.xcodeproj"
 ditto "$project" "$stage/ShionApple/$project"
 find "$stage/ShionApple/$project" -type d -name xcuserdata -prune -exec rm -rf {} +

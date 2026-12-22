@@ -11,7 +11,11 @@ import XCTest
     func testMicrophoneFramesBecomeFiniteSpeechAnalyzerInput() async throws {
         for rate in [44_100.0, 48_000.0] {
             let from = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
-            let to = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+            // The app asks SpeechAnalyzer for its supported target format.
+            // The synthetic test cannot rely on installed dictation assets;
+            // use the signed 16-bit samples required by AnalyzerInput on 27.
+            let to = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16,
+                                                sampleRate: 16_000, channels: 1, interleaved: false))
             let count = AVAudioFrameCount(rate / 10)
             let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: from, frameCapacity: count))
             pcm.frameLength = count
@@ -33,8 +37,9 @@ import XCTest
                 XCTAssertEqual(converted.format.channelCount, 1)
                 XCTAssertEqual(converted.format.sampleRate, 16_000)
                 XCTAssertGreaterThan(converted.frameLength, 0)
-                let vector = try XCTUnwrap(converted.floatChannelData)[0]
-                received.append(contentsOf: UnsafeBufferPointer(start: vector, count: Int(converted.frameLength)))
+                let vector = try XCTUnwrap(converted.int16ChannelData)[0]
+                let frames = UnsafeBufferPointer(start: vector, count: Int(converted.frameLength))
+                received.append(contentsOf: frames.map { Float($0) / 32_768 })
             }
             // Two 100 ms taps. Per-call sizes vary, but neither tap's tail may disappear.
             XCTAssertEqual(Double(received.count), 3200, accuracy: 24)

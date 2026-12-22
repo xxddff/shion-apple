@@ -1,173 +1,157 @@
 name: Build & Verify Shion Apple
+run-name: >-
+  ${{ github.ref_name }} ·
+  ${{ github.event_name != 'workflow_dispatch' && github.event_name || '' }}
+  ${{ inputs.full && '完整回归' || '' }}
+  ${{ inputs.mac && 'Mac' || '' }}
+  ${{ inputs.xcode && 'Xcode' || '' }}
+  ${{ inputs.ios_build && '模拟器 App' || '' }}
+  ${{ inputs.archive_ios && 'iOS 归档' || '' }}
+  ${{ (inputs.swift || inputs.swift_filter) && 'Swift' || '' }} ${{ inputs.swift_filter }}
+  ${{ inputs.iphone && 'iPhone' || '' }} ${{ inputs.ipad && 'iPad' || '' }} ${{ inputs.ui_test }}
+  ${{ inputs.protocol && '协议' || '' }} ${{ inputs.capture_screenshots && '截图' || '' }}
+  ${{ github.event_name == 'workflow_dispatch' && !inputs.mac && !inputs.full && !inputs.swift &&
+      !inputs.swift_filter && !inputs.iphone && !inputs.ipad && !inputs.ui_test && !inputs.xcode &&
+      !inputs.ios_build && !inputs.archive_ios && !inputs.protocol && !inputs.capture_screenshots && 'Mac' || '' }}
 
 on:
   push:
     branches: [main]
-    tags:
-      - "v*"
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
     inputs:
-      capture_screenshots:
-        description: "Render @2x SwiftUI snapshots and capture live iOS Simulator screenshots"
-        required: false
-        default: true
+      mac:
+        description: Mac · 构建并验证 DMG 和 ZIP（不选任何项目时只跑这项）
         type: boolean
+        default: false
+      ios_build:
+        description: iOS · 导出模拟器 App，不单独启动模拟器
+        type: boolean
+        default: false
+      xcode:
+        description: Xcode · 只生成和校验可移植工程
+        type: boolean
+        default: false
+      swift:
+        description: Swift · 运行包测试
+        type: boolean
+        default: false
+      swift_filter:
+        description: Swift · 填类名、方法名或 类名/test方法 即自动选中 Swift
+        type: string
+      iphone:
+        description: iPhone · 运行界面测试
+        type: boolean
+        default: false
+      ipad:
+        description: iPad · 运行界面测试
+        type: boolean
+        default: false
+      ui_test:
+        description: 界面测试 · 填单个 test 方法名，未选设备时使用 iPhone
+        type: string
+      protocol:
+        description: 协议 · 只检查 Swift 生成文件是否同步（Linux）
+        type: boolean
+        default: false
+      capture_screenshots:
+        description: 保存所选测试的界面截图，单选此项时只跑 Mac 窗口与快照测试
+        type: boolean
+        default: false
+      full:
+        description: 完整回归 · 协议、Swift、Mac 包、Xcode 工程、iPhone 和 iPad
+        type: boolean
+        default: false
+      archive_ios:
+        description: 额外生成未签名 iOS 真机归档及匹配工程（公开保留归档 1 天）
+        type: boolean
+        default: false
 
+# A main push only covers its own diff. Keep every push and manual dispatch
+# independent, coalesce updates to a PR, and serialize reruns for a given tag.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/v') }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
+# Use the same compiler and simulator SDK for building and restoring test products.
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
 jobs:
-  verify-test-and-build:
-    name: ${{ startsWith(github.ref, 'refs/tags/v') && 'Fast Release Packaging (Swift 6 Tests & Universal macOS DMG/ZIP)' || 'Swift 6 Tests, Release macOS Packaging & iOS Simulator Verification' }}
-    runs-on: macos-26
-    timeout-minutes: 60
+  plan:
+    name: Select tasks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      protocol: ${{ steps.plan.outputs.protocol }}
+      swift: ${{ steps.plan.outputs.swift }}
+      mac: ${{ steps.plan.outputs.mac }}
+      xcode: ${{ steps.plan.outputs.xcode }}
+      ios_build: ${{ steps.plan.outputs.ios_build }}
+      devices: ${{ steps.plan.outputs.devices }}
+      build_first: ${{ steps.plan.outputs.build_first }}
+      screenshots: ${{ steps.plan.outputs.screenshots }}
+      swift_filter: ${{ steps.plan.outputs.swift_filter }}
+      ui_test: ${{ steps.plan.outputs.ui_test }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
           persist-credentials: false
-
-      - name: Determine CI execution mode
-        id: mode
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          GITHUB_REF_VALUE: ${{ github.ref }}
-          DISPATCH_CAPTURE_SCREENSHOTS: ${{ inputs.capture_screenshots }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-          RUNNER_TEMP_DIR: ${{ runner.temp }}
-        run: |
-          set -euo pipefail
-
-          IS_RELEASE="false"
-          DOCS_ONLY="false"
-          RUN_IOS_BUILD="true"
-          RUN_SCREENSHOTS="true"
-
-          if [[ "$GITHUB_REF_VALUE" == refs/tags/v* ]]; then
-            IS_RELEASE="true"
-            RUN_IOS_BUILD="false"
-            RUN_SCREENSHOTS="false"
-          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            if [[ "$DISPATCH_CAPTURE_SCREENSHOTS" == "false" ]]; then
-              RUN_SCREENSHOTS="false"
-            fi
-          elif [[ "$EVENT_NAME" == "push" || "$EVENT_NAME" == "pull_request" ]]; then
-            CHANGED_FILES=""
-            if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" && -n "$PR_HEAD_SHA" ]] \
-              && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null \
-              && git cat-file -e "${PR_HEAD_SHA}^{commit}" 2>/dev/null; then
-              CHANGED_FILES="$(git diff --name-only "$PR_BASE_SHA" "$PR_HEAD_SHA" || true)"
-            elif [[ "$EVENT_NAME" == "push" && -n "$PUSH_BEFORE_SHA" && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] \
-              && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
-              CHANGED_FILES="$(git diff --name-only "$PUSH_BEFORE_SHA" HEAD || true)"
-            elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
-              CHANGED_FILES="$(git diff --name-only HEAD~1 HEAD || true)"
-            fi
-
-            if [[ -n "$CHANGED_FILES" ]]; then
-              ALL_DOCS="true"
-              while IFS= read -r file; do
-                [[ -z "$file" ]] && continue
-                case "$file" in
-                  *.md|docs/*|LICENSE|LICENSE.*)
-                    ;;
-                  *)
-                    ALL_DOCS="false"
-                    break
-                    ;;
-                esac
-              done <<< "$CHANGED_FILES"
-
-              if [[ "$ALL_DOCS" == "true" ]]; then
-                DOCS_ONLY="true"
-                RUN_IOS_BUILD="false"
-                RUN_SCREENSHOTS="false"
-              fi
-            fi
-          fi
-
-          SNAPSHOT_DIR=""
-          if [[ "$RUN_SCREENSHOTS" == "true" ]]; then
-            SNAPSHOT_DIR="${RUNNER_TEMP_DIR}/shion-ui-screenshots"
-          fi
-
-          {
-            echo "is_release=${IS_RELEASE}"
-            echo "docs_only=${DOCS_ONLY}"
-            echo "run_ios_build=${RUN_IOS_BUILD}"
-            echo "run_screenshots=${RUN_SCREENSHOTS}"
-            echo "snapshot_dir=${SNAPSHOT_DIR}"
-          } >> "$GITHUB_OUTPUT"
-
-          echo "CI Mode -> event=${EVENT_NAME} ref=${GITHUB_REF_VALUE} is_release=${IS_RELEASE} docs_only=${DOCS_ONLY} run_ios_build=${RUN_IOS_BUILD} run_screenshots=${RUN_SCREENSHOTS}"
-
-          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-            {
-              echo "### CI Execution Mode"
-              echo "- **Event / Ref**: ${EVENT_NAME} (${GITHUB_REF_VALUE})"
-              echo "- **Fast Release Tag Mode (v*)**: ${IS_RELEASE}"
-              echo "- **Docs-Only Change**: ${DOCS_ONLY}"
-              echo "- **iOS Simulator Build**: ${RUN_IOS_BUILD}"
-              echo "- **UI Snapshot & Simulator Screenshots**: ${RUN_SCREENSHOTS}"
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Check Swift protocol codegen sync
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && 1 || 0 }}
+      - name: Verify the task selection rules
+        run: python3 -B -m unittest discover -s scripts/tests
+      - name: Select requested tasks or inspect changed paths
+        id: plan
+        run: python3 scripts/ci_plan.py
+      - name: Verify Swift protocol generation
+        if: steps.plan.outputs.protocol == 'true'
         run: python3 scripts/codegen_swift.py --check
 
-      - name: Show Swift & Xcode toolchain versions
-        run: |
-          swift --version
-          xcodebuild -version
-
-      - name: Run Swift Package tests
+  swift:
+    name: Swift package tests
+    needs: plan
+    if: needs.plan.outputs.swift == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/apple-setup
+        with:
+          project: 'false'
+      - name: Run selected Swift tests
         env:
-          SHION_RENDER_SNAPSHOTS_DIR: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.mode.outputs.run_screenshots == 'true' && steps.mode.outputs.snapshot_dir || '' }}
-        run: |
-          set -euo pipefail
-          if [ -n "${SHION_RENDER_SNAPSHOTS_DIR:-}" ]; then
-            mkdir -p "$SHION_RENDER_SNAPSHOTS_DIR"
-            echo "Running Swift 6 tests with @2x UI snapshot rendering -> $SHION_RENDER_SNAPSHOTS_DIR"
-            swift test --parallel
-            ls -lh "$SHION_RENDER_SNAPSHOTS_DIR"
-          else
-            echo "Running fast Swift 6 unit & localization tests (skipping @2x UI snapshot rendering)"
-            unset SHION_RENDER_SNAPSHOTS_DIR
-            swift test --parallel
-          fi
-
-      - name: Capture native window checks before packaging and mobile tests
-        if: always() && steps.mode.outputs.run_screenshots == 'true'
+          SWIFT_FILTER: ${{ needs.plan.outputs.swift_filter }}
+          CAPTURE_SCREENSHOTS: ${{ needs.plan.outputs.screenshots }}
+        run: bash scripts/test_swift.sh
+      - name: Upload Mac screenshots
+        if: always() && needs.plan.outputs.screenshots == 'true'
         uses: actions/upload-artifact@v6
         with:
           name: shion-mac-window-checks
-          path: |
-            ${{ runner.temp }}/shion-ui-screenshots/2?-live-*.png
-            ${{ runner.temp }}/shion-ui-screenshots/3?-quick-*.png
-            ${{ runner.temp }}/shion-ui-screenshots/4?-*.png
-            ${{ runner.temp }}/shion-ui-screenshots/collection-*.png
-            ${{ runner.temp }}/shion-ui-screenshots/tools-*.png
+          path: ${{ runner.temp }}/shion-ui-screenshots/*.png
           retention-days: 7
           if-no-files-found: warn
+          compression-level: 0
 
-      - name: Generate Xcode project with XcodeGen
-        run: |
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
-          fi
-          xcodegen --version
-          xcodegen generate
-
-      - name: Build Release macOS app (ShionMac Universal arm64 + x86_64)
+  mac:
+    name: Mac · Apple Silicon DMG and ZIP
+    needs: plan
+    if: needs.plan.outputs.mac == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/apple-setup
+      - name: Build Release macOS app (ShionMac arm64)
         run: |
           xcodebuild \
             -project ShionApple.xcodeproj \
@@ -175,8 +159,8 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=macOS' \
             -derivedDataPath "${{ runner.temp }}/shion-mac-derived" \
-            ARCHS="arm64 x86_64" \
-            ONLY_ACTIVE_ARCH=NO \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -194,13 +178,11 @@ jobs:
           test -s "$SHION_MAC_APP_PATH/Contents/Resources/Assets.car"
           plutil -p "$SHION_MAC_APP_PATH/Contents/Info.plist" | grep 'CFBundleIcon'
 
-
           echo "Mach-O binary architectures:"
           file "$SHION_MAC_APP_PATH/Contents/MacOS/ShionMac"
           ARCHS_LIST="$(lipo -archs "$SHION_MAC_APP_PATH/Contents/MacOS/ShionMac")"
           echo "lipo -archs: $ARCHS_LIST"
-          echo "$ARCHS_LIST" | grep -qw "arm64"
-          echo "$ARCHS_LIST" | grep -qw "x86_64"
+          test "$ARCHS_LIST" = arm64
 
           KIT_BUNDLE="$SHION_MAC_APP_PATH/Contents/Resources/ShionApple_ShionKit.bundle"
           if [ ! -d "$KIT_BUNDLE" ] && [ -d "$SHION_MAC_APP_PATH/ShionApple_ShionKit.bundle" ]; then
@@ -242,7 +224,7 @@ jobs:
           # Strip any extended attributes / Finder detritus before ad-hoc code signing
           xattr -cr "$SHION_MAC_APP_PATH"
 
-          # Ad-hoc sign so Apple Silicon (M1/M2/M3/M4) executes arm64 Mach-O without SIGKILL
+          # Sign only after the final architecture of each embedded executable is set.
           codesign --force --deep --sign - "$SHION_MAC_APP_PATH"
           codesign --verify --deep --strict --verbose=2 "$SHION_MAC_APP_PATH"
           codesign -dv --verbose=2 "$SHION_MAC_APP_PATH" 2>&1
@@ -295,6 +277,7 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT_POINT" "$RELEASE_DIR/ShionMac.dmg"
           trap 'hdiutil detach "$MOUNT_POINT" || true' EXIT
           codesign --verify --deep --strict --verbose=2 "$MOUNT_POINT/ShionMac.app"
+          bash scripts/mac_archs.sh verify "$MOUNT_POINT/ShionMac.app"
           cmp "$SHION_MAC_APP_PATH/Contents/MacOS/ShionMac" "$MOUNT_POINT/ShionMac.app/Contents/MacOS/ShionMac"
           test "$(readlink "$MOUNT_POINT/Applications")" = /Applications
           test "$(plutil -extract ShionBuildRevision raw -o - "$MOUNT_POINT/ShionMac.app/Contents/Info.plist")" = "$GITHUB_SHA"
@@ -307,6 +290,7 @@ jobs:
           # Verify extracted zip preserves valid ad-hoc signature
           ditto -x -k "${{ runner.temp }}/release-macos/ShionMac-macOS.zip" "$ZIP_VERIFY_DIR"
           codesign --verify --deep --strict --verbose=2 "$ZIP_VERIFY_DIR/ShionMac.app"
+          bash scripts/mac_archs.sh verify "$ZIP_VERIFY_DIR/ShionMac.app"
           # Exercise the actual archive after extraction on a clean runner.
           "$ZIP_VERIFY_DIR/ShionMac.app/Contents/MacOS/ShionMac" --shion-lang zh-Hans > "$RUNNER_TEMP/shion-launch.log" 2>&1 &
           APP_PID=$!
@@ -335,62 +319,131 @@ jobs:
           name: ShionMac-macOS-Release
           path: ${{ runner.temp }}/release-macos/*
           if-no-files-found: error
+          compression-level: 0
 
-      - name: Unsigned iOS Simulator app & extensions build (ShionIOS)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.mode.outputs.run_ios_build == 'true' }}
-        run: |
-          xcodebuild \
-            -project ShionApple.xcodeproj \
-            -scheme ShionIOS \
-            -configuration Debug \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "${{ runner.temp }}/shion-ios-derived" \
-            ARCHS=arm64 \
-            ONLY_ACTIVE_ARCH=YES \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build
-
-      - name: Package portable Xcode project and Swift package sources
-        if: steps.mode.outputs.run_ios_build == 'true'
+  xcode:
+    name: Xcode project and optional device archive
+    needs: plan
+    if: needs.plan.outputs.xcode == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/apple-setup
+      - name: Package portable Xcode project and verify shared schemes
         run: bash scripts/package_xcode.sh
-
-      - name: Upload Xcode project
-        if: steps.mode.outputs.run_ios_build == 'true'
-        uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v6
         with:
           name: ShionApple-Xcode
           path: ${{ runner.temp }}/shion-xcode/*
+          compression-level: 0
           if-no-files-found: error
+      - name: Archive unsigned app and extensions for iOS devices
+        if: github.event_name == 'workflow_dispatch' && inputs.archive_ios && github.ref_type == 'branch'
+        run: bash scripts/archive_ios.sh
+      - name: Upload unsigned iOS device archive for one day
+        if: github.event_name == 'workflow_dispatch' && inputs.archive_ios && github.ref_type == 'branch'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ShionIOS-Device-Archive
+          path: |
+            ${{ runner.temp }}/ios-device/ShionIOS.xcarchive.zip
+            ${{ runner.temp }}/ios-device/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
-      - name: Verify iPhone and iPad UI in Simulator
-        if: steps.mode.outputs.run_ios_build == 'true'
-        timeout-minutes: 35
+  simulator:
+    name: iOS simulator build
+    needs: plan
+    if: needs.plan.outputs.build_first == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/apple-setup
+      - name: Build app or shared test products
         env:
-          CAPTURE_SCREENSHOTS: ${{ steps.mode.outputs.run_screenshots }}
-        run: bash scripts/verify_simulators.sh
-
-      - name: Upload iPhone and iPad test results
-        if: always() && steps.mode.outputs.run_ios_build == 'true'
+          MODE: ${{ needs.plan.outputs.devices == '[]' && 'app' || 'shared' }}
+          EXPORT_APP: ${{ needs.plan.outputs.ios_build }}
+        run: bash scripts/build_simulator.sh "$MODE"
+      - name: Upload simulator app
+        if: needs.plan.outputs.ios_build == 'true'
         uses: actions/upload-artifact@v6
         with:
-          name: ShionApple-Simulator-Tests
+          name: ShionIOS-Simulator
+          path: ${{ runner.temp }}/shion-sim-app/*
+          if-no-files-found: error
+          compression-level: 0
+      - name: Share XCTest products between devices
+        if: needs.plan.outputs.devices != '[]'
+        uses: actions/upload-artifact@v6
+        with:
+          name: simulator-test-products
+          path: ${{ runner.temp }}/simulator-tests.zip
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  ui:
+    name: ${{ matrix.family }} · UI tests
+    needs: [plan, simulator]
+    # A single device compiles on its own runner, without an artifact round trip.
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.devices != '[]'
+      && (needs.simulator.result == 'success' || needs.simulator.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        family: ${{ fromJSON(needs.plan.outputs.devices) }}
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/apple-setup
+        if: needs.plan.outputs.build_first != 'true'
+      - name: Build for this device
+        if: needs.plan.outputs.build_first != 'true'
+        env:
+          EXPORT_APP: ${{ needs.plan.outputs.ios_build }}
+        run: bash scripts/build_simulator.sh local
+      - name: Upload simulator app
+        if: needs.plan.outputs.ios_build == 'true' && needs.plan.outputs.build_first != 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: ShionIOS-Simulator
+          path: ${{ runner.temp }}/shion-sim-app/*
+          if-no-files-found: error
+          compression-level: 0
+      - name: Restore shared XCTest products
+        if: needs.plan.outputs.build_first == 'true'
+        uses: actions/download-artifact@v7
+        with:
+          name: simulator-test-products
+          path: ${{ runner.temp }}
+      - name: Run requested UI tests
+        env:
+          FAMILY: ${{ matrix.family }}
+          UI_TEST: ${{ needs.plan.outputs.ui_test }}
+          CAPTURE_SCREENSHOTS: ${{ needs.plan.outputs.screenshots }}
+        run: bash scripts/verify_simulators.sh "$FAMILY"
+      - name: Upload test results for this device
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ShionApple-${{ matrix.family }}-Tests
           path: ${{ runner.temp }}/mobile-verification
           if-no-files-found: warn
 
-      - name: Upload high-DPI UI screenshots
-        if: always() && steps.mode.outputs.run_screenshots == 'true'
-        uses: actions/upload-artifact@v6
-        with:
-          name: shion-ui-screenshots
-          path: ${{ runner.temp }}/shion-ui-screenshots/*.png
-          if-no-files-found: error
-
   publish-macos:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: verify-test-and-build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [plan, swift, mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -413,7 +466,7 @@ jobs:
           body: |
             ## Shion for macOS (${{ github.ref_name }}) — 原生桌面客户端安装包
 
-            面向 **Shion Agent Protocol (`v1.0`)** 的纯原生 Swift 6 + SwiftUI 桌面客户端，支持 **macOS 26.0 (Tahoe) 及更高版本**（Universal `arm64` + `x86_64` 通用二进制，已完成 Apple Silicon Ad-hoc 代码签名，内置简体中文 `zh-Hans`、日本語 `ja`、English `en` 多语言资源包）。
+            仅支持运行 **macOS 26.0 或更高版本的 Apple Silicon Mac**（`arm64`）。安装包采用 Ad Hoc 签名，未经 Apple 公证。内置简体中文、日本語和英语。
 
             ### 下载与直接安装（无需本地编译）
             1. 下载下方 **`ShionMac.dmg`**（推荐）或 `ShionMac-macOS.zip`。

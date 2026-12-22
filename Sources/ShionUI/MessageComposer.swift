@@ -30,7 +30,7 @@ struct MessageComposer: View {
         guard let thread else { return false }
         return store.isThreadStreaming(thread.threadId, branchId: thread.activeBranchId)
     }
-    private var busy: Bool { sending || draft.resolvingRoute || draft.routeQuestion != nil }
+    private var busy: Bool { sending || draft.isSubmitting || draft.routeQuestion != nil }
     private var modelIssue: ShionModelIssue? { store.modelIssue(in: draft) }
     private var enabled: Bool {
         !busy && !draft.isUploading && !dictation.isActive && !streaming && !store.isDemoPreview && modelIssue == nil &&
@@ -71,7 +71,9 @@ struct MessageComposer: View {
             if dictation.isActive { dictationStrip }
             if draft.isUploading { ProgressView(value: draft.uploadFraction).controlSize(.small) }
             if draft.showCompareBar { comparisons }
-            if !draft.pills.isEmpty { ComposerContextPillBar(store: store, draft: draft) }
+            if draft.pills.contains(where: { !ShionInteractiveReply.matches($0) }) {
+                ComposerContextPillBar(store: store, draft: draft)
+            }
             if hasAttachments { chips }
             if quick { quickRow } else { desktopEntry }
         }
@@ -182,8 +184,10 @@ struct MessageComposer: View {
         }
     }
 
+    private var interactiveFormat: ContextAttachment? { draft.pills.first(where: ShionInteractiveReply.matches) }
+
     private var hasAttachments: Bool {
-        !draft.references.isEmpty || !draft.stagedAttachments.isEmpty || draft.choice != nil ||
+        interactiveFormat != nil || !draft.references.isEmpty || !draft.stagedAttachments.isEmpty || draft.choice != nil ||
         draft.destination != .automatic || (quick && store.startFreshQuickAsk)
     }
 
@@ -199,6 +203,18 @@ struct MessageComposer: View {
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
+                if let format = interactiveFormat {
+                    Button { draft.togglePill(format) } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "slider.horizontal.3")
+                            Text(tr("reply.interactive") + " · " + tr("desk.onlyOnce")).lineLimit(1)
+                            Image(systemName: "xmark.circle.fill")
+                        }.font(.caption).padding(.horizontal, 9).padding(.vertical, 6)
+                            .foregroundStyle(p.ink).background(p.tint, in: Capsule())
+                    }
+                    .accessibilityLabel(tr("context.remove_next") + " " + tr("reply.interactive"))
+                    .accessibilityIdentifier("shion.composer.interactive.remove")
+                }
                 if case .discussion(let location) = draft.destination {
                     chip(store.threads.first(where: { $0.threadId == location.threadId })?.title ?? tr("desk.target"), icon: "bubble.left") {
                         draft.destination = .automatic
@@ -238,8 +254,13 @@ struct MessageComposer: View {
     }
 
     private var liveMenu: some View {
-        Menu {
+        let format = interactiveFormat
+        return Menu {
             Button { importFile = true } label: { Label(tr("desk.addfile"), systemImage: "paperclip") }
+            Button { draft.togglePill(format ?? ShionInteractiveReply.attachment(language: lang)) } label: {
+                Label(tr("reply.interactive"), systemImage: format == nil ? "slider.horizontal.3" : "checkmark")
+            }
+            .accessibilityIdentifier("shion.composer.interactive")
             Button { memo = true } label: { Label(tr("memo.title"), systemImage: "waveform") }
                 .disabled(dictation.isActive).accessibilityIdentifier("shion.memo.open")
             Menu(tr("dictation.language")) {

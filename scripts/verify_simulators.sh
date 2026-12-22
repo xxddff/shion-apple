@@ -1,115 +1,82 @@
 #!/usr/bin/env bash
-# Launch the same app on an iPhone and iPad and exercise real navigation.
+# Run only the requested family, reusing the signed simulator test products.
 set -euo pipefail
 
+family="${1:?iPhone or iPad}"
+[[ "$family" == iPhone || "$family" == iPad ]]
 temp="$RUNNER_TEMP"
-ios="$temp/shion-ios-derived"
-app="$ios/Build/Products/Debug-iphonesimulator/ShionIOS.app"
-shots="$temp/shion-ui-screenshots"
-evidence="$temp/mobile-verification"
-mkdir -p "$shots" "$evidence"
-if [[ "$CAPTURE_SCREENSHOTS" == true ]]; then
-  xcrun --sdk macosx swiftc scripts/verify_frame.swift -o "$temp/verify_frame"
+products="$temp/shion-ios-derived/Build/Products"
+if [[ -f "$temp/simulator-tests.zip" ]]; then
+  ditto -x -k "$temp/simulator-tests.zip" "$products"
 fi
+runs=("$products"/*.xctestrun)
+[[ ${#runs[@]} == 1 && -s "${runs[0]}" ]]
+app="$products/Debug-iphonesimulator/ShionIOS.app"
 test -x "$app/ShionIOS"
-test -s "$app/Assets.car"
-plutil -p "$app/Info.plist" | grep CFBundleIcon
-test -d "$app/PlugIns/ShionShareExtension.appex"
-test -d "$app/PlugIns/ShionNotificationExtension.appex"
-plutil -extract UIDeviceFamily json -o - "$app/Info.plist" | python3 -c 'import json,sys; assert {1,2} <= set(json.load(sys.stdin))'
-for appex in "$app"/PlugIns/*.appex; do
-  codesign --force --sign - --timestamp=none "$appex"
-done
-codesign --force --sign - --timestamp=none "$app"
-codesign --verify --deep --strict --verbose=2 "$app"
-
-xcrun simctl list devices available -j | python3 -c '
-import sys, json, re
-devices = json.load(sys.stdin)["devices"]
-for family in ("iPhone", "iPad"):
-    eligible = []
-    for runtime, entries in devices.items():
-        match = re.search(r"\.iOS-(\d+)-(\d+)", runtime)
-        if not match or int(match[1]) < 26:
-            continue
-        for item in entries:
-            name = item["name"]
-            if not name.startswith(family) or not item.get("isAvailable"):
-                continue
-            priority = 0 if name in ("iPhone 17 Pro","iPhone 16 Pro") or "11-inch" in name else 1
-            eligible.append((-int(match[1]), -int(match[2]), priority, name, item["udid"]))
-    if not eligible:
-        sys.exit(f"No supported {family} simulator available")
-    version, minor, _, name, udid = sorted(eligible)[0]
-    print(f"{family}|{udid}|{name}|{-version}.{-minor}")
-' > "$evidence/devices.txt"
-cat "$evidence/devices.txt"
-active=""
-cleanup() {
-  if [[ -n "$active" ]]; then xcrun simctl shutdown "$active" || true; fi
-}
-trap cleanup EXIT
-while IFS='|' read -r family udid name runtime <&3; do
-  echo "Testing $name on iOS $runtime"
-  active="$udid"
-  xcrun simctl bootstatus "$udid" -b
-  xcrun simctl ui "$udid" appearance dark || true
+evidence="$temp/mobile-verification"
+shots="$evidence/screenshots"
+# Starting CoreSimulator during setup or compilation slows both on hosted Mac runners.
+python3 -B -m scripts.simulator select "$family"
+IFS='|' read -r selected udid name runtime < "$evidence/devices.txt"
+[[ "$selected" == "$family" && -n "$udid" ]]
+echo "Testing $name on iOS $runtime"
+trap 'xcrun simctl shutdown "$udid" || true' EXIT
+xcrun simctl bootstatus "$udid" -b
+xcrun simctl ui "$udid" appearance dark || true
+if [[ "${CAPTURE_SCREENSHOTS:-false}" == true ]]; then
+  mkdir -p "$shots"
+  xcrun --sdk macosx swiftc scripts/verify_frame.swift -o "$temp/verify_frame"
   xcrun simctl status_bar "$udid" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState charged --batteryLevel 100 || true
   xcrun simctl install "$udid" "$app"
-  if [[ "$CAPTURE_SCREENSHOTS" == true ]]; then
-    for lang in en zh-Hans ja; do
-      xcrun simctl terminate "$udid" org.shion.ios 2>/dev/null || true
-      case "$lang" in
-        en) locale=en_US; image=07-ios-simulator-live ;;
-        zh-Hans) locale=zh_Hans_CN; image=14-ios-simulator-live-zh-Hans ;;
-        ja) locale=ja_JP; image=21-ios-simulator-live-ja ;;
-      esac
-      if [[ "$family" == iPad ]]; then image="ipad-live-$lang"; fi
-      SIMCTL_CHILD_SHION_DEMO_PREVIEW=1 SIMCTL_CHILD_SHION_LANG="$lang" \
-        xcrun simctl launch "$udid" org.shion.ios --shion-demo-preview --shion-lang "$lang" -AppleLanguages "($lang)" -AppleLocale "$locale"
-      frame="$temp/$image.png"
-      for attempt in {1..20}; do
-        sleep 2
+  for lang in en zh-Hans ja; do
+    xcrun simctl terminate "$udid" org.shion.ios 2>/dev/null || true
+    case "$lang" in
+      en) locale=en_US; image=07-ios-simulator-live ;;
+      zh-Hans) locale=zh_Hans_CN; image=14-ios-simulator-live-zh-Hans ;;
+      ja) locale=ja_JP; image=21-ios-simulator-live-ja ;;
+    esac
+    if [[ "$family" == iPad ]]; then image="ipad-live-$lang"; fi
+    SIMCTL_CHILD_SHION_DEMO_PREVIEW=1 SIMCTL_CHILD_SHION_LANG="$lang" \
+      xcrun simctl launch "$udid" org.shion.ios --shion-demo-preview --shion-lang "$lang" -AppleLanguages "($lang)" -AppleLocale "$locale"
+    frame="$temp/$image.png"
+    for _ in {1..20}; do
+      sleep 2
+      xcrun simctl io "$udid" screenshot --type=png "$frame"
+      if "$temp/verify_frame" "$frame"; then
+        # Let the first layout and text attachments settle.
+        sleep 1
         xcrun simctl io "$udid" screenshot --type=png "$frame"
         if "$temp/verify_frame" "$frame"; then
-          # Let the first layout and text attachments settle.
-          sleep 1
-          xcrun simctl io "$udid" screenshot --type=png "$frame"
-          if "$temp/verify_frame" "$frame"; then
-            cp "$frame" "$shots/$image.png"
-            break
-          fi
+          cp "$frame" "$shots/$image.png"
+          break
         fi
-      done
-      test -s "$shots/$image.png"
+      fi
     done
-  fi
+    test -s "$shots/$image.png"
+  done
   xcrun simctl terminate "$udid" org.shion.ios 2>/dev/null || true
-  # The device target remains unsigned for development. Sign the simulator
-  # test runner locally; no Apple account, device profile or signing secret.
-  xcodebuild -project ShionApple.xcodeproj -scheme ShionIOS \
-    -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$udid" \
-    -derivedDataPath "$ios" -resultBundlePath "$evidence/$family.xcresult" \
-    -parallel-testing-enabled NO -only-testing:ShionIOSUITests \
-    ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
-    test </dev/null | tee "$evidence/$family.log" | tail -n 55
-  grep -q 'testDiscussionContextAndSettings.*passed' "$evidence/$family.log"
-  grep -q 'testFreshInstallOpensSetupAndRejectsAnInsecureOrigin.*passed' "$evidence/$family.log"
-  grep -q 'testProviderModelAndThinkingSelection.*passed' "$evidence/$family.log"
-  grep -q 'testSelectingAnOptionAndReadingStayInOneDiscussion.*passed' "$evidence/$family.log"
-  xcrun simctl shutdown "$udid"
-  active=""
-done 3< "$evidence/devices.txt"
-for family in iPhone iPad; do
-  test -s "$evidence/$family.log"
-  test -d "$evidence/$family.xcresult"
-  grep -Fq '** TEST SUCCEEDED **' "$evidence/$family.log"
-  xcrun xcresulttool get test-results summary --path "$evidence/$family.xcresult" > "$evidence/$family.json"
-  python3 - "$evidence/$family.json" <<'PY_RESULT'
-import json,sys
-report=json.load(open(sys.argv[1]))
-assert report["result"] == "Passed", report
-assert report["passedTests"] >= 4 and report["failedTests"] == 0 and not report.get("skippedTests"), report
-print("Verified", sys.argv[1], report["passedTests"], "test(s) passed.")
-PY_RESULT
-done
+fi
+
+target=ShionIOSUITests
+if [[ -n "${UI_TEST:-}" ]]; then
+  [[ "$UI_TEST" =~ ^test[[:alnum:]_]+$ ]]
+  target="$target/ShionIOSUITests/$UI_TEST"
+fi
+result="$evidence/$family"
+status=0
+xcodebuild test-without-building -xctestrun "${runs[0]}" \
+  -destination "platform=iOS Simulator,id=$udid" -resultBundlePath "$result.xcresult" \
+  -parallel-testing-enabled NO "-only-testing:$target" \
+  | tee "$result.log" | tail -n 55 || status=$?
+if [[ "${CAPTURE_SCREENSHOTS:-false}" == true && -d "$result.xcresult" ]]; then
+  # Include the exact tested interaction, even if a later assertion fails.
+  xcrun xcresulttool export attachments --path "$result.xcresult" --output-path "$evidence/attachments"
+fi
+if ((status)); then
+  grep -m 5 ' error: ' "$result.log" || true
+  exit "$status"
+fi
+# Check the structured report in addition to the exit status.
+xcrun xcresulttool get test-results summary --path "$result.xcresult" > "$result.json"
+xcrun xcresulttool get test-results tests --path "$result.xcresult" > "$result-tests.json"
+python3 -B -m scripts.simulator check "$family"

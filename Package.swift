@@ -1,4 +1,4 @@
-// swift-tools-version: 6.2
+// swift-tools-version: 6.4
 import PackageDescription
 
 let package = Package(
@@ -14,6 +14,7 @@ let package = Package(
         .library(name: "ShionUI", targets: ["ShionUI"])
     ],
     dependencies: [
+        .package(url: "https://github.com/thesysdev/openui.git", exact: "1.3.1"),
         .package(url: "https://github.com/square/Valet.git", from: "5.1.1"),
         .package(url: "https://github.com/tus/TUSKit.git", from: "3.7.0"),
         .package(url: "https://github.com/gonzalezreal/textual.git", from: "0.5.0"),
@@ -42,6 +43,9 @@ let package = Package(
             dependencies: [
                 "ShionProtocol",
                 "ShionKit",
+                .product(name: "OpenUI", package: "openui"),
+                .product(name: "OpenUILang", package: "openui"),
+                .product(name: "OpenUIIntelligentUI", package: "openui"),
                 .product(name: "Textual", package: "textual"),
                 .product(name: "SwiftUIMath", package: "swiftui-math")
             ],
@@ -55,7 +59,12 @@ let package = Package(
         ),
         .testTarget(
             name: "ShionUITests",
-            dependencies: ["ShionProtocol", "ShionKit", "ShionUI"],
+            dependencies: [
+                "ShionProtocol", "ShionKit", "ShionUI",
+                .product(name: "OpenUI", package: "openui"),
+                .product(name: "OpenUILang", package: "openui"),
+                .product(name: "OpenUIIntelligentUI", package: "openui")
+            ],
             path: "Tests/ShionUITests"
         )
     ]

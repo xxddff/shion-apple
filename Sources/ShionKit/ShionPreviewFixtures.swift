@@ -8,7 +8,7 @@ private let previewCodex = ModelSlotId(rawValue: "pi/openai-codex/gpt-6.3-astra"
 
 extension ShionStore {
     /// Offline sample store for SwiftUI Previews, Simulator demo, and CI snapshots.
-    public static func previewStore(language: ShionLanguage = .en) -> ShionStore {
+    public static func previewStore(language: ShionLanguage = .en, interactive: Bool = false) -> ShionStore {
         let now = "2026-12-19T09:30:00Z"
         let fixedDate = ShionTimestamp.date(from: now) ?? Date(timeIntervalSince1970: 1_797_672_600)
         let store = ShionStore(
@@ -25,8 +25,9 @@ extension ShionStore {
         store.turnsByBranch[ShionBranchKey(threadId: "thr-scratch-1", branchId: "main")] = [f.scratchTurn]
         store.setContextPills(f.contextPills)
         store.installStudyPreview(language.resolved(), time: now)
-        store.selectedThreadId = "thr-study"
-        store.activeScratchThreadId = "thr-scratch-1"
+        if interactive { store.installInteractivePreview(language.resolved(), time: now) }
+        store.selectedThreadId = interactive ? "thr-interactive" : "thr-study"
+        store.activeScratchThreadId = interactive ? "thr-interactive" : "thr-scratch-1"
         return store
     }
 }

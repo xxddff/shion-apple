@@ -3,6 +3,66 @@ import UIKit
 
 final class ShionIOSUITests: XCTestCase {
     @MainActor
+    func testInteractiveReplyChangesLocallyAndOnlyDraftsFollowUp() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--shion-openui-preview", "--shion-lang", "zh-Hans"]
+        app.launch()
+        defer { app.terminate() }
+        func button(_ label: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
+        }
+        func shot(_ name: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        let bars = button("柱状图")
+        XCTAssertTrue(bars.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["讲义共 58 份"].waitForExistence(timeout: 5), app.debugDescription)
+        shot("OpenUI-Table")
+        // The adjustable track and its static caption share a label.
+        let slider = app.otherElements.matching(NSPredicate(format: "label == %@", "到场人数")).firstMatch
+        XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
+        // Resolve the track once. Re-querying its value-changing accessibility
+        // element during the gesture can lose the touch on a busy simulator.
+        let track = slider.frame
+        XCTAssertTrue(slider.isHittable && track.width > 100, app.debugDescription)
+        let center = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: track.midX, dy: track.midY))
+        let start = center.withOffset(CGVector(dx: 0.19 * track.width, dy: 0))
+        // Drag from the 55 thumb to the middle of 20...70, which selects 45.
+        start.press(forDuration: 0.2, thenDragTo: center)
+        let handouts = app.staticTexts["讲义共 48 份"].firstMatch
+        XCTAssertTrue(handouts.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["45"].firstMatch.exists, app.debugDescription)
+        bars.tap()
+        XCTAssertTrue(bars.isSelected, app.debugDescription)
+        XCTAssertTrue(handouts.exists)
+        shot("OpenUI-Chart")
+        let ask = button("按这个人数追问")
+        if !ask.isHittable { app.swipeUp() }
+        XCTAssertTrue(ask.isHittable, app.debugDescription)
+        ask.tap()
+        let draft = app.descendants(matching: .any).matching(identifier: "shion.discussion.input").firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        XCTAssertTrue((draft.value as? String)?.contains("45 人") == true, app.debugDescription)
+        XCTAssertTrue(bars.exists)
+        shot("OpenUI-Draft")
+
+        app.buttons["shion.composer.more"].firstMatch.tap()
+        let format = app.buttons["shion.composer.interactive"].firstMatch
+        XCTAssertTrue(format.waitForExistence(timeout: 5), app.debugDescription)
+        format.tap()
+        let remove = app.buttons["shion.composer.interactive.remove"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), app.debugDescription)
+        remove.tap()
+        XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
+        XCTAssertTrue((draft.value as? String)?.contains("45 人") == true)
+    }
+
+    @MainActor
     func testFreshInstallOpensSetupAndRejectsAnInsecureOrigin() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -15,11 +75,40 @@ final class ShionIOSUITests: XCTestCase {
         XCTAssertTrue(status.waitForExistence(timeout: 20), "Expected " + platform + " in device metadata")
         let field = app.textFields["shion.settings.address"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(field.placeholderValue, "Enter server address")
+        XCTAssertFalse(app.links["https://shion.example.com"].exists)
         field.tap()
         field.typeText("http://shion.invalid")
         XCTAssertTrue(app.staticTexts["shion.settings.invalid"].waitForExistence(timeout: 8))
         let setup = XCTAttachment(screenshot: app.screenshot())
         setup.name = "First launch and URL validation"
+        setup.lifetime = .keepAlways
+        add(setup)
+        app.terminate()
+    }
+
+    @MainActor
+    func testEnteredServerShowsItsWebSocketPreviewWithoutALink() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--shion-lang", "zh-Hans"]
+        app.launch()
+        let field = app.textFields["shion.settings.address"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(field.placeholderValue, "输入服务器地址")
+        let endpoint = app.descendants(matching: .any).matching(identifier: "shion.settings.websocket").firstMatch
+        XCTAssertFalse(endpoint.exists)
+        field.tap()
+        let address = "https://lab.invalid:8443"
+        field.typeText(address)
+        XCTAssertEqual(field.value as? String, address)
+        XCTAssertTrue(endpoint.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(endpoint.value as? String, "wss://lab.invalid:8443/api/v1/ws")
+        XCTAssertFalse(app.links["https://shion.example.com"].exists)
+        XCTAssertFalse(app.links[address].exists)
+        XCTAssertFalse(app.links["wss://lab.invalid:8443/api/v1/ws"].exists)
+        let setup = XCTAttachment(screenshot: app.screenshot())
+        setup.name = "Server address and WebSocket preview"
         setup.lifetime = .keepAlways
         add(setup)
         app.terminate()

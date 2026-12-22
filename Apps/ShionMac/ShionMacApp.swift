@@ -47,8 +47,9 @@ struct ShionMacApp: App {
         if let lang = ShionLanguage.detectLaunchOverride(arguments: info.arguments, environment: info.environment) {
             ShionLocaleManager.shared.selectedLanguage = lang
         }
-        let demo = info.arguments.contains("--shion-demo-preview") || info.environment["SHION_DEMO_PREVIEW"] == "1"
-        let sharedStore = demo ? ShionStore.previewStore(language: ShionLocaleManager.shared.resolvedLanguage) : ShionStore(keychainStore: ShionKeychainStore())
+        let interactive = info.arguments.contains("--shion-openui-preview")
+        let demo = interactive || info.arguments.contains("--shion-demo-preview") || info.environment["SHION_DEMO_PREVIEW"] == "1"
+        let sharedStore = demo ? ShionStore.previewStore(language: ShionLocaleManager.shared.resolvedLanguage, interactive: interactive) : ShionStore(keychainStore: ShionKeychainStore())
         if !demo { sharedStore.requiresLiveConnection = true }
 
         let panelCtrl = QuickAskPanelController(store: sharedStore) { tid in sharedStore.focusThread(tid); NSApp.activate(ignoringOtherApps: true) }

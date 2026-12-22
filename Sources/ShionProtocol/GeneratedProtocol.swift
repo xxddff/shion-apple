@@ -1875,9 +1875,11 @@ public struct ServerWelcomePayload: Codable, Sendable, Equatable {
     public let insightCount: Int?
     public let libraryFileCount: Int?
     public let modelCatalog: ModelCatalog
+    /// Only an explicit false allows automatic submissions to skip discussion resolution.
+    public let autoRouting: Bool?
     public let extensions: [LoadedExtensionCapability]?
 
-    public init(presence: ShionPresenceState, pendingCardCount: Int, activeWatchCount: Int, recentUndoableCount: Int? = nil, insightCount: Int? = nil, libraryFileCount: Int? = nil, modelCatalog: ModelCatalog, extensions: [LoadedExtensionCapability]? = nil) {
+    public init(presence: ShionPresenceState, pendingCardCount: Int, activeWatchCount: Int, recentUndoableCount: Int? = nil, insightCount: Int? = nil, libraryFileCount: Int? = nil, modelCatalog: ModelCatalog, autoRouting: Bool? = nil, extensions: [LoadedExtensionCapability]? = nil) {
         self.presence = presence
         self.pendingCardCount = pendingCardCount
         self.activeWatchCount = activeWatchCount
@@ -1885,6 +1887,7 @@ public struct ServerWelcomePayload: Codable, Sendable, Equatable {
         self.insightCount = insightCount
         self.libraryFileCount = libraryFileCount
         self.modelCatalog = modelCatalog
+        self.autoRouting = autoRouting
         self.extensions = extensions
     }
 
@@ -1896,6 +1899,7 @@ public struct ServerWelcomePayload: Codable, Sendable, Equatable {
         case insightCount = "insight_count"
         case libraryFileCount = "library_file_count"
         case modelCatalog = "model_catalog"
+        case autoRouting = "auto_routing"
         case extensions = "extensions"
     }
 }
@@ -2450,30 +2454,55 @@ public struct ReferenceDocument: Codable, Sendable, Equatable {
     }
 }
 
+/// A complete OpenUI Lang program bound to one text span. Keep the text as the readable alternative.
+public struct ShionInteractiveView: Codable, Sendable, Equatable {
+    public let viewId: String
+    public let version: Int
+    public let source: String
+
+    public init(viewId: String, version: Int, source: String) {
+        self.viewId = viewId
+        self.version = version
+        self.source = source
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case viewId = "view_id"
+        case version = "version"
+        case source = "source"
+    }
+}
+
 /// One public span in reading order. Render the original validated component in place.
 public enum ThreadAnswerPart: Codable, Sendable, Equatable {
-    case text(String)
+    case text(String, openui: ShionInteractiveView? = nil)
     case block(ShionUIBlock)
-    private enum Keys: String, CodingKey { case kind, text, block }
+    private enum Keys: String, CodingKey { case kind, text, block, openui }
     private enum Tag: String, Codable { case text, block }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
-        guard c.allKeys.count == 2 else {
-            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Expected exactly one payload"))
-        }
         switch try c.decode(Tag.self, forKey: .kind) {
-        case .text: self = .text(try c.decode(String.self, forKey: .text))
-        case .block: self = .block(try c.decode(ShionUIBlock.self, forKey: .block))
+        case .text:
+            guard c.allKeys.allSatisfy({ [.kind, .text, .openui].contains($0) }) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unexpected payload for tag"))
+            }
+            self = .text(try c.decode(String.self, forKey: .text), openui: try? c.decode(ShionInteractiveView.self, forKey: .openui))
+        case .block:
+            guard c.allKeys.allSatisfy({ [.kind, .block].contains($0) }) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unexpected payload for tag"))
+            }
+            self = .block(try c.decode(ShionUIBlock.self, forKey: .block))
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
         switch self {
-        case .text(let value):
+        case .text(let value, let openui):
             try c.encode(Tag.text, forKey: .kind)
             try c.encode(value, forKey: .text)
+            try c.encodeIfPresent(openui, forKey: .openui)
         case .block(let value):
             try c.encode(Tag.block, forKey: .kind)
             try c.encode(value, forKey: .block)

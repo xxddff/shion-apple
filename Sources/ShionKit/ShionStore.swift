@@ -21,6 +21,7 @@ public struct ShionModelStreamResponse: Identifiable, Sendable, Equatable {
     public var entryId: String?, text: String, thinkingText: String
     public var toolActivities: [ShionToolActivity], recalledFactsCount: Int?
     public internal(set) var answerParts: [ThreadAnswerPart]
+    public internal(set) var wasInterrupted = false
     var trailingText = ""
     public var mcpAppUi: McpAppResourceDescriptor?, isStreaming: Bool
 
@@ -77,6 +78,8 @@ public final class ShionStore {
     public private(set) var presenceStatusLine: String?
     public private(set) var focusUntil: String?
     public internal(set) var catalog: ModelCatalog?
+    // Older gateways do not advertise a policy. Keep resolving on those connections.
+    private(set) var autoRoutingEnabled = true
     public internal(set) var refreshingModels = false
     public internal(set) var catalogFailed = false
     public private(set) var lastError: ServerErrorPayload?
@@ -151,6 +154,7 @@ public final class ShionStore {
     @ObservationIgnored private var connectionAttempt: UInt64 = 0
     @ObservationIgnored private var retryConnectionTask: Task<Void, Never>?
     public private(set) var endpointGeneration: UInt64 = 0
+    @ObservationIgnored public let interactiveEdits = ShionInteractiveEdits()
     @ObservationIgnored private var drafts: [ShionBranchKey: ShionComposerDraft] = [:]
 
     public init(endpointConfig: ShionEndpointConfig? = nil, keychainStore: ShionKeychainStore = ShionKeychainStore(), clientMetadata: ShionClientMetadata? = nil, reconnectPolicy: ShionReconnectPolicy = ShionReconnectPolicy(), webSocketTransport: any ShionWebSocketTransport = URLSessionWebSocketTransport(), httpExecutor: any ShionHTTPExecuting = URLSessionHTTPExecutor(), tusUploader: any ShionTUSUploading = TUSKitFileUploader(), scratchAutoHideInterval: TimeInterval = 12 * 3600, clock: @escaping @Sendable () -> Date = { Date() }) {
@@ -248,6 +252,13 @@ public final class ShionStore {
         return (t.branches?.isEmpty == false) ? t.branches! : [ThreadBranchInfo(branchId: t.activeBranchId, label: "main", headEntryId: "head")]
     }
 
+    private func applyWelcome(_ welcome: ServerWelcomePayload) {
+        presence = welcome.presence
+        catalog = welcome.modelCatalog
+        autoRoutingEnabled = welcome.autoRouting ?? true
+        if let exts = welcome.extensions { extensions = exts }
+    }
+
     public func applyBootstrap(_ s: BootstrapSnapshotResponse) {
         if requiresLiveConnection {
             for incoming in s.threads {
@@ -261,8 +272,7 @@ public final class ShionStore {
                 }
             }
         }
-        presence = s.welcome.presence; catalog = s.welcome.modelCatalog
-        if let exts = s.welcome.extensions { extensions = exts }
+        applyWelcome(s.welcome)
         allThreads = s.threads.filter { !($0.archived ?? false) }.sorted { $0.updatedAt > $1.updatedAt }
         for thread in allThreads { syncModelIfIdle(thread) }
         insights = s.insights.sorted { ($0.pinned ?? false) != ($1.pinned ?? false) ? ($0.pinned ?? false) : $0.updatedAt > $1.updatedAt }
@@ -302,8 +312,7 @@ public final class ShionStore {
         switch envelope.type {
         case .serverWelcome:
             guard let p = try? envelope.payload.decodeModel(ServerWelcomePayload.self) else { return }
-            presence = p.presence; catalog = p.modelCatalog
-            if let exts = p.extensions { extensions = exts }
+            applyWelcome(p)
         case .serverPresence:
             guard let p = try? envelope.payload.decodeModel(ServerPresencePayload.self) else { return }
             presence = p.presence; presenceStatusLine = p.statusLine; focusUntil = p.focusUntil
@@ -430,11 +439,13 @@ public final class ShionStore {
 
     private func resetServerState() {
         endpointGeneration &+= 1
+        interactiveEdits.clear()
         drafts.removeAll()
         loadingHistoryBranches.removeAll()
         dirtyBranches.removeAll()
         activeConsentRequest = nil; pendingConsentQueue = []; activeCitationTarget = nil; selectedExtensionPanelId = nil
         presence = .idle; presenceStatusLine = nil; focusUntil = nil
+        autoRoutingEnabled = true
         availableContextPills = []; emittedEnvelopes = []
         startFreshQuickAsk = false; quickDraft = ShionComposerDraft()
         composingNewDiscussion = false; pendingNewSource = nil; previousQuickThreadId = nil
@@ -885,7 +896,10 @@ public final class ShionStore {
         for (k, var turns) in turnsByBranch where k.threadId == threadId {
             for i in turns.indices where !turns[i].isComplete {
                 turns[i].isComplete = true
-                for (m, var r) in turns[i].responsesByModel { r.isStreaming = false; turns[i].responsesByModel[m] = r }
+                for (m, var r) in turns[i].responsesByModel where r.isStreaming {
+                    r.interrupt()
+                    turns[i].responsesByModel[m] = r
+                }
             }
             turnsByBranch[k] = turns
         }
@@ -1199,11 +1213,11 @@ public final class ShionStore {
         case .contextUpdated: break
         case .compactionUpdated: return
         case .turnFailed:
-            r.isStreaming = false
-            for i in r.toolActivities.indices { r.toolActivities[i].isRunning = false }
+            r.interrupt()
             if r.text.isEmpty { r.appendProse(ShionL10n.string("context.interrupted")) }
         case .turnComplete:
             if let text = p.delta, !text.isEmpty { r.text = text }
+            r.wasInterrupted = false
             r.isStreaming = false
         }
         turn.responsesByModel[p.modelId] = r

@@ -9,7 +9,7 @@ options:
   deploymentTarget:
     macOS: "26.0"
     iOS: "26.0"
-  xcodeVersion: "26.0"
+  xcodeVersion: "27.0"
   createIntermediateGroups: true
 
 settings:
@@ -54,6 +54,7 @@ targets:
           - "**/.DS_Store"
     settings:
       base:
+        ARCHS: arm64
         INFOPLIST_FILE: Apps/ShionMac/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: org.shion.mac
         PRODUCT_NAME: ShionMac
@@ -74,6 +75,13 @@ targets:
         product: KeyboardShortcuts
       - package: Sparkle
         product: Sparkle
+    postBuildScripts:
+      - name: Keep only arm64 in embedded Mac frameworks
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - "$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/Sparkle.framework"
+        script: |
+          bash "$SRCROOT/scripts/mac_archs.sh" prepare "$TARGET_BUILD_DIR/$WRAPPER_NAME"
 
   ShionIOS:
     type: application
@@ -180,6 +188,9 @@ schemes:
     build:
       targets:
         ShionMac: all
+    run:
+      commandLineArguments:
+        "--shion-openui-preview": false
   ShionIOS:
     build:
       targets:
@@ -187,6 +198,9 @@ schemes:
         ShionShareExtension: all
         ShionNotificationExtension: all
         ShionIOSUITests: [test]
+    run:
+      commandLineArguments:
+        "--shion-openui-preview": false
     test:
       targets:
         - ShionIOSUITests
