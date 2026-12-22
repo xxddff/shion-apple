@@ -67,7 +67,7 @@ struct GraphReviewTray: View {
                 }
                 ForEach(requests.filter { $0.isRelated(to: focus) }.sorted { $0.line < $1.line }.prefix(4), id: \.changeId) { item in
                     Button { open(GraphReviewSelection(recordID: nil, fileID: nil, changeID: item.changeId)) } label: {
-                        GraphChangeRow(item: item)
+                        GraphChangeRow(item: item, changes: changes)
                             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             .background(palette.paper, in: RoundedRectangle(cornerRadius: 12))
                     }.buttonStyle(.plain)
@@ -110,6 +110,28 @@ struct GraphReviewDesk: View {
     @State private var filter = 0
 
     private func tr(_ key: String) -> String { ShionL10n.string("graph.review." + key, language: lang) }
+    private var focusedChanges: [GraphChange]? {
+        guard let ids = selection.focusIDs, !ids.isEmpty, let all = store.graphRelations?.maintenance?.changes else { return nil }
+        let scope = Set(ids)
+        let items = all.filter { scope.contains($0.changeId) }
+        return items.count == scope.count ? items : nil
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if filter == 0, let items = focusedChanges {
+            let accepted = items.filter { $0.state == .accepted }.count
+            VStack(alignment: .leading, spacing: 10) {
+                Label(tr("finished"), systemImage: "checkmark.circle").font(.headline)
+                    .accessibilityIdentifier("shion.review.empty")
+                Text(ShionL10n.format("graph.review.outcome", accepted, items.count - accepted, language: lang))
+                    .foregroundStyle(.secondary)
+                Button(tr("showGraph")) { dismiss() }
+                    .buttonStyle(.borderedProminent).accessibilityIdentifier("shion.review.graph")
+            }.padding(.vertical, 8)
+        } else {
+            Text(tr("empty")).foregroundStyle(.secondary).accessibilityIdentifier("shion.review.empty")
+        }
+    }
     private var rows: [GraphRelation] {
         guard selection.focusIDs == nil else { return [] }
         let records = store.graphRelations?.records ?? []
@@ -153,14 +175,13 @@ struct GraphReviewDesk: View {
                         Text(tr("history")).tag(2)
                     }.pickerStyle(.segmented).padding(.horizontal)
                     List {
-                        if rows.isEmpty && changes.isEmpty {
-                            Text(tr("empty")).foregroundStyle(.secondary)
-                                .accessibilityIdentifier("shion.review.empty")
-                        }
+                        if rows.isEmpty && changes.isEmpty { emptyState }
                         if !changes.isEmpty {
                             Section(ShionL10n.string("graph.change.fromChat", language: lang)) {
                                 ForEach(changes, id: \.changeId) { change in
-                                    NavigationLink(value: "change/" + change.changeId) { GraphChangeRow(item: change) }
+                                    NavigationLink(value: "change/" + change.changeId) {
+                                        GraphChangeRow(item: change, changes: store.graphRelations?.maintenance?.changes ?? [])
+                                    }
                                         .accessibilityIdentifier("shion.change.open." + change.action.rawValue)
                                 }
                             }
@@ -178,6 +199,7 @@ struct GraphReviewDesk: View {
                                     }
                                 }.padding(.vertical, 4)
                             }
+                            .accessibilityIdentifier("shion.review.file." + row.fileId + "." + String(row.line))
                         }
                     }
                 }

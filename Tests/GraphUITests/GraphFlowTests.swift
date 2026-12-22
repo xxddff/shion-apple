@@ -41,6 +41,18 @@ final class GraphFlowTests: XCTestCase {
 
         func press(_ item: XCUIElement) {
             #if os(macOS)
+            // AppKit exposes off-screen form fields to accessibility. Clicking
+            // their reported position can hit the fixed footer of the sheet.
+            if !item.identifier.isEmpty {
+                let viewport = app.scrollViews.containing(.any, identifier: item.identifier).firstMatch
+                if viewport.exists {
+                    for _ in 0..<4 {
+                        let bounds = viewport.frame.insetBy(dx: 0, dy: 8)
+                        if bounds.contains(CGPoint(x: bounds.midX, y: item.frame.midY)) { break }
+                        viewport.scroll(byDeltaX: 0, deltaY: bounds.midY - item.frame.midY)
+                    }
+                }
+            }
             item.click()
             #else
             item.tap()
@@ -122,6 +134,7 @@ final class GraphFlowTests: XCTestCase {
         open("correct", quote: "正确的是两周")
         submit()
         find("shion.review.empty")
+        capture("08-complete")
         selectTab("已确认")
         for action in ["create_object", "link", "merge", "correct"] {
             find("shion.change.open." + action)
@@ -134,6 +147,22 @@ final class GraphFlowTests: XCTestCase {
         find("shion.graph.entity.lab:lin")
         XCTAssertFalse(element("shion.graph.entity.lab:assistant1").exists)
         capture("11-experiment")
+        // The global review desk also has one automatically extracted file
+        // claim. It must remain pending when this answer's proposals are done.
+        press(find("shion.graph.reviewDesk"))
+        let revision = find("shion.review.file.lib_graph_version.1")
+        capture("12-file-pending")
+        press(revision)
+        let quote = find("shion.graph.quote")
+        XCTAssertTrue([quote.label, quote.value as? String ?? ""].contains { $0.contains("《方法稿V2》修订自《方法稿V1》") })
+        let approve = find("shion.graph.confirm")
+        XCTAssertTrue(approve.isEnabled)
+        capture("13-file-evidence")
+        press(approve)
+        find("shion.review.empty")
+        press(find("shion.review.close"))
+        find("shion.graph.reviewDesk")
+        capture("14-reviewed")
         press(find("shion.graph.close"))
         find("shion.answer.graphChanges")
     }

@@ -263,7 +263,7 @@ final class NativeWindowTests: XCTestCase {
             let change = item.change
             let selection = GraphReviewSelection(recordID: nil, fileID: nil, changeID: change.changeId)
             try await windowCapture(GraphReviewDesk(store: store, selection: selection),
-                                    size: CGSize(width: 535, height: 675), name: "graph-chat-\(change.action.rawValue)") { _ in
+                                    size: CGSize(width: 535, height: 735), name: "graph-chat-\(change.action.rawValue)") { _ in
                 let reads = await http.reads
                 XCTAssertTrue(reads.contains(change.changeId))
             }

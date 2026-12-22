@@ -21,10 +21,17 @@ extension GraphChange {
     }
 
     var transition: String { before.isEmpty ? after : before + "  ⇒  " + after }
+
+    func dependencyHint(in changes: [GraphChange], language: ShionLanguage) -> String {
+        let names = requires.compactMap { id in changes.first(where: { $0.changeId == id })?.after }
+        guard names.count == requires.count else { return ShionL10n.string("graph.change.wait", language: language) }
+        return ShionL10n.format("graph.change.depends", names.joined(separator: " / "), language: language)
+    }
 }
 
 struct GraphChangeRow: View {
     let item: GraphChange
+    let changes: [GraphChange]
     @Environment(\.shionLanguage) private var lang
 
     var body: some View {
@@ -36,8 +43,8 @@ struct GraphChangeRow: View {
             }.font(.caption.weight(.medium)).foregroundStyle(.secondary)
             Text(verbatim: item.transition).font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
             if !item.requires.isEmpty && item.state == .pending {
-                Label(ShionL10n.string("graph.change.wait", language: lang), systemImage: "lock")
-                    .font(.caption).foregroundStyle(.secondary)
+                Label(item.dependencyHint(in: changes, language: lang), systemImage: "lock")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .multilineTextAlignment(.leading)
@@ -170,13 +177,10 @@ struct GraphChangeEditor: View {
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("shion.change.approve")
                 } else {
-                    Label(tr("wait"), systemImage: "lock")
+                    Label(c.dependencyHint(in: store.graphRelations?.maintenance?.changes ?? [], language: lang),
+                          systemImage: "lock")
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("shion.change.dependency")
-                    ForEach(c.requires, id: \.self) { id in
-                        if let prior = store.graphRelations?.maintenance?.changes.first(where: { $0.changeId == id }) {
-                            Text(verbatim: prior.after).font(.callout)
-                        }
-                    }
                 }
                 Button(tr("dismiss")) { submit(.dismiss) }.accessibilityIdentifier("shion.change.dismiss")
             case .accepted:

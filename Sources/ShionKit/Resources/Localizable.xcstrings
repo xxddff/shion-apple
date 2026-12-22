@@ -13433,6 +13433,121 @@
         }
       }
     },
+    "graph.change.depends": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First confirm “{0}”."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先确认「{0}」。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先に「{0}」を確認してください。"
+          }
+        }
+      }
+    },
+    "graph.review.finished": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No suggestions left to review in this answer"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本轮提议已核对完毕"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この回答の提案をすべて確認しました"
+          }
+        }
+      }
+    },
+    "graph.review.outcome": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirmed · {0}     History · {1}"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已确认 {0} 条 · 历史记录 {1} 条"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認済み {0} 件 · 履歴 {1} 件"
+          }
+        }
+      }
+    },
+    "graph.review.showGraph": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View graph"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看关系网"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "関係図を見る"
+          }
+        }
+      }
+    },
+    "graph.pendingHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirmed objects and connections will appear here."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认后，相关对象和连线会出现在这里。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認した項目とつながりがここに表示されます。"
+          }
+        }
+      }
+    },
     "graph.change.scopeChanged": {
       "extractionState": "manual",
       "localizations": {
@@ -13715,19 +13830,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Confirm the following new objects first."
+            "value": "Confirm the required new objects first."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请先确认以下新对象。"
+            "value": "请先确认相关的新对象。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "以下の新しい項目を先に確認してください。"
+            "value": "関連する新しい項目を先に確認してください。"
           }
         }
       }

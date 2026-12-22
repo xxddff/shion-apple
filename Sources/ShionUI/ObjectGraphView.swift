@@ -293,7 +293,11 @@ private struct GraphExplorer: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 if edges.isEmpty {
-                    Text(tr("graph.empty")).foregroundStyle(.secondary).padding(.vertical, 12)
+                    let pending = store.graphRelations?.maintenance?.changes.contains {
+                        $0.state == .pending && $0.isRelated(to: current.id)
+                    } == true
+                    Text(tr(pending ? "graph.pendingHint" : "graph.empty"))
+                        .foregroundStyle(.secondary).padding(.vertical, 12)
                 }
                 ForEach(edges.prefix(limit)) { edge in
                     if let neighbor = graph.nodes[edge.other(than: current.id)] {
