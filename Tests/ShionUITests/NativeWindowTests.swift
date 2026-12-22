@@ -49,13 +49,14 @@ final class NativeWindowTests: XCTestCase {
         return nil
     }
 
-    private func windowCapture<V: View>(_ root: V, size: NSSize, name: String, inspect: (NSView) async throws -> Void) async throws {
+    private func windowCapture<V: View>(_ root: V, size: NSSize, name: String, scheme: ColorScheme = .light,
+                                        inspect: (NSView) async throws -> Void) async throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .aqua)
+        window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         let host = NSHostingView(rootView: root.environment(\.shionLanguage, .zhHans)
-            .environment(\.shionLanguageOverride, .zhHans).environment(\.colorScheme, .light))
+            .environment(\.shionLanguageOverride, .zhHans).environment(\.colorScheme, scheme))
         host.sizingOptions = []
         window.contentView = host
         window.setContentSize(size)
@@ -69,6 +70,14 @@ final class NativeWindowTests: XCTestCase {
         host.cacheDisplay(in: host.bounds, to: bitmap)
         if name.hasPrefix("47-settings-") || name.hasPrefix("48-settings-") {
             checkAddressPanel(bitmap)
+        }
+        if name.hasPrefix("graph-chat-") {
+            // A standalone capture must include the paper behind the text,
+            // even when a viewer uses a dark canvas for transparent PNGs.
+            let paper = try XCTUnwrap(bitmap.colorAt(x: 8, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+            XCTAssertGreaterThan(paper.alphaComponent, 0.95, name)
+            if scheme == .dark { XCTAssertLessThan(paper.redComponent, 0.25, name) }
+            else { XCTAssertGreaterThan(paper.redComponent, 0.85, name) }
         }
         if name.hasPrefix("collection-") {
             // Search and filters must remain at the top even with no rows. The
@@ -262,10 +271,14 @@ final class NativeWindowTests: XCTestCase {
         for item in sample.details {
             let change = item.change
             let selection = GraphReviewSelection(recordID: nil, fileID: nil, changeID: change.changeId)
-            try await windowCapture(GraphReviewDesk(store: store, selection: selection),
-                                    size: CGSize(width: 535, height: 735), name: "graph-chat-\(change.action.rawValue)") { _ in
-                let reads = await http.reads
-                XCTAssertTrue(reads.contains(change.changeId))
+            for scheme in [ColorScheme.light, .dark] {
+                let suffix = scheme == .dark ? "-dark" : ""
+                try await windowCapture(GraphReviewDesk(store: store, selection: selection),
+                                        size: CGSize(width: 535, height: 506),
+                                        name: "graph-chat-\(change.action.rawValue)" + suffix, scheme: scheme) { _ in
+                    let reads = await http.reads
+                    XCTAssertTrue(reads.contains(change.changeId))
+                }
             }
         }
         XCTAssertTrue(store.emittedEnvelopes.isEmpty)

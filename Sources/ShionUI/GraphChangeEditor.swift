@@ -157,6 +157,7 @@ struct GraphChangeEditor: View {
                         }
                     }
                     reason(item)
+                    if let issue { problem(issue) }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
             }
             Divider()
@@ -178,6 +179,7 @@ struct GraphChangeEditor: View {
                 }
             }.disabled(busy).padding(.horizontal, 18).padding(.vertical, 14)
         }
+        .background(p.paper)
     }
 
     private func source(_ item: GraphChangeDetail) -> some View {
