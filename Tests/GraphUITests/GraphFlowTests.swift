@@ -32,6 +32,19 @@ final class GraphFlowTests: XCTestCase {
         @discardableResult
         func find(_ id: String, timeout: TimeInterval = 12) -> XCUIElement {
             let item = element(id)
+            #if os(iOS)
+            // Form rows below the fold are created as the collection scrolls.
+            if ["shion.settings.token", "shion.settings.connect", "shion.change.approve",
+                "shion.change.dismiss", "shion.change.restore", "shion.change.quote",
+                "shion.graph.confirm"].contains(id) {
+                for _ in 0..<3 {
+                    if item.waitForExistence(timeout: 1), item.isHittable { break }
+                    let form = app.collectionViews.firstMatch
+                    if !form.exists { break }
+                    form.swipeUp()
+                }
+            }
+            #endif
             if !item.waitForExistence(timeout: timeout) {
                 capture("Missing " + id)
                 XCTFail("Missing \(id)\n" + app.debugDescription)
@@ -75,9 +88,15 @@ final class GraphFlowTests: XCTestCase {
         let address = find("shion.settings.address", timeout: 25)
         press(address)
         address.typeText("http://127.0.0.1:18088")
+        #if os(iOS)
+        address.typeText("\n")
+        #endif
         let bearer = find("shion.settings.token")
         press(bearer)
         bearer.typeText(token)
+        #if os(iOS)
+        bearer.typeText("\n")
+        #endif
         press(find("shion.settings.connect"))
         find("shion.settings.success")
         press(find("shion.settings.done"))
