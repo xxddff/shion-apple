@@ -16,6 +16,22 @@ struct MacGraphNeighborhood {
     let size: CGSize
     let nodeWidth: CGFloat
 
+    /// Spread arrowheads over the side facing their neighbor, in screen order.
+    func attachment(for key: String, toward neighbor: String) -> CGPoint? {
+        guard let center = positions[.entity(key)], let target = positions[.entity(neighbor)] else { return nil }
+        let right = target.x > center.x
+        let side = branches.compactMap { arc -> CGPoint? in
+            guard arc.fromKey == key || arc.toKey == key,
+                  let point = positions[.entity(arc.fromKey == key ? arc.toKey : arc.fromKey)],
+                  (point.x > center.x) == right else { return nil }
+            return point
+        }
+        let index = side.filter { $0.y < target.y }.count
+        let step = min(24, 44 / CGFloat(max(1, side.count - 1)))
+        return CGPoint(x: center.x + (right ? 1 : -1) * nodeWidth / 2,
+                       y: center.y + (CGFloat(index) - CGFloat(side.count - 1) / 2) * step)
+    }
+
     init(graph: ShionObjectGraph, focus: ID, width: CGFloat) {
         var order = [focus]
         var ranks = [focus: 0]
@@ -52,14 +68,15 @@ struct MacGraphNeighborhood {
         let card = max(104, min(160, (width - 88 * (count - 1)) / count))
         let gap = max(88, min(122, (width - card * count) / max(1, count - 1)))
         let line = card * count + gap * (count - 1)
-        let canvas = CGSize(width: max(width, line), height: max(168, rows * 96))
+        let rowHeight: CGFloat = 88
+        let canvas = CGSize(width: max(width, line), height: max(168, rows * rowHeight))
         var centers = [ID: CGPoint]()
         for (i, column) in columns.enumerated() {
             let ids = groups[column] ?? []
             let x = (canvas.width - line + card) / 2 + CGFloat(i) * (card + gap)
             for (j, id) in ids.enumerated() {
                 let offset = CGFloat(j) - CGFloat(ids.count - 1) / 2
-                centers[id] = CGPoint(x: x, y: canvas.height / 2 + offset * 96)
+                centers[id] = CGPoint(x: x, y: canvas.height / 2 + offset * rowHeight)
             }
         }
         nodes = order.compactMap { graph.nodes[$0] }
@@ -83,7 +100,7 @@ struct MacRelationMap: View {
     private var p: WorkspacePalette { WorkspacePalette(scheme) }
 
     var body: some View {
-        let map = MacGraphNeighborhood(graph: graph, focus: focus, width: width - 52)
+        let map = MacGraphNeighborhood(graph: graph, focus: focus, width: width - 60)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(ShionL10n.format("graph.mapSummary", map.nodes.count,
@@ -151,10 +168,10 @@ struct MacRelationMap: View {
     }
 
     @ViewBuilder private func connection(_ arc: GraphArc, map: MacGraphNeighborhood) -> some View {
-        if let source = map.positions[.entity(arc.fromKey)], let target = map.positions[.entity(arc.toKey)] {
-            let direction: CGFloat = source.x < target.x ? 1 : -1
-            let start = CGPoint(x: source.x + direction * map.nodeWidth / 2, y: source.y)
-            let end = CGPoint(x: target.x - direction * (map.nodeWidth / 2 + 2), y: target.y)
+        if let start = map.attachment(for: arc.fromKey, toward: arc.toKey),
+           let target = map.attachment(for: arc.toKey, toward: arc.fromKey) {
+            let direction: CGFloat = start.x < target.x ? 1 : -1
+            let end = CGPoint(x: target.x - direction * 2, y: target.y)
             let midpoint = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
             Path { path in
                 path.move(to: start)

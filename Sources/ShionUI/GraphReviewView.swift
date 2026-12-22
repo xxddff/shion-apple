@@ -200,7 +200,11 @@ struct GraphReviewDesk: View {
                                     Label(ShionL10n.string(row.isOriginal(in: store.graphRelations) ? "graph.change.original" : row.stateKey,
                                                            language: lang), systemImage: row.symbol)
                                         .font(.caption).foregroundStyle(.secondary)
-                                    Text(verbatim: row.summary).font(.headline)
+                                    let current = store.graphRelations?.maintenance?.redirectedClaim(row)
+                                    Text(verbatim: current?.summary ?? row.summary).font(.headline)
+                                    if current != nil {
+                                        Text(tr("originalClaim") + " · " + row.summary).font(.callout).foregroundStyle(.secondary)
+                                    }
                                     if let filename = store.libraryFiles.first(where: { $0.fileId == row.fileId })?.filename {
                                         Text(filename + " · " + ShionL10n.format("graph.review.line", row.line, language: lang))
                                             .font(.caption).foregroundStyle(.secondary)
@@ -269,6 +273,7 @@ private struct GraphReviewEditor: View {
             if isRoot {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(ShionL10n.string("context.done", language: lang)) { dismiss() }.disabled(busy)
+                        .accessibilityIdentifier("shion.review.detailClose")
                 }
             }
         }
@@ -292,7 +297,27 @@ private struct GraphReviewEditor: View {
         return Section {
             Label(ShionL10n.string(row.isOriginal(in: store.graphRelations) ? "graph.change.original" : row.stateKey,
                                    language: lang), systemImage: row.symbol).font(.caption.weight(.medium))
-            Text(verbatim: row.summary).font(.headline).fixedSize(horizontal: false, vertical: true)
+            if let current = store.graphRelations?.maintenance?.redirectedClaim(row) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(tr("currentClaim")).font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: current.summary).font(.headline).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("shion.review.currentClaim")
+                }
+                ForEach(current.changes, id: \.changeId) { change in
+                    NavigationLink {
+                        GraphChangeEditor(store: store, changeID: change.changeId, isRoot: false)
+                    } label: {
+                        Label(ShionL10n.string("graph.change." + change.action.rawValue, language: lang)
+                              + " · " + change.transition, systemImage: change.graphSymbol)
+                    }.accessibilityIdentifier("shion.review.related." + change.action.rawValue)
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(tr("originalClaim")).font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: row.summary).fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text(verbatim: row.summary).font(.headline).fixedSize(horizontal: false, vertical: true)
+            }
             if let correction = row.correction {
                 Label(tr("ownerEdit"), systemImage: "pencil.circle").font(.caption.bold())
                 Text(verbatim: correction)

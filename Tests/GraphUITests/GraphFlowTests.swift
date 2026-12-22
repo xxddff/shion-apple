@@ -196,6 +196,29 @@ final class GraphFlowTests: XCTestCase {
         press(find("shion.graph.entity.lab:lin"))
         find("shion.graph.entity.lab:survey")
         capture("17-alias")
+        let responsibility = app.buttons["林遥 → 负责 → 实验二"].firstMatch
+        XCTAssertTrue(responsibility.waitForExistence(timeout: 8), app.debugDescription)
+        press(responsibility)
+        let actual = find("shion.review.currentClaim")
+        XCTAssertTrue([actual.label, actual.value as? String ?? ""].contains { $0.contains("林遥") })
+        let original = find("shion.graph.quote")
+        XCTAssertTrue([original.label, original.value as? String ?? ""].contains { $0.contains("小林") })
+        capture("18-original")
+        press(find("shion.review.related.merge"))
+        find("shion.change.withdraw")
+        find("shion.change.quote")
+        capture("19-merge-source")
+
+        // A new app process must recover the saved server and read approvals
+        // from the gateway. Do not retain the old window's in-memory snapshot.
+        app.terminate()
+        app.launch()
+        press(find("shion.answer.graphChanges", timeout: 24))
+        press(find("shion.review.graph"))
+        press(find("shion.graph.entity.lab:exp2"))
+        find("shion.graph.entity.lab:lin")
+        XCTAssertTrue(delay.waitForExistence(timeout: 8), app.debugDescription)
+        capture("20-reopened")
         #endif
         press(find("shion.graph.close"))
         find("shion.answer.graphChanges")

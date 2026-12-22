@@ -254,7 +254,9 @@ private struct GraphExplorer: View {
     }
 
     private func breadcrumb(_ ids: [Graph.ID]) -> String {
-        ids.compactMap { graph.nodes[$0]?.name }.joined(separator: "  ›  ")
+        ids.compactMap { graph.nodes[$0] }.map { node in
+            node.branchLabel == "main" ? node.title + " · " + tr("graph.main") : node.name
+        }.joined(separator: "  ›  ")
     }
 
     private var routes: some View {

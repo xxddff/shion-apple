@@ -211,6 +211,25 @@ extension ShionStore {
     }
 }
 
+extension GraphMaintenance {
+    /// Keep a file's original claim and quote intact when an endpoint has been
+    /// merged or renamed. Resolve the current labels only from the same visible
+    /// snapshot, and link to the affected entities' approved identity changes.
+    public func redirectedClaim(_ record: GraphRelation) -> (summary: String, changes: [GraphChange])? {
+        guard record.state == .accepted, let arc = arcs.first(where: { $0.claimId == record.relationId }),
+              let from = entities.first(where: { $0.key == arc.fromKey }),
+              let to = entities.first(where: { $0.key == arc.toKey }) else { return nil }
+        let changedSource = record.subjectKey != from.key || record.subject != from.label
+        let changedTarget = record.objectKey != to.key || record.object != to.label
+        guard changedSource || changedTarget else { return nil }
+        let ids = Set((changedSource ? from.changeIds : []) + (changedTarget ? to.changeIds : []))
+        let related = changes.filter {
+            $0.state == .accepted && ids.contains($0.changeId) && ($0.action == .merge || $0.action == .correct)
+        }
+        return ([from.label, arc.predicate, to.label].joined(separator: "  →  "), related)
+    }
+}
+
 /// Explicit, reviewable choices for homonyms. An empty key means “create a
 /// distinct object”; nil means the reviewer has not resolved a choice yet.
 public struct ShionRelationDraft: Sendable {
