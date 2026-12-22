@@ -69,10 +69,11 @@ on:
         type: boolean
         default: false
 
-# Independent dispatches on the same commit must never replace one another.
+# A main push only covers its own diff. Keep every push and manual dispatch
+# independent, coalesce updates to a PR, and serialize reruns for a given tag.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
