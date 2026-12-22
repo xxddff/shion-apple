@@ -199,8 +199,9 @@ extension ShionStore {
             let response = try await rest.reviewRelation(record.relationId, in: scope.branch, update: update)
             guard relationScope == scope, response.record.relationId == record.relationId,
                   scope.contains(response.record) else { throw CancellationError() }
-            // A replacement may have closed a second interval. Refresh the whole metadata view.
-            resetRelationReview()
+            // A replacement may have closed a second interval. Keep the current
+            // same-scope snapshot until its replacement arrives so an unrelated
+            // edit does not transiently remove the entity the user is browsing.
             await reloadGraphRelations()
             return response
         } catch {

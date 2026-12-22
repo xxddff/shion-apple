@@ -182,6 +182,21 @@ final class GraphFlowTests: XCTestCase {
         press(find("shion.review.close"))
         find("shion.graph.reviewDesk")
         capture("14-reviewed")
+        #if os(macOS)
+        // An unrelated file review must not pop us back to the discussion.
+        find("shion.graph.back")
+        find("shion.map.focus")
+        let delay = app.buttons["实验二 → 后测间隔 → 两周"].firstMatch
+        XCTAssertTrue(delay.waitForExistence(timeout: 8), app.debugDescription)
+        press(delay)
+        find("shion.change.withdraw")
+        find("shion.change.quote")
+        capture("15-connection-proof")
+        press(find("shion.change.close"))
+        press(find("shion.graph.entity.lab:lin"))
+        find("shion.graph.entity.lab:survey")
+        capture("16-alias")
+        #endif
         press(find("shion.graph.close"))
         find("shion.answer.graphChanges")
     }

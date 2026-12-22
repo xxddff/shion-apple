@@ -59,6 +59,9 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         .sheet(item: $workspace.graphRoot) { root in
             ObjectGraphView(store: store, root: root)
                 .environment(\.shionLanguage, activeLang)
+                #if os(macOS)
+                .frame(minWidth: 748, idealWidth: 850, minHeight: 485, idealHeight: 610)
+                #endif
         }
         .sheet(isPresented: $searchDiscussions) {
             DiscussionPicker(store: store) { searchDiscussions = false }

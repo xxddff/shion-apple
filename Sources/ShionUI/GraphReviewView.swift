@@ -173,7 +173,12 @@ struct GraphReviewDesk: View {
                         Text(tr("pending")).tag(0)
                         Text(tr("accepted")).tag(1)
                         Text(tr("history")).tag(2)
-                    }.pickerStyle(.segmented).padding(.horizontal)
+                    }.pickerStyle(.segmented)
+                        .labelsHidden()
+                        .padding(.horizontal)
+                        #if os(macOS)
+                        .padding(.top, 12)
+                        #endif
                     List {
                         if rows.isEmpty && changes.isEmpty { emptyState }
                         if !changes.isEmpty {
@@ -181,8 +186,11 @@ struct GraphReviewDesk: View {
                                 ForEach(changes, id: \.changeId) { change in
                                     NavigationLink(value: "change/" + change.changeId) {
                                         GraphChangeRow(item: change, changes: store.graphRelations?.maintenance?.changes ?? [])
+                                            #if os(macOS)
+                                            .padding(.vertical, 7)
+                                            #endif
                                     }
-                                        .accessibilityIdentifier("shion.change.open." + change.action.rawValue)
+                                    .accessibilityIdentifier("shion.change.open." + change.action.rawValue)
                                 }
                             }
                         }
@@ -220,7 +228,7 @@ struct GraphReviewDesk: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 465, idealWidth: 535, minHeight: 450, idealHeight: 635)
+        .frame(minWidth: 534, idealWidth: 580, minHeight: 506, idealHeight: 610)
         #endif
     }
 }

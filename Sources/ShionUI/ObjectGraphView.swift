@@ -49,9 +49,6 @@ struct ObjectGraphView: View {
                 await store.reloadGraphRelations()
             }
         }
-        #if os(macOS)
-        .frame(minWidth: 620, idealWidth: 800, minHeight: 420, idealHeight: 590)
-        #endif
     }
 }
 
@@ -79,6 +76,13 @@ private struct GraphExplorer: View {
     @State private var editingLink = false
     @State private var review: GraphReviewSelection?
     @State private var refreshing = false
+    #if os(macOS)
+    @State private var showMap = true
+    private var hasMap: Bool {
+        guard case .entity = focus, !typeSize.isAccessibilitySize else { return false }
+        return graph.connections(of: focus).contains { !$0.arcs.isEmpty }
+    }
+    #endif
     private var focus: Graph.ID { path.last ?? root }
     private var p: WorkspacePalette { WorkspacePalette(scheme) }
     private func tr(_ key: String) -> String { ShionL10n.string(key, language: lang) }
@@ -95,7 +99,7 @@ private struct GraphExplorer: View {
                                 if store.relationReviewEnabled {
                                     GraphReviewTray(store: store, focus: current.id) { review = $0 }
                                 }
-                                diagram(current, wide: area.size.width >= 630 && !typeSize.isAccessibilitySize)
+                                graphContent(current, width: area.size.width)
                             } else {
                                 routes
                             }
@@ -166,6 +170,21 @@ private struct GraphExplorer: View {
         .tint(p.ink)
     }
 
+    @ViewBuilder private func graphContent(_ current: Graph.Node, width: CGFloat) -> some View {
+        #if os(macOS)
+        if showMap && hasMap {
+            MacRelationMap(graph: graph, focus: current.id, width: width,
+                           visit: { visit([$0]) }, inspect: { arc in
+                review = GraphReviewSelection(recordID: arc.claimId, fileID: nil, changeID: arc.changeId)
+            })
+        } else {
+            diagram(current, wide: width >= 630 && !typeSize.isAccessibilitySize)
+        }
+        #else
+        diagram(current, wide: width >= 630 && !typeSize.isAccessibilitySize)
+        #endif
+    }
+
     private var controls: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !trials.isEmpty {
@@ -198,6 +217,14 @@ private struct GraphExplorer: View {
                             .buttonStyle(.plain).accessibilityLabel(tr("collection.clear"))
                     }
                 }.padding(9).background(p.field, in: RoundedRectangle(cornerRadius: 10))
+                #if os(macOS)
+                if hasMap {
+                    Picker(tr("graph.title"), selection: $showMap) {
+                        Text(tr("graph.map")).tag(true)
+                        Text(tr("graph.details")).tag(false)
+                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                }
+                #endif
             }
             if !path.isEmpty {
                 Button {

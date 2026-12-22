@@ -100,6 +100,9 @@ public struct ShionObjectGraph: Sendable {
         public fileprivate(set) var answers: [Answer] = []
         public fileprivate(set) var relations: [GraphRelation] = []
         public fileprivate(set) var changes: [GraphChange] = []
+        /// Only confirmed, directed entity-to-entity relations. Source links,
+        /// trial connections and unreviewed claims never appear here.
+        public fileprivate(set) var arcs: [GraphArc] = []
 
         // History describes past delivery. Only the current binding determines
         // the standing policy. The assembler may still run out of budget.
@@ -210,7 +213,10 @@ public struct ShionObjectGraph: Sendable {
             let subject = ID.entity(from), object = ID.entity(to)
             nodes[subject] = nodes[subject] ?? Node(subject, record.subject)
             nodes[object] = nodes[object] ?? Node(object, record.object)
-            connect(subject, object) { $0.relations.append(record) }
+            connect(subject, object) {
+                $0.relations.append(record)
+                $0.arcs.append(GraphArc(fromKey: from, toKey: to, predicate: record.predicate, claimId: record.relationId))
+            }
             connect(subject, .file(record.fileId)) { $0.relations.append(record) }
         }
         for insight in visibleInsights {
@@ -260,9 +266,9 @@ public struct ShionObjectGraph: Sendable {
         for arc in projected.arcs {
             let a = ID.entity(arc.fromKey), b = ID.entity(arc.toKey)
             if let id = arc.claimId, let r = claims[id] {
-                connect(a, b) { $0.relations.append(r) }
+                connect(a, b) { $0.relations.append(r); $0.arcs.append(arc) }
             } else if let id = arc.changeId, let c = changes[id] {
-                connect(a, b) { $0.changes.append(c) }
+                connect(a, b) { $0.changes.append(c); $0.arcs.append(arc) }
             }
         }
         for arc in projected.arcs {
