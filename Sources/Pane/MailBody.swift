@@ -18,8 +18,8 @@ open class MailBody: NSTextView {
     public var pieces: [Piece] { ledger.pieces }
     public var keepsPlace = true
     private var scheduled = false
-    /// 照着记的范围在旁边另改一份，和真的比，看有没有记偏。
-    public private(set) var drift = 0
+    /// AppKit 报的范围和实际改动对不上的那几次。照着报的范围在旁边另改一份，和真的比出来的。
+    public private(set) var surprises: [String] = []
     private var mirror = ""
     private var coming: [(NSRange, String)] = []
     private var ledger = Ledger()
@@ -131,12 +131,20 @@ open class MailBody: NSTextView {
         return ok
     }
     public override func didChangeText() {
-        for (range, new) in coming {
-            if NSMaxRange(range) <= (mirror as NSString).length { mirror = (mirror as NSString).replacingCharacters(in: range, with: new) }
-            if !byShion { ledger.users(range, newLength: new.utf16.count) }
+        let was = mirror
+        for (range, new) in coming where NSMaxRange(range) <= (mirror as NSString).length {
+            mirror = (mirror as NSString).replacingCharacters(in: range, with: new)
+        }
+        if mirror == string {
+            if !byShion { for (range, new) in coming { ledger.users(range, newLength: new.utf16.count) } }
+        } else {
+            // 报的范围和真的对不上（有的撤销会这样）：拿前后两份文字比出到底改了哪里
+            let real = trimmed(NSRange(location: 0, length: was.utf16.count), from: was, to: string)
+            surprises.append("报的 \(coming.map { "\(NSStringFromRange($0.0))→「\($0.1)」" })，实际 \(NSStringFromRange(real.range))→「\(real.new)」")
+            if !byShion { ledger.users(real.range, newLength: real.new.utf16.count) }
+            mirror = string
         }
         coming = []
-        if mirror != string { drift += 1; mirror = string }          // 记的和真的对不上，说明有改动没经过这里
         super.didChangeText()
     }
 

@@ -152,21 +152,36 @@ func both(_ find: String, _ with: String, _ typed: String = "下午") -> String 
             let steps = d.undoAll()
             XCTAssertEqual(steps.map(\.name), ["Typing", "Shion 的修改", "Typing"]); XCTAssertEqual(steps.map(\.text), [hers + "谢", text + "谢", text])
             let redo = (0..<4).compactMap { _ -> String? in guard d.undo.canRedo else { return nil }; d.undo.redo(); d.tick(); return d.view.string }
-            XCTAssertEqual(redo, [text + "谢", hers + "谢", hers + "谢谢"]); XCTAssertEqual(d.view.drift, 0)
+            XCTAssertEqual(redo, [text + "谢", hers + "谢", hers + "谢谢"]); XCTAssertEqual(d.view.surprises, [])
             obs("B2", kit, "打字、她改、再打字", "一步步倒着退：" + steps.map { "「\($0.name)」→\($0.text)" }.joined(separator: " ; ")); d.close()
 
             let e = mail(kit, text); e.caret(after: "山田"); e.compose("xiexie")
             e.view.receive(.init(2, Change("a", find: "周五", with: "周四下午"))); e.commit("谢谢"); e.tick()
             XCTAssertEqual(e.view.string, hers + "谢谢")
             XCTAssertEqual(e.undoAll(1).first?.text, text + "谢谢"); e.view.forgetUndone(); XCTAssertEqual(e.view.pieces.count, 0)
-            XCTAssertEqual(e.undoAll(1).first?.text, text); XCTAssertEqual(e.view.drift, 0)
-            obs("B2", kit, "拼字时她改，提交后换进来", "撤一次退她的，再撤退用户的"); e.close()
+            XCTAssertEqual(e.undoAll(1).first?.text, text)
+            obs("B2", kit, "拼字时她改，提交后换进来", "撤一次退她的，再撤退用户的", "报的范围对不上：\(e.view.surprises)"); e.close()
 
             let g = mail(kit, text); g.view.receive(.init(2, Change("a", find: "周五", with: "周四下午"))); g.tick()
             _ = g.view.takeBack("a"); g.tick(); XCTAssertEqual(g.view.string, text)
             let undone = g.undoAll(1).first
             XCTAssertEqual(undone?.name, "退回 Shion 的修改"); XCTAssertEqual(undone?.text, hers)
             obs("B2", kit, "点了退回去再按撤销", "她那处又回来"); g.close()
+        }
+    }
+
+    /// 撤销拼出来的词时，AppKit 报的范围不一定准。账要靠自己核对，她别处那句才退得准。
+    func testB3_theLedgerSurvivesUndoingAComposedWord() {
+        let text = "麻烦您周五之前看完。山田"
+        for kit in Kit.allCases {
+            let d = mail(kit, text)
+            d.view.receive(.init(2, Change("b", find: "山田", with: "山田花子"))); d.tick()
+            d.caret(after: "看完。"); d.compose("xiexie"); d.commit("谢谢。"); d.tick()
+            XCTAssertEqual(d.view.string, "麻烦您周五之前看完。谢谢。山田花子")
+            XCTAssertEqual(d.undoAll(1).first?.text, "麻烦您周五之前看完。山田花子")
+            if case .reverted = d.view.takeBack("b") {} else { XCTFail("\(kit)") }
+            XCTAssertEqual(d.view.string, text)
+            obs("B3", kit, "撤销一个拼出来的词，再退她后面那句", "退得准", "报的范围对不上：\(d.view.surprises)"); d.close()
         }
     }
 
@@ -254,7 +269,7 @@ func both(_ find: String, _ with: String, _ typed: String = "下午") -> String 
             d.view.setSelectedRange(NSRange(location: 0, length: 0)); d.type("致"); XCTAssertEqual(painted(d), ["四下午", "下周三", "花子"])
             XCTAssertEqual(d.view.takeBack("a"), .bothKept(now: "麻烦您周四下午三点之前看完。", before: "麻烦您周五之前看完。"))
             if case .reverted = d.view.takeBack("c") {} else { XCTFail() }
-            XCTAssertEqual(d.view.string, "致田中老师：\n附件是第二稿。\n麻烦您周四下午三点之前看完。\n另外，我不在学校。\n山田花子"); XCTAssertEqual(d.view.drift, 0)
+            XCTAssertEqual(d.view.string, "致田中老师：\n附件是第二稿。\n麻烦您周四下午三点之前看完。\n另外，我不在学校。\n山田花子"); XCTAssertEqual(d.view.surprises, [])
             obs("D1", kit, "底色只在她写的字上", "同一句用户补过“三点”：两份都留", "没碰过的那句：退回", d.view.string); d.close()
         }
     }
@@ -266,7 +281,7 @@ func both(_ find: String, _ with: String, _ typed: String = "下午") -> String 
             d.view.receive(.init(2, Change("a", find: "周五", with: "周四下午"))); d.tick()
             d.caret(after: "另外"); d.type("明天"); d.compose("shangwu"); d.commit("上午"); d.tick()             // 同一段，别的句子
             d.caret(after: "第二稿"); d.view.deleteBackward(nil); d.commit("版"); d.tick()
-            XCTAssertEqual(d.view.drift, 0)
+            XCTAssertEqual(d.view.surprises, [])
             d.caret(after: "周四"); d.compose("xia"); d.view.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: nowhere); d.tick()   // 在她那句里拼了一半又取消
             if case .reverted = d.view.takeBack("a") {} else { XCTFail("\(kit)") }
             XCTAssertEqual(d.view.string, "附件是第二版。麻烦您周五之前看完。另外明天上午我不在学校。山田")
@@ -316,7 +331,7 @@ func both(_ find: String, _ with: String, _ typed: String = "下午") -> String 
             obs("F", way.rawValue, "正在拼字时外面改值", c.state, c.text)
             let i = try XCTUnwrap(swiftUI(way, composing: false))
             let right = both("周五", "周四下午", "明天下午")
-            if way != .keep { XCTAssertNotEqual(i.text, right) }
+            if way == .keep { XCTAssertEqual(i.text, right) } else { XCTAssertNotEqual(i.text, right) }
             obs("F", way.rawValue, "没在拼字时外面改值", "光标 \(i.caret)，应该是 32", i.text == right ? "接着打字：对" : "接着打字：错 " + i.text, "撤销 " + i.undone.joined(separator: " ; "))
         }
     }
