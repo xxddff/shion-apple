@@ -4,7 +4,9 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 wallpaper=${1:-/System/Library/Desktop Pictures/Solid Colors/Stone.png}
 
-defaults write com.apple.universalaccess reduceTransparency -bool false      # 镜像默认开着“降低透明度”，玻璃和侧栏材质会变成实色
+# 镜像默认把这两项都打开了：前一项让玻璃和侧栏材质变成实色，后一项让玻璃边缘不再折射。
+defaults write com.apple.universalaccess reduceTransparency -bool false
+defaults write com.apple.universalaccess reduceMotion -bool false
 defaults write -g AppleShowScrollBars -string WhenScrolling                  # 没接触控板时滚动条会一直露着
 defaults write com.apple.dock autohide -bool true
 killall Dock

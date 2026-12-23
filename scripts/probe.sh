@@ -41,36 +41,20 @@ desktop() { "$shot" desktop "$1"; sleep 2; }
 
 section "布景之后"
 "$shot" env
-ls -l /System/Library/CoreServices/DefaultDesktop*
-ls "/System/Library/Desktop Pictures" | head -40; ls "/System/Library/Desktop Pictures/Solid Colors"
 
-section "和上一轮同样的条件，看两台机器截出来差多少"
-"$shot" paint "$WORK/gray.png" 8E8E93; desktop "$WORK/gray.png"
-dark false; start c1-2x-light -panel YES -selfCapture YES; outside c1-2x-light
-timed "c1-2x-light.shadow" screencapture -x -l "$(field c1-2x-light window)" "$OUT/c1-2x-light.shadow.png"; stop
-dark true; start c3-2x-dark -panel YES -selfCapture YES; outside c3-2x-dark; stop
+section "只差“减弱动态”这一项，玻璃画得一样不一样"
+dark false; start m-motion-normal; outside m-motion-normal; stop
+defaults write com.apple.universalaccess reduceMotion -bool true
+start m-motion-reduced; outside m-motion-reduced; stop
+defaults write com.apple.universalaccess reduceMotion -bool false
 
-section "应用没有录屏权限，自己垫一张底，把底、窗口、面板叠在一起截"
-start k-dark-backdrop -backdrop YES -panel YES -selfCapture YES; outside k-dark-backdrop; stop
-dark false; start k-light-backdrop -backdrop YES -panel YES -selfCapture YES; outside k-light-backdrop; stop
-
-section "系统自带的默认壁纸"
-stock=$(ls /System/Library/CoreServices/DefaultDesktop.heic /System/Library/CoreServices/DefaultBackground.jpg 2>/dev/null | head -1)
-if [ -n "$stock" ]; then
-  desktop "$stock"; "$shot" env | tail -2
-  bash scripts/shoot.sh "$APP" "$OUT/stock-light" light "${usual[@]:2}" -panel YES
-  bash scripts/shoot.sh "$APP" "$OUT/stock-dark" dark "${usual[@]:2}" -panel YES
-fi
-dark false; desktop "/System/Library/Desktop Pictures/Solid Colors/Stone.png"
-
-section "输入框里有光标，隔 0.2 秒一张；第二组让光标不闪"
-start i-caret -caret YES
-for round in 1 2 3 4 5 6; do screencapture -x -o -l "$(field i-caret window)" "$OUT/i-caret.$round.png"; sleep 0.2; done; stop
-start i-caret-steady -caret YES -NSTextInsertionPointBlinkPeriodOn 100000000 -NSTextInsertionPointBlinkPeriodOff 0
-for round in 1 2 3 4 5 6; do screencapture -x -o -l "$(field i-caret-steady window)" "$OUT/i-caret-steady.$round.png"; sleep 0.2; done; stop
+section "应用没有录屏权限，自己垫一张底，把底、窗口、面板叠在一起截，这回带阴影"
+start k-light-backdrop -backdrop YES -panel YES -selfCapture YES; outside k-light-backdrop; stop
+dark true; start k-dark-backdrop -backdrop YES -panel YES -selfCapture YES; outside k-dark-backdrop; stop
+dark false
 
 section "启动参数怎么写会开不出窗口"
-opens() { local label=$1; shift; "$@"; sleep 5; echo "$label：窗口 [$(osascript -l JavaScript scripts/window.js "$(pgrep -nx RealWindow)")]"; stop; }
+opens() { local label=$1; shift; "$@"; sleep 5; echo "${label}：窗口 [$(osascript -l JavaScript scripts/window.js "$(pgrep -nx RealWindow)")]"; stop; }
 opens "成对的参数" open -n "$APP" --args -demo one -ApplePersistenceIgnoreState YES
 opens "多一个词" open -n "$APP" --args -ApplePersistenceIgnoreState YES word
 opens "开关后面跟着一对" open -n "$APP" --args --flag -ApplePersistenceIgnoreState YES

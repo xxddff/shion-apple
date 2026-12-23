@@ -34,7 +34,7 @@ private func take(_ filter: SCContentFilter, size: CGSize, scale: CGFloat, part:
     config.width = Int((size.width * scale).rounded())
     config.height = Int((size.height * scale).rounded())
     config.captureResolution = .best
-    config.ignoreShadowsSingleWindow = true
+    config.ignoreShadowsSingleWindow = part == nil
     config.showsCursor = false
     config.colorSpaceName = CGColorSpace.sRGB
     return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)

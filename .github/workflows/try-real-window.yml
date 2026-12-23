@@ -25,16 +25,22 @@ jobs:
         run: bash scripts/build.sh
       - name: 布景
         run: bash scripts/stage.sh
-      - name: 出图
+      - name: 出图，纯色桌面，浅色深色各开两次
         run: |
           mkdir -p "$OUT"
           for round in 1 2; do
             for look in light dark; do
-              time bash scripts/shoot.sh "$WORK/RealWindow.app" "$OUT/final-$look-$round" $look -AppleLanguages '(zh-Hans)' -panel YES
+              bash scripts/shoot.sh "$WORK/RealWindow.app" "$OUT/final-$look-$round" $look -AppleLanguages '(zh-Hans)' -panel YES
             done
           done
-          bash scripts/shoot.sh "$WORK/RealWindow.app" "$OUT/plain-light" light -AppleLanguages '(zh-Hans)' -bands NO
-          bash scripts/shoot.sh "$WORK/RealWindow.app" "$OUT/plain-dark" dark -AppleLanguages '(zh-Hans)' -bands NO
+      - name: 出图，系统默认壁纸，不带色带
+        run: |
+          osascript -e 'tell application "System Events" to tell every desktop to set picture to "/System/Library/CoreServices/DefaultBackground.jpg"'
+          sleep 2
+          for look in light dark; do
+            bash scripts/shoot.sh "$WORK/RealWindow.app" "$OUT/best-$look" $look -AppleLanguages '(zh-Hans)' -panel YES -bands NO
+          done
+          osascript -e 'tell application "System Events" to tell every desktop to set picture to "/System/Library/Desktop Pictures/Solid Colors/Stone.png"'
       - name: 其余试验
         if: always()
         run: bash scripts/probe.sh 2>&1 | tee "$OUT/log.txt"
@@ -42,6 +48,33 @@ jobs:
         if: always()
         with:
           name: real-window
+          path: out
+          retention-days: 7
+          compression-level: 0
+
+  real-app:
+    name: 真应用原样截一遍
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: gemini/reborn-bootstrap
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          path: shots
+          persist-credentials: false
+      - name: 编译、截图、跑仓库自己的窗口测试
+        working-directory: app
+        run: mkdir -p "$OUT" && bash "$GITHUB_WORKSPACE/shots/scripts/real-app.sh" "$GITHUB_WORKSPACE/shots"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: real-app
           path: out
           retention-days: 7
           compression-level: 0
