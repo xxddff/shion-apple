@@ -50,14 +50,16 @@ public func sentence(around r: NSRange, in text: String) -> NSRange {
     return NSRange(location: from, length: to - from)
 }
 
-/// 她改过的一处。
+/// 她改过的一处。一句话算一处：同一句她改了几次、几个地方，退回去就一起回到她动手之前。
 public struct Piece: Equatable, Sendable {
     public var id: String
-    public var core: NSRange            // 真正换掉的那几个字现在在哪
-    public let coreBefore: String       // 那几个字原来是什么
-    public var scope: NSRange           // 那一整句现在在哪
-    public let before: String           // 她动手之前，整句是什么样
-    public var touched = false          // 用户后来碰过这一句
+    public var scope: NSRange       // 那一句现在在哪
+    public let before: String       // 她动手之前是什么样
+    public let after: String        // 她改完是什么样
+    /// 真正不一样的那几个字，用来标底色；退回也只换这几个字，光标少受打扰。
+    public var core: (range: NSRange, old: String, new: String) { trimmed(scope, from: after, to: before) }
+    /// 用户后来碰过没有：直接拿现在的字比，不靠记。拼了一半又取消的不算碰过。
+    public func untouched(in text: String) -> Bool { NSMaxRange(scope) <= text.utf16.count && Array((text as NSString).substring(with: scope).utf16) == Array(after.utf16) }
 }
 
 public enum Undone: Equatable, Sendable {
@@ -68,7 +70,7 @@ public enum Undone: Equatable, Sendable {
 
 /// 记住她改过的几处在哪。只管位置，不碰文字，界面和测试用同一份。
 public struct Ledger: Equatable, Sendable {
-    /// 按文中先后排。两处都只剩一个位置（她只删没加）又紧挨着时，全靠这个次序，退回才不会颠倒。
+    /// 按文中先后排。两句都被她整句删掉、又紧挨着时，全靠这个次序，退回才不会颠倒。
     public private(set) var pieces: [Piece] = []
     public init() {}
 
@@ -76,70 +78,54 @@ public struct Ledger: Equatable, Sendable {
     public mutating func hers(_ change: Change, in text: String) -> Result<Edit, Refusal> {
         locate(change.find, in: text).map { found in
             let core = trimmed(found, from: change.find, to: change.with), all = text as NSString
-            let whole = sentence(around: found, in: text)
-            let edit = Edit(range: core.range, new: core.new)
-            // 盖住了自己以前写的那几个字：并成一处，退回时回到她第一次动手之前。
-            // 用户碰过的那处不并，用户改成的样子就是新的底稿。
-            let covered = pieces.filter { overlaps($0.core, core.range) }
-            let mine = covered.filter { !$0.touched }
-            let union = mine.reduce(core.range) { NSUnionRange($0, $1.core) }
-            func back(_ s: String, from origin: Int) -> String {
-                mine.reversed().reduce(s) { ($0 as NSString).replacingCharacters(in: NSRange(location: $1.core.location - origin, length: $1.core.length), with: $1.coreBefore) }
+            let whole = sentence(around: found, in: text), delta = core.new.utf16.count - core.range.length
+            // 整句删空的那处，如果现在落在这一句中间（用户把两句并成了一句），也算同一句
+            let joined = pieces.filter { NSIntersectionRange($0.scope, whole).length > 0 || ($0.scope.length == 0 && whole.location < $0.scope.location && $0.scope.location < NSMaxRange(whole)) }
+            let wide = joined.reduce(whole) { NSUnionRange($0, $1.scope) }
+            // 同一句里她以前改的，用户没碰过就算回她动手之前；碰过的，用户改成的样子就是新的底稿
+            let before = joined.reversed().filter { $0.untouched(in: text) }.reduce(all.substring(with: wide)) {
+                ($0 as NSString).replacingCharacters(in: NSRange(location: $1.scope.location - wide.location, length: $1.scope.length), with: $1.before)
             }
-            let before = back(all.substring(with: union), from: union.location)
-            let wide = mine.reduce(whole) { NSUnionRange($0, $1.scope) }, beforeAll = back(all.substring(with: wide), from: wide.location)
-            pieces.removeAll { p in covered.contains { $0.id == p.id } }
-            let place = (pieces.lastIndex { NSMaxRange($0.core) <= union.location } ?? -1) + 1, delta = core.new.utf16.count - core.range.length
-            for i in pieces.indices { pieces[i] = slid(pieces[i], by: core.range, newLength: core.new.utf16.count, onTheRight: i >= place, byUser: false) }
-            pieces.insert(Piece(id: change.id, core: NSRange(location: union.location, length: union.length + delta), coreBefore: before,
-                                scope: NSRange(location: wide.location, length: wide.length + delta), before: beforeAll), at: place)
-            return edit
+            let after = (all.substring(with: wide) as NSString).replacingCharacters(in: NSRange(location: core.range.location - wide.location, length: core.range.length), with: core.new)
+            pieces.removeAll { p in joined.contains { $0.id == p.id } }
+            let place = (pieces.lastIndex { NSMaxRange($0.scope) <= wide.location } ?? -1) + 1
+            slide(by: core.range, newLength: core.new.utf16.count, right: place)
+            pieces.insert(Piece(id: change.id, scope: NSRange(location: wide.location, length: wide.length + delta), before: before, after: after), at: place)
+            return Edit(range: core.range, new: core.new)
         }
     }
 
-    /// 用户改了一处（打字、删除、粘贴、撤销都算）。
-    public mutating func users(_ range: NSRange, newLength: Int) {
-        for i in pieces.indices { pieces[i] = slid(pieces[i], by: range, newLength: newLength, onTheRight: false, byUser: true) }
-    }
+    /// 用户改了一处（打字、删除、粘贴、撤销都算）。范围要准：多报了，别的句子会被当成碰过。
+    public mutating func users(_ range: NSRange, newLength: Int) { slide(by: range, newLength: newLength, right: nil) }
 
     /// 只退她这一处。用户后来碰过同一句，就把两份都交出去，不动正文。
     public mutating func takeBack(_ id: String, in text: String) -> Undone {
         guard let i = pieces.firstIndex(where: { $0.id == id }) else { return .unknown }
         let piece = pieces[i]
-        if piece.touched { return .bothKept(now: (text as NSString).substring(with: piece.scope), before: piece.before) }
+        guard piece.untouched(in: text) else { return .bothKept(now: (text as NSString).substring(with: piece.scope), before: piece.before) }
         pieces.remove(at: i)
-        for k in pieces.indices { pieces[k] = slid(pieces[k], by: piece.core, newLength: piece.coreBefore.utf16.count, onTheRight: k >= i, byUser: false) }
-        return .reverted(Edit(range: piece.core, new: piece.coreBefore))
+        let core = piece.core
+        slide(by: core.range, newLength: core.new.utf16.count, right: i)
+        return .reverted(Edit(range: core.range, new: core.new))
     }
 
     /// 用户按撤销把她那处退掉了，或者自己改回了原样：不用再标。
     public mutating func forgetUndone(in text: String) {
         let all = text as NSString
-        pieces.removeAll { $0.touched && NSMaxRange($0.scope) <= all.length && all.substring(with: $0.scope) == $0.before }
+        pieces.removeAll { $0.after != $0.before && NSMaxRange($0.scope) <= all.length && all.substring(with: $0.scope) == $0.before }
     }
 
-    private func overlaps(_ a: NSRange, _ b: NSRange) -> Bool {
-        if a.length == 0 { return b.location < a.location && a.location < NSMaxRange(b) }
-        if b.length == 0 { return a.location < b.location && b.location < NSMaxRange(a) }
-        return NSIntersectionRange(a, b).length > 0
-    }
-
-    private func slid(_ piece: Piece, by edit: NSRange, newLength: Int, onTheRight: Bool, byUser: Bool) -> Piece {
-        var p = piece
-        // 用户在这一句里面动过（不算紧挨着句子两头），这一句就算碰过
-        if byUser, edit.length == 0 ? p.scope.location < edit.location && edit.location < NSMaxRange(p.scope) : NSIntersectionRange(edit, p.scope).length > 0 { p.touched = true }
-        p.core = slid(p.core, by: edit, newLength: newLength, onTheRight: onTheRight)
-        p.scope = slid(p.scope, by: edit, newLength: newLength, onTheRight: false)
-        return p
-    }
-    /// 别处换了一段之后，这一段挪到哪里。重叠的，连新写的一起圈进来。
-    private func slid(_ r: NSRange, by edit: NSRange, newLength: Int, onTheRight: Bool) -> NSRange {
-        let delta = newLength - edit.length, start = r.location, end = NSMaxRange(r), editEnd = NSMaxRange(edit)
-        let left = end <= edit.location, right = start >= editEnd
-        if right && (onTheRight || !left) { return NSRange(location: start + delta, length: r.length) }
-        if left { return r }
-        let from = min(start, edit.location)
-        return NSRange(location: from, length: max(end, editEnd) + delta - from)
+    /// right：从第几处起都算在右边，前面的都算在左边。用户改的时候不给，紧挨着的留在左边。
+    private mutating func slide(by edit: NSRange, newLength: Int, right place: Int?) {
+        let delta = newLength - edit.length, editEnd = NSMaxRange(edit)
+        for i in pieces.indices {
+            let r = pieces[i].scope, end = NSMaxRange(r), left = end <= edit.location, right = r.location >= editEnd
+            if right, !left || place.map({ i >= $0 }) == true { pieces[i].scope.location += delta }
+            else if !left {                                         // 有重叠：连新写的一起圈进来
+                let from = min(r.location, edit.location)
+                pieces[i].scope = NSRange(location: from, length: max(end, editEnd) + delta - from)
+            }
+        }
     }
 }
 

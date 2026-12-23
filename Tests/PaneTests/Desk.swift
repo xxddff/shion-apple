@@ -42,6 +42,12 @@ final class Editor: NSTextView {
     override func resignFirstResponder() -> Bool { let ok = super.resignFirstResponder(); note("resignFirstResponder"); return ok }
 }
 
+/// 窗格本身，另外数一数系统有没有叫输入法放弃。
+final class WatchedBody: MailBody {
+    private(set) lazy var spy = Spy(client: self)
+    override var inputContext: NSTextInputContext? { spy }
+}
+
 @MainActor final class Keeper: NSObject, NSTextViewDelegate {
     let undo = UndoManager()
     func undoManager(for view: NSTextView) -> UndoManager? { undo }
@@ -149,8 +155,8 @@ final class Editor: NSTextView {
     d.view.string = text; d.undo.removeAllActions(); d.tick()
     return d
 }
-@MainActor func mail(_ kit: Kit, _ text: String, revision: Int = 1, height: CGFloat = 320) -> Desk<MailBody> {
-    let d = Desk<MailBody>(kit, height: height, one: { MailBody(frame: $0, textContainer: $1) }, two: { MailBody(usingTextLayoutManager: true) })
+@MainActor func mail(_ kit: Kit, _ text: String, revision: Int = 1, height: CGFloat = 320) -> Desk<WatchedBody> {
+    let d = Desk<WatchedBody>(kit, height: height, one: { WatchedBody(frame: $0, textContainer: $1) }, two: { WatchedBody(usingTextLayoutManager: true) })
     d.view.begin(text, revision: revision); d.undo.removeAllActions(); d.tick()
     return d
 }

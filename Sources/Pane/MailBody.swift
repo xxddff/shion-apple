@@ -4,7 +4,7 @@ import Revision
 
 /// 写信窗格的正文，用户和 Shion 改同一份。
 /// 她的改动先排队；输入法还在拼字时一个字不动，拼完（或取消、或点到别处）再换进来。
-public final class MailBody: NSTextView {
+open class MailBody: NSTextView {
     public struct Incoming: Equatable, Sendable {
         public var revision: Int, change: Change
         public init(_ revision: Int, _ change: Change) { self.revision = revision; self.change = change }
@@ -18,13 +18,17 @@ public final class MailBody: NSTextView {
     public var pieces: [Piece] { ledger.pieces }
     public var keepsPlace = true
     private var scheduled = false
+    /// 照着记的范围在旁边另改一份，和真的比，看有没有记偏。
+    public private(set) var drift = 0
+    private var mirror = ""
+    private var coming: [(NSRange, String)] = []
     private var ledger = Ledger()
     private var byShion = false
 
     public func begin(_ text: String, revision: Int) {
         string = text
         shown = revision
-        NotificationCenter.default.addObserver(self, selector: #selector(stored(_:)), name: NSTextStorage.didProcessEditingNotification, object: textStorage)
+        mirror = text
     }
 
     // MARK: 她的改动
@@ -59,7 +63,14 @@ public final class MailBody: NSTextView {
     }
     public override func unmarkText() { super.unmarkText(); settleSoon() }
     public override func resignFirstResponder() -> Bool {
-        let ok = super.resignFirstResponder(); settleSoon(); return ok
+        let ok = super.resignFirstResponder()
+        if ok { RunLoop.main.perform { [weak self] in MainActor.assumeIsolated { self?.finishIfLeft() } } }
+        return ok
+    }
+    /// 点到别处时，真的输入法应该会自己收尾。等一轮还没收，就由我们就地收下，免得她的改动一直等着。
+    private func finishIfLeft() {
+        if hasMarkedText(), window?.firstResponder !== self { inputContext?.discardMarkedText(); unmarkText() }
+        settle()
     }
 
     private func apply(_ one: Incoming) {
@@ -89,11 +100,10 @@ public final class MailBody: NSTextView {
     private func put(_ edit: Edit, name: String) -> Bool {
         guard !hasMarkedText() else { return false }
         let selections = selectedRanges.map(\.rangeValue), anchor = keepsPlace ? anchorOnScreen() : nil, length = edit.new.utf16.count
+        byShion = true; defer { byShion = false }
         breakUndoCoalescing()
         guard shouldChangeText(in: edit.range, replacementString: edit.new) else { return false }
-        byShion = true
         textStorage?.replaceCharacters(in: edit.range, with: edit.new)
-        byShion = false
         didChangeText()
         undoManager?.setActionName(name)
         breakUndoCoalescing()
@@ -112,10 +122,22 @@ public final class MailBody: NSTextView {
 
     // MARK: 记住她改过的几处
 
-    @objc private func stored(_ note: Notification) {
-        guard !byShion, let storage = note.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters) else { return }
-        let new = storage.editedRange
-        ledger.users(NSRange(location: new.location, length: new.length - storage.changeInLength), newLength: new.length)
+    /// 用户每改一处，AppKit 都先来问，带着准确的范围。记账用这个；文字存储事后报的常常是整段，会把旁边的句子也算进去。
+    public override func shouldChangeText(inRanges ranges: [NSValue], replacementStrings: [String]?) -> Bool {
+        let ok = super.shouldChangeText(inRanges: ranges, replacementStrings: replacementStrings)
+        if ok, let new = replacementStrings, new.count == ranges.count {
+            coming = zip(ranges.map(\.rangeValue), new).sorted { $0.0.location > $1.0.location }
+        }
+        return ok
+    }
+    public override func didChangeText() {
+        for (range, new) in coming {
+            if NSMaxRange(range) <= (mirror as NSString).length { mirror = (mirror as NSString).replacingCharacters(in: range, with: new) }
+            if !byShion { ledger.users(range, newLength: new.utf16.count) }
+        }
+        coming = []
+        if mirror != string { drift += 1; mirror = string }          // 记的和真的对不上，说明有改动没经过这里
+        super.didChangeText()
     }
 
     /// 用户按撤销把她那处退掉了：整句已经和原来一样，不用再标。
@@ -126,14 +148,14 @@ public final class MailBody: NSTextView {
     private func paint() {
         if let modern = textLayoutManager, let content = modern.textContentManager {
             modern.removeRenderingAttribute(.backgroundColor, for: content.documentRange)
-            for p in pieces {
-                guard let from = content.location(content.documentRange.location, offsetBy: p.core.location),
-                      let to = content.location(from, offsetBy: p.core.length), let r = NSTextRange(location: from, end: to) else { continue }
+            for p in pieces where p.untouched(in: string) {
+                guard let from = content.location(content.documentRange.location, offsetBy: p.core.range.location),
+                      let to = content.location(from, offsetBy: p.core.range.length), let r = NSTextRange(location: from, end: to) else { continue }
                 modern.addRenderingAttribute(.backgroundColor, value: Self.mark, for: r)
             }
         } else if let manager = layoutManager {
             manager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: (string as NSString).length))
-            for p in pieces { manager.addTemporaryAttribute(.backgroundColor, value: Self.mark, forCharacterRange: p.core) }
+            for p in pieces where p.untouched(in: string) { manager.addTemporaryAttribute(.backgroundColor, value: Self.mark, forCharacterRange: p.core.range) }
         }
     }
 
