@@ -1,0 +1,35 @@
+name: Try real window
+on:
+  push:
+    branches: [claude/try-real-window]
+permissions:
+  contents: read
+concurrency:
+  group: try-real-window
+  cancel-in-progress: true
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+jobs:
+  try:
+    name: 真窗口截图试验
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      OUT: ${{ github.workspace }}/out
+      WORK: ${{ github.workspace }}/.build/work
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 编译
+        run: bash scripts/build.sh
+      - name: 各种办法跑一遍
+        if: always()
+        run: mkdir -p "$OUT" && bash scripts/probe.sh 2>&1 | tee "$OUT/log.txt"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: real-window
+          path: out
+          retention-days: 7
+          compression-level: 0
