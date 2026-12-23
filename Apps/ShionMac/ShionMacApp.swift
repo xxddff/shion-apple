@@ -2,6 +2,7 @@
 import AppKit
 import SwiftUI
 import ShionKit
+import ShionMacSystem
 import ShionUI
 #if canImport(KeyboardShortcuts)
 import KeyboardShortcuts
@@ -56,13 +57,21 @@ struct ShionMacApp: App {
             ShionLocaleManager.shared.selectedLanguage = lang
         }
 
-        let rootShion = Shion()
+        let rootShion = Self.sample(info.arguments) ?? Shion.onThisMac()
+        rootShion.start()
         let panelController = QuickAskPanelController(shion: rootShion)
         _shion = State(initialValue: rootShion)
         _quickAskController = State(initialValue: panelController)
         _globalHotKey = State(initialValue: GlobalHotKeyController {
             panelController.togglePanel()
         })
+    }
+
+    /// `--shion-sample 文件`：拿协议里的样例当内容，不连服务端，也不碰钥匙串。给真窗口截图用。
+    private static func sample(_ arguments: [String]) -> Shion? {
+        guard let i = arguments.firstIndex(of: "--shion-sample"), arguments.indices.contains(i + 1),
+              let text = try? String(contentsOfFile: arguments[i + 1], encoding: .utf8) else { return nil }
+        return try? Shion.replay(text, address: URL(string: "https://shion.example"))
     }
 
     private var lang: ShionLanguage {
@@ -186,7 +195,7 @@ struct ShionMacApp: App {
         }
         if shion.serverAddress != nil && shion.link != .online {
             Button(tr("mac.menubar.reconnect")) {
-                Task { await shion.reconnect() }
+                shion.reconnect()
             }
         }
         Menu(tr("language.section_title")) {

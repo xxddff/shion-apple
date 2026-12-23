@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import ShionKit
+import ShionMacSystem
 
 // MARK: - Sample Turn Preview (Issue #2 Visual Style Variants)
 
@@ -1024,19 +1025,11 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                     if shion.serverAddress != nil {
                         HStack(spacing: 12) {
                             Button(tr("pairing.reconnect_button")) {
-                                isWorking = true
-                                Task {
-                                    await shion.reconnect()
-                                    isWorking = false
-                                }
+                                shion.reconnect()
                             }
                             Button(role: .destructive) {
-                                isWorking = true
-                                Task {
-                                    await shion.unpair()
-                                    pairedSuccessMessage = nil
-                                    isWorking = false
-                                }
+                                shion.unpair()
+                                pairedSuccessMessage = nil
                             } label: {
                                 Text(tr("pairing.unpair_button"))
                             }
@@ -1062,10 +1055,6 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                         Label(pairedSuccessMessage, systemImage: "checkmark.circle.fill")
                             .font(.caption)
                             .foregroundStyle(.green)
-                    } else {
-                        Label(tr("pairing.transport_pending_note"), systemImage: "info.circle")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
 
                     Button(action: performPairing) {
@@ -1073,7 +1062,7 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(p.accent)
-                    .disabled(true)
+                    .disabled(isWorking || !canPair)
                     .accessibilityIdentifier("shion.pairing.submit")
                 } header: {
                     Text(tr("pairing.form_section"))
@@ -1182,9 +1171,6 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                         palette: p
                     )
                     HStack {
-                        Text(tr("pairing.transport_pending_note"))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(p.inkMuted)
                         Spacer()
                         Text(tr("pairing.pair_button"))
                             .font(.system(size: 13, weight: .semibold))
@@ -1245,42 +1231,27 @@ public struct PairingSettingsView<ExtraSection: View>: View {
         }
     }
 
+    private var trimmedCode: String { pairingCodeInput.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canPair: Bool { !trimmedCode.isEmpty && !addressInput.allSatisfy(\.isWhitespace) }
+
     private func performPairing() {
         feedbackProblem = nil
         pairedSuccessMessage = nil
-
-        let trimmedAddress = addressInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmedAddress),
-              let scheme = url.scheme?.lowercased(),
-              (scheme == "http" || scheme == "https"),
-              url.host() != nil
-        else {
-            feedbackProblem = Problem(code: "invalid_address")
-            return
-        }
-
-        let trimmedCode = pairingCodeInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedCode.isEmpty else {
-            feedbackProblem = Problem(code: "empty_code")
+        guard let address = Access.address(from: addressInput) else {
+            feedbackProblem = Problem(.addressInvalid)
             return
         }
 
         isWorking = true
         Task {
-            defer { isWorking = false }
-            do {
-                try await shion.pair(address: url, code: trimmedCode)
+            do throws(ServerError) {
+                try await shion.pair(address: address, code: trimmedCode, deviceName: ThisMac.name)
                 pairingCodeInput = ""
-                pairedSuccessMessage = ShionL10n.format(
-                    "pairing.paired_success",
-                    url.host() ?? url.absoluteString,
-                    language: activeLanguage
-                )
-            } catch is ShionBootstrapError {
-                feedbackProblem = Problem(code: "pairing_not_connected")
+                pairedSuccessMessage = ShionL10n.format("pairing.paired_success", address.host() ?? address.absoluteString, language: activeLanguage)
             } catch {
-                feedbackProblem = Problem(code: "unreachable", values: ["host": url.host() ?? trimmedAddress])
+                feedbackProblem = error.problem
             }
+            isWorking = false
         }
     }
 

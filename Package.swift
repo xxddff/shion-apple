@@ -34,6 +34,15 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "ShionMacSystemTests",
+            dependencies: [
+                .product(name: "ShionProtocol", package: "ShionCore"),
+                .product(name: "ShionKit", package: "ShionCore"),
+                "ShionMacSystem"
+            ],
+            path: "Tests/ShionMacSystemTests"
+        ),
+        .testTarget(
             name: "ShionUITests",
             dependencies: [
                 .product(name: "ShionKit", package: "ShionCore"),

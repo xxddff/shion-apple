@@ -219,26 +219,16 @@ public enum ShionL10n: Sendable {
 // MARK: - Link & Problem Localization Helpers
 
 extension Problem {
+    /// 每种原因一句，写在 `problem.<code>` 里，`{名字}` 换成 `params` 里的值。没写过的给一句通用的。
     public func localizedDescription(in language: ShionLanguage) -> String {
-        switch code {
-        case "invalid_address":
-            return ShionL10n.string("problem.invalid_address", language: language)
-        case "empty_code":
-            return ShionL10n.string("problem.empty_code", language: language)
-        case "pairing_not_connected":
-            return ShionL10n.string("problem.pairing_not_connected", language: language)
-        case "auth_failed":
-            return ShionL10n.string("problem.auth_failed", language: language)
-        case "unreachable":
-            let host = values["host"] ?? values["address"] ?? "server"
-            return ShionL10n.format("problem.unreachable", host, language: language)
-        default:
-            return ShionL10n.format("problem.generic", code, language: language)
-        }
+        let key = "problem." + code
+        let text = ShionL10n.string(key, language: language)
+        guard text != key else { return ShionL10n.format("problem.generic", code, language: language) }
+        return params.reduce(text) { $0.replacingOccurrences(of: "{\($1.key)}", with: $1.value) }
     }
 }
 
-extension Link {
+extension LinkState {
     public func shortTitle(in language: ShionLanguage) -> String {
         switch self {
         case .unpaired:
@@ -267,8 +257,7 @@ extension Link {
             }
             return ShionL10n.string("link.detail.online_default", language: language)
         case .offline(_, let problem):
-            if let problem { return problem.localizedDescription(in: language) }
-            return ShionL10n.string("link.detail.offline", language: language)
+            return problem.localizedDescription(in: language)
         case .needsUpdate:
             return ShionL10n.string("link.detail.needs_update", language: language)
         }

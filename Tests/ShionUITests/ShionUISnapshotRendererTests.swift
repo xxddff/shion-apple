@@ -92,7 +92,9 @@ final class ShionUISnapshotRendererTests: XCTestCase {
             outputDirectoryURL = nil
         }
 
-        let onlineAddress = try XCTUnwrap(URL(string: "https://shion.local:8443"))
+        let unpaired = try Shion.replay()
+        let sample = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../protocol/fixtures/01-bootstrap.jsonl").standardizedFileURL
+        let online = try Shion.replay(String(contentsOf: sample, encoding: .utf8), address: URL(string: "https://shion.local:8443"))
         let zhSampleTurn = RebornPreviewTurn.editorialSample(in: .zhHans)
         let jaSampleTurn = RebornPreviewTurn.editorialSample(in: .ja)
 
@@ -105,7 +107,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 height: 735,
                 colorScheme: .light,
                 makeView: {
-                    AnyView(ShionRootWorkspaceView(shion: Shion(), deskStyle: .flatEditorialPaper))
+                    AnyView(ShionRootWorkspaceView(shion: unpaired, deskStyle: .flatEditorialPaper))
                 }
             ),
             SnapshotSpec(
@@ -115,7 +117,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 height: 735,
                 colorScheme: .dark,
                 makeView: {
-                    AnyView(ShionRootWorkspaceView(shion: Shion(), deskStyle: .flatEditorialPaper))
+                    AnyView(ShionRootWorkspaceView(shion: unpaired, deskStyle: .flatEditorialPaper))
                 }
             ),
             // Empty Desk — Variant A: cardedWarmGradient (2024.10–2025.03 subtle warm paper gradient)
@@ -126,7 +128,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 height: 735,
                 colorScheme: .light,
                 makeView: {
-                    AnyView(ShionRootWorkspaceView(shion: Shion(), deskStyle: .cardedWarmGradient))
+                    AnyView(ShionRootWorkspaceView(shion: unpaired, deskStyle: .cardedWarmGradient))
                 }
             ),
             SnapshotSpec(
@@ -136,7 +138,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 height: 735,
                 colorScheme: .dark,
                 makeView: {
-                    AnyView(ShionRootWorkspaceView(shion: Shion(), deskStyle: .cardedWarmGradient))
+                    AnyView(ShionRootWorkspaceView(shion: unpaired, deskStyle: .cardedWarmGradient))
                 }
             ),
             // 1-Turn Preview — Variant A: cardedWarmGradient (boxed assistant card + subtle warm paper gradient)
@@ -147,7 +149,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 height: 735,
                 colorScheme: .light,
                 makeView: {
-                    let paired = Shion(link: .online, serverAddress: onlineAddress)
+                    let paired = online
                     return AnyView(
                         ShionRootWorkspaceView(
                             shion: paired,
@@ -164,7 +166,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 height: 735,
                 colorScheme: .dark,
                 makeView: {
-                    let paired = Shion(link: .online, serverAddress: onlineAddress)
+                    let paired = online
                     return AnyView(
                         ShionRootWorkspaceView(
                             shion: paired,
@@ -182,7 +184,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 height: 735,
                 colorScheme: .light,
                 makeView: {
-                    let paired = Shion(link: .online, serverAddress: onlineAddress)
+                    let paired = online
                     return AnyView(
                         ShionRootWorkspaceView(
                             shion: paired,
@@ -199,7 +201,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 height: 735,
                 colorScheme: .dark,
                 makeView: {
-                    let paired = Shion(link: .online, serverAddress: onlineAddress)
+                    let paired = online
                     return AnyView(
                         ShionRootWorkspaceView(
                             shion: paired,
@@ -217,7 +219,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 height: 735,
                 colorScheme: .light,
                 makeView: {
-                    let paired = Shion(link: .online, serverAddress: onlineAddress, pendingActionCount: 2)
+                    let paired = online
                     return AnyView(ShionRootWorkspaceView(shion: paired, deskStyle: .flatEditorialPaper))
                 }
             ),
@@ -228,7 +230,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 height: 735,
                 colorScheme: .dark,
                 makeView: {
-                    let paired = Shion(link: .online, serverAddress: onlineAddress)
+                    let paired = online
                     return AnyView(
                         ShionRootWorkspaceView(
                             shion: paired,
@@ -246,7 +248,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 height: 540,
                 colorScheme: .light,
                 makeView: {
-                    AnyView(PairingSettingsView(shion: Shion(), onDismiss: {}))
+                    AnyView(PairingSettingsView(shion: unpaired, onDismiss: {}))
                 }
             )
         ]
