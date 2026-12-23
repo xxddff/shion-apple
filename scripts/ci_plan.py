@@ -1,43 +1,38 @@
 #!/usr/bin/env python3
-"""Select Apple CI work on Linux before reserving any macOS runner."""
+"""Select Shion Reborn CI work on Linux before reserving any macOS runner."""
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 
-FULL = {"protocol", "swift", "mac", "xcode", "iphone", "ipad"}
-MOBILE = {"iphone", "ipad"}
-MAC_SOURCES = {
-    "Sources/ShionUI/MacMessageInput.swift",
-    "Sources/ShionUI/QuickAskPanelController.swift",
-    "Sources/ShionKit/MacLoginKeychain.swift",
-}
-UI_SOURCE = Path(__file__).resolve().parents[1] / "Tests/AppleUITests/ShionIOSUITests.swift"
+ROOT = Path(__file__).resolve().parents[1]
+FULL = {"protocol", "core", "swift", "mac", "xcode"}
 WINDOWS = r"\.(NativeWindowTests|QuickAskPanelTests|ShionUISnapshotRendererTests)/"
 
 
 def for_path(path):
     if path.startswith("docs/") or path in (".gitignore", "LICENSE") or ("/" not in path and path.endswith(".md")):
         return set()
-    if path.startswith("Apps/ShionMac/") or path in ("scripts/mac_archs.sh", "Apps/Entitlements/ShionMac.entitlements"):
-        return {"mac"}
-    if path in MAC_SOURCES:
-        return {"swift", "mac"}
-    if path.startswith(("Tests/ShionUITests/", "Tests/ShionProtocolTests/")) or path == "scripts/test_swift.sh":
-        return {"swift"}
-    if path.startswith(("Tests/AppleUITests/", "Apps/ShionIOS/", "Apps/ShionShareExtension/",
-                        "Apps/ShionNotificationExtension/", "Apps/Entitlements/")) or path in (
-            "scripts/verify_simulators.sh", "scripts/verify_frame.swift", "scripts/build_simulator.sh",
-            "scripts/simulator.py"):
-        return MOBILE
-    if path == "scripts/package_xcode.sh":
-        return {"xcode"}
     if path.startswith("scripts/tests/"):
         return set()
     if path == "scripts/codegen_swift.py":
         return {"protocol"}
-    # Shared code, project settings, dependencies and unknown files need both platforms.
+    if path.startswith("protocol/"):
+        return {"protocol", "core", "swift", "mac"}
+    if path.startswith("Core/Tests/"):
+        return {"core"}
+    if path.startswith("Core/"):
+        return {"core", "swift", "mac"}
+    if path.startswith("Apps/ShionMac/") or path in ("scripts/mac_archs.sh", "Apps/Entitlements/ShionMac.entitlements"):
+        return {"mac"}
+    if path.startswith("Tests/ShionUITests/") or path == "scripts/test_swift.sh":
+        return {"swift"}
+    if path.startswith(("Sources/ShionUI/", "Sources/ShionMacSystem/")):
+        return {"swift", "mac"}
+    if path == "scripts/package_xcode.sh":
+        return {"xcode"}
+    # Root package manifests, XcodeGen spec, CI workflows, shared assets, and unknown files run full verification.
     return FULL
 
 
@@ -62,68 +57,65 @@ def swift_match(name):
     suite, _, method = name.rpartition("/")
     if not suite and not name.startswith("test"):
         suite, method = name, ""
-    sources = UI_SOURCE.parents[1].glob("Shion*Tests/*.swift")
+    sources = [
+        *(ROOT / "Core/Tests").glob("Shion*Tests/*.swift"),
+        *(ROOT / "Tests").glob("Shion*Tests/*.swift"),
+    ]
+
     def matches(path):
         source = path.read_text()
         if "." in suite and path.parent.name != suite.split(".")[0]:
             return False
         return (not suite or re.search(r"\bclass\s+" + suite.split(".")[-1] + r"\b", source)) and (
-            not method or re.search(r"\bfunc\s+" + method + r"\s*\(", source))
+            not method or re.search(r"\bfunc\s+" + method + r"\s*\(", source)
+        )
+
     if not any(matches(path) for path in sources):
-        raise ValueError("Unknown Swift test. Use a class, testMethod or Class/testMethod from Tests/Shion*Tests.")
+        raise ValueError(
+            "Unknown Swift test. Use a class, testMethod or Class/testMethod from Core/Tests/Shion*Tests or Tests/Shion*Tests."
+        )
     if name.startswith("test") and "/" not in name:
         return "/" + name + "$"
     prefix = "^" if "." in name else r"\."
     return prefix + re.escape(name) + ("$" if "/" in name else "/")
 
 
-def ui_methods():
-    return re.findall(r"\bfunc (test\w+)\(", UI_SOURCE.read_text())
-
-
 def select(event, ref, inputs, paths=()):
     flags = {k for k, v in inputs.items() if v is True or v == "true"}
     shots = False
-    swift_filter = ui_test = ""
+    swift_filter = ""
     if event == "workflow_dispatch":
         if not ref.startswith("refs/heads/"):
             raise ValueError("Choose a branch for a manual build.")
-        tasks = flags & (FULL | {"ios_build", "archive_ios"})
+        tasks = flags & FULL
         swift_filter = swift_match(inputs.get("swift_filter", "").strip())
-        ui_test = inputs.get("ui_test", "").strip()
         if "full" in flags:
-            if swift_filter or ui_test:
+            if swift_filter:
                 raise ValueError("Full verification cannot be combined with a test filter.")
             tasks.update(FULL)
         if swift_filter:
             tasks.add("swift")
-        if ui_test:
-            methods = ui_methods()
-            if ui_test not in methods:
-                raise ValueError("Use one UI test method from " + ", ".join(methods))
-            if not tasks & MOBILE:
-                tasks.add("iphone")
-        if "archive_ios" in tasks:
-            tasks.add("xcode")  # The private signing workflow checks the source and lock file.
         shots = "capture_screenshots" in flags
-        if shots and not tasks & (MOBILE | {"swift"}):
+        if shots and "swift" not in tasks:
             tasks.add("swift")
             swift_filter = WINDOWS
         if not tasks:
             tasks.add("mac")
     elif event == "push" and ref.startswith("refs/tags/v"):
-        tasks = {"protocol", "swift", "mac"}
+        tasks = {"protocol", "core", "swift", "mac"}
+        shots = True
     else:
         tasks = set().union(*(for_path(path) for path in paths)) if paths else FULL
+        shots = event in ("push", "pull_request") and "swift" in tasks
 
-    devices = [d for d in ("iPhone", "iPad") if d.lower() in tasks]
-    # One test runs locally on one Mac. Two devices share one build-for-testing.
     return {
-        "mac": "mac" in tasks, "swift": "swift" in tasks, "protocol": "protocol" in tasks,
-        "xcode": "xcode" in tasks, "archive_ios": "archive_ios" in tasks,
-        "ios_build": "ios_build" in tasks, "devices": devices,
-        "build_first": len(devices) == 2 or (not devices and "ios_build" in tasks),
-        "screenshots": shots, "swift_filter": swift_filter, "ui_test": ui_test,
+        "protocol": "protocol" in tasks,
+        "core": "core" in tasks,
+        "swift": "swift" in tasks,
+        "mac": "mac" in tasks,
+        "xcode": "xcode" in tasks,
+        "screenshots": shots,
+        "swift_filter": swift_filter,
     }
 
 
@@ -140,15 +132,13 @@ def main():
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
 
-    requested = [k for k in ("protocol", "mac", "swift", "xcode", "ios_build", "archive_ios", "screenshots") if plan[k]]
-    requested.extend(plan["devices"])
+    requested = [k for k in ("protocol", "core", "swift", "mac", "xcode", "screenshots") if plan[k]]
     summary = " · ".join(requested) or "Documentation only"
     print(summary)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
         print("### Shion Apple\n\n" + summary, file=out)
-        for key in ("swift_filter", "ui_test"):
-            if plan[key]:
-                print(f"\n{key} `{plan[key]}`", file=out)
+        if plan["swift_filter"]:
+            print(f"\nswift_filter `{plan['swift_filter']}`", file=out)
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         for key, value in plan.items():
             text = value if isinstance(value, str) else json.dumps(value, separators=(",", ":"))

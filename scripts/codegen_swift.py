@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_PATH = ROOT / "protocol" / "shion-protocol.schema.json"
-OUT_PATH = ROOT / "Sources" / "ShionProtocol" / "GeneratedProtocol.swift"
+OUT_PATH = ROOT / "Core" / "Sources" / "ShionProtocol" / "GeneratedProtocol.swift"
 
 SWIFT_KEYWORDS = {
     "associatedtype", "class", "deinit", "enum", "extension", "fileprivate",

@@ -1,7 +1,6 @@
 #if os(macOS)
 import AppKit
 import SwiftUI
-@preconcurrency import UserNotifications
 import ShionProtocol
 import ShionKit
 import ShionUI
@@ -20,26 +19,36 @@ final class ShionSparkleUpdaterBridge {
     #endif
 
     init() {
-        let feed = (Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let feed = (Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.hasConfiguredFeedURL = !feed.isEmpty
         #if canImport(Sparkle)
-        self.controller = SPUStandardUpdaterController(startingUpdater: !feed.isEmpty, updaterDelegate: nil, userDriverDelegate: nil)
+        self.controller = SPUStandardUpdaterController(
+            startingUpdater: !feed.isEmpty,
+            updaterDelegate: nil,
+            userDriverDelegate: nil
+        )
         #endif
     }
 
     func checkForUpdates() {
         #if canImport(Sparkle)
-        if hasConfiguredFeedURL { controller.checkForUpdates(nil) }
+        if hasConfiguredFeedURL {
+            controller.checkForUpdates(nil)
+        }
         #endif
     }
 }
 
 @main
 struct ShionMacApp: App {
-    @State private var store: ShionStore
+    @State private var shion: Shion
     @State private var quickAskController: QuickAskPanelController
     @State private var globalHotKey: GlobalHotKeyController
     @State private var sparkleUpdater = ShionSparkleUpdaterBridge()
+    @State private var newDiscussionTrigger = 0
+    @State private var pairingOpenTrigger = 0
+
     @Environment(\.openWindow) private var openWindow
 
     init() {
@@ -47,99 +56,162 @@ struct ShionMacApp: App {
         if let lang = ShionLanguage.detectLaunchOverride(arguments: info.arguments, environment: info.environment) {
             ShionLocaleManager.shared.selectedLanguage = lang
         }
-        let interactive = info.arguments.contains("--shion-openui-preview")
-        let demo = interactive || info.arguments.contains("--shion-demo-preview") || info.environment["SHION_DEMO_PREVIEW"] == "1"
-        let sharedStore = demo ? ShionStore.previewStore(language: ShionLocaleManager.shared.resolvedLanguage, interactive: interactive) : ShionStore(keychainStore: ShionKeychainStore())
-        if !demo { sharedStore.requiresLiveConnection = true }
 
-        let panelCtrl = QuickAskPanelController(store: sharedStore) { tid in sharedStore.focusThread(tid); NSApp.activate(ignoringOtherApps: true) }
-        _store = State(initialValue: sharedStore)
-        _quickAskController = State(initialValue: panelCtrl)
-        _globalHotKey = State(initialValue: GlobalHotKeyController { panelCtrl.togglePanel() })
+        let rootShion = Shion()
+        let panelController = QuickAskPanelController(shion: rootShion)
+        _shion = State(initialValue: rootShion)
+        _quickAskController = State(initialValue: panelController)
+        _globalHotKey = State(initialValue: GlobalHotKeyController {
+            panelController.togglePanel()
+        })
     }
 
-    private var lang: ShionLanguage { ShionLocaleManager.shared.resolvedLanguage }
-    private func tr(_ key: String) -> String { ShionL10n.string(key, language: lang) }
+    private var lang: ShionLanguage {
+        ShionLocaleManager.shared.resolvedLanguage
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: lang)
+    }
+
+    private var menuBarSymbolName: String {
+        switch shion.link {
+        case .online:
+            return "sparkles"
+        case .connecting:
+            return "bolt.horizontal.circle"
+        case .offline, .needsUpdate:
+            return "exclamationmark.circle"
+        case .unpaired:
+            return "sparkles"
+        }
+    }
 
     var body: some Scene {
         Window(Text(tr("mac.window_title")), id: "workspace") {
             let opener = openWindow
-            ShionRootWorkspaceView(store: store, initialSection: store.activeWorkspaceSection) {
+            ShionRootWorkspaceView(
+                shion: shion,
+                newDiscussionTrigger: newDiscussionTrigger,
+                settingsOpenTrigger: pairingOpenTrigger,
+                onQuickAsk: { quickAskController.togglePanel() }
+            ) {
                 MacIntegrationsSettingsSection(hotKey: globalHotKey, sparkle: sparkleUpdater)
             }
-            .frame(minWidth: 780, minHeight: 550)
-            .onChange(of: ShionLocaleManager.shared.resolvedLanguage) { _, newLang in
-                configureNotifications(language: newLang); quickAskController.refreshPanelLocalization()
+            .frame(minWidth: 780, minHeight: 540)
+            .onChange(of: ShionLocaleManager.shared.resolvedLanguage) { _, _ in
+                quickAskController.refreshPanelLocalization()
             }
             .task {
-                quickAskController.setOpenWorkspaceHandler { opener(id: "workspace") }
-                store.quickPanelHandler = { [weak quickAskController] in quickAskController?.togglePanel() }
-                configureNotifications(language: lang)
-                if store.isConfigured && store.connectionState == .disconnected { await store.connect() }
+                quickAskController.setOpenWorkspaceHandler {
+                    opener(id: "workspace")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
             }
         }
         .defaultSize(width: 1080, height: 735)
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button(tr("desk.new")) { openWindow(id: "workspace"); store.beginDiscussion() }.keyboardShortcut("n")
-                Button(tr("desk.search")) { openWindow(id: "workspace"); store.sidebarSearchRequest &+= 1 }.keyboardShortcut("k")
+                Button(tr("mac.cmd.new_discussion")) {
+                    openWindow(id: "workspace")
+                    newDiscussionTrigger &+= 1
+                }
+                .keyboardShortcut("n", modifiers: .command)
             }
             CommandMenu(Text(tr("workspace.app_name"))) {
-                Button("\(tr("mac.cmd.toggle_quickask")) (⌥Space)") { quickAskController.togglePanel() }
+                Button("\(tr("mac.cmd.toggle_quickask")) (⌥Space)") {
+                    quickAskController.togglePanel()
+                }
+                .keyboardShortcut(.space, modifiers: .option)
+
                 if sparkleUpdater.hasConfiguredFeedURL {
-                    Button(tr("mac.menubar.check_updates")) { sparkleUpdater.checkForUpdates() }
+                    Button(tr("mac.menubar.check_updates")) {
+                        sparkleUpdater.checkForUpdates()
+                    }
                 }
             }
         }
 
-        MenuBarExtra { macMenuBarContent } label: { Image(systemName: store.presence.symbolName) }
+        MenuBarExtra {
+            macMenuBarContent
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: menuBarSymbolName)
+                if shion.pendingActionCount > 0 {
+                    Text("\(shion.pendingActionCount)")
+                        .monospacedDigit()
+                }
+            }
+        }
 
         Settings {
-            ConnectionSettingsView(store: store) {
+            PairingSettingsView(shion: shion) {
                 MacIntegrationsSettingsSection(hotKey: globalHotKey, sparkle: sparkleUpdater)
             }
             .environment(\.shionLanguage, lang.resolved())
             .environment(\.locale, lang.resolved().locale)
-            .frame(minWidth: 540, minHeight: 540)
+            .frame(minWidth: 520, minHeight: 500)
         }
     }
 
     @ViewBuilder
     private var macMenuBarContent: some View {
         let opener = openWindow
-        Text(ShionL10n.format("mac.menubar.header", store.presence.displayTitle(in: lang), language: lang))
-        if let line = store.presenceStatusLine, !line.isEmpty { Text(line) }
+        Text(ShionL10n.format("mac.menubar.status_header", shion.link.shortTitle(in: lang), language: lang))
+        if shion.pendingActionCount > 0 {
+            Text(ShionL10n.format("mac.menubar.pending_actions", shion.pendingActionCount, language: lang))
+        }
         Divider()
-        Button(tr("mac.menubar.quick_ask")) { quickAskController.setOpenWorkspaceHandler { opener(id: "workspace") }; quickAskController.togglePanel() }
-        Button(tr("mac.menubar.open_workspace")) { opener(id: "workspace"); NSApp.activate(ignoringOtherApps: true) }
+        Button(tr("mac.menubar.quick_ask")) {
+            quickAskController.setOpenWorkspaceHandler {
+                opener(id: "workspace")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            quickAskController.togglePanel()
+        }
+        Button(tr("mac.menubar.open_workspace")) {
+            opener(id: "workspace")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        Button(tr("mac.menubar.new_discussion")) {
+            opener(id: "workspace")
+            newDiscussionTrigger &+= 1
+            NSApp.activate(ignoringOtherApps: true)
+        }
         Divider()
-        Section(tr("ext.slot1.header")) {
-            ExtensionSlotControlsMenuContent(store: store) { extId in
-                store.focusExtensionPanel(extId); opener(id: "workspace"); NSApp.activate(ignoringOtherApps: true)
+        Button(tr("mac.menubar.pairing_settings")) {
+            opener(id: "workspace")
+            pairingOpenTrigger &+= 1
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        if shion.serverAddress != nil && shion.link != .online {
+            Button(tr("mac.menubar.reconnect")) {
+                Task { await shion.reconnect() }
             }
         }
-        if let audit = store.undoableAudits.first {
-            Divider()
-            Button(ShionL10n.format("mac.menubar.undo_item", audit.summary, language: lang)) { Task { try? await store.undoAudit(audit) } }
-        }
-        Divider()
         Menu(tr("language.section_title")) {
-            ForEach(ShionLanguage.allCases) { opt in
-                Button { ShionLocaleManager.shared.selectedLanguage = opt } label: {
-                    Label(opt.displayName(in: lang), systemImage: ShionLocaleManager.shared.selectedLanguage == opt ? "checkmark" : "globe")
+            ForEach(ShionLanguage.allCases) { option in
+                Button {
+                    ShionLocaleManager.shared.selectedLanguage = option
+                } label: {
+                    Label(
+                        option.displayName(in: lang),
+                        systemImage: ShionLocaleManager.shared.selectedLanguage == option ? "checkmark" : "globe"
+                    )
                 }
             }
         }
-        if sparkleUpdater.hasConfiguredFeedURL { Button(tr("mac.menubar.check_updates")) { sparkleUpdater.checkForUpdates() } }
-        if store.connectionState == .connected { Button(tr("mac.menubar.disconnect")) { Task { await store.disconnect() } } }
-        else if store.isConfigured { Button(tr("mac.menubar.reconnect")) { Task { await store.connect() } } }
-        Button(tr("mac.menubar.quit")) { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
-    }
-
-    private func configureNotifications(language: ShionLanguage) {
-        guard Bundle.main.bundleIdentifier != nil else { return }
-        UNUserNotificationCenter.current().setNotificationCategories(ShionNotificationSupport.defaultNotificationCategories(language: language))
+        if sparkleUpdater.hasConfiguredFeedURL {
+            Button(tr("mac.menubar.check_updates")) {
+                sparkleUpdater.checkForUpdates()
+            }
+        }
+        Divider()
+        Button(tr("mac.menubar.quit")) {
+            NSApplication.shared.terminate(nil)
+        }
+        .keyboardShortcut("q")
     }
 }
 
@@ -154,23 +226,55 @@ private struct MacIntegrationsSettingsSection: View {
             KeyboardShortcuts.Recorder(
                 ShionL10n.string("mac.settings.hotkey_label", language: lang),
                 shortcut: Binding(
-                    get: { hotKey.isEnabled ? KeyboardShortcuts.Shortcut(carbonKeyCode: hotKey.carbonKeyCode, carbonModifiers: hotKey.carbonModifiers) : nil },
-                    set: { hotKey.updateShortcut(carbonKeyCode: $0?.carbonKeyCode, carbonModifiers: $0?.carbonModifiers) }
+                    get: {
+                        hotKey.isEnabled
+                            ? KeyboardShortcuts.Shortcut(
+                                carbonKeyCode: hotKey.carbonKeyCode,
+                                carbonModifiers: hotKey.carbonModifiers
+                            )
+                            : nil
+                    },
+                    set: {
+                        hotKey.updateShortcut(
+                            carbonKeyCode: $0?.carbonKeyCode,
+                            carbonModifiers: $0?.carbonModifiers
+                        )
+                    }
                 )
             )
             #endif
+
             if let conflict = hotKey.conflictMessage {
-                Label(ShionL10n.format("mac.settings.hotkey_conflict", conflict, language: lang), systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption).foregroundStyle(.orange)
+                Label(
+                    ShionL10n.format("mac.settings.hotkey_conflict", conflict, language: lang),
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
             } else if hotKey.isRegistered {
-                Label(ShionL10n.string("mac.settings.hotkey_ready", language: lang), systemImage: "checkmark.seal.fill")
-                    .font(.caption).foregroundStyle(.secondary)
+                Label(
+                    ShionL10n.string("mac.settings.hotkey_ready", language: lang),
+                    systemImage: "checkmark.seal.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
+
             HStack {
-                Button { sparkle.checkForUpdates() } label: { Label(ShionL10n.string("mac.settings.sparkle_check", language: lang), systemImage: "arrow.triangle.2.circlepath") }
-                    .disabled(!sparkle.hasConfiguredFeedURL)
+                Button {
+                    sparkle.checkForUpdates()
+                } label: {
+                    Label(
+                        ShionL10n.string("mac.settings.sparkle_check", language: lang),
+                        systemImage: "arrow.triangle.2.circlepath"
+                    )
+                }
+                .disabled(!sparkle.hasConfiguredFeedURL)
+
                 if !sparkle.hasConfiguredFeedURL {
-                    Text(ShionL10n.string("mac.settings.sparkle_unconfigured", language: lang)).font(.caption2).foregroundStyle(.secondary)
+                    Text(ShionL10n.string("mac.settings.sparkle_unconfigured", language: lang))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

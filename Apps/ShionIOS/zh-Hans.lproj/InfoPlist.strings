@@ -1,2 +1,0 @@
-"NSMicrophoneUsageDescription" = "在本机把语音转成可编辑的文字。需要保存音频时，请另选「语音备忘」。";
-"NSSpeechRecognitionUsageDescription" = "在本机识别你说的话。听写不上传音频，文字由你确认后发送。";

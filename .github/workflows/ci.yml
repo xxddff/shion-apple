@@ -5,80 +5,62 @@ run-name: >-
   ${{ inputs.full && '完整回归' || '' }}
   ${{ inputs.mac && 'Mac' || '' }}
   ${{ inputs.xcode && 'Xcode' || '' }}
-  ${{ inputs.ios_build && '模拟器 App' || '' }}
-  ${{ inputs.archive_ios && 'iOS 归档' || '' }}
+  ${{ inputs.core && 'Core' || '' }}
   ${{ (inputs.swift || inputs.swift_filter) && 'Swift' || '' }} ${{ inputs.swift_filter }}
-  ${{ inputs.iphone && 'iPhone' || '' }} ${{ inputs.ipad && 'iPad' || '' }} ${{ inputs.ui_test }}
   ${{ inputs.protocol && '协议' || '' }} ${{ inputs.capture_screenshots && '截图' || '' }}
-  ${{ github.event_name == 'workflow_dispatch' && !inputs.mac && !inputs.full && !inputs.swift &&
-      !inputs.swift_filter && !inputs.iphone && !inputs.ipad && !inputs.ui_test && !inputs.xcode &&
-      !inputs.ios_build && !inputs.archive_ios && !inputs.protocol && !inputs.capture_screenshots && 'Mac' || '' }}
+  ${{ github.event_name == 'workflow_dispatch' && !inputs.mac && !inputs.full && !inputs.core &&
+      !inputs.swift && !inputs.swift_filter && !inputs.xcode && !inputs.protocol &&
+      !inputs.capture_screenshots && 'Mac' || '' }}
 
 on:
   push:
-    branches: [main]
+    branches: [main, reborn]
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: [main, reborn]
   workflow_dispatch:
     inputs:
       mac:
         description: Mac · 构建并验证 DMG 和 ZIP（不选任何项目时只跑这项）
         type: boolean
         default: false
-      ios_build:
-        description: iOS · 导出模拟器 App，不单独启动模拟器
-        type: boolean
-        default: false
       xcode:
         description: Xcode · 只生成和校验可移植工程
         type: boolean
         default: false
+      core:
+        description: Core · 运行跨平台核心包测试（Linux Swift 6.4.4）
+        type: boolean
+        default: false
       swift:
-        description: Swift · 运行包测试
+        description: Swift · 在 macOS 上运行 Core 与界面包测试
         type: boolean
         default: false
       swift_filter:
         description: Swift · 填类名、方法名或 类名/test方法 即自动选中 Swift
-        type: string
-      iphone:
-        description: iPhone · 运行界面测试
-        type: boolean
-        default: false
-      ipad:
-        description: iPad · 运行界面测试
-        type: boolean
-        default: false
-      ui_test:
-        description: 界面测试 · 填单个 test 方法名，未选设备时使用 iPhone
         type: string
       protocol:
         description: 协议 · 只检查 Swift 生成文件是否同步（Linux）
         type: boolean
         default: false
       capture_screenshots:
-        description: 保存所选测试的界面截图，单选此项时只跑 Mac 窗口与快照测试
+        description: 保存界面测试截图，单选此项时只跑 Mac 窗口与快照测试
         type: boolean
         default: false
       full:
-        description: 完整回归 · 协议、Swift、Mac 包、Xcode 工程、iPhone 和 iPad
-        type: boolean
-        default: false
-      archive_ios:
-        description: 额外生成未签名 iOS 真机归档及匹配工程（公开保留归档 1 天）
+        description: 完整回归 · 协议、Core、Swift、Mac 包与 Xcode 工程
         type: boolean
         default: false
 
-# A main push only covers its own diff. Keep every push and manual dispatch
+# A main/reborn push only covers its own diff. Keep every branch push and manual dispatch
 # independent, coalesce updates to a PR, and serialize reruns for a given tag.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/reborn') && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
-# Use the same compiler and simulator SDK for building and restoring test products.
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 
@@ -89,20 +71,38 @@ jobs:
     timeout-minutes: 5
     outputs:
       protocol: ${{ steps.plan.outputs.protocol }}
+      core: ${{ steps.plan.outputs.core }}
       swift: ${{ steps.plan.outputs.swift }}
       mac: ${{ steps.plan.outputs.mac }}
       xcode: ${{ steps.plan.outputs.xcode }}
-      ios_build: ${{ steps.plan.outputs.ios_build }}
-      devices: ${{ steps.plan.outputs.devices }}
-      build_first: ${{ steps.plan.outputs.build_first }}
       screenshots: ${{ steps.plan.outputs.screenshots }}
       swift_filter: ${{ steps.plan.outputs.swift_filter }}
-      ui_test: ${{ steps.plan.outputs.ui_test }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'workflow_dispatch' && 1 || 0 }}
+      - name: Verify Core/Sources has zero Apple UI framework imports
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          pattern = re.compile(
+              r"(?:^|;)\s*(?:@[\w()]+\s+)*import\s+"
+              r"(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?"
+              r"(AppKit|UIKit|SwiftUI)\b"
+          )
+          violations = []
+          for path in sorted(Path("Core/Sources").rglob("*.swift")):
+              for lineno, raw in enumerate(path.read_text().splitlines(), 1):
+                  code = raw.split("//", 1)[0]
+                  if pattern.search(code):
+                      violations.append(f"{path}:{lineno}: {raw.strip()}")
+          if violations:
+              raise SystemExit("Forbidden Apple UI import in Core/Sources:\n" + "\n".join(violations))
+          print("Verified Core/Sources contains zero AppKit, UIKit, or SwiftUI imports.")
+          PY
       - name: Verify the task selection rules
         run: python3 -B -m unittest discover -s scripts/tests
       - name: Select requested tasks or inspect changed paths
@@ -111,6 +111,34 @@ jobs:
       - name: Verify Swift protocol generation
         if: steps.plan.outputs.protocol == 'true'
         run: python3 scripts/codegen_swift.py --check
+
+  core:
+    name: Core · Linux Swift 6.4.4 tests
+    needs: plan
+    if: needs.plan.outputs.core == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: swift:6.4.4-noble
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run ShionCore tests on Linux
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE" || true
+          swift --version
+          log="$(mktemp)"
+          swift test --package-path Core --parallel 2>&1 | tee "$log"
+          matches="$(grep -Eo '(\[[0-9]+/[0-9]+\] Testing [A-Za-z0-9_]+\.[A-Za-z0-9_]+/[A-Za-z0-9_]+|Test Case '\''[^'\'']+'\'' passed|✔ Test )' "$log" || true)"
+          if [ -z "$matches" ]; then
+            echo "ERROR: No test cases were executed for ShionCore on Linux." >&2
+            exit 1
+          fi
+          count="$(printf '%s\n' "$matches" | wc -l | tr -d ' ')"
+          echo "Verified $count Linux Core Swift test executions"
+          echo "### $count Linux Core Swift tests passed" >> "$GITHUB_STEP_SUMMARY"
 
   swift:
     name: Swift package tests
@@ -184,34 +212,34 @@ jobs:
           echo "lipo -archs: $ARCHS_LIST"
           test "$ARCHS_LIST" = arm64
 
-          KIT_BUNDLE="$SHION_MAC_APP_PATH/Contents/Resources/ShionApple_ShionKit.bundle"
-          if [ ! -d "$KIT_BUNDLE" ] && [ -d "$SHION_MAC_APP_PATH/ShionApple_ShionKit.bundle" ]; then
-            KIT_BUNDLE="$SHION_MAC_APP_PATH/ShionApple_ShionKit.bundle"
+          UI_BUNDLE="$SHION_MAC_APP_PATH/Contents/Resources/ShionApple_ShionUI.bundle"
+          if [ ! -d "$UI_BUNDLE" ] && [ -d "$SHION_MAC_APP_PATH/ShionApple_ShionUI.bundle" ]; then
+            UI_BUNDLE="$SHION_MAC_APP_PATH/ShionApple_ShionUI.bundle"
           fi
-          if [ ! -d "$KIT_BUNDLE" ]; then
-            echo "ERROR: Missing ShionApple_ShionKit.bundle inside $SHION_MAC_APP_PATH" >&2
+          if [ ! -d "$UI_BUNDLE" ]; then
+            echo "ERROR: Missing ShionApple_ShionUI.bundle inside $SHION_MAC_APP_PATH" >&2
             find "$SHION_MAC_APP_PATH" -maxdepth 4 >&2
             exit 1
           fi
-          echo "Verified SwiftPM resource bundle: $KIT_BUNDLE"
+          echo "Verified SwiftPM resource bundle: $UI_BUNDLE"
 
-          if [ -f "$KIT_BUNDLE/Contents/Resources/Localizable.loctable" ]; then
-            echo "Verified compiled String Catalog: $KIT_BUNDLE/Contents/Resources/Localizable.loctable"
-          elif [ -f "$KIT_BUNDLE/Localizable.loctable" ]; then
-            echo "Verified compiled String Catalog: $KIT_BUNDLE/Localizable.loctable"
-          elif [ -f "$KIT_BUNDLE/Contents/Resources/Localizable.xcstrings" ]; then
-            echo "Verified bundled String Catalog: $KIT_BUNDLE/Contents/Resources/Localizable.xcstrings"
-          elif [ -f "$KIT_BUNDLE/Localizable.xcstrings" ]; then
-            echo "Verified bundled String Catalog: $KIT_BUNDLE/Localizable.xcstrings"
+          if [ -f "$UI_BUNDLE/Contents/Resources/Localizable.loctable" ]; then
+            echo "Verified compiled String Catalog: $UI_BUNDLE/Contents/Resources/Localizable.loctable"
+          elif [ -f "$UI_BUNDLE/Localizable.loctable" ]; then
+            echo "Verified compiled String Catalog: $UI_BUNDLE/Localizable.loctable"
+          elif [ -f "$UI_BUNDLE/Contents/Resources/Localizable.xcstrings" ]; then
+            echo "Verified bundled String Catalog: $UI_BUNDLE/Contents/Resources/Localizable.xcstrings"
+          elif [ -f "$UI_BUNDLE/Localizable.xcstrings" ]; then
+            echo "Verified bundled String Catalog: $UI_BUNDLE/Localizable.xcstrings"
           else
             for lang in en zh-Hans ja; do
-              if [ -f "$KIT_BUNDLE/Contents/Resources/${lang}.lproj/Localizable.strings" ]; then
-                echo "Verified localized catalog: $KIT_BUNDLE/Contents/Resources/${lang}.lproj/Localizable.strings"
-              elif [ -f "$KIT_BUNDLE/${lang}.lproj/Localizable.strings" ]; then
-                echo "Verified localized catalog: $KIT_BUNDLE/${lang}.lproj/Localizable.strings"
+              if [ -f "$UI_BUNDLE/Contents/Resources/${lang}.lproj/Localizable.strings" ]; then
+                echo "Verified localized catalog: $UI_BUNDLE/Contents/Resources/${lang}.lproj/Localizable.strings"
+              elif [ -f "$UI_BUNDLE/${lang}.lproj/Localizable.strings" ]; then
+                echo "Verified localized catalog: $UI_BUNDLE/${lang}.lproj/Localizable.strings"
               else
-                echo "ERROR: Missing Localizable.loctable or ${lang}.lproj/Localizable.strings inside $KIT_BUNDLE" >&2
-                find "$KIT_BUNDLE" -maxdepth 4 >&2
+                echo "ERROR: Missing Localizable.loctable or ${lang}.lproj/Localizable.strings inside $UI_BUNDLE" >&2
+                find "$UI_BUNDLE" -maxdepth 4 >&2
                 exit 1
               fi
             done
@@ -322,11 +350,11 @@ jobs:
           compression-level: 0
 
   xcode:
-    name: Xcode project and optional device archive
+    name: Portable Xcode project
     needs: plan
     if: needs.plan.outputs.xcode == 'true'
     runs-on: xcode-27
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
@@ -340,110 +368,10 @@ jobs:
           path: ${{ runner.temp }}/shion-xcode/*
           compression-level: 0
           if-no-files-found: error
-      - name: Archive unsigned app and extensions for iOS devices
-        if: github.event_name == 'workflow_dispatch' && inputs.archive_ios && github.ref_type == 'branch'
-        run: bash scripts/archive_ios.sh
-      - name: Upload unsigned iOS device archive for one day
-        if: github.event_name == 'workflow_dispatch' && inputs.archive_ios && github.ref_type == 'branch'
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: ShionIOS-Device-Archive
-          path: |
-            ${{ runner.temp }}/ios-device/ShionIOS.xcarchive.zip
-            ${{ runner.temp }}/ios-device/SHA256SUMS.txt
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-
-  simulator:
-    name: iOS simulator build
-    needs: plan
-    if: needs.plan.outputs.build_first == 'true'
-    runs-on: xcode-27
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/apple-setup
-      - name: Build app or shared test products
-        env:
-          MODE: ${{ needs.plan.outputs.devices == '[]' && 'app' || 'shared' }}
-          EXPORT_APP: ${{ needs.plan.outputs.ios_build }}
-        run: bash scripts/build_simulator.sh "$MODE"
-      - name: Upload simulator app
-        if: needs.plan.outputs.ios_build == 'true'
-        uses: actions/upload-artifact@v6
-        with:
-          name: ShionIOS-Simulator
-          path: ${{ runner.temp }}/shion-sim-app/*
-          if-no-files-found: error
-          compression-level: 0
-      - name: Share XCTest products between devices
-        if: needs.plan.outputs.devices != '[]'
-        uses: actions/upload-artifact@v6
-        with:
-          name: simulator-test-products
-          path: ${{ runner.temp }}/simulator-tests.zip
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: error
-
-  ui:
-    name: ${{ matrix.family }} · UI tests
-    needs: [plan, simulator]
-    # A single device compiles on its own runner, without an artifact round trip.
-    if: >-
-      ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.devices != '[]'
-      && (needs.simulator.result == 'success' || needs.simulator.result == 'skipped') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        family: ${{ fromJSON(needs.plan.outputs.devices) }}
-    runs-on: xcode-27
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/apple-setup
-        if: needs.plan.outputs.build_first != 'true'
-      - name: Build for this device
-        if: needs.plan.outputs.build_first != 'true'
-        env:
-          EXPORT_APP: ${{ needs.plan.outputs.ios_build }}
-        run: bash scripts/build_simulator.sh local
-      - name: Upload simulator app
-        if: needs.plan.outputs.ios_build == 'true' && needs.plan.outputs.build_first != 'true'
-        uses: actions/upload-artifact@v6
-        with:
-          name: ShionIOS-Simulator
-          path: ${{ runner.temp }}/shion-sim-app/*
-          if-no-files-found: error
-          compression-level: 0
-      - name: Restore shared XCTest products
-        if: needs.plan.outputs.build_first == 'true'
-        uses: actions/download-artifact@v7
-        with:
-          name: simulator-test-products
-          path: ${{ runner.temp }}
-      - name: Run requested UI tests
-        env:
-          FAMILY: ${{ matrix.family }}
-          UI_TEST: ${{ needs.plan.outputs.ui_test }}
-          CAPTURE_SCREENSHOTS: ${{ needs.plan.outputs.screenshots }}
-        run: bash scripts/verify_simulators.sh "$FAMILY"
-      - name: Upload test results for this device
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: ShionApple-${{ matrix.family }}-Tests
-          path: ${{ runner.temp }}/mobile-verification
-          if-no-files-found: warn
 
   publish-macos:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [plan, swift, mac]
+    needs: [plan, core, swift, mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write

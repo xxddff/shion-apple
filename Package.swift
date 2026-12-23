@@ -5,15 +5,14 @@ let package = Package(
     name: "ShionApple",
     defaultLocalization: "en",
     platforms: [
-        .macOS(.v26),
-        .iOS(.v26)
+        .macOS(.v26)
     ],
     products: [
-        .library(name: "ShionProtocol", targets: ["ShionProtocol"]),
-        .library(name: "ShionKit", targets: ["ShionKit"]),
+        .library(name: "ShionMacSystem", targets: ["ShionMacSystem"]),
         .library(name: "ShionUI", targets: ["ShionUI"])
     ],
     dependencies: [
+        .package(name: "ShionCore", path: "Core"),
         .package(url: "https://github.com/thesysdev/openui.git", exact: "1.3.1"),
         .package(url: "https://github.com/square/Valet.git", from: "5.1.1"),
         .package(url: "https://github.com/tus/TUSKit.git", from: "3.7.0"),
@@ -23,47 +22,39 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "ShionProtocol",
-            path: "Sources/ShionProtocol"
-        ),
-        .target(
-            name: "ShionKit",
+            name: "ShionMacSystem",
             dependencies: [
-                "ShionProtocol",
+                .product(name: "ShionProtocol", package: "ShionCore"),
+                .product(name: "ShionKit", package: "ShionCore"),
                 .product(name: "Valet", package: "Valet"),
                 .product(name: "TUSKit", package: "TUSKit")
             ],
-            path: "Sources/ShionKit",
-            resources: [
-                .process("Resources")
-            ]
+            path: "Sources/ShionMacSystem"
         ),
         .target(
             name: "ShionUI",
             dependencies: [
-                "ShionProtocol",
-                "ShionKit",
+                .product(name: "ShionProtocol", package: "ShionCore"),
+                .product(name: "ShionKit", package: "ShionCore"),
+                "ShionMacSystem",
                 .product(name: "OpenUI", package: "openui"),
                 .product(name: "OpenUILang", package: "openui"),
                 .product(name: "OpenUIIntelligentUI", package: "openui"),
                 .product(name: "Textual", package: "textual"),
                 .product(name: "SwiftUIMath", package: "swiftui-math")
             ],
-            path: "Sources/ShionUI"
-        ),
-        .testTarget(
-            name: "ShionProtocolTests",
-            dependencies: ["ShionProtocol", "ShionKit"],
-            path: "Tests/ShionProtocolTests",
-            resources: [.copy("Fixtures")]
+            path: "Sources/ShionUI",
+            resources: [
+                .process("Resources")
+            ]
         ),
         .testTarget(
             name: "ShionUITests",
             dependencies: [
-                "ShionProtocol", "ShionKit", "ShionUI",
-                .product(name: "OpenUI", package: "openui"),
-                .product(name: "OpenUILang", package: "openui"),
-                .product(name: "OpenUIIntelligentUI", package: "openui")
+                .product(name: "ShionProtocol", package: "ShionCore"),
+                .product(name: "ShionKit", package: "ShionCore"),
+                "ShionMacSystem",
+                "ShionUI"
             ],
             path: "Tests/ShionUITests"
         )
