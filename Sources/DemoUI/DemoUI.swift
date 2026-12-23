@@ -24,9 +24,12 @@ public struct DemoRoot: View {
     @State private var selection: String? = "reply"
     @State private var draft = "先谢谢山田，再说改了哪几处。"
     @FocusState private var typing: Bool
-    private let focusComposer: Bool
+    private let focusComposer: Bool, bands: Bool
 
-    public init(focusComposer: Bool = false) { self.focusComposer = focusComposer }
+    public init(focusComposer: Bool = false, bands: Bool = true) {
+        self.focusComposer = focusComposer
+        self.bands = bands
+    }
 
     public var body: some View {
         NavigationSplitView {
@@ -52,7 +55,7 @@ public struct DemoRoot: View {
                 }
         }
         .tint(Paper.accent)
-        .task { typing = focusComposer }
+        .task { if focusComposer { typing = true } }
     }
 
     private var letter: some View {
@@ -63,7 +66,7 @@ public struct DemoRoot: View {
                     Text("山田来信说，第二节的例子和结论对不上。田中建议把例子提前，先让读者看到问题，再讲做法。这一段照着改了，顺手删掉了重复的一句，图的编号也跟着往后挪了一位。")
                         .font(.system(size: 15))
                         .lineSpacing(7)
-                    Bands().frame(height: 14)
+                    if bands { Bands().frame(height: 14) }
                 }
             }
             .frame(maxWidth: 620, alignment: .leading)
@@ -82,7 +85,7 @@ public struct DemoRoot: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .capsule)
-        .background { Bands().frame(width: 190, height: 18) }
+        .background { if bands { Bands().frame(width: 190, height: 18) } }
         .padding(28)
     }
 

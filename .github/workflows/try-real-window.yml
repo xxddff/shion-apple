@@ -23,9 +23,21 @@ jobs:
           persist-credentials: false
       - name: 编译
         run: bash scripts/build.sh
-      - name: 各种办法跑一遍
+      - name: 布景
+        run: bash scripts/stage.sh
+      - name: 出图
+        run: |
+          mkdir -p "$OUT"
+          for round in 1 2; do
+            for look in light dark; do
+              time bash scripts/shoot.sh "$WORK/RealWindow.app" "$OUT/final-$look-$round" $look -AppleLanguages '(zh-Hans)' -panel YES
+            done
+          done
+          bash scripts/shoot.sh "$WORK/RealWindow.app" "$OUT/plain-light" light -AppleLanguages '(zh-Hans)' -bands NO
+          bash scripts/shoot.sh "$WORK/RealWindow.app" "$OUT/plain-dark" dark -AppleLanguages '(zh-Hans)' -bands NO
+      - name: 其余试验
         if: always()
-        run: mkdir -p "$OUT" && bash scripts/probe.sh 2>&1 | tee "$OUT/log.txt"
+        run: bash scripts/probe.sh 2>&1 | tee "$OUT/log.txt"
       - uses: actions/upload-artifact@v6
         if: always()
         with:

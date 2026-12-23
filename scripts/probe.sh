@@ -1,5 +1,5 @@
 #!/bin/bash
-# 把几种截图办法在托管的 Mac 机器上各跑一遍。图、日志、窗口状态都放进 $OUT，下载下来用眼睛看。
+# 布景之后，把还没弄清的几件事逐个试一遍。图、日志、窗口状态都放进 $OUT，下载下来用眼睛看。
 set -u
 cd "$(dirname "$0")/.."
 mkdir -p "$OUT/state"
@@ -15,127 +15,77 @@ timed() {                                                                       
   printf '%-44s %s 秒，退出码 %s %s\n' "$name" "$spent" "$status" "$(head -c 300 "$OUT/state/$name.out" | tr '\n' ' ')"
 }
 field() { plutil -extract "$2" raw -o - "$OUT/state/$1.json" 2>/dev/null; }
-
 wait_ready() {
   local name=$1
-  for _ in $(seq 1 120); do [ -e "$OUT/state/$name.done" ] && break; sleep 0.25; done
+  for _ in $(seq 1 100); do [ -e "$OUT/state/$name.done" ] && break; sleep 0.25; done
   echo "--- $name"
-  cat "$OUT/state/$name.json" "$OUT/state/$name.txt" 2>/dev/null
+  cat "$OUT/state/$name.json" "$OUT/state/$name.txt" 2>/dev/null; echo
   [ -e "$OUT/state/$name.done" ] || { echo "$name 没走完"; "$shot" windows; within 10 screencapture -x "$OUT/$name.stuck.png"; }
 }
-start() {                                                                       # start 名字 应用参数…
+usual=(-ApplePersistenceIgnoreState YES -AppleLanguages '(zh-Hans)')
+start() {                                                                       # start 名字 [-键 值]…
   local name=$1; shift
-  open -n "$APP" --args --name "$name" --out "$OUT" -ApplePersistenceIgnoreState YES -AppleLanguages '(zh-Hans)' "$@"
+  open -n "$APP" --args -name "$name" -out "$OUT" "${usual[@]}" "$@"
   wait_ready "$name"
 }
 stop() { pkill -x RealWindow; for _ in $(seq 1 30); do pgrep -qx RealWindow || return 0; sleep 0.1; done; }
-outside() {                                                                     # 从外面用两种办法各截两次
+outside() {                                                                     # 从外面截：只有窗口的两张，连同周围的两张
   local name=$1 id round; id=$(field "$name" window); [ -n "$id" ] || return 0
   for round in 1 2; do
-    timed "$name.screencapture.$round" screencapture -x -o -l "$id" "$OUT/$name.screencapture.$round.png"
-    timed "$name.sck.$round" "$shot" sck "$id" "$OUT/$name.sck.$round.png"
+    timed "$name.window.$round" screencapture -x -o -l "$id" "$OUT/$name.window.$round.png"
+    timed "$name.region.$round" screencapture -x -R "$(field "$name" region)" "$OUT/$name.region.$round.png"
   done
-}
-panel() {                                                                       # 面板单独截一张，再连着周围的屏幕截一张
-  local name=$1 id; id=$(field "$name" panel); [ -n "$id" ] || return 0
-  timed "$name.panel-alone" screencapture -x -o -l "$id" "$OUT/$name.panel-alone.png"
-  timed "$name.region" screencapture -x -R "$(field "$name" region)" "$OUT/$name.region.png"
 }
 dark() { osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1"; sleep 1.5; }
 desktop() { "$shot" desktop "$1"; sleep 2; }
 
-section "机器和显示器"
-sw_vers; sysctl -n hw.model; csrutil status
-system_profiler SPDisplaysDataType
-"$shot" env; "$shot" modes
-echo "屏幕上的窗口："; "$shot" windows
-ls -l "/Library/Application Support/Veertu/Anka/addons/"
-screencapture -x "$OUT/0-desktop-asis.png"
+section "布景之后"
+"$shot" env
+ls -l /System/Library/CoreServices/DefaultDesktop*
+ls "/System/Library/Desktop Pictures" | head -40; ls "/System/Library/Desktop Pictures/Solid Colors"
 
-section "权限和系统设置"
-defaults read com.apple.universalaccess
-defaults read -g | grep -E 'Apple(Interface|Accent|Highlight|Reduce|Show|Icon)'
-for db in "/Library/Application Support/com.apple.TCC/TCC.db"; do
-  sudo sqlite3 "$db" "select client, auth_value from access where service = 'kTCCServiceScreenCapture'"
-done
-approvals="$HOME/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist"
-defaults read "$approvals"
-grep -n -B 9 'getCurrentProcessShareableContent' "$(xcrun --show-sdk-path)/System/Library/Frameworks/ScreenCaptureKit.framework/Headers/SCShareableContent.h" | head -30
-man screencapture | col -b | grep -E '^ +-[a-zA-Z]' | head -40
+section "和上一轮同样的条件，看两台机器截出来差多少"
+"$shot" paint "$WORK/gray.png" 8E8E93; desktop "$WORK/gray.png"
+dark false; start c1-2x-light -panel YES -selfCapture YES; outside c1-2x-light
+timed "c1-2x-light.shadow" screencapture -x -l "$(field c1-2x-light window)" "$OUT/c1-2x-light.shadow.png"; stop
+dark true; start c3-2x-dark -panel YES -selfCapture YES; outside c3-2x-dark; stop
 
-section "甲 什么都不动"
-start a-asis-light --self-capture --panel
-pid=$(field a-asis-light pid)
-timed "窗口号-小工具" "$shot" window-id "$pid"
-timed "窗口号-osascript" osascript -l JavaScript scripts/window-id.js "$pid"
-outside a-asis-light; panel a-asis-light; stop
+section "应用没有录屏权限，自己垫一张底，把底、窗口、面板叠在一起截"
+start k-dark-backdrop -backdrop YES -panel YES -selfCapture YES; outside k-dark-backdrop; stop
+dark false; start k-light-backdrop -backdrop YES -panel YES -selfCapture YES; outside k-light-backdrop; stop
 
-section "调成用户平常的样子"
-defaults write com.apple.universalaccess reduceTransparency -bool false; echo "写降低透明度：$?"
-defaults write com.apple.universalaccess reduceMotion -bool false; echo "写减弱动态：$?"
-defaults write -g AppleShowScrollBars -string WhenScrolling
-"$shot" env | head -1
-if "$shot" env | grep -q '降低透明度 true'; then
-  echo "没有马上生效，让设置服务重读"; killall cfprefsd; sleep 1; "$shot" env | head -1
-  killall universalaccessd; sleep 1; "$shot" env | head -1
+section "系统自带的默认壁纸"
+stock=$(ls /System/Library/CoreServices/DefaultDesktop.heic /System/Library/CoreServices/DefaultBackground.jpg 2>/dev/null | head -1)
+if [ -n "$stock" ]; then
+  desktop "$stock"; "$shot" env | tail -2
+  bash scripts/shoot.sh "$APP" "$OUT/stock-light" light "${usual[@]:2}" -panel YES
+  bash scripts/shoot.sh "$APP" "$OUT/stock-dark" dark "${usual[@]:2}" -panel YES
 fi
-"$shot" paint "$WORK/gray.png" 8E8E93
-"$shot" paint "$WORK/loud.png" FF0000 00B000 0000FF FFD000 FF00C0
-desktop "$WORK/gray.png"
+dark false; desktop "/System/Library/Desktop Pictures/Solid Colors/Stone.png"
 
-section "乙 1 倍，灰桌面，浅色和深色"
-start b-1x-light --self-capture; outside b-1x-light; stop
-dark true
-start b-1x-dark --self-capture; outside b-1x-dark; stop
-dark false
+section "输入框里有光标，隔 0.2 秒一张；第二组让光标不闪"
+start i-caret -caret YES
+for round in 1 2 3 4 5 6; do screencapture -x -o -l "$(field i-caret window)" "$OUT/i-caret.$round.png"; sleep 0.2; done; stop
+start i-caret-steady -caret YES -NSTextInsertionPointBlinkPeriodOn 100000000 -NSTextInsertionPointBlinkPeriodOff 0
+for round in 1 2 3 4 5 6; do screencapture -x -o -l "$(field i-caret-steady window)" "$OUT/i-caret-steady.$round.png"; sleep 0.2; done; stop
 
-section "丙 2 倍虚拟显示器"
-"$WORK/vdisplay" 1440 900 > "$OUT/state/vdisplay.txt" 2>&1 &
-for _ in $(seq 1 40); do grep -q 好了 "$OUT/state/vdisplay.txt" && break; sleep 0.25; done
-cat "$OUT/state/vdisplay.txt"; sleep 2
-"$shot" env; "$shot" modes | head -20
-screencapture -x "$OUT/c-desktop.png"
-start c0-2x-light-stockwall --panel; outside c0-2x-light-stockwall; panel c0-2x-light-stockwall; stop
-desktop "$WORK/gray.png"
-start c1-2x-light --self-capture --panel; outside c1-2x-light; panel c1-2x-light; stop
-start c2-2x-light-again; outside c2-2x-light-again; stop
-dark true
-start c3-2x-dark --self-capture --panel; outside c3-2x-dark; panel c3-2x-dark; stop
-start c4-2x-dark-again; outside c4-2x-dark-again; stop
+section "启动参数怎么写会开不出窗口"
+opens() { local label=$1; shift; "$@"; sleep 5; echo "$label：窗口 [$(osascript -l JavaScript scripts/window.js "$(pgrep -nx RealWindow)")]"; stop; }
+opens "成对的参数" open -n "$APP" --args -demo one -ApplePersistenceIgnoreState YES
+opens "多一个词" open -n "$APP" --args -ApplePersistenceIgnoreState YES word
+opens "开关后面跟着一对" open -n "$APP" --args --flag -ApplePersistenceIgnoreState YES
+opens "开关放最后" open -n "$APP" --args -ApplePersistenceIgnoreState YES --flag
 
-section "丁 花桌面，看桌面透不透得过来"
-desktop "$WORK/loud.png"
-start d1-2x-dark-loud --panel; outside d1-2x-dark-loud; panel d1-2x-dark-loud; stop
-dark false
-start d2-2x-light-loud --panel; outside d2-2x-light-loud; panel d2-2x-light-loud; stop
-desktop "$WORK/gray.png"
+section "直接跑可执行文件，不经过 open"
+"$APP/Contents/MacOS/RealWindow" -name f-direct -out "$OUT" -selfCapture YES "${usual[@]}" > "$OUT/state/f.log" 2>&1 &
+wait_ready f-direct; "$shot" env | sed -n 2p; outside f-direct; stop
 
-section "戊 只在应用里设深色，系统还是浅色"
-start e-2x-dark-override --appearance dark; outside e-2x-dark-override; stop
+section "测试进程里截自己的窗口"
+SHOTS=$OUT within 240 swift test --skip-build --filter WindowShotTests 2>&1 | grep -vE '^\s*$' | tail -30
 
-section "己 直接跑可执行文件，不经过 open"
-"$APP/Contents/MacOS/RealWindow" --name f-2x-light-direct --out "$OUT" --self-capture -ApplePersistenceIgnoreState YES -AppleLanguages '(zh-Hans)' > "$OUT/state/f.log" 2>&1 &
-wait_ready f-2x-light-direct; outside f-2x-light-direct; stop
-
-section "庚 应用不在前台"
-start g-2x-light-inactive
-osascript -e 'tell application "Finder" to activate'; sleep 1; "$shot" env | sed -n 2p
-outside g-2x-light-inactive; stop
-
-section "辛 输入框里有光标，隔 0.3 秒一张"
-start i-2x-light-caret --focus
-for round in 1 2 3 4; do timed "i-2x-light-caret.$round" screencapture -x -o -l "$(field i-2x-light-caret window)" "$OUT/i-2x-light-caret.$round.png"; sleep 0.3; done
-stop
-start i-2x-light-caret-steady --focus -NSTextInsertionPointBlinkPeriodOn 100000000 -NSTextInsertionPointBlinkPeriodOff 0
-for round in 1 2 3 4; do timed "i-2x-light-caret-steady.$round" screencapture -x -o -l "$(field i-2x-light-caret-steady window)" "$OUT/i-2x-light-caret-steady.$round.png"; sleep 0.3; done
-stop
-
-section "壬 测试进程里截自己的窗口"
-SHOTS=$OUT within 240 swift test --skip-build --filter WindowShotTests 2>&1 | tail -40
-
-section "收尾"
-defaults read "$approvals"
-"$shot" windows
-kill %1 2>/dev/null; sleep 2; "$shot" env
-du -sh "$OUT"; ls "$OUT" | wc -l
+section "不用虚拟显示器：自带的屏幕改成 1920x1080，只有 1 倍"
+pkill -x vdisplay; sleep 3
+"$shot" set-mode 1920 1080; sleep 2; "$shot" env | tail -1
+start j-1x-light -panel YES; outside j-1x-light
+timed "j-1x-light.enlarged" "$shot" sck "$(field j-1x-light window)" "$OUT/j-1x-light.enlarged.png" 2; stop
 exit 0

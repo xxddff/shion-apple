@@ -3,33 +3,19 @@ import DemoUI
 import SwiftUI
 import WindowShot
 
+/// “-键 值”成对写在启动参数里，系统会自动放进 UserDefaults，不用自己拆。
 struct Options {
-    static let current = Options(CommandLine.arguments)
+    static let current = Options()
+    private let given = UserDefaults.standard
 
-    var name = "window"
-    var out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-    var appearance: NSAppearance.Name?
-    var size = NSSize(width: 1080, height: 735)
-    var settle = 1.5
-    var panel = false
-    var focus = false
-    var selfCapture = false
-
-    init(_ arguments: [String]) {
-        var rest = arguments.dropFirst()
-        while let key = rest.popFirst() {
-            switch key {
-            case "--name": name = rest.popFirst() ?? name
-            case "--out": out = URL(fileURLWithPath: rest.popFirst() ?? out.path, isDirectory: true)
-            case "--appearance": appearance = rest.popFirst() == "dark" ? .darkAqua : .aqua
-            case "--settle": settle = Double(rest.popFirst() ?? "") ?? settle
-            case "--panel": panel = true
-            case "--focus": focus = true
-            case "--self-capture": selfCapture = true
-            default: break
-            }
-        }
-    }
+    var name: String { given.string(forKey: "name") ?? "window" }
+    var out: URL? { given.string(forKey: "out").map { URL(fileURLWithPath: $0, isDirectory: true) } }
+    var look: NSAppearance.Name? { given.string(forKey: "look").map { $0 == "dark" ? .darkAqua : .aqua } }
+    var bands: Bool { given.object(forKey: "bands") == nil || given.bool(forKey: "bands") }
+    var panel: Bool { given.bool(forKey: "panel") }
+    var caret: Bool { given.bool(forKey: "caret") }
+    var backdrop: Bool { given.bool(forKey: "backdrop") }
+    var selfCapture: Bool { given.bool(forKey: "selfCapture") }
 }
 
 @main
@@ -38,36 +24,44 @@ struct RealWindowApp: App {
 
     var body: some Scene {
         Window("给山田的回信", id: "workspace") {
-            DemoRoot(focusComposer: Options.current.focus).frame(minWidth: 780, minHeight: 540)
+            DemoRoot(focusComposer: Options.current.caret, bands: Options.current.bands).frame(minWidth: 780, minHeight: 540)
         }
         .defaultSize(width: 1080, height: 735)
         .windowStyle(.hiddenTitleBar)
     }
 }
 
-/// 把窗口摆好、等它画稳，再把窗口号和状态写给外面的脚本。
+/// 给了 -out 才摆窗口、写状态、自己截图。平常启动什么都不多做，和普通应用一样。
 @MainActor
 final class Stage: NSObject, NSApplicationDelegate {
     private let options = Options.current
     private var panel: NSPanel?
+    private var backdrop: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if let name = options.appearance { NSApp.appearance = NSAppearance(named: name) }
-        NSApp.activate()
-        Task { await run() }
+        if let look = options.look { NSApp.appearance = NSAppearance(named: look) }
+        if options.out != nil || options.panel { Task { await run() } }
     }
 
     private func run() async {
         guard let window = await mainWindow() else { return note("没有等到主窗口") }
-        place(window)
-        window.makeKeyAndOrderFront(nil)
+        if options.out != nil {
+            place(window, size: NSSize(width: 1080, height: 735))
+            window.makeKeyAndOrderFront(nil)
+        }
+        if options.backdrop { showBackdrop(behind: window) }
         if options.panel { showPanel(beside: window) }
-        await pause(options.settle)
-        if !options.focus { window.makeFirstResponder(nil) }
+        guard options.out != nil else { return }
+        await pause(1.5)
+        if options.caret {
+            if let editor = window.firstResponder as? NSTextView { editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0)) }
+        } else {
+            window.makeFirstResponder(nil)
+        }
         await pause(0.3)
         writeState(window)
         if options.selfCapture { await captureMyself(window) }
-        FileManager.default.createFile(atPath: stateFile("done").path, contents: nil)
+        if let done = file("state/\(options.name).done") { FileManager.default.createFile(atPath: done.path, contents: nil) }
     }
 
     private func mainWindow() async -> NSWindow? {
@@ -78,9 +72,9 @@ final class Stage: NSObject, NSApplicationDelegate {
         return nil
     }
 
-    private func place(_ window: NSWindow) {
+    private func place(_ window: NSWindow, size: NSSize) {
         guard let room = NSScreen.screens.first?.visibleFrame else { return }        // 第一块屏是有菜单栏的那块
-        let size = NSSize(width: min(options.size.width, room.width), height: min(options.size.height, room.height))
+        let size = NSSize(width: min(size.width, room.width), height: min(size.height, room.height))
         let origin = NSPoint(x: (room.midX - size.width / 2).rounded(), y: (room.midY - size.height / 2).rounded())
         window.setFrame(NSRect(origin: origin, size: size), display: true)
     }
@@ -93,39 +87,49 @@ final class Stage: NSObject, NSApplicationDelegate {
         self.panel = panel
     }
 
+    /// 自己铺一张“桌面”垫在窗口底下，这样透出来的颜色不看机器上是什么壁纸。
+    private func showBackdrop(behind window: NSWindow) {
+        guard let screen = window.screen else { return }
+        let sheet = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        sheet.contentView = NSHostingView(rootView: LinearGradient(colors: [.orange, .pink, .blue], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea())
+        sheet.order(.below, relativeTo: window.windowNumber)
+        backdrop = sheet
+    }
+
+    private func around(_ window: NSWindow) -> NSRect { window.frame.insetBy(dx: -40, dy: -40) }
+
     private func writeState(_ window: NSWindow) {
         let workspace = NSWorkspace.shared
-        let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
-        let around = window.frame.insetBy(dx: -40, dy: -40)
+        let area = around(window), top = NSScreen.screens.first?.frame.maxY ?? 0
         let state: [String: Any] = [
             "pid": ProcessInfo.processInfo.processIdentifier,
             "window": window.windowNumber,
             "panel": panel?.windowNumber ?? 0,
             "frame": NSStringFromRect(window.frame),
-            "region": "\(Int(around.minX)),\(Int(screenTop - around.maxY)),\(Int(around.width)),\(Int(around.height))",
+            "region": "\(Int(area.minX)),\(Int(top - area.maxY)),\(Int(area.width)),\(Int(area.height))",
             "scale": window.backingScaleFactor,
-            "screen": window.screen.map { "\($0.localizedName) \(NSStringFromRect($0.frame))" } ?? "",
             "active": NSApp.isActive,
             "key": window.isKeyWindow,
-            "main": window.isMainWindow,
             "appearance": window.effectiveAppearance.name.rawValue,
             "reduceTransparency": workspace.accessibilityDisplayShouldReduceTransparency,
             "screenRecordingAllowed": CGPreflightScreenCaptureAccess(),
+            "firstResponder": window.firstResponder.map { String(describing: type(of: $0)) } ?? "",
         ]
-        let data = try? JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys])
-        try? data?.write(to: stateFile("json"))
+        guard let target = file("state/\(options.name).json") else { return }
+        try? JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys]).write(to: target)
     }
 
     private func captureMyself(_ window: NSWindow) async {
-        let id = CGWindowID(window.windowNumber)
         for round in 1...2 {
-            await measure("self-sck.\(round)") { try await WindowShot.own(window) }
-            await measure("self-legacy.\(round)") { WindowShot.legacy(id) }
+            await measure("self-sck.\(round)") { try await picture(of: window) }
             await measure("self-cache.\(round)") { window.contentView?.superview.flatMap { WindowShot.cached($0) } }
         }
-        if let panel {
-            await measure("self-sck-panel.1") { try await WindowShot.own(panel) }
-            await measure("self-cache-panel.1") { panel.contentView.flatMap { WindowShot.cached($0) } }
+        if let backdrop, let screen = window.screen {
+            let all = [backdrop, window, panel].compactMap { $0 }
+            for round in 1...2 {
+                await measure("self-together.\(round)") { try await picture(of: all, in: self.around(window), on: screen) }
+            }
         }
     }
 
@@ -135,8 +139,8 @@ final class Stage: NSObject, NSApplicationDelegate {
         do {
             let image = try await body()
             let took = clock.now - start
-            guard let image else { return note("\(method) 没有图") }
-            try WindowShot.write(image, to: options.out.appendingPathComponent("\(options.name).\(method).png"))
+            guard let image, let target = file("\(options.name).\(method).png") else { return note("\(method) 没有图") }
+            try WindowShot.write(image, to: target)
             note("\(method) \(image.width)x\(image.height) 用时 \(took)")
         } catch {
             note("\(method) 失败：\(error)")
@@ -145,11 +149,11 @@ final class Stage: NSObject, NSApplicationDelegate {
 
     private func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
 
-    private func stateFile(_ kind: String) -> URL { options.out.appendingPathComponent("state/\(options.name).\(kind)") }
+    private func file(_ path: String) -> URL? { options.out?.appendingPathComponent(path) }
 
     private func note(_ line: String) {
-        let file = stateFile("txt")
-        let old = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
-        try? (old + line + "\n").write(to: file, atomically: true, encoding: .utf8)
+        guard let target = file("state/\(options.name).txt") else { return }
+        let old = (try? String(contentsOf: target, encoding: .utf8)) ?? ""
+        try? (old + line + "\n").write(to: target, atomically: true, encoding: .utf8)
     }
 }

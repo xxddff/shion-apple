@@ -72,11 +72,21 @@ case "desktop" where arguments.count == 2:
         try NSWorkspace.shared.setDesktopImageURL(URL(fileURLWithPath: arguments[1]), for: screen,
                                                   options: [.imageScaling: NSImageScaling.scaleAxesIndependently.rawValue, .allowClipping: true])
     }
-case "sck" where arguments.count == 3:
-    let image = try await WindowShot.other(CGWindowID(arguments[1]) ?? 0)
+case "set-mode" where arguments.count == 3:
+    let id = CGMainDisplayID()
+    guard let mode = modes(id).first(where: { $0.width == Int(arguments[1]) && $0.height == Int(arguments[2]) && $0.isUsableForDesktopGUI() }) else {
+        print("没有这个模式")
+        exit(1)
+    }
+    var change: CGDisplayConfigRef?
+    CGBeginDisplayConfiguration(&change)
+    CGConfigureDisplayWithDisplayMode(change, id, mode, nil)
+    print("改显示模式，结果 \(CGCompleteDisplayConfiguration(change, .forSession).rawValue)：\(text(mode))")
+case "sck" where arguments.count >= 3:
+    let image = try await WindowShot.other(CGWindowID(arguments[1]) ?? 0, enlarge: arguments.count > 3 ? CGFloat(Double(arguments[3]) ?? 1) : 1)
     try WindowShot.write(image, to: URL(fileURLWithPath: arguments[2]))
     print("\(image.width)x\(image.height)")
 default:
-    print("用法：shot env | modes | windows | window-id <进程号> | paint <图> <颜色>… | desktop <图> | sck <窗口号> <图>")
+    print("用法：shot env | modes | windows | window-id <进程号> | paint <图> <颜色>… | desktop <图> | set-mode <宽> <高> | sck <窗口号> <图> [放大几倍]")
     exit(2)
 }

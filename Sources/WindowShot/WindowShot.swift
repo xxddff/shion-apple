@@ -10,31 +10,20 @@ public enum WindowShot {
         public init(_ text: String) { description = text }
     }
 
-    /// 只问系统要本进程自己的窗口（macOS 14.4 起），看它是不是真的不要“屏幕录制”权限。
-    @MainActor
-    public static func own(_ window: NSWindow) async throws -> CGImage {
-        let content: SCShareableContent = try await withCheckedThrowingContinuation { next in
-            SCShareableContent.getCurrentProcessShareableContent { content, error in
-                if let content { next.resume(returning: content) }
-                else { next.resume(throwing: error ?? Failure("没有拿到自己的窗口")) }
-            }
-        }
-        return try await capture(CGWindowID(window.windowNumber), in: content)
-    }
-
     /// 截别的进程的窗口，要有“屏幕录制”权限。
-    public static func other(_ id: CGWindowID) async throws -> CGImage {
-        try await capture(id, in: SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true))
+    public static func other(_ id: CGWindowID, enlarge: CGFloat = 1) async throws -> CGImage {
+        try await capture(id, in: SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true), enlarge: enlarge)
     }
 
-    private static func capture(_ id: CGWindowID, in content: SCShareableContent) async throws -> CGImage {
+    private static func capture(_ id: CGWindowID, in content: SCShareableContent, enlarge: CGFloat) async throws -> CGImage {
         guard let target = content.windows.first(where: { $0.windowID == id }) else {
             throw Failure("看不到窗口 \(id)，只看到 \(content.windows.map(\.windowID))")
         }
         let filter = SCContentFilter(desktopIndependentWindow: target)
         let config = SCStreamConfiguration()
-        config.width = Int((filter.contentRect.width * CGFloat(filter.pointPixelScale)).rounded())
-        config.height = Int((filter.contentRect.height * CGFloat(filter.pointPixelScale)).rounded())
+        let scale = CGFloat(filter.pointPixelScale) * enlarge
+        config.width = Int((filter.contentRect.width * scale).rounded())
+        config.height = Int((filter.contentRect.height * scale).rounded())
         config.captureResolution = .best
         config.ignoreShadowsSingleWindow = true
         config.showsCursor = false
