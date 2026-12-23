@@ -1,0 +1,501 @@
+import Foundation
+import Observation
+import ShionProtocol
+
+/// 这台 Mac 的钥匙：连哪台服务端，用什么凭据。App 把它放进钥匙串。
+public struct Access: Codable, Equatable, Sendable {
+    public var address: URL, token: String
+    /// 服务端前面的代理要的头，没有就空着。
+    public var headers: [String: String]
+    public init(address: URL, token: String, headers: [String: String] = [:]) { self.address = address; self.token = token; self.headers = headers }
+
+    /// Cloudflare Access 的那两项，都填了才算。
+    public static func cloudflare(id: String, secret: String) -> [String: String] {
+        let id = id.trimmingCharacters(in: .whitespacesAndNewlines), secret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        return id.isEmpty || secret.isEmpty ? [:] : ["CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret]
+    }
+
+    /// 用户填的地址。没写开头的当成 https；空的就是填得不对。
+    public static func address(from typed: String) -> URL? {
+        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: typed.contains("://") ? typed : "https://" + typed),
+              ["http", "https"].contains(url.scheme?.lowercased()), url.host()?.isEmpty == false else { return nil }
+        return url
+    }
+}
+public protocol Keys: Sendable {
+    func load() throws -> Access?
+    func save(_ access: Access?) throws
+}
+
+/// 测试里要换掉的三样：等一会儿、起编号、看时间。
+public struct Tools: Sendable {
+    public var sleep: @Sendable (Duration) async -> Void
+    public var newID: @Sendable () -> String
+    public var now: @Sendable () -> Date
+    public init(sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+                newID: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() },
+                now: @escaping @Sendable () -> Date = { .now }) {
+        self.sleep = sleep; self.newID = newID; self.now = now
+    }
+}
+
+/// 整个 App 一个：连接、讨论列表、正在看的那几段。
+@MainActor @Observable public final class Shion {
+    /// 讨论画在哪里。没在看的不订阅。
+    public enum Place: String, CaseIterable, Sendable { case main, quick }
+
+    public private(set) var link: LinkState = .unpaired()
+    public private(set) var serverAddress: URL?
+    /// 从新到旧。
+    public private(set) var talks: [TalkHead] = []
+    public private(set) var models: [Model] = []
+    /// 菜单栏图标上那个数：等用户动手的有几件，服务端算好。
+    public private(set) var pendingActionCount = 0
+    /// 本机出了事，比如草稿写不进磁盘。
+    public private(set) var trouble: Problem?
+
+    @ObservationIgnored let tools: Tools
+    @ObservationIgnored private let keys: any Keys
+    @ObservationIgnored private let root: Shelf
+    @ObservationIgnored private let reach: @Sendable (Access) -> any Server
+    @ObservationIgnored private var shelf: Shelf
+    @ObservationIgnored private var server: (any Server)?
+    @ObservationIgnored private var connection: (any Connection)?
+    @ObservationIgnored private var staying: Task<Void, Never>?
+    @ObservationIgnored private var trying: Task<Result<any Connection, ServerError>, Never>?
+    @ObservationIgnored private var resting: Task<Void, Never>?
+    @ObservationIgnored private var hurry = false
+    @ObservationIgnored private var index = IndexFeed()
+    @ObservationIgnored private var unreadable = 0
+    @ObservationIgnored private var open: [String: Talk] = [:]
+    @ObservationIgnored private var subscribed: [String: String] = [:]       // 讨论 → 现在的订阅号
+    private var showing: [Place: Talk] = [:]
+    @ObservationIgnored private var lastQuick: (id: String, at: Date)?
+    @ObservationIgnored private var unsaved: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private(set) var choice = Choice()
+
+    struct Choice: Codable, Equatable, Sendable { var model: String?, effort: String? }
+
+    public init(keys: any Keys, shelf: Shelf, tools: Tools = Tools(), reach: @escaping @Sendable (Access) -> any Server) {
+        self.keys = keys; root = shelf; self.shelf = shelf; self.tools = tools; self.reach = reach
+    }
+
+    // MARK: 配对和连接
+
+    /// App 启动时叫一次。配过对就开始连，上次没送到的接着送。
+    public func start() {
+        guard staying == nil else { return }
+        do {
+            guard let access = try keys.load() else { return }
+            begin(access)
+        } catch { trouble = Problem(.keychain) }
+    }
+
+    public func pair(address: URL, code: String, deviceName: String, headers: [String: String] = [:]) async throws(ServerError) {
+        let reply = try await reach(Access(address: address, token: "", headers: headers)).pair(code: code, deviceName: deviceName)
+        let access = Access(address: address, token: reply.deviceToken, headers: headers)
+        do { try keys.save(access) } catch { trouble = Problem(.keychain) }
+        stop()
+        begin(access)
+    }
+
+    /// 这台 Mac 不再连了。草稿留在磁盘上，再配上同一台还在。
+    public func unpair() { forget(nil) }
+
+    /// 立刻再连一次：用户点了重试，或者换了网络、刚睡醒。正在连的那一次也不等了，它多半卡在旧网络上。
+    public func reconnect() {
+        // 说过“要更新”之后循环已经停了，得从头来
+        if link == .needsUpdate { stop() }
+        if staying == nil { start(); return }
+        hurry = true
+        connection?.close(); trying?.cancel(); resting?.cancel()
+    }
+
+    /// 退出 App 之前叫一次，把还没落盘的写完。
+    public func flush() { for id in unsaved.keys { save(id) } }
+
+    var connected: Bool { connection != nil && link == .online }
+
+    private func begin(_ access: Access) {
+        serverAddress = access.address; server = reach(access)
+        shelf = root.at(Self.folder(for: access.address))
+        choice = shelf.read("choice") ?? Choice()
+        link = .connecting
+        for id in shelf.names(in: "outbox") { _ = talk(id) }
+        if let id = shelf.read("last", as: String.self) {
+            show(id == shelf.read("new-main", as: String.self) ? newTalk(in: .main) : talk(id), in: .main)
+        }
+        staying = Task { [weak self] in await self?.stay() }
+    }
+
+    /// 一直连着：断了歇一会儿再连，直到不要了。
+    private func stay() async {
+        var failures = 0
+        while !Task.isCancelled, let server {
+            var reason = Problem(.connectionLost)
+            do throws(ServerError) {
+                hurry = false
+                let attempt = Task { () async -> Result<any Connection, ServerError> in
+                    do throws(ServerError) { return .success(try await server.connect()) } catch { return .failure(error) }
+                }
+                trying = attempt
+                let fresh = try await attempt.value.get()
+                guard !Task.isCancelled else { fresh.close(); return }
+                connection = fresh
+                try await listen(to: fresh) { failures = 0 }
+            } catch .unpaired(let problem) { forget(problem); return }
+            catch { reason = error.problem }
+            // 取消了就是已经不归这个循环管了：换了服务端，或者凭据被撤了
+            guard !Task.isCancelled else { return }
+            drop(reason)
+            if link == .needsUpdate { return }
+            if hurry { continue }
+            failures += 1
+            let wait = failures
+            resting = Task { [tools] in await tools.sleep(Backoff.delay(after: wait)) }
+            await resting?.value
+        }
+    }
+
+    private func listen(to connection: any Connection, healthy: () -> Void) async throws(ServerError) {
+        subscribeIndex()
+        let beat = Task { [tools] in
+            while !Task.isCancelled {
+                await tools.sleep(.seconds(20))
+                guard !Task.isCancelled else { return }
+                do { try await connection.ping() } catch { connection.close(); return }
+            }
+        }
+        defer { beat.cancel(); connection.close() }
+        while !Task.isCancelled {
+            take(try await connection.receive())
+            if link == .needsUpdate { return }
+            if link == .online { healthy() }
+        }
+    }
+
+    private func drop(_ reason: Problem) {
+        connection = nil; subscribed = [:]
+        if case .offline(let since, _) = link { link = .offline(since: since, problem: reason) }
+        else if link != .needsUpdate { link = .offline(since: tools.now(), problem: reason) }
+        open.values.forEach { $0.offline() }
+    }
+
+    private func stop() {
+        flush()
+        staying?.cancel(); staying = nil; trying?.cancel(); resting?.cancel(); connection?.close(); connection = nil
+        subscribed = [:]; open = [:]; showing = [:]; lastQuick = nil; index = IndexFeed(); server = nil; unreadable = 0
+        talks = []; models = []; pendingActionCount = 0; serverAddress = nil
+    }
+
+    private func forget(_ problem: Problem?) {
+        do { try keys.save(nil) } catch { trouble = Problem(.keychain) }
+        stop()
+        link = .unpaired(problem: problem)
+    }
+
+    static func folder(for address: URL) -> String {
+        let place = (address.host() ?? "server") + (address.port.map { "_\($0)" } ?? "") + address.path()
+        return String(place.map { $0.isASCII && ($0.isLetter || $0.isNumber || ".-_".contains($0)) ? $0 : "_" })
+    }
+
+    // MARK: 样例回放
+
+    /// 拿协议里的样例一步步喂，不连服务端。预览、截图和界面测试都用它，和真的走同一条路。
+    /// 什么都不给就是还没配对的样子。steps：只喂前几行。正在看的那段放在 `.main`。
+    public static func replay(_ jsonl: String = "", steps: Int = .max, address: URL? = nil) throws -> Shion {
+        struct Step: Decodable { var step: String, key: String?, op: String?, sessionId: String?, status: Int?, body: JSONValue?, frame: JSONValue? }
+        let shion = Shion(keys: NoKeys(), shelf: Shelf(folder: nil)) { _ in NoServer() }
+        let lines = jsonl.split(separator: "\n").prefix(steps)
+        guard !lines.isEmpty else { return shion }
+        var asks: [String: (Talk, String)] = [:]
+        shion.link = .connecting; shion.serverAddress = address
+        for line in lines {
+            let step = try Wire.decode(Step.self, from: Data(line.utf8))
+            switch step.step {
+            case "send":
+                switch try Wire.decode(ClientFrame.self, from: Wire.encode(step.frame ?? .null)) {
+                case .subscribeIndex(let ask): shion.index.watch(as: ask.sub)
+                case .subscribeSession(let ask):
+                    let talk = shion.talk(ask.sessionId)
+                    shion.showing[.main] = talk; shion.subscribed = [talk.id: ask.sub]
+                    talk.watching(as: ask.sub)
+                case .unsubscribe, .unknown: break
+                }
+            case "receive": shion.take(try Wire.encode(step.frame ?? .null))
+            case "request" where step.op == "ask":
+                guard let session = step.sessionId, let body = step.body, let key = step.key else { continue }
+                let bytes = try Wire.encode(body), ask = try Wire.decode(Ask.self, from: bytes), talk = shion.talk(session)
+                asks[key] = (talk, ask.inputId)
+                if !talk.lines.contains(where: { $0.id == ask.inputId }) {
+                    talk.replay(Outgoing(id: ask.inputId, text: ask.text, body: bytes, at: .now, after: talk.lines.last?.id))
+                }
+            case "reply":
+                guard let key = step.key, let (talk, input) = asks.removeValue(forKey: key), let status = step.status else { continue }
+                talk.replay(input, status < 400 ? .accepted : .refused(try Wire.decode(Problem.self, from: Wire.encode(step.body ?? .null))))
+            default: break
+            }
+        }
+        return shion
+    }
+    private struct NoKeys: Keys { func load() throws -> Access? { nil }; func save(_ access: Access?) throws {} }
+    private struct NoServer: Server {
+        func pair(code: String, deviceName: String) async throws(ServerError) -> PairResponse { throw .unreachable(Problem(.serverNotFound)) }
+        func ask(_ body: Data, session: String) async throws(ServerError) -> Accepted { throw .unreachable(Problem(.serverNotFound)) }
+        func stop(_ stop: Stop, session: String) async throws(ServerError) -> StopResult { throw .unreachable(Problem(.serverNotFound)) }
+        func connect() async throws(ServerError) -> any Connection { throw .unreachable(Problem(.serverNotFound)) }
+    }
+
+    // MARK: 收到的
+
+    private struct Label: Decodable { var sub: String? }
+
+    private func take(_ data: Data) {
+        guard let frame = try? Wire.decode(ServerFrame.self, from: data), let sub = frame.sub else {
+            // 至少看得出是给谁的，就只重订那一个
+            let sub = (try? Wire.decode(Label.self, from: data))?.sub
+            if let talk = open.values.first(where: { subscribed[$0.id] == sub && sub != nil }) { talk.garbled(); return }
+            unreadable += 1
+            if unreadable >= 3 { link = .needsUpdate; return }
+            subscribeIndex(); open.values.filter { subscribed[$0.id] != nil }.forEach { subscribe($0) }
+            return
+        }
+        if case .gone(let gone) = frame, gone.reason == .revoked { forget(Problem(.revoked)); return }
+        if index.owns(sub) { takeIndex(frame); return }
+        // 旧号的也递过去：重订时旧的那一串还接着画，认不认由它自己判断
+        for talk in open.values where subscribed[talk.id] != nil { talk.take(frame) }
+    }
+
+    private func takeIndex(_ frame: ServerFrame) {
+        switch index.take(frame) {
+        case .ignored: return
+        case .rewatch: subscribeIndex()
+        case .gone: talks = []
+        case .applied, .snapshot:
+            unreadable = 0
+            guard let value = index.value else { return }
+            if value.protocolVersion != 1 { link = .needsUpdate; return }
+            let heads = index.heads
+            if talks != heads { talks = heads }
+            if models != value.models { models = value.models }
+            if pendingActionCount != value.pendingActionCount { pendingActionCount = value.pendingActionCount }
+            for session in value.sessions { open[session.sessionId]?.listed() }
+            if link != .online {
+                link = .online
+                Set(showing.values.map(\.id)).forEach { open[$0].map { subscribe($0) } }
+                open.values.forEach { $0.online() }
+            }
+        }
+    }
+
+    // MARK: 订阅
+
+    private func subscribeIndex() {
+        let sub = tools.newID()
+        index.watch(as: sub)
+        say(.subscribeIndex(SubscribeIndex(sub: sub)))
+    }
+
+    /// 换个新号订一段讨论，带上手上最早那一行。没在看的不订；还没建成的也不订，不然会收到“没有”。
+    func subscribe(_ talk: Talk, older: Int? = nil) {
+        guard connected, watched(talk), !talk.state.isNew else { return }
+        if let old = subscribed[talk.id] { say(.unsubscribe(Unsubscribe(sub: old))) }
+        let sub = tools.newID()
+        subscribed[talk.id] = sub
+        talk.watching(as: sub)
+        let from = talk.state.feed.oldest
+        say(.subscribeSession(SubscribeSession(sub: sub, sessionId: talk.id, from: from, older: from == nil ? nil : older)))
+        let overdue = talk.state.overdue
+        if !overdue.isEmpty { Task { [weak talk, tools] in await tools.sleep(.seconds(3)); talk?.checkOverdue(overdue) } }
+    }
+
+    private func say(_ frame: ClientFrame) {
+        guard let connection, let data = try? Wire.encode(frame) else { return }
+        Task { do { try await connection.send(data) } catch { connection.close() } }
+    }
+
+    // MARK: 发出去
+
+    func deliver(_ body: Data, to input: String, in session: String) async -> TalkState.Reply {
+        guard let server else { return .lost }
+        do {
+            _ = try await server.ask(body, session: session)
+            if let talk = open[session] {
+                let overdue: Set = [input]
+                Task { [weak talk, tools] in await tools.sleep(.seconds(3)); talk?.checkOverdue(overdue) }
+            }
+            return .accepted
+        }
+        catch .refused(_, let problem) { return .refused(problem) }
+        catch .unpaired(let problem) { forget(problem); return .lost }
+        catch { return .lost }
+    }
+
+    /// 没有回音就是空的。true：服务端没收到过那一句，以后收到也不答。
+    func deliver(_ stop: Stop, in session: String) async -> Bool? {
+        guard let server else { return nil }
+        do { return try await server.stop(stop, session: session).outcome == .cancelledBeforeStart }
+        catch .refused { return false }
+        catch .unpaired(let problem) { forget(problem); return nil }
+        catch { return nil }
+    }
+
+    // MARK: 讨论
+
+    public func talk(_ id: String) -> Talk {
+        if let talk = open[id] { return talk }
+        let note = shelf.read("notes/" + id, as: Talk.Note.self) ?? Talk.Note()
+        let waiting = shelf.read("outbox/" + id, as: Waiting.self)
+        // 目录里有的，以目录为准；没有的，看本机记没记着它是新起的
+        let listed = index.value?.sessions.first { $0.sessionId == id }?.activeBranchId
+        let isNew = listed == nil && (waiting?.isNew ?? (note.newBranch != nil))
+        return make(TalkState(session: id, branch: listed ?? waiting?.branch ?? note.newBranch ?? "", isNew: isNew, outbox: waiting?.outbox ?? [], stops: waiting?.stops ?? []), note)
+    }
+
+    /// 新讨论。上次在这里写了一半、还没发的，接着用那一段。
+    public func newTalk(in place: Place) -> Talk {
+        if let id = shelf.read("new-" + place.rawValue, as: String.self) {
+            let talk = talk(id)
+            if talk.state.isNew, talk.lines.isEmpty { return talk }
+            rest(talk)
+        }
+        let id = tools.newID()
+        keep { try shelf.write(id, to: "new-" + place.rawValue) }
+        return make(TalkState(session: id, branch: tools.newID(), isNew: true), Talk.Note())
+    }
+
+    /// 呼出速问时停在哪一段：刚问完几分钟、还在答、或者写了一半的，还是刚才那段；不然是新的一段。
+    public func quickTalk() -> Talk {
+        if let lastQuick {
+            let talk = talk(lastQuick.id), latest = max(lastQuick.at, talk.head?.updated ?? .distantPast)
+            if !talk.removed, talk.stopTarget != nil || !talk.draft.isEmpty || tools.now().timeIntervalSince(latest) < 5 * 60 { return talk }
+            rest(talk)
+        }
+        return newTalk(in: .quick)
+    }
+
+    /// 告诉这里正在看哪一段。没在任何地方看的，不再跟着更新。主窗看着的那段，重开 App 还在。
+    public func show(_ given: Talk?, in place: Place) {
+        // 放下过的又拿来看，要重新登记，不然收不到新的
+        let talk = given.map { open[$0.id] ?? $0 }, before = showing[place]
+        if let talk { open[talk.id] = talk }
+        guard before !== talk else { return }
+        showing[place] = talk
+        if place == .main { keep { try shelf.write(talk?.id, to: "last") } }
+        if let talk, subscribed[talk.id] == nil { subscribe(talk) }
+        if let before, !watched(before) { leave(before) }
+    }
+    public func shown(in place: Place) -> Talk? { showing[place] }
+    private func watched(_ talk: Talk) -> Bool { showing.values.contains { $0 === talk } }
+
+    private func leave(_ talk: Talk) {
+        if let sub = subscribed.removeValue(forKey: talk.id) { say(.unsubscribe(Unsubscribe(sub: sub))) }
+        rest(talk)
+    }
+
+    /// 没人在看、也没有没办完的事，就放下。
+    func rest(_ talk: Talk) {
+        guard open[talk.id] === talk, !watched(talk), !talk.unwatched() else { return }
+        save(talk.id); open[talk.id] = nil
+    }
+
+    private func make(_ state: TalkState, _ note: Talk.Note) -> Talk {
+        let talk = Talk(state: state, note: note, shion: self)
+        open[state.session] = talk
+        return talk
+    }
+
+    /// 说了一句。第一句说完，它就不再是“新的”那一格了。
+    func asked(_ talk: Talk) {
+        if showing[.quick] === talk { lastQuick = (talk.id, tools.now()) }
+        for place in Place.allCases where shelf.read("new-" + place.rawValue, as: String.self) == talk.id {
+            keep { try shelf.write(String?.none, to: "new-" + place.rawValue) }
+        }
+    }
+
+    // MARK: 落盘
+
+    struct Waiting: Codable, Equatable, Sendable { var branch: String, isNew: Bool, outbox: [Outgoing], stops: [StopTarget] }
+
+    func saveOutbox(of talk: Talk) {
+        let state = talk.state
+        let empty = state.outbox.isEmpty && state.stops.isEmpty
+        keep { try shelf.write(empty ? nil : Waiting(branch: state.branch, isNew: state.isNew, outbox: state.outbox, stops: state.stops), to: "outbox/" + talk.id) }
+    }
+
+    /// 打字时不必每个字都写，停一小会儿再写。
+    func noteChanged(_ talk: Talk) {
+        guard unsaved[talk.id] == nil else { return }
+        let id = talk.id
+        unsaved[id] = Task { [weak self, tools] in
+            await tools.sleep(.milliseconds(500))
+            guard !Task.isCancelled else { return }
+            self?.save(id)
+        }
+    }
+    private func save(_ id: String) {
+        unsaved.removeValue(forKey: id)?.cancel()
+        guard let talk = open[id] else { return }
+        keep { try shelf.write(talk.note, to: "notes/" + id) }
+    }
+
+    func chose(model: String, effort: String?) {
+        let now = Choice(model: model, effort: effort)
+        guard now != choice else { return }
+        choice = now
+        keep { try shelf.write(now, to: "choice") }
+    }
+
+    private func keep(_ write: () throws -> Void) {
+        do { try write(); if trouble == Problem(.disk) { trouble = nil } } catch { trouble = Problem(.disk) }
+    }
+}
+
+/// 讨论目录。和一段讨论守同样的规矩。
+struct IndexFeed: Sendable {
+    private(set) var value: Bootstrap?
+    private var order = Order()
+
+    /// 从新到旧；同一时刻的按编号排，免得位置跳来跳去。
+    var heads: [TalkHead] { (value?.sessions ?? []).map(TalkHead.init).sorted { ($1.updated, $0.id) < ($0.updated, $1.id) } }
+
+    mutating func watch(as sub: String) { order.watch(as: sub) }
+    func owns(_ sub: String) -> Bool { order.owns(sub) }
+
+    mutating func take(_ frame: ServerFrame) -> TalkFeed.Result {
+        switch frame {
+        case .snapshot(let snapshot):
+            guard case .index(let new) = snapshot.value else { return .ignored }
+            return apply(snapshot.sub, snapshot.n, snapshot: true, .snapshot(first: snapshot.n == 0)) { $0 = new }
+        case .put(let put):
+            guard case .summary(let summary) = put.item else { return .ignored }
+            return apply(put.sub, put.n, .applied) { value in
+                if let i = value?.sessions.firstIndex(where: { $0.sessionId == summary.sessionId }) { value?.sessions[i] = summary }
+                else { value?.sessions.append(summary) }
+            }
+        case .gone: value = nil; return .gone
+        case .append, .unknown: return .rewatch
+        }
+    }
+
+    private mutating func apply(_ sub: String, _ n: Int, snapshot: Bool = false, _ result: TalkFeed.Result, change: (inout Bootstrap?) -> Void) -> TalkFeed.Result {
+        switch order.step(sub: sub, n: n, snapshot: snapshot) {
+        case .skip: return .ignored
+        case .rewatch: return .rewatch
+        case .apply: change(&value); return result
+        }
+    }
+}
+
+extension ServerFrame {
+    var sub: String? {
+        switch self {
+        case .snapshot(let frame): frame.sub
+        case .put(let frame): frame.sub
+        case .append(let frame): frame.sub
+        case .gone(let frame): frame.sub
+        case .unknown: nil
+        }
+    }
+}
