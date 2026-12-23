@@ -297,12 +297,12 @@ func both(_ find: String, _ with: String, _ typed: String = "下午") -> String 
         }
     }
 
-    /// 存储报的是整段，真正改的只有一个字。
-    func testD3_theStorageReportsWholeParagraphs() throws {
+    /// 真正改的只有一个字，存储报的是从那里一直到段尾。
+    func testD3_theStorageReportsUpToTheParagraphEnd() throws {
         for kit in Kit.allCases {
             let d = mail(kit, "附件是第二稿。麻烦您周五之前看完。另外我不在学校。\n山田"); d.caret(after: "另外"); d.commit("明"); d.tick()
             let r = try XCTUnwrap(d.view.reported)
-            XCTAssertEqual(r.real, NSRange(location: 19, length: 1)); XCTAssertGreaterThan(r.told.length, 1)
+            XCTAssertEqual(r.real, NSRange(location: 19, length: 1)); XCTAssertEqual(r.told, NSRange(location: 19, length: 8))
             obs("D3", kit, "打一个字", "存储报 \(NSStringFromRange(r.told))，真的是 \(NSStringFromRange(r.real))"); d.close()
         }
     }
@@ -339,6 +339,7 @@ func both(_ find: String, _ with: String, _ typed: String = "下午") -> String 
         editor.setSelectedRange(NSRange(location: NSMaxRange((editor.string as NSString).range(of: "另外，")), length: 0)); tick()
         if composing { editor.setMarkedText("xiawu", selectedRange: NSRange(location: 5, length: 0), replacementRange: nowhere) } else { editor.insertText("明天", replacementRange: nowhere) }
         tick()
+        if composing { XCTAssertEqual((rich ? String(fancy.text.characters) : plain.text).contains("xiawu"), rich) }   // AttributedString 的绑定里已经有没提交的拼音
         switch way {
         case .string: plain.text = plain.text.replacingOccurrences(of: "周五", with: "周四下午")
         case .edit: let r = fancy.text.range(of: "周五")!; fancy.text.characters.replaceSubrange(r, with: "周四下午")

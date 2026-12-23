@@ -124,7 +124,7 @@ open class MailBody: NSTextView {
 
     /// 不管怎么改的（打字、拼字、粘贴、撤销），文字存储都会来报，所以记账挂在这里。
     /// 不挂在 didChangeText 上：TextKit 2 里按撤销，它不会被叫到。
-    /// 存储报的范围常常是整段，直接用会把同一段里别的句子也算成碰过，所以拿前后两份比出真正改了的那几个字。
+    /// 存储报的范围一直到段尾，直接用会把同一段里别的句子也算成碰过，所以拿前后两份比出真正改了的那几个字。
     @objc private func stored(_ note: Notification) {
         guard let storage = note.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters) else { return }
         let told = storage.editedRange, now = storage.string as NSString
