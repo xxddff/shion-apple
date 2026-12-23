@@ -18,10 +18,9 @@ open class MailBody: NSTextView {
     public var pieces: [Piece] { ledger.pieces }
     public var keepsPlace = true
     private var scheduled = false
-    /// AppKit 报的范围和实际改动对不上的那几次。照着报的范围在旁边另改一份，和真的比出来的。
-    public private(set) var surprises: [String] = []
+    /// 最近一次改动：存储报的范围，和真正改了的范围。
+    public private(set) var reported: (told: NSRange, real: NSRange)?
     private var mirror = ""
-    private var coming: [(NSRange, String)] = []
     private var ledger = Ledger()
     private var byShion = false
 
@@ -29,6 +28,7 @@ open class MailBody: NSTextView {
         string = text
         shown = revision
         mirror = text
+        NotificationCenter.default.addObserver(self, selector: #selector(stored(_:)), name: NSTextStorage.didProcessEditingNotification, object: textStorage)
     }
 
     // MARK: 她的改动
@@ -122,30 +122,17 @@ open class MailBody: NSTextView {
 
     // MARK: 记住她改过的几处
 
-    /// 用户每改一处，AppKit 都先来问，带着准确的范围。记账用这个；文字存储事后报的常常是整段，会把旁边的句子也算进去。
-    public override func shouldChangeText(inRanges ranges: [NSValue], replacementStrings: [String]?) -> Bool {
-        let ok = super.shouldChangeText(inRanges: ranges, replacementStrings: replacementStrings)
-        if ok, let new = replacementStrings, new.count == ranges.count {
-            coming = zip(ranges.map(\.rangeValue), new).sorted { $0.0.location > $1.0.location }
-        }
-        return ok
-    }
-    public override func didChangeText() {
-        let was = mirror
-        for (range, new) in coming where NSMaxRange(range) <= (mirror as NSString).length {
-            mirror = (mirror as NSString).replacingCharacters(in: range, with: new)
-        }
-        if mirror == string {
-            if !byShion { for (range, new) in coming { ledger.users(range, newLength: new.utf16.count) } }
-        } else {
-            // 报的范围和真的对不上（有的撤销会这样）：拿前后两份文字比出到底改了哪里
-            let real = trimmed(NSRange(location: 0, length: was.utf16.count), from: was, to: string)
-            surprises.append("报的 \(coming.map { "\(NSStringFromRange($0.0))→「\($0.1)」" })，实际 \(NSStringFromRange(real.range))→「\(real.new)」")
-            if !byShion { ledger.users(real.range, newLength: real.new.utf16.count) }
-            mirror = string
-        }
-        coming = []
-        super.didChangeText()
+    /// 不管怎么改的（打字、拼字、粘贴、撤销），文字存储都会来报，所以记账挂在这里。
+    /// 不挂在 didChangeText 上：TextKit 2 里按撤销，它不会被叫到。
+    /// 存储报的范围常常是整段，直接用会把同一段里别的句子也算成碰过，所以拿前后两份比出真正改了的那几个字。
+    @objc private func stored(_ note: Notification) {
+        guard let storage = note.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters) else { return }
+        let told = storage.editedRange, now = storage.string as NSString
+        let old = NSRange(location: told.location, length: told.length - storage.changeInLength)
+        let real = trimmed(old, from: (mirror as NSString).substring(with: old), to: now.substring(with: told))
+        reported = (told, NSRange(location: real.range.location, length: real.new.utf16.count))
+        mirror = now.copy() as? String ?? storage.string
+        if !byShion { ledger.users(real.range, newLength: real.new.utf16.count) }
     }
 
     /// 用户按撤销把她那处退掉了：整句已经和原来一样，不用再标。

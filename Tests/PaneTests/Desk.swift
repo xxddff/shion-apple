@@ -39,6 +39,8 @@ final class Editor: NSTextView {
     }
     override func unmarkText() { super.unmarkText(); note("unmarkText") }
     override func didChangeText() { super.didChangeText(); note("didChangeText") }
+    var asked = 0
+    override func shouldChangeText(inRanges ranges: [NSValue], replacementStrings: [String]?) -> Bool { asked += 1; return super.shouldChangeText(inRanges: ranges, replacementStrings: replacementStrings) }
     override func resignFirstResponder() -> Bool { let ok = super.resignFirstResponder(); note("resignFirstResponder"); return ok }
 }
 
