@@ -857,6 +857,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         .padding(.top, 14)
         .padding(.bottom, 11)
         .frame(maxWidth: 680)
+        .clipShape(outerShape)
         .background(p.composerCard, in: outerShape)
         .overlay(outerShape.strokeBorder(p.composerHairline, lineWidth: borderWidth))
         .shadow(color: p.composerShadow, radius: 14, x: 0, y: 5)
@@ -898,22 +899,20 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
 
     @ViewBuilder
     private func modelSelectorPill(palette p: RebornPalette) -> some View {
-        let label = HStack(spacing: 5) {
-            Text(selectedModel.displayTitle(in: activeLanguage))
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(p.inkSecondary)
-                .lineLimit(1)
-            Image(systemName: "chevron.down")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(p.inkMuted)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5.5)
-        .background(p.paper, in: Capsule())
-        .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
-
         if isSnapshot {
-            label
+            HStack(spacing: 5) {
+                Text(selectedModel.displayTitle(in: activeLanguage))
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(p.inkSecondary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(p.inkMuted)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5.5)
+            .background(p.paper, in: Capsule())
+            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
         } else {
             Menu {
                 ForEach(RebornDeskModelOption.allCases) { option in
@@ -929,7 +928,10 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                     }
                 }
             } label: {
-                label
+                Text(selectedModel.displayTitle(in: activeLanguage))
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(p.inkSecondary)
+                    .lineLimit(1)
             }
             .buttonStyle(.plain)
             #if os(macOS)
@@ -937,6 +939,18 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             .menuIndicator(.hidden)
             .fixedSize()
             #endif
+            .padding(.leading, 10)
+            .padding(.trailing, 24)
+            .padding(.vertical, 5.5)
+            .overlay(alignment: .trailing) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(p.inkMuted)
+                    .padding(.trailing, 10)
+                    .allowsHitTesting(false)
+            }
+            .background(p.paper, in: Capsule())
+            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
             .accessibilityLabel(tr("desk.composer.model_picker"))
             .accessibilityIdentifier("shion.desk.composer.model")
         }

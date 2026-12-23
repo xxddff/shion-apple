@@ -22,7 +22,7 @@ final class NativeWindowTests: XCTestCase {
 
     private func verifyEmptyDeskWindow(scheme: ColorScheme, filename: String) async throws {
         _ = NSApplication.shared
-        let size = NSSize(width: 1080, height: 735)
+        let size = NSSize(width: 980, height: 640)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
@@ -40,18 +40,21 @@ final class NativeWindowTests: XCTestCase {
             .environment(\.shionLanguageOverride, .zhHans)
             .environment(\.colorScheme, scheme)
 
-        let host = NSHostingView(rootView: rootView)
-        host.sizingOptions = []
-        window.contentView = host
+        let controller = NSHostingController(rootView: rootView)
+        controller.sizingOptions = []
+        window.contentViewController = controller
         window.setContentSize(size)
+        let host = controller.view
         window.orderFrontRegardless()
+        window.displayIfNeeded()
         defer {
             window.orderOut(nil)
             window.close()
         }
 
-        try await Task.sleep(for: .milliseconds(420))
+        try await Task.sleep(for: .milliseconds(450))
         host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
 
         let searchRoot = window.contentView?.superview ?? host
         let rawEditor = try XCTUnwrap(firstEditor(in: searchRoot), "Missing MacMessageInput NSTextView in \(filename)")
