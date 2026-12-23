@@ -3,29 +3,7 @@ import SwiftUI
 import ShionProtocol
 import ShionKit
 
-// MARK: - Editorial Model Selection & Sample Turn Preview (PR #0 + Issue #2 Variants)
-
-public enum RebornDeskModelOption: String, CaseIterable, Identifiable, Sendable {
-    case auto
-    case claudeOpus
-    case claudeSonnet
-    case geminiPro
-
-    public var id: Self { self }
-
-    public func displayTitle(in language: ShionLanguage) -> String {
-        switch self {
-        case .auto:
-            return ShionL10n.string("desk.composer.model_auto", language: language)
-        case .claudeOpus:
-            return ShionL10n.string("desk.composer.model_opus", language: language)
-        case .claudeSonnet:
-            return ShionL10n.string("desk.composer.model_sonnet", language: language)
-        case .geminiPro:
-            return ShionL10n.string("desk.composer.model_gemini", language: language)
-        }
-    }
-}
+// MARK: - Sample Turn Preview (Issue #2 Visual Style Variants)
 
 /// Sample editorial conversation turn used to visually compare `RebornDeskStyle.cardedWarmGradient`
 /// (2024.10–2025.03 boxed card style) against `RebornDeskStyle.flatEditorialPaper` (post-2025.03 unboxed paper style).
@@ -36,6 +14,7 @@ public struct RebornPreviewTurn: Identifiable, Sendable, Equatable {
     public let assistantIntro: String
     public let assistantPoints: [String]
     public let assistantOutro: String
+    public let previewModelTitle: String?
 
     public init(
         id: String = "sample-turn-1",
@@ -43,7 +22,8 @@ public struct RebornPreviewTurn: Identifiable, Sendable, Equatable {
         userPrompt: String,
         assistantIntro: String,
         assistantPoints: [String],
-        assistantOutro: String
+        assistantOutro: String,
+        previewModelTitle: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -51,6 +31,7 @@ public struct RebornPreviewTurn: Identifiable, Sendable, Equatable {
         self.assistantIntro = assistantIntro
         self.assistantPoints = assistantPoints
         self.assistantOutro = assistantOutro
+        self.previewModelTitle = previewModelTitle
     }
 
     public static func editorialSample(in language: ShionLanguage) -> RebornPreviewTurn {
@@ -62,7 +43,8 @@ public struct RebornPreviewTurn: Identifiable, Sendable, Equatable {
                 ShionL10n.string("preview.turn.assistant_point1", language: language),
                 ShionL10n.string("preview.turn.assistant_point2", language: language)
             ],
-            assistantOutro: ShionL10n.string("preview.turn.assistant_outro", language: language)
+            assistantOutro: ShionL10n.string("preview.turn.assistant_outro", language: language),
+            previewModelTitle: "Claude Sonnet 4.6"
         )
     }
 }
@@ -89,7 +71,6 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
     @State private var snapshotSidebarOpen: Bool
     @State private var showPairingSheet: Bool
     @State private var draftText: String = ""
-    @State private var selectedModel: RebornDeskModelOption = .auto
     @State private var composerFocusCounter: Int = 1
     @State private var deskNoticeKey: String?
 
@@ -899,61 +880,34 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
 
     @ViewBuilder
     private func modelSelectorPill(palette p: RebornPalette) -> some View {
-        if isSnapshot {
-            HStack(spacing: 5) {
-                Text(selectedModel.displayTitle(in: activeLanguage))
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(p.inkSecondary)
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(p.inkMuted)
+        let previewModel = previewTurns.last?.previewModelTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasPreviewModel = (previewModel?.isEmpty == false)
+        let displayTitle: String = {
+            if let previewModel, !previewModel.isEmpty {
+                return previewModel
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5.5)
-            .background(p.paper, in: Capsule())
-            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
-        } else {
-            Menu {
-                ForEach(RebornDeskModelOption.allCases) { option in
-                    Button {
-                        selectedModel = option
-                    } label: {
-                        HStack {
-                            Text(option.displayTitle(in: activeLanguage))
-                            if selectedModel == option {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-            } label: {
-                Text(selectedModel.displayTitle(in: activeLanguage))
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(p.inkSecondary)
-                    .lineLimit(1)
-            }
-            .buttonStyle(.plain)
-            #if os(macOS)
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            #endif
-            .padding(.leading, 10)
-            .padding(.trailing, 24)
-            .padding(.vertical, 5.5)
-            .overlay(alignment: .trailing) {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(p.inkMuted)
-                    .padding(.trailing, 10)
-                    .allowsHitTesting(false)
-            }
-            .background(p.paper, in: Capsule())
-            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
-            .accessibilityLabel(tr("desk.composer.model_picker"))
-            .accessibilityIdentifier("shion.desk.composer.model")
+            return shion.link == .online
+                ? tr("desk.composer.model_catalog_pending")
+                : tr("desk.composer.model_unpaired")
+        }()
+
+        HStack(spacing: 5) {
+            Text(displayTitle)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(hasPreviewModel ? p.inkSecondary : p.inkMuted)
+                .lineLimit(1)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(p.inkMuted.opacity(hasPreviewModel ? 1.0 : 0.7))
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5.5)
+        .background(p.paper.opacity(hasPreviewModel ? 1.0 : 0.72), in: Capsule())
+        .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(tr("desk.composer.model_picker")): \(displayTitle)")
+        .accessibilityIdentifier("shion.desk.composer.model")
     }
 
     private func starterPromptRow(palette p: RebornPalette) -> some View {
@@ -1204,6 +1158,10 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                         Label(pairedSuccessMessage, systemImage: "checkmark.circle.fill")
                             .font(.caption)
                             .foregroundStyle(.green)
+                    } else {
+                        Label(tr("pairing.transport_pending_note"), systemImage: "info.circle")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
 
                     Button(action: performPairing) {
@@ -1211,7 +1169,7 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(p.accent)
-                    .disabled(isWorking)
+                    .disabled(true)
                     .accessibilityIdentifier("shion.pairing.submit")
                 } header: {
                     Text(tr("pairing.form_section"))
@@ -1320,13 +1278,16 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                         palette: p
                     )
                     HStack {
+                        Text(tr("pairing.transport_pending_note"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(p.inkMuted)
                         Spacer()
                         Text(tr("pairing.pair_button"))
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(p.onAccent)
+                            .foregroundStyle(p.onAccent.opacity(0.85))
                             .padding(.horizontal, 16)
                             .padding(.vertical, 8)
-                            .background(p.accent, in: Capsule())
+                            .background(p.accent.opacity(0.45), in: Capsule())
                     }
                     .padding(.top, 4)
                 }
@@ -1411,6 +1372,8 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                     url.host() ?? url.absoluteString,
                     language: activeLanguage
                 )
+            } catch is ShionBootstrapError {
+                feedbackProblem = Problem(code: "pairing_not_connected")
             } catch {
                 feedbackProblem = Problem(code: "unreachable", values: ["host": url.host() ?? trimmedAddress])
             }

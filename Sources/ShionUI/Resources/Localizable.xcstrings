@@ -24,71 +24,25 @@
         }
       }
     },
-    "desk.composer.model_auto": {
+    "desk.composer.model_catalog_pending": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shion Auto"
+            "value": "No model selected"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shion 自動選択"
+            "value": "モデル未選択"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shion 自动选择"
-          }
-        }
-      }
-    },
-    "desk.composer.model_gemini": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gemini Pro"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gemini Pro"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gemini Pro"
-          }
-        }
-      }
-    },
-    "desk.composer.model_opus": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude Opus"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude Opus"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude Opus"
+            "value": "尚未选择模型"
           }
         }
       }
@@ -116,25 +70,25 @@
         }
       }
     },
-    "desk.composer.model_sonnet": {
+    "desk.composer.model_unpaired": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude Sonnet"
+            "value": "Pair to choose model"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude Sonnet"
+            "value": "ペアリング後にモデルを選択"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude Sonnet"
+            "value": "配对后选择模型"
           }
         }
       }
@@ -1588,6 +1542,29 @@
         }
       }
     },
+    "pairing.transport_pending_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR #0 UI skeleton — live pairing and session sync land in M1."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在は PR #0 の UI 骨格です。ペアリングと同期は M1 で接続されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前为第 0 号界面骨架，配对与会话同步将在 M1 接入。"
+          }
+        }
+      }
+    },
     "pairing.unpair_button": {
       "extractionState": "manual",
       "localizations": {
@@ -1837,6 +1814,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "请输入有效的 http:// 或 https:// 服务端地址。"
+          }
+        }
+      }
+    },
+    "problem.pairing_not_connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server pairing transport is not connected yet (lands in M1)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーペアリング通信層はまだ接続されていません（M1 で接続予定）。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务端配对传输层尚未接入（将在 M1 接入）。"
           }
         }
       }

@@ -23,12 +23,22 @@ final class CoreBootstrapTests: XCTestCase {
         XCTAssertEqual(app.pendingActionCount, 0)
 
         let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8787"))
-        try await app.pair(address: url, code: "123456")
-        XCTAssertEqual(app.serverAddress, url)
-        XCTAssertEqual(app.link, .online)
-
-        await app.unpair()
+        do {
+            try await app.pair(address: url, code: "123456")
+            XCTFail("Bootstrap Shion.pair must not fake online state before M1 transport is connected")
+        } catch let error as ShionBootstrapError {
+            XCTAssertEqual(error, .transportNotConnected)
+        }
         XCTAssertEqual(app.link, .unpaired())
         XCTAssertNil(app.serverAddress)
+
+        let previewPaired = Shion(link: .online, serverAddress: url, pendingActionCount: 1)
+        XCTAssertEqual(previewPaired.link, .online)
+        XCTAssertEqual(previewPaired.serverAddress, url)
+        XCTAssertEqual(previewPaired.pendingActionCount, 1)
+
+        await previewPaired.unpair()
+        XCTAssertEqual(previewPaired.link, .unpaired())
+        XCTAssertNil(previewPaired.serverAddress)
     }
 }

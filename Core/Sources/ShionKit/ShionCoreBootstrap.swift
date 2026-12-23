@@ -25,6 +25,11 @@ public enum Link: Equatable, Sendable {
     case needsUpdate
 }
 
+/// Error thrown by the PR #0 bootstrap stub before M1 wires live HTTP/WebSocket transport.
+public enum ShionBootstrapError: Error, Equatable, Sendable {
+    case transportNotConnected
+}
+
 /// Minimal Reborn root state bootstrap in `Core` (expanded by M1 protocol & state PRs).
 /// Zero AppKit / UIKit / SwiftUI dependencies; compiles and tests cleanly on both Linux and macOS.
 @MainActor
@@ -41,8 +46,8 @@ public final class Shion {
     }
 
     public func pair(address: URL, code: String) async throws {
-        self.serverAddress = address
-        self.link = .online
+        _ = (address, code)
+        throw ShionBootstrapError.transportNotConnected
     }
 
     public func unpair() async {

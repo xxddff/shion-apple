@@ -231,6 +231,8 @@ extension Problem {
             return ShionL10n.string("problem.invalid_address", language: language)
         case "empty_code":
             return ShionL10n.string("problem.empty_code", language: language)
+        case "pairing_not_connected":
+            return ShionL10n.string("problem.pairing_not_connected", language: language)
         case "auth_failed":
             return ShionL10n.string("problem.auth_failed", language: language)
         case "unreachable":
