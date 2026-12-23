@@ -1,2 +1,0 @@
-"NSMicrophoneUsageDescription" = "Dictate into an editable text draft on this device. Recording a voice memo is a separate action.";
-"NSSpeechRecognitionUsageDescription" = "Speech becomes editable text on this device. Dictation audio is not uploaded.";

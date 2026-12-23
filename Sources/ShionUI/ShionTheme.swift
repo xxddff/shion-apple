@@ -1,154 +1,441 @@
 import Foundation
 import SwiftUI
-import Textual
-import ShionProtocol
 import ShionKit
 
-public enum ShionWorkspaceSection: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case conversation = "conversation", insights = "insights", library = "library"
-    public var id: Self { self }
-    public func title(in lang: ShionLanguage) -> String { ShionL10n.string("workspace.section.\(rawValue)", language: lang) }
-    public func subtitle(in lang: ShionLanguage) -> String { ShionL10n.string("workspace.subtitle.\(rawValue)", language: lang) }
-    public var symbolName: String {
-        switch self {
-        case .conversation: "bubble.left.and.text.bubble.right"
-        case .insights: "lightbulb.max"
-        case .library: "books.vertical"
-        }
-    }
-}
+// MARK: - Reborn Desk Style Variants (Issue #2 Visual Comparison)
 
-public enum ShionSidebarDestination: Hashable, Identifiable, Sendable {
-    case core(ShionWorkspaceSection), extensionPanel(String)
+/// Historical classic editorial desktop variants supported by the Reborn canvas:
+/// - `cardedWarmGradient`: 2024.10–2025.03 style — subtle warm linen gradient backdrop,
+///   assistant reply inside a soft `#FFFDF9` / `#23201D` card with `1pt` hairline, user prompt in warm rounded pill.
+/// - `flatEditorialPaper`: post-2025.03 style — flat warm linen paper (`#FBF7F0` / `#191715`),
+///   assistant reply unboxed directly on the paper, user prompt in warm rounded pill.
+public enum RebornDeskStyle: String, CaseIterable, Identifiable, Sendable, Equatable {
+    case cardedWarmGradient
+    case flatEditorialPaper
+
     public var id: Self { self }
 }
 
-extension ShionStore {
-    public var activeWorkspaceSection: ShionWorkspaceSection {
-        get { ShionWorkspaceSection(rawValue: activeWorkspaceSectionId) ?? .conversation }
-        set { selectedExtensionPanelId = nil; activeWorkspaceSectionId = newValue.rawValue }
+// MARK: - Exact sRGB Color Triple & WCAG 2.1 Contrast Calculation
+
+/// Exact sRGB `[0, 1]` color components with WCAG 2.1 relative luminance and contrast ratio math.
+public struct RebornRGB: Sendable, Equatable {
+    public let hexValue: UInt32
+    public let red: Double
+    public let green: Double
+    public let blue: Double
+
+    public init(hex: UInt32) {
+        self.hexValue = hex
+        self.red = Double((hex >> 16) & 0xFF) / 255.0
+        self.green = Double((hex >> 8) & 0xFF) / 255.0
+        self.blue = Double(hex & 0xFF) / 255.0
     }
-}
 
-public enum ShionSnapshotLayoutMode: String, Sendable, Equatable { case adaptive, desktopSplit, compactIOS }
-private struct ShionSnapshotRenderingKey: EnvironmentKey { static let defaultValue = false }
-private struct ShionSnapshotLayoutModeKey: EnvironmentKey { static let defaultValue: ShionSnapshotLayoutMode = .adaptive }
-private struct ShionLanguageKey: EnvironmentKey { static let defaultValue: ShionLanguage = .system }
-private struct ShionLanguageOverrideKey: EnvironmentKey { static let defaultValue: ShionLanguage? = nil }
-
-extension EnvironmentValues {
-    public var shionSnapshotRendering: Bool { get { self[ShionSnapshotRenderingKey.self] } set { self[ShionSnapshotRenderingKey.self] = newValue } }
-    public var shionSnapshotLayoutMode: ShionSnapshotLayoutMode { get { self[ShionSnapshotLayoutModeKey.self] } set { self[ShionSnapshotLayoutModeKey.self] = newValue } }
-    public var shionLanguage: ShionLanguage { get { self[ShionLanguageKey.self] } set { self[ShionLanguageKey.self] = newValue } }
-    public var shionLanguageOverride: ShionLanguage? { get { self[ShionLanguageOverrideKey.self] } set { self[ShionLanguageOverrideKey.self] = newValue } }
-}
-
-private struct ShionLocaleScopeModifier: ViewModifier {
-    let localeManager: ShionLocaleManager
-    @Environment(\.shionLanguageOverride) private var overrideLang
-    func body(content: Content) -> some View {
-        let effective = (overrideLang ?? localeManager.resolvedLanguage).resolved()
-        content.environment(\.shionLanguage, effective).environment(\.locale, effective.locale)
+    public func color(opacity: Double = 1.0) -> Color {
+        Color(.sRGB, red: red, green: green, blue: blue, opacity: opacity)
     }
-}
 
-extension View {
-    @MainActor public func shionLocaleScope(_ localeManager: ShionLocaleManager = .shared) -> some View {
-        modifier(ShionLocaleScopeModifier(localeManager: localeManager))
-    }
-}
-
-/// Rich GFM Markdown + Tables + Code/Diff + LaTeX Math view powered by `Textual` (`StructuredText`).
-public struct ShionMarkdownView: View {
-    public let markdown: String
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
-    public init(_ markdown: String) { self.markdown = markdown }
-    public var body: some View {
-        if isSnapshot {
-            ShionTheme.inlineMarkdownText(markdown).font(.callout)
-        } else {
-            let prepared = ConversationText.prepare(markdown)
-            StructuredText(markdown: prepared.source, syntaxExtensions: prepared.hasMath ? [.math] : [])
-                .textual.structuredTextStyle(.gitHub)
-                .textual.overflowMode(.wrap)
-                .textual.textSelection(.enabled)
+    /// WCAG 2.1 linearized relative luminance.
+    public var relativeLuminance: Double {
+        func linearize(_ channel: Double) -> Double {
+            channel <= 0.04045 ? (channel / 12.92) : pow((channel + 0.055) / 1.055, 2.4)
         }
+        return 0.2126 * linearize(red) + 0.7152 * linearize(green) + 0.0722 * linearize(blue)
+    }
+
+    /// WCAG 2.1 contrast ratio (`1.0 ... 21.0`) between `self` and `other`.
+    public func contrastRatio(against other: RebornRGB) -> Double {
+        let l1 = max(self.relativeLuminance, other.relativeLuminance)
+        let l2 = min(self.relativeLuminance, other.relativeLuminance)
+        return (l1 + 0.05) / (l2 + 0.05)
     }
 }
 
-/// ImageRenderer does not rasterize AppKit scroll content. Draw the same
-/// children in a clipped, top-aligned viewport during snapshot tests.
-struct ShionScrollArea<Content: View>: View {
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
-    @ViewBuilder let content: () -> Content
-    var body: some View {
-        if isSnapshot {
-            GeometryReader { proxy in
-                content()
-                    .frame(width: proxy.size.width, alignment: .topLeading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-                    .clipped()
-            }
-        } else {
-            ScrollView { content() }
-        }
+// MARK: - Original Shion Warm Linen-Paper & Russet Ink Palette
+
+/// Shion's original warm linen-paper & high-contrast russet ink palette.
+///
+/// Design & HIG rules:
+/// - **Detail / Conversation Canvas**: Matte warm linen paper (`#FBF7F0` light / `#191715` dark),
+///   or subtle warm gradient (`#FCF9F3 -> #F6F1E7` light / `#1D1A17 -> #161412` dark) for `cardedWarmGradient`.
+/// - **System Sidebar & Toolbar**: Live macOS windows use `NavigationSplitView` so macOS 26/27 renders
+///   genuine system sidebar and toolbar material without painting custom opaque backgrounds over window chrome.
+/// - **WCAG AA Contrast**: `inkPrimary` (>13:1), `inkSecondary` (>6.2:1), and `accent` (>=5.3:1) all exceed
+///   WCAG AA 4.5:1 against `paper` in both Light and Dark appearances.
+public struct RebornPalette: Sendable, Equatable {
+    public let colorScheme: ColorScheme
+    public let contrast: ColorSchemeContrast
+
+    public init(_ colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) {
+        self.colorScheme = colorScheme
+        self.contrast = contrast
+    }
+
+    private func pick(_ lightHex: UInt32, _ darkHex: UInt32) -> RebornRGB {
+        RebornRGB(hex: colorScheme == .dark ? darkHex : lightHex)
+    }
+
+    // Exact RGB tokens (inspected by WCAG contrast tests and UI rendering)
+    public var paperRGB: RebornRGB { pick(0xFBF7F0, 0x191715) }
+    public var paperGradientTopRGB: RebornRGB { pick(0xFCF9F3, 0x1D1A17) }
+    public var paperGradientBottomRGB: RebornRGB { pick(0xF6F1E7, 0x161412) }
+    public var composerCardRGB: RebornRGB { pick(0xFFFDF9, 0x23201D) }
+    public var userBubbleRGB: RebornRGB { pick(0xEFE9DE, 0x2A2622) }
+    public var inkPrimaryRGB: RebornRGB { pick(0x1D1B18, 0xF3EFE8) }
+    public var inkSecondaryRGB: RebornRGB {
+        contrast == .increased ? pick(0x45413A, 0xC8C2B8) : pick(0x5E5950, 0xABA59B)
+    }
+    public var accentRGB: RebornRGB {
+        contrast == .increased ? pick(0x8E3B1E, 0xF0A489) : pick(0xA34828, 0xE89578)
+    }
+    public var hairlineRGB: RebornRGB {
+        contrast == .increased ? pick(0xBEB6A8, 0x575149) : pick(0xE3DDD2, 0x34302B)
+    }
+    /// Used strictly for headless `ImageRenderer` split-view snapshot previews (`NSSplitView` does not rasterize offscreen).
+    public var snapshotSidebarRGB: RebornRGB { pick(0xF3EDE2, 0x141210) }
+
+    /// Main reading & empty-desk linen-paper canvas (`#FBF7F0` light / `#191715` dark).
+    public var paper: Color { paperRGB.color() }
+    public var paperGradientTop: Color { paperGradientTopRGB.color() }
+    public var paperGradientBottom: Color { paperGradientBottomRGB.color() }
+
+    /// Elevated composer card & Variant-A assistant reply card (`#FFFDF9` light / `#23201D` dark).
+    public var composerCard: Color { composerCardRGB.color() }
+
+    /// Composer & card `1pt` hairline (`#E3DDD2` light / `#34302B` dark; strengthened under `.increased` contrast).
+    public var composerHairline: Color { hairlineRGB.color() }
+
+    /// User prompt & starter chip pill surface (`#EFE9DE` light / `#2A2622` dark).
+    public var userBubble: Color { userBubbleRGB.color() }
+
+    /// Primary editorial ink (`#1D1B18` light / `#F3EFE8` dark, >13:1 contrast).
+    public var inkPrimary: Color { inkPrimaryRGB.color() }
+
+    /// Secondary calm ink (`#5E5950` light / `#ABA59B` dark, >6.2:1 contrast).
+    public var inkSecondary: Color { inkSecondaryRGB.color() }
+
+    /// Quiet placeholder & metadata ink (still readable without competing with primary prose).
+    public var inkMuted: Color {
+        contrast == .increased
+            ? inkSecondary
+            : pick(0x756F65, 0x8F897F).color()
+    }
+
+    /// High-contrast Shion russet accent (`#A34828` light >=5.3:1 / `#E89578` dark >=6.2:1).
+    public var accent: Color { accentRGB.color() }
+
+    /// Soft petal highlight paired with `accent` inside `ShionMark`.
+    public var accentSoft: Color { pick(0xC96E4B, 0xF2B29B).color() }
+
+    /// Foreground ink drawn over solid `accent` fills (e.g. send button glyph).
+    public var onAccent: Color {
+        colorScheme == .dark ? RebornRGB(hex: 0x191715).color() : Color.white
+    }
+
+    /// Subtle structural divider hairline (`#E3DDD2` light / `#34302B` dark).
+    public var hairline: Color { hairlineRGB.color() }
+
+    /// Snapshot-only sidebar tint (never painted over live macOS `NavigationSplitView` sidebars).
+    public var snapshotSidebar: Color { snapshotSidebarRGB.color() }
+
+    /// Crisp opaque fallback fill for floating chrome when `shionSnapshotRendering` or `accessibilityReduceTransparency` is active.
+    public var opaqueFloatingChromeFill: Color { composerCard }
+
+    /// Crisp border for opaque floating chrome fallbacks.
+    public var opaqueFloatingChromeBorder: Color { hairline }
+
+    /// Subtle warm elevation shadow beneath cards.
+    public var composerShadow: Color {
+        colorScheme == .dark
+            ? Color(.sRGB, red: 0.0, green: 0.0, blue: 0.0, opacity: 0.32)
+            : Color(.sRGB, red: 0.14, green: 0.12, blue: 0.09, opacity: 0.065)
     }
 }
+
+// MARK: - ShionTheme Typography & Surface Helpers
 
 public enum ShionTheme {
-    public static var cardSurface: Color { Color.primary.opacity(0.05) }
-    public static var subtleBorder: Color { Color.primary.opacity(0.11) }
-    public static var codeBlockBackground: Color { Color.primary.opacity(0.07) }
-    public static func windowBackground(for s: ColorScheme) -> Color {
-        s == .dark ? Color(.sRGB, red: 0.088, green: 0.094, blue: 0.114, opacity: 1) : Color(.sRGB, red: 0.955, green: 0.960, blue: 0.975, opacity: 1)
+    public static func palette(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> RebornPalette {
+        RebornPalette(scheme, contrast: contrast)
     }
-    public static func sidebarBackground(for s: ColorScheme) -> Color {
-        s == .dark ? Color(.sRGB, red: 0.064, green: 0.068, blue: 0.084, opacity: 1) : Color(.sRGB, red: 0.916, green: 0.924, blue: 0.946, opacity: 1)
+
+    public static func windowBackground(for scheme: ColorScheme) -> Color {
+        RebornPalette(scheme).paper
     }
-    public static func elevatedCardFill(for s: ColorScheme) -> Color {
-        s == .dark ? Color(.sRGB, red: 0.138, green: 0.146, blue: 0.176, opacity: 1) : Color(.sRGB, red: 1, green: 1, blue: 1, opacity: 1)
+
+    public static func elevatedCardFill(for scheme: ColorScheme) -> Color {
+        RebornPalette(scheme).composerCard
     }
+
+    /// Exact sRGB components for `paper` (`#FBF7F0` light / `#191715` dark) used by opaque snapshot backing buffers.
+    public static func paperRGB(for scheme: ColorScheme) -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
+        let rgb = RebornPalette(scheme).paperRGB
+        return (CGFloat(rgb.red), CGFloat(rgb.green), CGFloat(rgb.blue))
+    }
+
+    /// Explicit CJK & Latin system editorial serif font selection:
+    /// - `.zhHans`: `Songti SC`
+    /// - `.ja`: `Hiragino Mincho ProN`
+    /// - `.en` / `.system`: `.system(..., design: .serif)` (`New York`)
+    public static func editorialSerifFontName(for language: ShionLanguage) -> String? {
+        switch language.resolved() {
+        case .zhHans:
+            return "Songti SC"
+        case .ja:
+            return "Hiragino Mincho ProN"
+        case .en, .system:
+            return nil
+        }
+    }
+
+    public static func editorialSerifFont(
+        size: CGFloat,
+        weight: Font.Weight = .regular,
+        language: ShionLanguage
+    ) -> Font {
+        if let family = editorialSerifFontName(for: language) {
+            return .custom(family, size: size).weight(weight)
+        }
+        return .system(size: size, weight: weight, design: .serif)
+    }
+
+    /// Comfortable editorial line spacing (~6pt / ~1.6x for CJK body prose, scaled proportionally for headings).
+    public static func editorialLineSpacing(for size: CGFloat, language: ShionLanguage) -> CGFloat {
+        switch language.resolved() {
+        case .zhHans, .ja:
+            return max(6.0, round(size * 0.36))
+        case .en, .system:
+            return max(5.0, round(size * 0.28))
+        }
+    }
+
     public static func inlineMarkdownText(_ raw: String) -> Text {
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         return (try? AttributedString(markdown: raw, options: opts)).map(Text.init) ?? Text(raw)
     }
 }
 
-private struct ShionLiquidGlassCardModifier: ViewModifier {
-    let cornerRadius: CGFloat
+// MARK: - Environment Keys & Locale Scope
+
+private struct ShionSnapshotRenderingKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct ShionLanguageKey: EnvironmentKey {
+    static let defaultValue: ShionLanguage = .system
+}
+
+private struct ShionLanguageOverrideKey: EnvironmentKey {
+    static let defaultValue: ShionLanguage? = nil
+}
+
+private struct ShionDeskStyleKey: EnvironmentKey {
+    static let defaultValue: RebornDeskStyle = .flatEditorialPaper
+}
+
+extension EnvironmentValues {
+    public var shionSnapshotRendering: Bool {
+        get { self[ShionSnapshotRenderingKey.self] }
+        set { self[ShionSnapshotRenderingKey.self] = newValue }
+    }
+
+    public var shionLanguage: ShionLanguage {
+        get { self[ShionLanguageKey.self] }
+        set { self[ShionLanguageKey.self] = newValue }
+    }
+
+    public var shionLanguageOverride: ShionLanguage? {
+        get { self[ShionLanguageOverrideKey.self] }
+        set { self[ShionLanguageOverrideKey.self] = newValue }
+    }
+
+    public var shionDeskStyle: RebornDeskStyle {
+        get { self[ShionDeskStyleKey.self] }
+        set { self[ShionDeskStyleKey.self] = newValue }
+    }
+}
+
+private struct ShionLocaleScopeModifier: ViewModifier {
+    let localeManager: ShionLocaleManager
+    @Environment(\.shionLanguageOverride) private var overrideLang
+
+    func body(content: Content) -> some View {
+        let effective = (overrideLang ?? localeManager.resolvedLanguage).resolved()
+        content
+            .environment(\.shionLanguage, effective)
+            .environment(\.locale, effective.locale)
+    }
+}
+
+extension View {
+    @MainActor
+    public func shionLocaleScope(_ localeManager: ShionLocaleManager = .shared) -> some View {
+        modifier(ShionLocaleScopeModifier(localeManager: localeManager))
+    }
+
+    /// Applies language-aware editorial serif font (`Songti SC` / `Hiragino Mincho ProN` / `New York`) and comfortable line spacing.
+    public func shionEditorialSerif(
+        size: CGFloat,
+        weight: Font.Weight = .regular,
+        language: ShionLanguage
+    ) -> some View {
+        self
+            .font(ShionTheme.editorialSerifFont(size: size, weight: weight, language: language))
+            .lineSpacing(ShionTheme.editorialLineSpacing(for: size, language: language))
+    }
+}
+
+// MARK: - ShionMark (Refined 7-Petal Emblem)
+
+/// Refined 7-petal Shion aster emblem harmonized with Shion's original russet accent and warm gold stamen.
+public struct ShionMark: View {
+    public var size: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    public init(size: CGFloat = 24) {
+        self.size = size
+    }
+
+    public var body: some View {
+        let p = RebornPalette(colorScheme, contrast: contrast)
+        Canvas { context, bounds in
+            context.translateBy(x: bounds.width / 2, y: bounds.height / 2)
+            context.scaleBy(x: bounds.width / 44, y: bounds.height / 44)
+
+            var petal = Path()
+            petal.move(to: CGPoint(x: 0, y: -2.2))
+            petal.addCurve(
+                to: CGPoint(x: 0, y: -19.8),
+                control1: CGPoint(x: -7.4, y: -5.0),
+                control2: CGPoint(x: -8.0, y: -14.2)
+            )
+            petal.addCurve(
+                to: CGPoint(x: 0, y: -2.2),
+                control1: CGPoint(x: 8.0, y: -14.2),
+                control2: CGPoint(x: 7.4, y: -5.0)
+            )
+
+            for _ in 0..<7 {
+                context.fill(
+                    petal,
+                    with: .linearGradient(
+                        Gradient(colors: [p.accent, p.accentSoft]),
+                        startPoint: CGPoint(x: 0, y: -2.0),
+                        endPoint: CGPoint(x: 0, y: -19.8)
+                    )
+                )
+                context.rotate(by: .degrees(360.0 / 7.0))
+            }
+
+            let stamenRect = CGRect(x: -3.5, y: -3.5, width: 7.0, height: 7.0)
+            let stamenColor = colorScheme == .dark
+                ? Color(.sRGB, red: 0.96, green: 0.85, blue: 0.64, opacity: 1.0)
+                : Color(.sRGB, red: 0.97, green: 0.86, blue: 0.62, opacity: 1.0)
+            context.fill(Path(ellipseIn: stamenRect), with: .color(stamenColor))
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Floating Liquid Glass Chrome Modifiers (Concentric + Reduce-Transparency Safe)
+
+private struct ShionFloatingGlassPillModifier: ViewModifier {
+    let isActive: Bool
     @Environment(\.shionSnapshotRendering) private var isSnapshot
-    @Environment(\.colorScheme) private var scheme
-    @ViewBuilder func body(content: Content) -> some View {
-        if isSnapshot {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let p = RebornPalette(colorScheme, contrast: contrast)
+        if isSnapshot || reduceTransparency {
             content
-                .background(ShionTheme.elevatedCardFill(for: scheme), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(ShionTheme.subtleBorder, lineWidth: 1))
+                .background(
+                    isActive ? p.accent.opacity(0.16) : p.opaqueFloatingChromeFill,
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule().strokeBorder(
+                        isActive ? p.accent : p.opaqueFloatingChromeBorder,
+                        lineWidth: contrast == .increased ? 1.5 : 1
+                    )
+                )
+                .shadow(color: p.composerShadow, radius: 5, x: 0, y: 2)
+        } else if isActive {
+            content.glassEffect(.regular.tint(p.accent), in: .capsule)
         } else {
-            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            content.glassEffect(.regular, in: .capsule)
         }
     }
 }
 
-private struct ShionLiquidGlassPillModifier: ViewModifier {
-    let isActive: Bool
+private struct ShionFloatingGlassCardModifier: ViewModifier {
+    let cornerRadius: CGFloat
     @Environment(\.shionSnapshotRendering) private var isSnapshot
-    @ViewBuilder func body(content: Content) -> some View {
-        if isSnapshot {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let p = RebornPalette(colorScheme, contrast: contrast)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if isSnapshot || reduceTransparency {
             content
-                .background(isActive ? Color.accentColor.opacity(0.22) : ShionTheme.cardSurface, in: Capsule())
-                .overlay(Capsule().strokeBorder(isActive ? Color.accentColor : ShionTheme.subtleBorder, lineWidth: 1))
-        } else if isActive {
-            content.glassEffect(.regular.tint(.accentColor), in: .capsule)
+                .background(p.opaqueFloatingChromeFill, in: shape)
+                .overlay(
+                    shape.strokeBorder(p.opaqueFloatingChromeBorder, lineWidth: contrast == .increased ? 1.5 : 1)
+                )
+                .shadow(color: p.composerShadow, radius: 10, x: 0, y: 4)
         } else {
-            content.glassEffect()
+            content
+                .glassEffect(.regular, in: shape)
+        }
+    }
+}
+
+/// Groups adjacent floating Liquid Glass controls inside a single `GlassEffectContainer` in live mode
+/// (avoiding glass-on-glass stacking while honoring `shionSnapshotRendering` and `accessibilityReduceTransparency`).
+public struct ShionFloatingGlassGroup<Content: View>: View {
+    public var spacing: CGFloat
+    @Environment(\.shionSnapshotRendering) private var isSnapshot
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ViewBuilder private let content: () -> Content
+
+    public init(spacing: CGFloat = 12, @ViewBuilder content: @escaping () -> Content) {
+        self.spacing = spacing
+        self.content = content
+    }
+
+    public var body: some View {
+        if isSnapshot || reduceTransparency {
+            content()
+        } else {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
         }
     }
 }
 
 extension View {
-    public func shionCardChrome(cornerRadius: CGFloat = 14) -> some View { modifier(ShionLiquidGlassCardModifier(cornerRadius: cornerRadius)) }
-    public func shionGlassPill(isActive: Bool = false) -> some View { modifier(ShionLiquidGlassPillModifier(isActive: isActive)) }
+    /// Applies macOS 26+ Liquid Glass capsule chrome strictly for floating control pills,
+    /// falling back to an opaque warm linen card surface when `shionSnapshotRendering` or `accessibilityReduceTransparency` is active.
+    public func shionFloatingGlassPill(isActive: Bool = false) -> some View {
+        modifier(ShionFloatingGlassPillModifier(isActive: isActive))
+    }
+
+    /// Applies macOS 26+ Liquid Glass card chrome using `ConcentricRectangle` strictly for floating chrome,
+    /// falling back to an opaque warm linen card surface when `shionSnapshotRendering` or `accessibilityReduceTransparency` is active.
+    public func shionFloatingGlassCard(cornerRadius: CGFloat = 18) -> some View {
+        modifier(ShionFloatingGlassCardModifier(cornerRadius: cornerRadius))
+    }
+
     public func shionTechnicalFieldStyle() -> some View {
         #if os(iOS)
         self.textInputAutocapitalization(.never).autocorrectionDisabled(true)
@@ -158,101 +445,93 @@ extension View {
     }
 }
 
-/// Snapshot-safe text input: renders native `TextField` in live app and pure SwiftUI chrome inside headless `ImageRenderer`.
-public struct ShionTextInput: View {
-    public let placeholder: String
-    @Binding public var text: String
-    public var vertical: Bool
-    public var lineRange: ClosedRange<Int>
-    public var onSubmit: (() -> Void)?
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
+// MARK: - Quiet Hover Button Style & Snapshot-Safe Scroll Area
 
-    public init(_ placeholder: String, text: Binding<String>, vertical: Bool = false, lineRange: ClosedRange<Int> = 1...4, onSubmit: (() -> Void)? = nil) {
-        self.placeholder = placeholder; self._text = text; self.vertical = vertical; self.lineRange = lineRange; self.onSubmit = onSubmit
+public struct RebornQuietButtonStyle: ButtonStyle {
+    public var selected: Bool
+    public var cornerRadius: CGFloat
+    public var horizontalPadding: CGFloat
+    public var verticalPadding: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    public init(
+        selected: Bool = false,
+        cornerRadius: CGFloat = 9,
+        horizontalPadding: CGFloat = 8,
+        verticalPadding: CGFloat = 6
+    ) {
+        self.selected = selected
+        self.cornerRadius = cornerRadius
+        self.horizontalPadding = horizontalPadding
+        self.verticalPadding = verticalPadding
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        QuietButtonLabel(
+            configuration: configuration,
+            selected: selected,
+            cornerRadius: cornerRadius,
+            horizontalPadding: horizontalPadding,
+            verticalPadding: verticalPadding,
+            palette: RebornPalette(colorScheme, contrast: contrast)
+        )
+    }
+
+    private struct QuietButtonLabel: View {
+        let configuration: ButtonStyleConfiguration
+        let selected: Bool
+        let cornerRadius: CGFloat
+        let horizontalPadding: CGFloat
+        let verticalPadding: CGFloat
+        let palette: RebornPalette
+        @State private var isHovered = false
+
+        var body: some View {
+            let fill: Color = if selected {
+                palette.userBubble
+            } else if configuration.isPressed {
+                palette.inkPrimary.opacity(0.09)
+            } else if isHovered {
+                palette.inkPrimary.opacity(0.05)
+            } else {
+                Color.clear
+            }
+
+            configuration.label
+                .padding(.horizontal, horizontalPadding)
+                .padding(.vertical, verticalPadding)
+                .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .background(fill, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .onHover { isHovered = $0 }
+        }
+    }
+}
+
+/// `ImageRenderer` does not rasterize AppKit `NSScrollView` contents.
+/// Draws the same children in a clipped, top-aligned viewport during snapshot tests.
+public struct ShionScrollArea<Content: View>: View {
+    @Environment(\.shionSnapshotRendering) private var isSnapshot
+    @ViewBuilder private let content: () -> Content
+
+    public init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
     }
 
     public var body: some View {
         if isSnapshot {
-            Text(text.isEmpty ? placeholder : text)
-                .font(.callout).foregroundStyle(text.isEmpty ? .secondary : .primary).lineLimit(lineRange.upperBound)
-                .padding(.horizontal, 10).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
-                .background(ShionTheme.cardSurface, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(ShionTheme.subtleBorder, lineWidth: 1))
-        } else if vertical {
-            TextField(placeholder, text: $text, axis: .vertical).lineLimit(lineRange).textFieldStyle(.roundedBorder).onSubmit { onSubmit?() }
+            GeometryReader { proxy in
+                content()
+                    .frame(width: proxy.size.width, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                    .clipped()
+            }
         } else {
-            TextField(placeholder, text: $text).textFieldStyle(.roundedBorder).onSubmit { onSubmit?() }
-        }
-    }
-}
-
-extension DomainTag {
-    public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("domain.\(rawValue)", language: lang) }
-    public var symbolName: String { switch self { case .research: "graduationcap"; case .academicAdmin: "building.columns"; case .points: "star.circle"; case .tooling: "wrench.and.screwdriver"; case .general: "sparkles" } }
-    public var tintColor: Color { switch self { case .research: .indigo; case .academicAdmin: .teal; case .points: .orange; case .tooling: .purple; case .general: .blue } }
-}
-
-extension ModelSlotId {
-    public func shortLabel(in lang: ShionLanguage) -> String {
-        if self == .auto { return ShionL10n.string("model.auto", language: lang) }
-        return rawValue.split(separator: "/").last.map(String.init) ?? rawValue
-    }
-}
-
-extension ShionPresenceState {
-    public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("presence.\(rawValue)", language: lang) }
-    public var symbolName: String { switch self { case .idle: "sparkles"; case .working: "bolt.horizontal.circle.fill"; case .awaitingDecision: "hand.raised.circle.fill"; case .focusDnd: "moon.fill"; case .degraded: "exclamationmark.triangle.fill" } }
-    public var statusColor: Color { switch self { case .idle: .green; case .working: .blue; case .awaitingDecision: .orange; case .focusDnd: .purple; case .degraded: .red } }
-}
-
-extension InsightItemKind {
-    public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("insights.kind.\(rawValue)", language: lang) }
-    public var symbolName: String { switch self { case .problemGap: "exclamationmark.bubble.fill"; case .researchIdea: "lightbulb.max.fill"; case .workflowSuggestion: "wand.and.stars" } }
-    public var tintColor: Color { switch self { case .problemGap: .orange; case .researchIdea: .indigo; case .workflowSuggestion: .purple } }
-}
-
-extension InsightItemStatus { public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("insights.status.\(rawValue)", language: lang) } }
-extension LibraryFileItemMediaKind {
-    public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("library.media.\(rawValue)", language: lang) }
-    public var symbolName: String { switch self { case .pdf: "doc.richtext.fill"; case .audio: "waveform.circle.fill"; case .office: "tablecells.fill"; case .markdown: "doc.text.fill"; case .image: "photo.fill"; case .other: "doc.fill" } }
-}
-extension LibraryFileItemIndexStatus { public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("library.status.\(rawValue)", language: lang) } }
-extension EvidenceCiteSourceType {
-    public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("evidence.source.\(rawValue)", language: lang) }
-    public var symbolName: String { switch self { case .email: "envelope"; case .omnifocus: "checklist"; case .icloudCalendar: "calendar"; case .audioRecording: "waveform"; case .referenceShelf, .vpsLibrary: "books.vertical"; case .zotero: "book.closed"; case .notion: "doc.richtext"; case .skysight: "eye"; case .webResearch: "globe" } }
-}
-extension SilentAuditEntryTargetSystem {
-    public func displayTitle(in lang: ShionLanguage) -> String {
-        switch self {
-        case .omnifocus: ShionL10n.string("audit.target.omnifocus", language: lang)
-        case .icloudShionSubcalendar: ShionL10n.string("audit.target.icloud_subcalendar", language: lang)
-        case .watchRegistry: ShionL10n.string("audit.target.watch_registry", language: lang)
-        case .notion: ShionL10n.string("audit.target.notion", language: lang)
-        case .vpsLibrary: ShionL10n.string("audit.target.vps_library", language: lang)
-        case .extension: ShionL10n.string("audit.target.extension", language: lang)
-        }
-    }
-}
-extension LongHorizonWatchStatus { public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("watches.status.\(rawValue)", language: lang) } }
-extension WatchStageStatus { public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("watches.stage_status.\(rawValue)", language: lang) } }
-extension ShionCardKind { public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("card.kind.\(rawValue)", language: lang) } }
-extension ShionCardPriority { public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("card.priority.\(rawValue)", language: lang) } }
-extension ShionCardStatus { public func displayTitle(in lang: ShionLanguage) -> String { ShionL10n.string("card.status.\(rawValue)", language: lang) } }
-extension ShionConnectionState {
-    public func shortTitle(in lang: ShionLanguage, isConfigured: Bool = true) -> String {
-        switch self {
-        case .connected: ShionL10n.string("connection.short.online", language: lang)
-        case .connecting: ShionL10n.string("connection.short.connecting", language: lang)
-        case .reconnecting: ShionL10n.string("connection.short.reconnecting", language: lang)
-        case .disconnected: ShionL10n.string(isConfigured ? "connection.short.offline" : "connection.short.setup_needed", language: lang)
-        }
-    }
-    public func displayTitle(in lang: ShionLanguage, isConfigured: Bool = true) -> String {
-        switch self {
-        case .connected: ShionL10n.string("connection.long.connected", language: lang)
-        case .connecting: ShionL10n.string("connection.long.connecting", language: lang)
-        case .reconnecting: ShionL10n.string("connection.long.reconnecting", language: lang)
-        case .disconnected: ShionL10n.string(isConfigured ? "connection.long.disconnected" : "connection.long.not_configured", language: lang)
+            ScrollView {
+                content()
+            }
         }
     }
 }

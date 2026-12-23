@@ -2,12 +2,17 @@
 # Xcode compiles Shion for arm64, but a prebuilt framework may ship multi-arch helpers.
 set -euo pipefail
 
-app="${2:?expected prepare or verify followed by the path to ShionMac.app}"
+app="${2:?expected prepare or verify followed by the path to ShionReborn.app}"
 frameworks="$app/Contents/Frameworks"
 test -x "$frameworks/Sparkle.framework/Sparkle"
 case "$1" in
   prepare) root="$frameworks" ;; # Work only on embedded copies, before signing.
-  verify)  root="$app"; test -x "$app/Contents/MacOS/ShionMac" ;;
+  verify)
+    root="$app"
+    exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+    test -n "$exe"
+    test -x "$app/Contents/MacOS/$exe"
+    ;;
   *) exit 2 ;;
 esac
 

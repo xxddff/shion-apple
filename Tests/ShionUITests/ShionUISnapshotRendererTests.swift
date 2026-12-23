@@ -1,7 +1,6 @@
 import Foundation
 import SwiftUI
 import XCTest
-@testable import ShionProtocol
 @testable import ShionKit
 @testable import ShionUI
 
@@ -11,6 +10,65 @@ import CoreGraphics
 #endif
 
 final class ShionUISnapshotRendererTests: XCTestCase {
+    func testOriginalShionPaletteWCAGAAContrastAndTypography() {
+        func packRGB(_ r: UInt32, _ g: UInt32, _ b: UInt32) -> UInt32 { (r << 16) | (g << 8) | b }
+        let disallowedThirdPartyHexes: Set<UInt32> = [
+            packRGB(250, 249, 245),
+            packRGB(20, 20, 19),
+            packRGB(217, 119, 87),
+            packRGB(232, 230, 220)
+        ]
+
+        for scheme in [ColorScheme.light, .dark] {
+            for contrast in [ColorSchemeContrast.standard, .increased] {
+                let p = RebornPalette(scheme, contrast: contrast)
+                let allHexes: [UInt32] = [
+                    p.paperRGB.hexValue,
+                    p.paperGradientTopRGB.hexValue,
+                    p.paperGradientBottomRGB.hexValue,
+                    p.composerCardRGB.hexValue,
+                    p.userBubbleRGB.hexValue,
+                    p.inkPrimaryRGB.hexValue,
+                    p.inkSecondaryRGB.hexValue,
+                    p.accentRGB.hexValue,
+                    p.hairlineRGB.hexValue
+                ]
+                for hex in allHexes {
+                    XCTAssertFalse(
+                        disallowedThirdPartyHexes.contains(hex),
+                        String(format: "Palette must not use third-party brand hex 0x%06X", hex)
+                    )
+                }
+
+                for surface in [p.paperRGB, p.paperGradientTopRGB, p.paperGradientBottomRGB] {
+                    let primaryRatio = p.inkPrimaryRGB.contrastRatio(against: surface)
+                    let secondaryRatio = p.inkSecondaryRGB.contrastRatio(against: surface)
+                    let accentRatio = p.accentRGB.contrastRatio(against: surface)
+
+                    XCTAssertGreaterThanOrEqual(primaryRatio, 4.5, "inkPrimary failed WCAG AA on \(scheme)")
+                    XCTAssertGreaterThanOrEqual(secondaryRatio, 4.5, "inkSecondary failed WCAG AA on \(scheme)")
+                    XCTAssertGreaterThanOrEqual(accentRatio, 4.5, "accent failed WCAG AA on \(scheme)")
+                }
+            }
+        }
+
+        let light = RebornPalette(.light)
+        XCTAssertGreaterThan(light.inkPrimaryRGB.contrastRatio(against: light.paperRGB), 13.0)
+        XCTAssertGreaterThan(light.inkSecondaryRGB.contrastRatio(against: light.paperRGB), 6.2)
+        XCTAssertGreaterThanOrEqual(light.accentRGB.contrastRatio(against: light.paperRGB), 5.3)
+
+        let dark = RebornPalette(.dark)
+        XCTAssertGreaterThan(dark.inkPrimaryRGB.contrastRatio(against: dark.paperRGB), 14.0)
+        XCTAssertGreaterThan(dark.inkSecondaryRGB.contrastRatio(against: dark.paperRGB), 6.5)
+        XCTAssertGreaterThanOrEqual(dark.accentRGB.contrastRatio(against: dark.paperRGB), 6.2)
+
+        XCTAssertEqual(ShionTheme.editorialSerifFontName(for: .zhHans), "Songti SC")
+        XCTAssertEqual(ShionTheme.editorialSerifFontName(for: .ja), "Hiragino Mincho ProN")
+        XCTAssertNil(ShionTheme.editorialSerifFontName(for: .en))
+        XCTAssertGreaterThanOrEqual(ShionTheme.editorialLineSpacing(for: 15.5, language: .zhHans), 6.0)
+        XCTAssertGreaterThanOrEqual(ShionTheme.editorialLineSpacing(for: 15.5, language: .ja), 6.0)
+    }
+
     #if os(macOS)
     private struct SnapshotSpec {
         let filename: String
@@ -18,153 +76,204 @@ final class ShionUISnapshotRendererTests: XCTestCase {
         let width: CGFloat
         let height: CGFloat
         let colorScheme: ColorScheme
-        let layoutMode: ShionSnapshotLayoutMode
-        let makeView: @MainActor (ShionStore) -> AnyView
+        let makeView: @MainActor () -> AnyView
     }
 
     @MainActor
-    func testRenderAllWorkspaceHighDPISnapshots() throws {
-        let storesByLanguage: [ShionLanguage: ShionStore] = [
-            .en: ShionStore.previewStore(language: .en),
-            .zhHans: ShionStore.previewStore(language: .zhHans),
-            .ja: ShionStore.previewStore(language: .ja)
-        ]
-
-        for (lang, store) in storesByLanguage {
-            XCTAssertFalse(store.undoableAudits.isEmpty, "Missing audits for \(lang.rawValue)")
-            XCTAssertFalse(store.sidebarThreads.isEmpty, "Missing threads for \(lang.rawValue)")
-            XCTAssertFalse(store.activeScratchTurns.isEmpty, "Missing scratch turns for \(lang.rawValue)")
-            XCTAssertEqual(store.insights.count, 3, "Missing insights for \(lang.rawValue)")
-            XCTAssertEqual(store.libraryFiles.count, 3, "Missing library files for \(lang.rawValue)")
-            XCTAssertFalse(store.extensions.isEmpty, "Missing extensions for \(lang.rawValue)")
+    func testRenderRebornEmptyDeskAndVariantHighDPISnapshots() throws {
+        let configuredDir = ProcessInfo.processInfo.environment["SHION_RENDER_SNAPSHOTS_DIR"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let outputDirectoryURL: URL?
+        if let configuredDir, !configuredDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: configuredDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            outputDirectoryURL = dirURL
+        } else {
+            outputDirectoryURL = nil
         }
 
-        guard let configuredDir = ProcessInfo.processInfo.environment["SHION_RENDER_SNAPSHOTS_DIR"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-            !configuredDir.isEmpty
-        else {
-            return
-        }
+        let onlineAddress = try XCTUnwrap(URL(string: "https://shion.local:8443"))
+        let zhSampleTurn = RebornPreviewTurn.editorialSample(in: .zhHans)
+        let jaSampleTurn = RebornPreviewTurn.editorialSample(in: .ja)
 
-        let outputDirectoryURL = URL(fileURLWithPath: configuredDir, isDirectory: true)
-        try FileManager.default.createDirectory(at: outputDirectoryURL, withIntermediateDirectories: true)
-
-        var specs: [SnapshotSpec] =
-            makeLanguageSuite(prefixStart: 1, suffix: "", language: .en)
-            + makeLanguageSuite(prefixStart: 8, suffix: "-zh-Hans", language: .zhHans)
-            + makeLanguageSuite(prefixStart: 15, suffix: "-ja", language: .ja)
-
-        specs.append(
+        let specs: [SnapshotSpec] = [
+            // Empty Desk — Variant B: flatEditorialPaper (post-2025.03 flat warm linen paper)
             SnapshotSpec(
-                filename: "22-macos-methods-extension-panel-dark.png",
-                language: .en,
-                width: 1360,
-                height: 860,
+                filename: "01-reborn-empty-desk-light.png",
+                language: .zhHans,
+                width: 1080,
+                height: 735,
+                colorScheme: .light,
+                makeView: {
+                    AnyView(ShionRootWorkspaceView(shion: Shion(), deskStyle: .flatEditorialPaper))
+                }
+            ),
+            SnapshotSpec(
+                filename: "02-reborn-empty-desk-dark.png",
+                language: .zhHans,
+                width: 1080,
+                height: 735,
                 colorScheme: .dark,
-                layoutMode: .desktopSplit,
-                makeView: { _ in
-                    let panelStore = ShionStore.previewStore(language: .en)
-                    panelStore.focusExtensionPanel("demo-methods")
-                    return AnyView(ShionRootWorkspaceView(store: panelStore))
+                makeView: {
+                    AnyView(ShionRootWorkspaceView(shion: Shion(), deskStyle: .flatEditorialPaper))
+                }
+            ),
+            // Empty Desk — Variant A: cardedWarmGradient (2024.10–2025.03 subtle warm paper gradient)
+            SnapshotSpec(
+                filename: "06-reborn-empty-desk-carded-gradient-light.png",
+                language: .zhHans,
+                width: 1080,
+                height: 735,
+                colorScheme: .light,
+                makeView: {
+                    AnyView(ShionRootWorkspaceView(shion: Shion(), deskStyle: .cardedWarmGradient))
+                }
+            ),
+            SnapshotSpec(
+                filename: "07-reborn-empty-desk-carded-gradient-dark.png",
+                language: .zhHans,
+                width: 1080,
+                height: 735,
+                colorScheme: .dark,
+                makeView: {
+                    AnyView(ShionRootWorkspaceView(shion: Shion(), deskStyle: .cardedWarmGradient))
+                }
+            ),
+            // 1-Turn Preview — Variant A: cardedWarmGradient (boxed assistant card + subtle warm paper gradient)
+            SnapshotSpec(
+                filename: "08-reborn-1turn-carded-gradient-light.png",
+                language: .zhHans,
+                width: 1080,
+                height: 735,
+                colorScheme: .light,
+                makeView: {
+                    let paired = Shion(link: .online, serverAddress: onlineAddress)
+                    return AnyView(
+                        ShionRootWorkspaceView(
+                            shion: paired,
+                            deskStyle: .cardedWarmGradient,
+                            previewTurns: [zhSampleTurn]
+                        )
+                    )
+                }
+            ),
+            SnapshotSpec(
+                filename: "09-reborn-1turn-carded-gradient-dark.png",
+                language: .zhHans,
+                width: 1080,
+                height: 735,
+                colorScheme: .dark,
+                makeView: {
+                    let paired = Shion(link: .online, serverAddress: onlineAddress)
+                    return AnyView(
+                        ShionRootWorkspaceView(
+                            shion: paired,
+                            deskStyle: .cardedWarmGradient,
+                            previewTurns: [zhSampleTurn]
+                        )
+                    )
+                }
+            ),
+            // 1-Turn Preview — Variant B: flatEditorialPaper (unboxed assistant prose directly on warm paper)
+            SnapshotSpec(
+                filename: "10-reborn-1turn-flat-paper-light.png",
+                language: .zhHans,
+                width: 1080,
+                height: 735,
+                colorScheme: .light,
+                makeView: {
+                    let paired = Shion(link: .online, serverAddress: onlineAddress)
+                    return AnyView(
+                        ShionRootWorkspaceView(
+                            shion: paired,
+                            deskStyle: .flatEditorialPaper,
+                            previewTurns: [zhSampleTurn]
+                        )
+                    )
+                }
+            ),
+            SnapshotSpec(
+                filename: "11-reborn-1turn-flat-paper-dark.png",
+                language: .zhHans,
+                width: 1080,
+                height: 735,
+                colorScheme: .dark,
+                makeView: {
+                    let paired = Shion(link: .online, serverAddress: onlineAddress)
+                    return AnyView(
+                        ShionRootWorkspaceView(
+                            shion: paired,
+                            deskStyle: .flatEditorialPaper,
+                            previewTurns: [zhSampleTurn]
+                        )
+                    )
+                }
+            ),
+            // English & Japanese + Pairing Sheet verification snapshots
+            SnapshotSpec(
+                filename: "12-reborn-empty-desk-en-light.png",
+                language: .en,
+                width: 1080,
+                height: 735,
+                colorScheme: .light,
+                makeView: {
+                    let paired = Shion(link: .online, serverAddress: onlineAddress, pendingActionCount: 2)
+                    return AnyView(ShionRootWorkspaceView(shion: paired, deskStyle: .flatEditorialPaper))
+                }
+            ),
+            SnapshotSpec(
+                filename: "13-reborn-1turn-flat-paper-ja-dark.png",
+                language: .ja,
+                width: 1080,
+                height: 735,
+                colorScheme: .dark,
+                makeView: {
+                    let paired = Shion(link: .online, serverAddress: onlineAddress)
+                    return AnyView(
+                        ShionRootWorkspaceView(
+                            shion: paired,
+                            deskStyle: .flatEditorialPaper,
+                            previewTurns: [jaSampleTurn],
+                            initialSidebarOpen: false
+                        )
+                    )
+                }
+            ),
+            SnapshotSpec(
+                filename: "14-reborn-pairing-sheet-light.png",
+                language: .zhHans,
+                width: 560,
+                height: 540,
+                colorScheme: .light,
+                makeView: {
+                    AnyView(PairingSettingsView(shion: Shion(), onDismiss: {}))
                 }
             )
-        )
-
-        specs.append(SnapshotSpec(filename: "23-reading-zh.png", language: .zhHans, width: 1110, height: 740,
-                                  colorScheme: .light, layoutMode: .desktopSplit, makeView: { _ in
-            let sample = ShionStore.previewStore(language: .zhHans)
-            sample.readBesideConversation("file-pdf-1", location: sample.selectedThread?.location)
-            return AnyView(ShionRootWorkspaceView(store: sample))
-        }))
-        specs.append(SnapshotSpec(filename: "24-empty-quick-zh.png", language: .zhHans, width: 628, height: 74,
-                                  colorScheme: .light, layoutMode: .desktopSplit, makeView: { _ in
-            let sample = ShionStore.previewStore(language: .zhHans)
-            sample.activeScratchThreadId = nil
-            return AnyView(QuickAskFloatingView(store: sample, onClosePanel: {}))
-        }))
+        ]
 
         for spec in specs {
-            let store = try XCTUnwrap(storesByLanguage[spec.language])
-            let fileURL = outputDirectoryURL.appendingPathComponent(spec.filename)
-            try renderHighDPISnapshot(spec: spec, store: store, destinationURL: fileURL)
-            XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path), "Missing rendered PNG: \(spec.filename)")
+            let destinationURL = outputDirectoryURL?.appendingPathComponent(spec.filename)
+            try renderHighDPISnapshot(spec: spec, destinationURL: destinationURL)
+            if let destinationURL {
+                XCTAssertTrue(
+                    FileManager.default.fileExists(atPath: destinationURL.path),
+                    "Missing rendered PNG: \(spec.filename)"
+                )
+            }
         }
     }
 
     @MainActor
-    private func makeLanguageSuite(prefixStart: Int, suffix: String, language: ShionLanguage) -> [SnapshotSpec] {
-        func num(_ offset: Int) -> String { String(format: "%02d", prefixStart + offset) }
-
-        return [
-            SnapshotSpec(
-                filename: "\(num(0))-macos-conversation-multimodel\(suffix)-dark.png",
-                language: language,
-                width: 1360,
-                height: 860,
-                colorScheme: .dark,
-                layoutMode: .desktopSplit,
-                makeView: { AnyView(ShionRootWorkspaceView(store: $0, initialSection: .conversation)) }
-            ),
-            SnapshotSpec(
-                filename: "\(num(1))-macos-conversation-multimodel\(suffix)-light.png",
-                language: language,
-                width: 1360,
-                height: 860,
-                colorScheme: .light,
-                layoutMode: .desktopSplit,
-                makeView: { AnyView(ShionRootWorkspaceView(store: $0, initialSection: .conversation)) }
-            ),
-            SnapshotSpec(
-                filename: "\(num(2))-macos-insights-workspace\(suffix)-dark.png",
-                language: language,
-                width: 1360,
-                height: 860,
-                colorScheme: .dark,
-                layoutMode: .desktopSplit,
-                makeView: { AnyView(ShionRootWorkspaceView(store: $0, initialSection: .insights)) }
-            ),
-            SnapshotSpec(
-                filename: "\(num(3))-macos-quickask-panel\(suffix)-dark.png",
-                language: language,
-                width: 760,
-                height: 520,
-                colorScheme: .dark,
-                layoutMode: .desktopSplit,
-                makeView: { AnyView(QuickAskFloatingView(store: $0, onClosePanel: {})) }
-            ),
-            SnapshotSpec(
-                filename: "\(num(4))-macos-library-workspace\(suffix)-dark.png",
-                language: language,
-                width: 1360,
-                height: 860,
-                colorScheme: .dark,
-                layoutMode: .desktopSplit,
-                makeView: { AnyView(ShionRootWorkspaceView(store: $0, initialSection: .library)) }
-            ),
-            SnapshotSpec(
-                filename: "\(num(5))-ios-compact-workspace\(suffix)-dark.png",
-                language: language,
-                width: 393,
-                height: 852,
-                colorScheme: .dark,
-                layoutMode: .compactIOS,
-                makeView: { AnyView(ShionRootWorkspaceView(store: $0, initialSection: .conversation)) }
-            )
-        ]
-    }
-
-    @MainActor
-    private func renderHighDPISnapshot(spec: SnapshotSpec, store: ShionStore, destinationURL: URL) throws {
+    private func renderHighDPISnapshot(spec: SnapshotSpec, destinationURL: URL?) throws {
         let scale: CGFloat = 2.0
         let expectedPixelWidth = Int(spec.width * scale)
         let expectedPixelHeight = Int(spec.height * scale)
 
-        let framedContent = spec.makeView(store)
+        let framedContent = spec.makeView()
             .frame(width: spec.width, height: spec.height)
             .background(ShionTheme.windowBackground(for: spec.colorScheme))
             .environment(\.colorScheme, spec.colorScheme)
             .environment(\.shionSnapshotRendering, true)
-            .environment(\.shionSnapshotLayoutMode, spec.layoutMode)
             .environment(\.shionLanguageOverride, spec.language)
             .environment(\.shionLanguage, spec.language)
             .environment(\.locale, spec.language.locale)
@@ -198,11 +307,8 @@ final class ShionUISnapshotRendererTests: XCTestCase {
             )
         )
 
-        if spec.colorScheme == .dark {
-            ctx.setFillColor(red: 0.088, green: 0.094, blue: 0.114, alpha: 1.0)
-        } else {
-            ctx.setFillColor(red: 0.955, green: 0.960, blue: 0.975, alpha: 1.0)
-        }
+        let paperRGB = ShionTheme.paperRGB(for: spec.colorScheme)
+        ctx.setFillColor(red: paperRGB.red, green: paperRGB.green, blue: paperRGB.blue, alpha: 1.0)
         let fullRect = CGRect(x: 0, y: 0, width: expectedPixelWidth, height: expectedPixelHeight)
         ctx.fill(fullRect)
         ctx.draw(rawCGImage, in: fullRect)
@@ -211,9 +317,12 @@ final class ShionUISnapshotRendererTests: XCTestCase {
             let bytePtr = rawBuffer.assumingMemoryBound(to: UInt8.self)
             let totalPixels = expectedPixelWidth * expectedPixelHeight
             let sampleStep = max(1, totalPixels / 20_000)
-            var sumLum = 0.0, sumSqLum = 0.0, sampleCount = 0.0
+            var sumLum = 0.0
+            var sumSqLum = 0.0
+            var sampleCount = 0.0
             var minAlpha: UInt8 = 255
             var pixelIndex = 0
+
             while pixelIndex < totalPixels {
                 let offset = pixelIndex * 4
                 let r = Double(bytePtr[offset]) / 255.0
@@ -222,14 +331,22 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 let a = bytePtr[offset + 3]
                 if a < minAlpha { minAlpha = a }
                 let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-                sumLum += lum; sumSqLum += lum * lum; sampleCount += 1
+                sumLum += lum
+                sumSqLum += lum * lum
+                sampleCount += 1
                 pixelIndex += sampleStep
             }
+
             let meanLum = sumLum / max(1, sampleCount)
             let stdDev = max(0, (sumSqLum / max(1, sampleCount)) - (meanLum * meanLum)).squareRoot()
+
             XCTAssertEqual(minAlpha, 255, "\(spec.filename) must be 100% opaque")
             XCTAssertGreaterThan(stdDev, 0.025, "\(spec.filename) contrast too low (\(stdDev))")
-            if spec.colorScheme == .dark { XCTAssertLessThan(meanLum, 0.45) } else { XCTAssertGreaterThan(meanLum, 0.62) }
+            if spec.colorScheme == .dark {
+                XCTAssertLessThan(meanLum, 0.45, "\(spec.filename) dark mean luminance too bright (\(meanLum))")
+            } else {
+                XCTAssertGreaterThan(meanLum, 0.62, "\(spec.filename) light mean luminance too dim (\(meanLum))")
+            }
         }
 
         let opaqueCGImage = try XCTUnwrap(ctx.makeImage())
@@ -239,10 +356,11 @@ final class ShionUISnapshotRendererTests: XCTestCase {
         XCTAssertEqual(bitmapRep.pixelsHigh, expectedPixelHeight)
 
         let pngData = try XCTUnwrap(bitmapRep.representation(using: .png, properties: [:]))
-        // The empty floating panel is only 74 pt tall. Bound the file check by
-        // area, in addition to the per-pixel contrast, opacity and size tests.
         XCTAssertGreaterThan(pngData.count, min(20_000, expectedPixelWidth * expectedPixelHeight / 20), spec.filename)
-        try pngData.write(to: destinationURL, options: .atomic)
+
+        if let destinationURL {
+            try pngData.write(to: destinationURL, options: .atomic)
+        }
     }
     #endif
 }

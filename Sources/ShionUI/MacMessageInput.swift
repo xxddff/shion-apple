@@ -193,6 +193,8 @@ struct MacMessageInput: NSViewRepresentable {
         scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
+        scroll.backgroundColor = .clear
+        scroll.contentView.drawsBackground = false
         scroll.borderType = .noBorder
         let box = NSTextContainer(size: NSSize(width: scroll.contentSize.width, height: CGFloat.greatestFiniteMagnitude))
         box.widthTracksTextView = false
@@ -211,6 +213,7 @@ struct MacMessageInput: NSViewRepresentable {
         editor.isHorizontallyResizable = false
         editor.autoresizingMask = []
         editor.drawsBackground = false
+        editor.backgroundColor = .clear
         editor.isRichText = false
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
