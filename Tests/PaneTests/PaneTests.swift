@@ -172,8 +172,13 @@ func both(_ find: String, _ with: String, _ typed: String = "下午") -> String 
 
     /// 按撤销时，谁会来通知？两套 TextKit 不一样。
     func testB4_whoTellsUsAboutAnUndo() {
+        let changes: [(String, @MainActor (Desk<Editor>) -> Void)] = [
+            ("撤销打的字", { $0.type("谢谢") }),
+            ("撤销拼出来的词", { $0.compose("xiexie"); $0.commit("谢谢") }),
+            ("撤销程序改的", { $0.edit($0.range("周五"), "周四", .proper) }),
+        ]
         for kit in Kit.allCases {
-            for (name, change) in [("撤销打的字", { $0.type("谢谢") }), ("撤销拼出来的词", { $0.compose("xiexie"); $0.commit("谢谢") }), ("撤销程序改的", { $0.edit($0.range("周五"), "周四", .proper) })] as [(String, @MainActor (Desk<Editor>) -> Void)] {
+            for (name, change) in changes {
                 let d = raw(kit, letter); d.caret(after: "看完。"); change(d); d.tick(); XCTAssertNotEqual(d.view.string, letter)
                 let heard = Heard(), stored = Heard()
                 let one = NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: d.view, queue: nil) { _ in MainActor.assumeIsolated { heard.items.append("来了") } }
