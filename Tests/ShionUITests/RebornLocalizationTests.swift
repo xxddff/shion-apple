@@ -1,6 +1,5 @@
 import Foundation
 import XCTest
-@testable import ShionProtocol
 @testable import ShionKit
 @testable import ShionUI
 
@@ -102,35 +101,35 @@ final class RebornLocalizationTests: XCTestCase {
     func testDetectLaunchOverrideAndLocaleResolution() {
         XCTAssertEqual(
             ShionLanguage.detectLaunchOverride(
-                arguments: ["/Applications/ShionMac.app/Contents/MacOS/ShionMac", "--shion-lang", "zh-Hans"],
+                arguments: ["/Applications/ShionReborn.app/Contents/MacOS/ShionReborn", "--shion-lang", "zh-Hans"],
                 environment: [:]
             ),
             .zhHans
         )
         XCTAssertEqual(
             ShionLanguage.detectLaunchOverride(
-                arguments: ["/Applications/ShionMac.app/Contents/MacOS/ShionMac", "--shion-lang=ja"],
+                arguments: ["/Applications/ShionReborn.app/Contents/MacOS/ShionReborn", "--shion-lang=ja"],
                 environment: [:]
             ),
             .ja
         )
         XCTAssertEqual(
             ShionLanguage.detectLaunchOverride(
-                arguments: ["/Applications/ShionMac.app/Contents/MacOS/ShionMac"],
+                arguments: ["/Applications/ShionReborn.app/Contents/MacOS/ShionReborn"],
                 environment: ["SHION_LANG": "zh_CN"]
             ),
             .zhHans
         )
         XCTAssertEqual(
             ShionLanguage.detectLaunchOverride(
-                arguments: ["/Applications/ShionMac.app/Contents/MacOS/ShionMac"],
+                arguments: ["/Applications/ShionReborn.app/Contents/MacOS/ShionReborn"],
                 environment: ["SHION_LANG": "en-US"]
             ),
             .en
         )
         XCTAssertNil(
             ShionLanguage.detectLaunchOverride(
-                arguments: ["/Applications/ShionMac.app/Contents/MacOS/ShionMac"],
+                arguments: ["/Applications/ShionReborn.app/Contents/MacOS/ShionReborn"],
                 environment: [:]
             )
         )

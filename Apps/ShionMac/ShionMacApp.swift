@@ -1,7 +1,6 @@
 #if os(macOS)
 import AppKit
 import SwiftUI
-import ShionProtocol
 import ShionKit
 import ShionUI
 #if canImport(KeyboardShortcuts)
@@ -244,9 +243,17 @@ private struct MacIntegrationsSettingsSection: View {
             )
             #endif
 
-            if let conflict = hotKey.conflictMessage {
+            if let conflict = hotKey.conflict {
+                let message: String = {
+                    switch conflict {
+                    case .alreadyClaimed:
+                        return ShionL10n.string("mac.settings.hotkey_already_claimed", language: lang)
+                    case .osStatus(let code):
+                        return ShionL10n.format("mac.settings.hotkey_conflict", code, language: lang)
+                    }
+                }()
                 Label(
-                    ShionL10n.format("mac.settings.hotkey_conflict", conflict, language: lang),
+                    message,
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .font(.caption)

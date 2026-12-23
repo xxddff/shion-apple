@@ -254,6 +254,98 @@
         }
       }
     },
+    "desk.starter.breakdown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Break down a problem"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複雑な問題を分解"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拆解复杂问题"
+          }
+        }
+      }
+    },
+    "desk.starter.breakdown_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let's break this complex question into clear trade-offs and concrete steps:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この問題を明確なトレードオフと具体的な手順に分解しましょう："
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把这个问题拆解成清晰的取舍与可执行步骤："
+          }
+        }
+      }
+    },
+    "desk.starter.draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refine a draft passage"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿の表現を推敲"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推敲一段草稿"
+          }
+        }
+      }
+    },
+    "desk.starter.draft_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Help me tighten the structure and tone of this draft paragraph:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この草稿の構成と語調を整えてください："
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "帮我推敲这段草稿的结构与语气分寸："
+          }
+        }
+      }
+    },
     "desk.starter.notes": {
       "extractionState": "manual",
       "localizations": {
@@ -296,98 +388,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "帮我把下面这些零散的研究笔记整理成清晰的主题与待解决问题："
-          }
-        }
-      }
-    },
-    "desk.starter.plan": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Map out next week’s priorities"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "来週の優先事項を整理"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "梳理下周关键安排"
-          }
-        }
-      }
-    },
-    "desk.starter.plan_prompt": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Let’s sort out next week’s key milestones and quiet focus blocks:"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "来週の重要な節目と集中時間を一緒に整理しましょう："
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一起梳理下周的关键节点与需要留出的专注时段："
-          }
-        }
-      }
-    },
-    "desk.starter.reply": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Draft a thoughtful reply"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "丁寧な返信の下書き"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "帮我整理这封回信"
-          }
-        }
-      }
-    },
-    "desk.starter.reply_prompt": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Help me organize a clear, warm reply to this message:"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このメッセージへの明快で丁寧な返信を整理してください："
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "帮我整理这封回信，保持清晰而得体的语气："
           }
         }
       }
@@ -605,19 +605,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Shion server uses a newer protocol version. Please update ShionMac."
+            "value": "Server speaks a newer protocol version. Please update Shion Reborn."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "サーバーが新しいプロトコルを使用しています。ShionMac を更新してください。"
+            "value": "サーバーが新しいプロトコルを使用しています。Shion Reborn を更新してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "服务端使用了更新的协议版本，请更新 ShionMac 客户端。"
+            "value": "服务端使用了更新的协议版本，请更新 Shion Reborn 客户端。"
           }
         }
       }
@@ -1105,6 +1105,29 @@
         }
       }
     },
+    "mac.settings.hotkey_already_claimed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcut is already in use by another app (such as classic Shion); change it here or quit the other app first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ショートカットは他のアプリ（旧版 Shion など）で使用中です。ここで変更するか、旧版を終了してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷键已被其他应用（如旧版 Shion）占用；旧版运行时不会抢占，可在此更换或先退出旧版。"
+          }
+        }
+      }
+    },
     "mac.settings.hotkey_conflict": {
       "extractionState": "manual",
       "localizations": {
@@ -1249,19 +1272,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shion"
+            "value": "Shion Reborn"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shion"
+            "value": "Shion Reborn"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shion"
+            "value": "Shion Reborn"
           }
         }
       }
@@ -1956,29 +1979,6 @@
         }
       }
     },
-    "sidebar.insights": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Insights"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "インサイト"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "洞见"
-          }
-        }
-      }
-    },
     "sidebar.new_discussion": {
       "extractionState": "manual",
       "localizations": {
@@ -1998,29 +1998,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "新讨论"
-          }
-        }
-      }
-    },
-    "sidebar.notifications": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Notification Center"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通知センター"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通知中心"
           }
         }
       }
@@ -2094,29 +2071,6 @@
         }
       }
     },
-    "sidebar.soon_badge": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Soon"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "準備中"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "即将推出"
-          }
-        }
-      }
-    },
     "sidebar.toggle": {
       "extractionState": "manual",
       "localizations": {
@@ -2136,29 +2090,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "切换侧栏"
-          }
-        }
-      }
-    },
-    "sidebar.workspace_header": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Desk"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "デスク"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作台"
           }
         }
       }

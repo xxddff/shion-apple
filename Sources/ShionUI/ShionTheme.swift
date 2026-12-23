@@ -1,6 +1,5 @@
 import Foundation
 import SwiftUI
-import ShionProtocol
 import ShionKit
 
 // MARK: - Reborn Desk Style Variants (Issue #2 Visual Comparison)

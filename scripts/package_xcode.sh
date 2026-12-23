@@ -9,7 +9,6 @@ mkdir -p "$stage/ShionApple" "$output"
 git archive HEAD | tar -xf - -C "$stage/ShionApple"
 test -f "$stage/ShionApple/Package.swift"
 test -f "$stage/ShionApple/Core/Package.swift"
-test -s "$stage/ShionApple/Package.resolved"
 project="ShionApple.xcodeproj"
 ditto "$project" "$stage/ShionApple/$project"
 find "$stage/ShionApple/$project" -type d -name xcuserdata -prune -exec rm -rf {} +
@@ -28,7 +27,6 @@ ditto -x -k "$output/ShionApple-Xcode.zip" "$verify"
   cd "$verify/ShionApple"
   test -f Package.swift
   test -f Core/Package.swift
-  test -s Package.resolved
   test -f Apps/Shared/Shion.icon/Assets/Aster.png
   test -f "$project/xcshareddata/xcschemes/ShionMac.xcscheme"
   xcodebuild -list -project "$project" -json > "$RUNNER_TEMP/shion-schemes.json"

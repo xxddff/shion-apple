@@ -1,7 +1,6 @@
 import Foundation
 import SwiftUI
 import XCTest
-@testable import ShionProtocol
 @testable import ShionKit
 @testable import ShionUI
 

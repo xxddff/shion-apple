@@ -1,6 +1,5 @@
 import Foundation
 import SwiftUI
-import ShionProtocol
 import ShionKit
 
 // MARK: - Sample Turn Preview (Issue #2 Visual Style Variants)
@@ -221,23 +220,6 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                         }
                     }
                 }
-
-                Section(tr("sidebar.workspace_header")) {
-                    liveSidebarPlaceholderRow(
-                        icon: "lightbulb",
-                        title: tr("sidebar.insights"),
-                        badge: tr("sidebar.soon_badge"),
-                        highlighted: false,
-                        palette: p
-                    )
-                    liveSidebarPlaceholderRow(
-                        icon: "bell",
-                        title: tr("sidebar.notifications"),
-                        badge: shion.pendingActionCount > 0 ? "\(shion.pendingActionCount)" : tr("sidebar.soon_badge"),
-                        highlighted: shion.pendingActionCount > 0,
-                        palette: p
-                    )
-                }
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 206, ideal: 228, max: 264)
@@ -275,31 +257,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         }
     }
 
-    private func liveSidebarPlaceholderRow(
-        icon: String,
-        title: String,
-        badge: String,
-        highlighted: Bool,
-        palette p: RebornPalette
-    ) -> some View {
-        HStack(spacing: 8) {
-            Label(title, systemImage: icon)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            Text(badge)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(highlighted ? p.onAccent : .secondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(
-                    highlighted ? p.accent : Color.primary.opacity(0.08),
-                    in: Capsule()
-                )
-        }
-    }
-
-    // MARK: - Snapshot Split Preview (Headless ImageRenderer Fallback for NSSplitView)
+    // MARK: - Snapshot Split Preview (Headless ImageRenderer Schematic Layout for NSSplitView)
 
     private func snapshotSplitWorkspace(palette p: RebornPalette) -> some View {
         HStack(spacing: 0) {
@@ -397,29 +355,6 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                             }
                         }
                     }
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(tr("sidebar.workspace_header"))
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(p.inkMuted)
-                            .padding(.horizontal, 8)
-                            .padding(.bottom, 2)
-
-                        snapshotPlaceholderRow(
-                            icon: "lightbulb",
-                            title: tr("sidebar.insights"),
-                            badge: tr("sidebar.soon_badge"),
-                            highlighted: false,
-                            palette: p
-                        )
-                        snapshotPlaceholderRow(
-                            icon: "bell",
-                            title: tr("sidebar.notifications"),
-                            badge: shion.pendingActionCount > 0 ? "\(shion.pendingActionCount)" : tr("sidebar.soon_badge"),
-                            highlighted: shion.pendingActionCount > 0,
-                            palette: p
-                        )
-                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 12)
@@ -432,37 +367,6 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                 .padding(.bottom, 14)
         }
         .background(p.snapshotSidebar)
-    }
-
-    private func snapshotPlaceholderRow(
-        icon: String,
-        title: String,
-        badge: String,
-        highlighted: Bool,
-        palette p: RebornPalette
-    ) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: icon)
-                .font(.system(size: 13.5))
-                .foregroundStyle(p.inkSecondary)
-                .frame(width: 18)
-            Text(title)
-                .font(.system(size: 13.5))
-                .foregroundStyle(p.inkSecondary)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            Text(badge)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(highlighted ? p.onAccent : p.inkMuted)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(
-                    highlighted ? p.accent : p.userBubble,
-                    in: Capsule()
-                )
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
     }
 
     private func pairingStatusCapsuleButton(palette p: RebornPalette, useGlassInLiveMode: Bool) -> some View {
@@ -919,15 +823,15 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                 palette: p
             )
             starterChip(
-                icon: "envelope.open",
-                titleKey: "desk.starter.reply",
-                promptKey: "desk.starter.reply_prompt",
+                icon: "text.quote",
+                titleKey: "desk.starter.draft",
+                promptKey: "desk.starter.draft_prompt",
                 palette: p
             )
             starterChip(
-                icon: "calendar",
-                titleKey: "desk.starter.plan",
-                promptKey: "desk.starter.plan_prompt",
+                icon: "list.bullet.indent",
+                titleKey: "desk.starter.breakdown",
+                promptKey: "desk.starter.breakdown_prompt",
                 palette: p
             )
         }

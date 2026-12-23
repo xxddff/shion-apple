@@ -1,6 +1,6 @@
 # Shion for Apple
 
-> **`reborn` 分支进度说明（PR #0 基建阶段）**：当前 `reborn` 分支仅包含双包工程骨架（跨平台零 UI 依赖的 `Core/` 与 macOS 界面层 `Sources/ShionUI/`）、可启动的温润纸感空窗与 `⌥Space` 随手问浮窗，以及双端 CI 验证。真实的一次性配对码传输、模型目录读取与 `Protocol v1` 会话快照同步将在后续 `M1` / `M2` PR 中接入；下文提及设备令牌与旧版路由的段落仍对应 `main` 分支旧版说明，随 `reborn` 实装逐步替换。
+> **`reborn` 分支进度说明（PR #0 基建阶段）**：当前 `reborn` 分支构建独立的 **`ShionReborn.app`**（Bundle ID `org.shion.reborn.mac`，使用自身 `UserDefaults.standard`，可与正在使用的旧版 `ShionMac.app` 并存安装而互不覆盖）。本阶段仅包含双包工程骨架（跨平台零 UI 依赖的 `Core/` 与 macOS 界面层 `Sources/ShionUI/`）、可启动的温润纸感空窗与 `⌥Space` 随手问浮窗，以及双端 CI 验证。真实的一次性配对码传输、模型目录读取与 `Protocol v1` 会话快照同步将在后续 `M1` / `M2` PR 中接入；下文提及设备令牌与旧版路由的段落仍对应 `main` 分支旧版说明，随 `reborn` 实装逐步替换。
 
 使用 Swift 6.4 开发的原生客户端，支持搭载 Apple Silicon 的 Mac、iPhone 和 iPad，要求 macOS、iOS 或 iPadOS 26.0 及以上。三端共享 [协议模型](Sources/ShionProtocol/GeneratedProtocol.swift)、[会话状态](Sources/ShionKit/ShionStore.swift) 和 [界面](Sources/ShionUI)。简体中文、日本語和英语由 [String Catalog](Sources/ShionKit/Resources/Localizable.xcstrings) 维护。
 

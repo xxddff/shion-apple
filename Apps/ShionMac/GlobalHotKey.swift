@@ -57,18 +57,23 @@ private final class CarbonHotKeyHandles: @unchecked Sendable {
 @MainActor
 @Observable
 public final class GlobalHotKeyController {
-    public nonisolated static let hotKeySignature: OSType = 0x5348_4E4B // "SHNK"
+    public enum ConflictReason: Equatable, Sendable {
+        case alreadyClaimed
+        case osStatus(Int32)
+    }
+
+    public nonisolated static let hotKeySignature: OSType = 0x5352_424E // "SRBN"
     public nonisolated static let hotKeyIdentifier: UInt32 = 1
 
-    private static let keyCodeKey = "org.shion.mac.hotkey.keyCode"
-    private static let modifiersKey = "org.shion.mac.hotkey.modifiers"
-    private static let disabledKey = "org.shion.mac.hotkey.disabled"
+    private static let keyCodeKey = "org.shion.reborn.mac.hotkey.keyCode"
+    private static let modifiersKey = "org.shion.reborn.mac.hotkey.modifiers"
+    private static let disabledKey = "org.shion.reborn.mac.hotkey.disabled"
 
     public private(set) var carbonKeyCode: Int
     public private(set) var carbonModifiers: Int
     public private(set) var isEnabled: Bool
     public private(set) var isRegistered: Bool = false
-    public private(set) var conflictMessage: String?
+    public private(set) var conflict: ConflictReason?
 
     @ObservationIgnored private let handles = CarbonHotKeyHandles()
     @ObservationIgnored public var onTrigger: (@MainActor () -> Void)?
@@ -91,7 +96,7 @@ public final class GlobalHotKeyController {
         let d = UserDefaults.standard
         unregisterHotKey()
         guard let kc = carbonKeyCode, let mods = carbonModifiers else {
-            isEnabled = false; conflictMessage = nil; d.set(true, forKey: Self.disabledKey); return
+            isEnabled = false; conflict = nil; d.set(true, forKey: Self.disabledKey); return
         }
         self.carbonKeyCode = kc; self.carbonModifiers = mods; self.isEnabled = true
         d.set(false, forKey: Self.disabledKey); d.set(kc, forKey: Self.keyCodeKey); d.set(mods, forKey: Self.modifiersKey)
@@ -151,11 +156,11 @@ public final class GlobalHotKeyController {
         if status == noErr, let ref {
             handles.replaceHotKey(ref)
             isRegistered = true
-            conflictMessage = nil
+            conflict = nil
         } else {
             handles.replaceHotKey(nil)
             isRegistered = false
-            conflictMessage = status == OSStatus(eventHotKeyExistsErr) ? "Already claimed (OSStatus \(status))" : "OSStatus \(status)"
+            conflict = status == OSStatus(eventHotKeyExistsErr) ? .alreadyClaimed : .osStatus(Int32(status))
         }
     }
 }

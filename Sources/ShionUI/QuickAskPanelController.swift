@@ -2,7 +2,6 @@
 import AppKit
 import Observation
 import SwiftUI
-import ShionProtocol
 import ShionKit
 
 // MARK: - Quick Ask State & Floating Bar View

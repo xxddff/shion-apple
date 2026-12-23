@@ -130,7 +130,7 @@ jobs:
           swift --version
           log="$(mktemp)"
           swift test --package-path Core --parallel 2>&1 | tee "$log"
-          matches="$(grep -Eo '(\[[0-9]+/[0-9]+\] Testing [A-Za-z0-9_]+\.[A-Za-z0-9_]+/[A-Za-z0-9_]+|Test Case '\''[^'\'']+'\'' passed|✔ Test )' "$log" || true)"
+          matches="$(grep -Eo '(\[[0-9]+/[0-9]+\] Testing [A-Za-z0-9_]+\.[A-Za-z0-9_]+/[A-Za-z0-9_]+|Test Case '\''[^'\'']+'\'' passed|✔ Test ("[^"]+"|[A-Za-z0-9_]+\(\)) passed)' "$log" || true)"
           if [ -z "$matches" ]; then
             echo "ERROR: No test cases were executed for ShionCore on Linux." >&2
             exit 1
@@ -182,7 +182,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/apple-setup
-      - name: Build Release macOS app (ShionMac arm64)
+      - name: Build Release macOS app (ShionReborn arm64)
         run: |
           xcodebuild \
             -project ShionApple.xcodeproj \
@@ -197,21 +197,22 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Verify ShionMac.app bundle resources & apply Apple Silicon ad-hoc code signing
+      - name: Verify ShionReborn.app bundle resources & apply Apple Silicon ad-hoc code signing
         env:
-          SHION_MAC_APP_PATH: ${{ runner.temp }}/shion-mac-derived/Build/Products/Release/ShionMac.app
+          SHION_MAC_APP_PATH: ${{ runner.temp }}/shion-mac-derived/Build/Products/Release/ShionReborn.app
         run: |
           set -euo pipefail
-          echo "Inspecting Release ShionMac.app at: $SHION_MAC_APP_PATH"
+          echo "Inspecting Release ShionReborn.app at: $SHION_MAC_APP_PATH"
           test -d "$SHION_MAC_APP_PATH"
-          test -x "$SHION_MAC_APP_PATH/Contents/MacOS/ShionMac"
+          test -x "$SHION_MAC_APP_PATH/Contents/MacOS/ShionReborn"
           test -f "$SHION_MAC_APP_PATH/Contents/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw -o - "$SHION_MAC_APP_PATH/Contents/Info.plist")" = "org.shion.reborn.mac"
           test -s "$SHION_MAC_APP_PATH/Contents/Resources/Assets.car"
           plutil -p "$SHION_MAC_APP_PATH/Contents/Info.plist" | grep 'CFBundleIcon'
 
           echo "Mach-O binary architectures:"
-          file "$SHION_MAC_APP_PATH/Contents/MacOS/ShionMac"
-          ARCHS_LIST="$(lipo -archs "$SHION_MAC_APP_PATH/Contents/MacOS/ShionMac")"
+          file "$SHION_MAC_APP_PATH/Contents/MacOS/ShionReborn"
+          ARCHS_LIST="$(lipo -archs "$SHION_MAC_APP_PATH/Contents/MacOS/ShionReborn")"
           echo "lipo -archs: $ARCHS_LIST"
           test "$ARCHS_LIST" = arm64
 
@@ -260,9 +261,9 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$SHION_MAC_APP_PATH"
           codesign -dv --verbose=2 "$SHION_MAC_APP_PATH" 2>&1
 
-      - name: Package ShionMac.dmg, ShionMac-macOS.zip & SHA256SUMS.txt
+      - name: Package ShionReborn.dmg, ShionReborn-macOS.zip & SHA256SUMS.txt
         env:
-          SHION_MAC_APP_PATH: ${{ runner.temp }}/shion-mac-derived/Build/Products/Release/ShionMac.app
+          SHION_MAC_APP_PATH: ${{ runner.temp }}/shion-mac-derived/Build/Products/Release/ShionReborn.app
           DMG_STAGE: ${{ runner.temp }}/shion-dmg-stage
           RELEASE_DIR: ${{ runner.temp }}/release-macos
           ZIP_VERIFY_DIR: ${{ runner.temp }}/shion-zip-verify
@@ -271,14 +272,14 @@ jobs:
           rm -rf "$DMG_STAGE" "$RELEASE_DIR" "$ZIP_VERIFY_DIR"
           mkdir -p "$DMG_STAGE" "$RELEASE_DIR" "$ZIP_VERIFY_DIR"
 
-          # Stage ShionMac.app via ditto (preserving bundle structure & code signature) + /Applications symlink
-          ditto "$SHION_MAC_APP_PATH" "$DMG_STAGE/ShionMac.app"
+          # Stage ShionReborn.app via ditto (preserving bundle structure & code signature) + /Applications symlink
+          ditto "$SHION_MAC_APP_PATH" "$DMG_STAGE/ShionReborn.app"
           ln -s /Applications "$DMG_STAGE/Applications"
-          codesign --verify --deep --strict --verbose=2 "$DMG_STAGE/ShionMac.app"
+          codesign --verify --deep --strict --verbose=2 "$DMG_STAGE/ShionReborn.app"
 
           # Create compressed UDZO disk image (with retry guard for transient macOS Spotlight mount locks)
           for attempt in 1 2 3; do
-            if hdiutil create -volname "Shion" -srcfolder "$DMG_STAGE" -ov -format UDZO "${{ runner.temp }}/release-macos/ShionMac.dmg"; then
+            if hdiutil create -volname "Shion Reborn" -srcfolder "$DMG_STAGE" -ov -format UDZO "${{ runner.temp }}/release-macos/ShionReborn.dmg"; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
@@ -286,13 +287,13 @@ jobs:
               exit 1
             fi
             echo "Retrying hdiutil create after transient busy error (attempt $attempt)..."
-            rm -f "${{ runner.temp }}/release-macos/ShionMac.dmg"
+            rm -f "${{ runner.temp }}/release-macos/ShionReborn.dmg"
             sleep 3
           done
 
           # Retry hdiutil verify to handle transient macOS 15 XProtect/Spotlight scan locks immediately after DMG creation
           for attempt in 1 2 3 4 5; do
-            if hdiutil verify "${{ runner.temp }}/release-macos/ShionMac.dmg"; then
+            if hdiutil verify "${{ runner.temp }}/release-macos/ShionReborn.dmg"; then
               break
             fi
             if [ "$attempt" -eq 5 ]; then
@@ -305,29 +306,29 @@ jobs:
 
           MOUNT_POINT="$RUNNER_TEMP/shion-dmg-verify"
           mkdir -p "$MOUNT_POINT"
-          hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT_POINT" "$RELEASE_DIR/ShionMac.dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT_POINT" "$RELEASE_DIR/ShionReborn.dmg"
           trap 'hdiutil detach "$MOUNT_POINT" || true' EXIT
-          codesign --verify --deep --strict --verbose=2 "$MOUNT_POINT/ShionMac.app"
-          bash scripts/mac_archs.sh verify "$MOUNT_POINT/ShionMac.app"
-          cmp "$SHION_MAC_APP_PATH/Contents/MacOS/ShionMac" "$MOUNT_POINT/ShionMac.app/Contents/MacOS/ShionMac"
+          codesign --verify --deep --strict --verbose=2 "$MOUNT_POINT/ShionReborn.app"
+          bash scripts/mac_archs.sh verify "$MOUNT_POINT/ShionReborn.app"
+          cmp "$SHION_MAC_APP_PATH/Contents/MacOS/ShionReborn" "$MOUNT_POINT/ShionReborn.app/Contents/MacOS/ShionReborn"
           test "$(readlink "$MOUNT_POINT/Applications")" = /Applications
-          test "$(plutil -extract ShionBuildRevision raw -o - "$MOUNT_POINT/ShionMac.app/Contents/Info.plist")" = "$GITHUB_SHA"
+          test "$(plutil -extract ShionBuildRevision raw -o - "$MOUNT_POINT/ShionReborn.app/Contents/Info.plist")" = "$GITHUB_SHA"
           hdiutil detach "$MOUNT_POINT"
           trap - EXIT
 
           # Create macOS bundle-preserving zip archive via ditto (never zip)
-          ditto -c -k --sequesterRsrc --keepParent "$SHION_MAC_APP_PATH" "${{ runner.temp }}/release-macos/ShionMac-macOS.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$SHION_MAC_APP_PATH" "${{ runner.temp }}/release-macos/ShionReborn-macOS.zip"
 
           # Verify extracted zip preserves valid ad-hoc signature
-          ditto -x -k "${{ runner.temp }}/release-macos/ShionMac-macOS.zip" "$ZIP_VERIFY_DIR"
-          codesign --verify --deep --strict --verbose=2 "$ZIP_VERIFY_DIR/ShionMac.app"
-          bash scripts/mac_archs.sh verify "$ZIP_VERIFY_DIR/ShionMac.app"
+          ditto -x -k "${{ runner.temp }}/release-macos/ShionReborn-macOS.zip" "$ZIP_VERIFY_DIR"
+          codesign --verify --deep --strict --verbose=2 "$ZIP_VERIFY_DIR/ShionReborn.app"
+          bash scripts/mac_archs.sh verify "$ZIP_VERIFY_DIR/ShionReborn.app"
           # Exercise the actual archive after extraction on a clean runner.
-          "$ZIP_VERIFY_DIR/ShionMac.app/Contents/MacOS/ShionMac" --shion-lang zh-Hans > "$RUNNER_TEMP/shion-launch.log" 2>&1 &
+          "$ZIP_VERIFY_DIR/ShionReborn.app/Contents/MacOS/ShionReborn" --shion-lang zh-Hans > "$RUNNER_TEMP/shion-launch.log" 2>&1 &
           APP_PID=$!
           sleep 6
           if ! kill -0 "$APP_PID" 2>/dev/null; then
-            echo "ShionMac closed unexpectedly during launch"
+            echo "ShionReborn closed unexpectedly during launch"
             tail -n 40 "$RUNNER_TEMP/shion-launch.log"
             exit 1
           fi
@@ -339,7 +340,7 @@ jobs:
           # Generate and verify SHA-256 checksums
           (
             cd "${{ runner.temp }}/release-macos"
-            shasum -a 256 ShionMac.dmg ShionMac-macOS.zip > SHA256SUMS.txt
+            shasum -a 256 ShionReborn.dmg ShionReborn-macOS.zip > SHA256SUMS.txt
             shasum -a 256 -c SHA256SUMS.txt
             ls -lh
           )
@@ -347,7 +348,7 @@ jobs:
       - name: Upload macOS Release packages (DMG, ZIP, SHA256SUMS)
         uses: actions/upload-artifact@v6
         with:
-          name: ShionMac-macOS-Release
+          name: ShionReborn-macOS-Release
           path: ${{ runner.temp }}/release-macos/*
           if-no-files-found: error
           compression-level: 0
@@ -383,29 +384,29 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          name: ShionMac-macOS-Release
+          name: ShionReborn-macOS-Release
           path: ${{ runner.temp }}/release-macos
       - name: Publish GitHub Release on v* tags
         uses: softprops/action-gh-release@v2
         with:
-          name: Shion for Apple ${{ github.ref_name }} (macOS)
+          name: Shion Reborn for Apple ${{ github.ref_name }} (macOS)
           files: |
-            ${{ runner.temp }}/release-macos/ShionMac.dmg
-            ${{ runner.temp }}/release-macos/ShionMac-macOS.zip
+            ${{ runner.temp }}/release-macos/ShionReborn.dmg
+            ${{ runner.temp }}/release-macos/ShionReborn-macOS.zip
             ${{ runner.temp }}/release-macos/SHA256SUMS.txt
           overwrite_files: true
           fail_on_unmatched_files: true
           generate_release_notes: true
           body: |
-            ## Shion for macOS (${{ github.ref_name }}) — 原生桌面客户端安装包
+            ## Shion Reborn for macOS (${{ github.ref_name }}) — 原生桌面客户端安装包
 
-            仅支持运行 **macOS 26.0 或更高版本的 Apple Silicon Mac**（`arm64`）。安装包采用 Ad Hoc 签名，未经 Apple 公证。内置简体中文、日本語和英语。
+            仅支持运行 **macOS 26.0 或更高版本的 Apple Silicon Mac**（`arm64`）。安装包采用 Ad Hoc 签名，未经 Apple 公证。内置简体中文、日本語和英语，与旧版 `ShionMac.app` 独立并存。
 
             ### 下载与直接安装（无需本地编译）
-            1. 下载下方 **`ShionMac.dmg`**（推荐）或 `ShionMac-macOS.zip`。
-            2. 双击打开 `ShionMac.dmg`，将 **`ShionMac.app`** 拖拽至 **`Applications`（应用程序）** 文件夹。
+            1. 下载下方 **`ShionReborn.dmg`**（推荐）或 `ShionReborn-macOS.zip`。
+            2. 双击打开 `ShionReborn.dmg`，将 **`ShionReborn.app`** 拖拽至 **`Applications`（应用程序）** 文件夹。
             3. 本包采用 Ad Hoc 本机签名，未公证。先核对 SHA-256。若系统拦截，请在确认来源可信后，在「系统设置 → 隐私与安全性」中针对该应用选择「仍要打开」。
-            4. 从「应用程序」启动 **ShionMac**，即可通过菜单栏或主工作区配置服务端连接，并随时按下 `Option + Space` 呼出随手问浮窗。
+            4. 从「应用程序」启动 **ShionReborn**，即可通过菜单栏或主工作区配置服务端连接，并随时按下 `Option + Space` 呼出随手问浮窗。
 
             ### SHA-256 完整性校验
             将 `SHA256SUMS.txt` 与安装包放在同一目录下，执行以下命令即可校验哈希值：

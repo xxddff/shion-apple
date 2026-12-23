@@ -2,7 +2,6 @@
 import AppKit
 import SwiftUI
 import XCTest
-import ShionProtocol
 @testable import ShionKit
 @testable import ShionUI
 
@@ -20,8 +19,19 @@ final class NativeWindowTests: XCTestCase {
         return nil
     }
 
+    private func pumpEvents(for seconds: Double) async throws {
+        let deadline = Date(timeIntervalSinceNow: seconds)
+        while Date() < deadline {
+            while let event = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     private func verifyEmptyDeskWindow(scheme: ColorScheme, filename: String) async throws {
-        _ = NSApplication.shared
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
         let size = NSSize(width: 980, height: 640)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -40,19 +50,19 @@ final class NativeWindowTests: XCTestCase {
             .environment(\.shionLanguageOverride, .zhHans)
             .environment(\.colorScheme, scheme)
 
-        let controller = NSHostingController(rootView: rootView)
-        controller.sizingOptions = []
-        window.contentViewController = controller
+        let host = NSHostingView(rootView: rootView)
+        host.sizingOptions = []
+        host.sceneBridgingOptions = [.all]
+        window.contentView = host
         window.setContentSize(size)
-        let host = controller.view
-        window.orderFrontRegardless()
-        window.displayIfNeeded()
+        app.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
         defer {
             window.orderOut(nil)
             window.close()
         }
 
-        try await Task.sleep(for: .milliseconds(450))
+        try await pumpEvents(for: 0.45)
         host.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
 

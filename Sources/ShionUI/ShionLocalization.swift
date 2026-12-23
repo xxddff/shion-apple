@@ -77,11 +77,9 @@ private final class ShionActiveLanguageBox: @unchecked Sendable {
     static let shared = ShionActiveLanguageBox()
     private let lock = NSLock()
     private var current: ShionLanguage = {
-        let groupDefaults = UserDefaults(suiteName: ShionLocaleManager.defaultAppGroupIdentifier)
-        let saved = (
-            groupDefaults?.string(forKey: ShionLocaleManager.userDefaultsKey)
-            ?? UserDefaults.standard.string(forKey: ShionLocaleManager.userDefaultsKey)
-        ).flatMap(ShionLanguage.parse)
+        let saved = UserDefaults.standard
+            .string(forKey: ShionLocaleManager.userDefaultsKey)
+            .flatMap(ShionLanguage.parse)
         return ShionLanguage.detectLaunchOverride() ?? saved ?? .system
     }()
 
@@ -97,23 +95,20 @@ private final class ShionActiveLanguageBox: @unchecked Sendable {
 @MainActor
 @Observable
 public final class ShionLocaleManager {
-    public nonisolated static let userDefaultsKey = "org.shion.preferences.language"
-    public nonisolated static let defaultAppGroupIdentifier = "group.org.shion.shared"
+    public nonisolated static let userDefaultsKey = "org.shion.reborn.preferences.language"
     public static let shared = ShionLocaleManager()
 
     public var selectedLanguage: ShionLanguage {
         didSet {
             guard selectedLanguage != oldValue else { return }
-            primaryDefaults?.set(selectedLanguage.rawValue, forKey: Self.userDefaultsKey)
-            fallbackDefaults?.set(selectedLanguage.rawValue, forKey: Self.userDefaultsKey)
+            defaultsStore.set(selectedLanguage.rawValue, forKey: Self.userDefaultsKey)
             if syncGlobal {
                 ShionActiveLanguageBox.shared.set(selectedLanguage)
             }
         }
     }
 
-    @ObservationIgnored private let primaryDefaults: UserDefaults?
-    @ObservationIgnored private let fallbackDefaults: UserDefaults?
+    @ObservationIgnored private let defaultsStore: UserDefaults
     @ObservationIgnored private let preferredProvider: @Sendable () -> [String]
     @ObservationIgnored private let syncGlobal: Bool
 
@@ -124,10 +119,9 @@ public final class ShionLocaleManager {
         synchronizesGlobalLanguage: Bool? = nil
     ) {
         self.preferredProvider = preferredLanguagesProvider
-        self.primaryDefaults = userDefaults ?? UserDefaults(suiteName: Self.defaultAppGroupIdentifier)
-        self.fallbackDefaults = userDefaults == nil ? .standard : nil
+        self.defaultsStore = userDefaults ?? .standard
         self.syncGlobal = synchronizesGlobalLanguage ?? (userDefaults == nil)
-        let persisted = userDefaults?.string(forKey: Self.userDefaultsKey).flatMap(ShionLanguage.parse)
+        let persisted = self.defaultsStore.string(forKey: Self.userDefaultsKey).flatMap(ShionLanguage.parse)
         self.selectedLanguage = initialLanguage ?? persisted ?? (userDefaults == nil ? ShionActiveLanguageBox.shared.get() : .system)
         if syncGlobal {
             ShionActiveLanguageBox.shared.set(selectedLanguage)
