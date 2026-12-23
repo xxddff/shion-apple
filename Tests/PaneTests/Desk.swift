@@ -12,14 +12,26 @@ enum Route: String, CaseIterable, CustomStringConvertible {
 }
 let nowhere = NSRange(location: NSNotFound, length: 0)
 
+/// 观察到什么就记什么，写进文件，免得和测试框架自己的输出搅在一起。
 func obs(_ parts: Any?...) {
-    let line = parts.map { $0.map { "\($0)" } ?? "没有异常" }.joined(separator: " | ")
-    print("OBS | " + line.replacingOccurrences(of: "\n", with: "⏎"))
+    let line = parts.map { $0.map { "\($0)" } ?? "没有异常" }.joined(separator: " | ").replacingOccurrences(of: "\n", with: "⏎") + "\n"
+    guard let path = ProcessInfo.processInfo.environment["OBS_FILE"] else { print(line, terminator: ""); return }
+    if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+    guard let file = FileHandle(forWritingAtPath: path) else { return }
+    file.seekToEndOfFile(); file.write(Data(line.utf8)); file.closeFile()
+}
+
+/// 看 AppKit 会不会自己去叫输入法“别拼了”。
+final class Spy: NSTextInputContext {
+    var discarded = 0
+    override func discardMarkedText() { discarded += 1; super.discardMarkedText() }
 }
 
 /// 照原样记下输入法几个入口被调用的先后，和那一刻还在不在拼字。
 final class Editor: NSTextView {
     var log: [String] = []
+    private(set) lazy var spy = Spy(client: self)
+    override var inputContext: NSTextInputContext? { spy }
     private func note(_ what: String) { log.append(what + (hasMarkedText() ? "·还在拼" : "·没在拼")) }
     override func insertText(_ string: Any, replacementRange: NSRange) { super.insertText(string, replacementRange: replacementRange); note("insertText") }
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {

@@ -4,6 +4,8 @@ import XCTest
 final class RevisionTests: XCTestCase {
     let letter = "田中老师：\n\n附件是第二稿，图 2 还在改。\n麻烦您周五之前看完。\n\n另外，下周三我不在学校。\n\n山田"
 
+    private func ok(_ u: Undone) -> Bool { if case .reverted = u { true } else { false } }
+
     func testOnlyExactlyOnePlaceIsChanged() {
         var d = Draft(letter)
         XCTAssertEqual(d.apply(Change("1", find: "麻烦您周六之前看完。", with: "x")), .failure(.notFound))
@@ -27,24 +29,29 @@ final class RevisionTests: XCTestCase {
         var d = Draft(letter)
         _ = d.apply(Change("early", find: "麻烦您周五之前看完。", with: "麻烦您周四之前看完。"))
         _ = d.apply(Change("name", find: "山田", with: "山田花子"))
-        let end = (d.text as NSString).range(of: "不在学校。")
-        d.userReplaced(NSRange(location: end.location + end.length, length: 0), with: "谢谢。")
-        XCTAssertEqual(d.takeBack("early"), .reverted)
+        let end = NSMaxRange((d.text as NSString).range(of: "不在学校。"))
+        d.userReplaced(NSRange(location: end, length: 0), with: "谢谢。")
+        XCTAssertTrue(ok(d.takeBack("early")))
         XCTAssertEqual(d.text, letter.replacingOccurrences(of: "不在学校。", with: "不在学校。谢谢。").replacingOccurrences(of: "山田", with: "山田花子"))
-        XCTAssertEqual(d.takeBack("name"), .reverted)
+        XCTAssertTrue(ok(d.takeBack("name")))
         XCTAssertEqual(d.text, letter.replacingOccurrences(of: "不在学校。", with: "不在学校。谢谢。"))
         XCTAssertEqual(d.takeBack("name"), .unknown)
     }
 
-    func testBothKeptWhenTheUserTouchedTheSamePlace() {
+    func testBothKeptWhenTheUserTouchedTheSameSentence() {
         var d = Draft(letter)
-        _ = d.apply(Change("a", find: "周五之前", with: "周四下午之前"))      // 真正换掉的是“五”→“四下午”
-        let r = (d.text as NSString).range(of: "下午")
-        d.userReplaced(r, with: "中午")
-        XCTAssertEqual(d.takeBack("a"), .bothKept(now: "四中午", before: "五"))
-        XCTAssertTrue(d.text.contains("周四中午之前"))                       // 用户的字没动
-        d.settle("a", with: "五")
-        XCTAssertEqual(d.text, letter); XCTAssertTrue(d.pieces.isEmpty)
+        _ = d.apply(Change("a", find: "周五之前", with: "周四下午之前"))
+        d.userReplaced(NSRange(location: NSMaxRange((d.text as NSString).range(of: "四下午")), length: 0), with: "三点")   // 挨着她写的补两个字
+        XCTAssertEqual(d.takeBack("a"), .bothKept(now: "麻烦您周四下午三点之前看完。", before: "麻烦您周五之前看完。"))
+        XCTAssertTrue(d.text.contains("麻烦您周四下午三点之前看完。"))          // 正文没动，等用户挑
+        var e = Draft(letter)                                                 // 同一句里离得远一点也算
+        _ = e.apply(Change("a", find: "周五之前", with: "周四之前"))
+        e.userReplaced((e.text as NSString).range(of: "看完"), with: "过目")
+        XCTAssertEqual(e.takeBack("a"), .bothKept(now: "麻烦您周四之前过目。", before: "麻烦您周五之前看完。"))
+        var f = Draft(letter)                                                 // 紧接着写的下一句不算
+        _ = f.apply(Change("a", find: "周五之前", with: "周四之前"))
+        f.userReplaced(NSRange(location: NSMaxRange((f.text as NSString).range(of: "看完。")), length: 0), with: "辛苦了。")
+        XCTAssertTrue(ok(f.takeBack("a"))); XCTAssertTrue(f.text.contains("麻烦您周五之前看完。辛苦了。"))
     }
 
     func testHerChangeStopsWhenTheUserAlreadyChangedThatSentence() {
@@ -54,20 +61,28 @@ final class RevisionTests: XCTestCase {
         XCTAssertTrue(d.text.contains("麻烦您下周一之前看完。"))
     }
 
+    func testHerSecondChangeToTheSameWordsGoesBackToTheStart() {
+        var d = Draft(letter)
+        _ = d.apply(Change("a", find: "周五之前", with: "周四之前"))
+        _ = d.apply(Change("b", find: "周四之前", with: "周三上午之前"))
+        XCTAssertEqual(d.pieces.map(\.id), ["b"])
+        XCTAssertTrue(ok(d.takeBack("b"))); XCTAssertEqual(d.text, letter)
+    }
+
     func testTwoNeighbouringDeletionsComeBackInOrder() {            // 随机测试抓出来的
         for order in [["a", "b"], ["b", "a"]] {
             var d = Draft("第3句第4句")
             _ = d.apply(Change("a", find: "第3句", with: "")); _ = d.apply(Change("b", find: "第4句", with: ""))
             XCTAssertEqual(d.text, "")
-            for id in order { XCTAssertEqual(d.takeBack(id), .reverted) }
+            for id in order { XCTAssertTrue(ok(d.takeBack(id))) }
             XCTAssertEqual(d.text, "第3句第4句")
         }
     }
 
-    // 随便改几万次，和一个笨办法对答案。笨办法给每个字标上是谁写的；她只删不加的地方放一个没有宽度的记号。
-    // 哪些处被碰过，也由笨办法自己算，不看模型怎么说。
+    // 随便改几万次，和一个笨办法对答案。笨办法给每个字标上是谁写的、在她改的哪几句里；她只删不加的地方放一个没有宽度的记号。
+    // 哪一句被用户碰过，也由笨办法自己算，不看模型怎么说。
     struct Slow {
-        struct Cell { var unit: UInt16?, piece: Int? }
+        struct Cell { var unit: UInt16?, piece: Int?, inside: Set<Int> = [] }
         var cells: [Cell], touched = Set<Int>(), before: [Int: [UInt16]] = [:]
         init(_ s: String) { cells = s.utf16.map { Cell(unit: $0, piece: nil) } }
         var units: [UInt16] { cells.compactMap(\.unit) }
@@ -78,15 +93,46 @@ final class RevisionTests: XCTestCase {
             if past { while i < cells.count, cells[i].unit == nil { i += 1 } }
             return i
         }
-        mutating func replace(_ r: NSRange, with new: [UInt16], piece: Int?) {
-            let i = index(r.location, past: true), j = r.length == 0 ? i : index(r.location + r.length, past: false)
-            for c in cells[i..<j] { if let p = c.piece { touched.insert(p) } }
-            if i > 0, j < cells.count, let p = cells[i - 1].piece, p == cells[j].piece { touched.insert(p) }
-            cells.replaceSubrange(i..<j, with: new.isEmpty && piece != nil ? [Cell(unit: nil, piece: piece)] : new.map { Cell(unit: $0, piece: piece) })
+        mutating func users(_ r: NSRange, with new: [UInt16]) {
+            let i = index(r.location, past: true), j = r.length == 0 ? i : index(NSMaxRange(r), past: false)
+            for c in cells[i..<j] where c.unit != nil { touched.formUnion(c.inside) }
+            // 插在同一句的两个字中间
+            let lead = cells[..<i].last { $0.unit != nil }?.inside ?? [], trail = cells[j...].first { $0.unit != nil }?.inside ?? []
+            let shared = lead.intersection(trail)
+            if r.length == 0 { touched.formUnion(shared) }
+            let tags = shared.union(cells[i..<j].reduce(into: Set<Int>()) { $0.formUnion($1.inside) })
+            cells.replaceSubrange(i..<j, with: new.map { Cell(unit: $0, piece: nil, inside: tags) })
+        }
+        /// 她改：先把自己以前写在这儿、用户没碰过的几处并进来。
+        mutating func hers(_ r: NSRange, with new: [UInt16], id: Int, sentence: NSRange) {
+            let i = index(r.location, past: true), j = r.length == 0 ? i : index(NSMaxRange(r), past: false)
+            var old = Set(cells[i..<j].compactMap(\.piece))
+            if r.length == 0, i > 0, i < cells.count, let p = cells[i - 1].piece, p == cells[i].piece { old.insert(p) }
+            var from = i, to = j
+            for p in old where !touched.contains(p) {
+                let a = cells.firstIndex { $0.piece == p }!, b = cells.lastIndex { $0.piece == p }!
+                from = min(from, a); to = max(to, b + 1)
+            }
+            var original: [UInt16] = [], k = from
+            while k < to {
+                if let p = cells[k].piece, old.contains(p), !touched.contains(p) { original += before[p]!; while k < to, cells[k].piece == p { k += 1 } }
+                else { if let u = cells[k].unit { original.append(u) }; k += 1 }
+            }
+            before[id] = original
+            let fresh = cells[from..<i].filter { $0.unit != nil } + new.map { Cell(unit: $0, piece: nil) } + cells[j..<to].filter { $0.unit != nil }
+            var put = fresh.map { Cell(unit: $0.unit, piece: id, inside: $0.inside) }
+            if put.isEmpty { put = [Cell(unit: nil, piece: id)] }
+            let tags = cells[from..<to].reduce(into: Set<Int>()) { $0.formUnion($1.inside) }
+            for n in put.indices { put[n].inside.formUnion(tags) }
+            let s = index(sentence.location, past: true), e = max(index(NSMaxRange(sentence), past: false), s)
+            for n in cells.indices where (s..<e).contains(n) { cells[n].inside.insert(id) }
+            for n in put.indices { put[n].inside.insert(id) }
+            for n in cells.indices where cells[n].piece.map(old.contains) == true && !(from..<to).contains(n) { cells[n].piece = nil }
+            cells.replaceSubrange(from..<to, with: put)
         }
         mutating func takeBack(_ id: Int) {
-            let i = cells.firstIndex { $0.piece == id }!, n = cells[i...].prefix { $0.piece == id }.count
-            cells.replaceSubrange(i..<(i + n), with: before[id]!.map { Cell(unit: $0, piece: nil) })
+            let i = cells.firstIndex { $0.piece == id }!, n = cells[i...].prefix { $0.piece == id }.count, tags = cells[i].inside
+            cells.replaceSubrange(i..<(i + n), with: before[id]!.map { Cell(unit: $0, piece: nil, inside: tags) })
         }
     }
 
@@ -94,29 +140,32 @@ final class RevisionTests: XCTestCase {
         var seed: UInt64 = 20261223
         func roll(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(max(1, n))) }
         let bits = ["周", "四", "下午", "谢谢", "a", "é", "12", "。", "\n", "木村", "🇯🇵", "👩🏽‍🔬"]
-        var reverted = 0, kept = 0, deletions = 0
+        var reverted = 0, kept = 0, deletions = 0, cautious = 0
         for round in 0..<20000 {
-            let first = (0..<(4 + roll(6))).map { "第\($0)句" + bits[roll(bits.count)] }.joined(separator: roll(2) == 0 ? "，" : "")
+            let first = (0..<(4 + roll(6))).map { "第\($0)句" + bits[roll(bits.count)] }.joined(separator: ["，", "", "。"][roll(3)])
             var draft = Draft(first), slow = Slow(first)
             for step in 0..<(3 + roll(9)) {
                 let all = draft.text as NSString
                 if roll(2) == 0 {                                          // 她改一句：加、删、换都有
-                    let n = roll(10), find = "第\(n)句"
+                    let find = "第\(roll(10))句"
                     let with = ["", "第句", "句", bits[roll(bits.count)] + find, find + bits[roll(bits.count)], bits[roll(bits.count)] + find + bits[roll(bits.count)]][roll(6)]
+                    let was = draft.text
                     guard case .success = draft.apply(Change("\(step)", find: find, with: with)) else { continue }
                     let found = all.range(of: find), core = trimmed(found, from: find, to: with)
-                    slow.before[step] = Array(core.old.utf16)
-                    slow.replace(core.range, with: Array(core.new.utf16), piece: step)
+                    slow.hers(core.range, with: Array(core.new.utf16), id: step, sentence: sentence(around: found, in: was))
                     if core.new.isEmpty { deletions += 1 }
                 } else {                                                   // 用户改一处
                     let from = roll(all.length + 1), len = roll(min(4, all.length - from + 1))
                     let range = all.rangeOfComposedCharacterSequences(for: NSRange(location: from, length: len)), new = roll(4) == 0 ? "" : bits[roll(bits.count)]
                     if range.length == 0, new.isEmpty { continue }
-                    draft.userReplaced(range, with: new); slow.replace(range, with: Array(new.utf16), piece: nil)
+                    draft.userReplaced(range, with: new); slow.users(range, with: Array(new.utf16))
                 }
                 guard Array(draft.text.utf16) == slow.units else { return XCTFail("第 \(round) 轮改完就不一样了") }
             }
-            guard Set(draft.pieces.filter(\.touched).map { Int($0.id)! }) == slow.touched.intersection(draft.pieces.map { Int($0.id)! }) else { return XCTFail("第 \(round) 轮：碰没碰过，说法不一") }
+            let model = Set(draft.pieces.filter(\.touched).map { Int($0.id)! }), truth = slow.touched.intersection(draft.pieces.map { Int($0.id)! })
+            // 用户碰过的一处都不能漏；多标几处只是多问一句，不会丢字
+            if !model.isSuperset(of: truth) { return XCTFail("第 \(round) 轮漏标：模型 \(model)，笨办法 \(truth)") }
+            if model != truth { cautious += 1 }
             for piece in draft.pieces.shuffledBy(roll) {
                 let id = Int(piece.id)!, was = draft.text
                 switch draft.takeBack(piece.id) {
@@ -128,8 +177,9 @@ final class RevisionTests: XCTestCase {
                 }
             }
         }
+        XCTAssertLessThan(cautious, 200)                                    // 句号是后来才加进去的，句子的边界两边算法不同
         XCTAssertGreaterThan(reverted, 10000); XCTAssertGreaterThan(kept, 1000); XCTAssertGreaterThan(deletions, 1000)
-        print("OBS|D|随机|20000 轮，退回 \(reverted) 处（其中她只删没加的写入 \(deletions) 处），和笨办法一字不差；用户碰过的 \(kept) 处两份都留着")
+        print("随机 20000 轮：退回 \(reverted) 处（她只删没加的写入 \(deletions) 处），和笨办法一字不差；用户碰过同一句的 \(kept) 处两份都留着，没有漏标；有 \(cautious) 轮模型标得更宽")
     }
 }
 

@@ -21,9 +21,9 @@ jobs:
       - name: 工具版本
         run: sw_vers; swift --version
       - name: 跑试验
-        run: |
-          set -o pipefail
-          swift test 2>&1 | tee "$RUNNER_TEMP/test.log"
+        env:
+          OBS_FILE: ${{ runner.temp }}/observed.txt
+        run: swift test
       - name: 观察到的结果
         if: always()
-        run: grep '^OBS' "$RUNNER_TEMP/test.log" || true
+        run: cat "$RUNNER_TEMP/observed.txt"

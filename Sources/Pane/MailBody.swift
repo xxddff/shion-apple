@@ -15,10 +15,11 @@ public final class MailBody: NSTextView {
     public private(set) var shown = 0
     public private(set) var waiting: [Incoming] = []
     public private(set) var refused: [Incoming] = []
-    public private(set) var pieces: [Piece] = []
+    public var pieces: [Piece] { ledger.pieces }
     public var keepsPlace = true
     private var scheduled = false
-    private var slot: Int?
+    private var ledger = Ledger()
+    private var byShion = false
 
     public func begin(_ text: String, revision: Int) {
         string = text
@@ -62,39 +63,43 @@ public final class MailBody: NSTextView {
     }
 
     private func apply(_ one: Incoming) {
-        guard case .success(let found) = locate(one.change.find, in: string) else { refused.append(one); return }
-        let core = trimmed(found, from: one.change.find, to: one.change.with)
-        let place = (pieces.lastIndex { NSMaxRange($0.range) <= core.range.location } ?? -1) + 1
-        swap(core.range, with: core.new, name: "Shion 的修改")
-        pieces.insert(Piece(id: one.change.id, range: NSRange(location: core.range.location, length: core.new.utf16.count), before: core.old, after: core.new), at: place)
+        var next = ledger
+        guard case .success(let edit) = next.hers(one.change, in: string) else { refused.append(one); return }
+        guard put(edit, name: "Shion 的修改") else { return }
+        ledger = next
         paint()
         displayIfNeeded()
         shown = one.revision
     }
 
-    /// 只退她这一处。用户后来碰过，就两份都交出去，正文不动。
-    public func takeBack(_ id: String) -> Undone {
-        guard let i = pieces.firstIndex(where: { $0.id == id }) else { return .unknown }
-        let piece = pieces[i]
-        if piece.touched { return .bothKept(now: (string as NSString).substring(with: piece.range), before: piece.before) }
-        pieces.remove(at: i)
-        slot = i; defer { slot = nil }
-        swap(piece.range, with: piece.before, name: "退回 Shion 的修改")
-        paint()
-        return .reverted
+    /// 只退她这一处。用户后来碰过同一句，就两份都交出去，正文不动。正在拼字时返回 nil，按钮这时不能点。
+    public func takeBack(_ id: String) -> Undone? {
+        guard !hasMarkedText() else { return nil }
+        var next = ledger
+        let result = next.takeBack(id, in: string)
+        if case .reverted(let edit) = result {
+            guard put(edit, name: "退回 Shion 的修改") else { return nil }
+            ledger = next
+            paint()
+        }
+        return result
     }
 
-    /// 程序改字的唯一入口：登记撤销，不和用户打的字并成一步，光标和看到的位置都不动。
-    private func swap(_ range: NSRange, with new: String, name: String) {
-        let selections = selectedRanges.map(\.rangeValue), anchor = keepsPlace ? anchorOnScreen() : nil
+    /// 程序改字的唯一入口：拼字时绝不动；登记撤销，不和用户打的字并成一步；光标和看到的位置都不动。
+    private func put(_ edit: Edit, name: String) -> Bool {
+        guard !hasMarkedText() else { return false }
+        let selections = selectedRanges.map(\.rangeValue), anchor = keepsPlace ? anchorOnScreen() : nil, length = edit.new.utf16.count
         breakUndoCoalescing()
-        guard shouldChangeText(in: range, replacementString: new) else { return }
-        textStorage?.replaceCharacters(in: range, with: new)
+        guard shouldChangeText(in: edit.range, replacementString: edit.new) else { return false }
+        byShion = true
+        textStorage?.replaceCharacters(in: edit.range, with: edit.new)
+        byShion = false
         didChangeText()
         undoManager?.setActionName(name)
         breakUndoCoalescing()
-        selectedRanges = selections.map { NSValue(range: moved($0, by: range, newLength: new.utf16.count)) }
-        if let anchor { putBack(anchor, after: range, newLength: new.utf16.count) }
+        selectedRanges = selections.map { NSValue(range: moved($0, by: edit.range, newLength: length)) }
+        if let anchor { putBack(anchor, after: edit.range, newLength: length) }
+        return true
     }
 
     // MARK: 发送
@@ -108,17 +113,13 @@ public final class MailBody: NSTextView {
     // MARK: 记住她改过的几处
 
     @objc private func stored(_ note: Notification) {
-        guard let storage = note.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters) else { return }
-        let new = storage.editedRange, old = NSRange(location: new.location, length: new.length - storage.changeInLength)
-        for i in pieces.indices { pieces[i] = shifted(pieces[i], by: old, newLength: new.length, onTheRight: slot.map { i >= $0 } ?? false) }
+        guard !byShion, let storage = note.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters) else { return }
+        let new = storage.editedRange
+        ledger.users(NSRange(location: new.location, length: new.length - storage.changeInLength), newLength: new.length)
     }
 
-    /// 用户按撤销把她那处退掉了：文字已经和原来一样，不用再标。
-    public func forgetUndone() {
-        let all = string as NSString
-        pieces.removeAll { $0.touched && NSMaxRange($0.range) <= all.length && all.substring(with: $0.range) == $0.before }
-        paint()
-    }
+    /// 用户按撤销把她那处退掉了：整句已经和原来一样，不用再标。
+    public func forgetUndone() { ledger.forgetUndone(in: string); paint() }
 
     public static let mark = NSColor(srgbRed: 0.86, green: 0.93, blue: 0.89, alpha: 1)
     /// 底色画在排版层，不写进文字里：用户接着打的字不会跟着变色，也不占撤销。
@@ -126,13 +127,13 @@ public final class MailBody: NSTextView {
         if let modern = textLayoutManager, let content = modern.textContentManager {
             modern.removeRenderingAttribute(.backgroundColor, for: content.documentRange)
             for p in pieces {
-                guard let from = content.location(content.documentRange.location, offsetBy: p.range.location),
-                      let to = content.location(from, offsetBy: p.range.length), let r = NSTextRange(location: from, end: to) else { continue }
+                guard let from = content.location(content.documentRange.location, offsetBy: p.core.location),
+                      let to = content.location(from, offsetBy: p.core.length), let r = NSTextRange(location: from, end: to) else { continue }
                 modern.addRenderingAttribute(.backgroundColor, value: Self.mark, for: r)
             }
         } else if let manager = layoutManager {
             manager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: (string as NSString).length))
-            for p in pieces { manager.addTemporaryAttribute(.backgroundColor, value: Self.mark, forCharacterRange: p.range) }
+            for p in pieces { manager.addTemporaryAttribute(.backgroundColor, value: Self.mark, forCharacterRange: p.core) }
         }
     }
 
