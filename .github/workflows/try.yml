@@ -1,0 +1,29 @@
+name: Try mail editing
+on:
+  push:
+    branches: [claude/try-mail-editing]
+permissions:
+  contents: read
+concurrency:
+  group: try-mail-editing
+  cancel-in-progress: true
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+jobs:
+  try:
+    name: 写信窗格试验
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 工具版本
+        run: sw_vers; swift --version
+      - name: 跑试验
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: 观察到的结果
+        if: always()
+        run: grep '^OBS' "$RUNNER_TEMP/test.log" || true
