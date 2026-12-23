@@ -1,0 +1,748 @@
+// 由 scripts/codegen_swift.py 从 protocol/shion-protocol.schema.json 生成，别手改。
+import Foundation
+
+public struct Problem: Codable, Equatable, Sendable {
+    public var code: String
+    public var params: [String: String]
+
+    public init(code: String, params: [String: String]) {
+        self.code = code
+        self.params = params
+    }
+}
+
+public struct PairRequest: Codable, Equatable, Sendable {
+    public var code: String
+    public var deviceName: String
+
+    public init(code: String, deviceName: String) {
+        self.code = code
+        self.deviceName = deviceName
+    }
+}
+
+public struct PairResponse: Codable, Equatable, Sendable {
+    public var deviceId: String
+    public var deviceToken: String
+
+    public init(deviceId: String, deviceToken: String) {
+        self.deviceId = deviceId
+        self.deviceToken = deviceToken
+    }
+}
+
+public struct Model: Codable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var provider: String
+    public var account: String
+    public var billing: String
+    public var supportsImages: Bool
+    public var efforts: [String]
+    public var available: Bool
+    public var problem: Problem?
+
+    public init(id: String, name: String, provider: String, account: String, billing: String, supportsImages: Bool, efforts: [String], available: Bool, problem: Problem? = nil) {
+        self.id = id
+        self.name = name
+        self.provider = provider
+        self.account = account
+        self.billing = billing
+        self.supportsImages = supportsImages
+        self.efforts = efforts
+        self.available = available
+        self.problem = problem
+    }
+}
+
+public enum SessionSummaryOrigin: Codable, Hashable, Sendable {
+    case user, shion, unknown(String)
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = switch raw {
+        case "user": .user
+        case "shion": .shion
+        default: .unknown(raw)
+        }
+    }
+
+    public var raw: String {
+        switch self {
+        case .user: "user"
+        case .shion: "shion"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
+    }
+}
+
+public enum SessionSummaryState: Codable, Hashable, Sendable {
+    case idle, running, waiting, unknown(String)
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = switch raw {
+        case "idle": .idle
+        case "running": .running
+        case "waiting": .waiting
+        default: .unknown(raw)
+        }
+    }
+
+    public var raw: String {
+        switch self {
+        case .idle: "idle"
+        case .running: "running"
+        case .waiting: "waiting"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
+    }
+}
+
+public struct SessionSummary: Codable, Equatable, Sendable {
+    public private(set) var type = "summary"
+    public var sessionId: String
+    public var title: String?
+    public var activeBranchId: String
+    public var origin: SessionSummaryOrigin
+    public var modelId: String
+    public var state: SessionSummaryState
+    public var activeRunId: String?
+    public var unread: Bool
+    public var needsAction: Bool
+    public var updatedAt: Date
+
+    public init(sessionId: String, title: String? = nil, activeBranchId: String, origin: SessionSummaryOrigin, modelId: String, state: SessionSummaryState, activeRunId: String? = nil, unread: Bool, needsAction: Bool, updatedAt: Date) {
+        self.sessionId = sessionId
+        self.title = title
+        self.activeBranchId = activeBranchId
+        self.origin = origin
+        self.modelId = modelId
+        self.state = state
+        self.activeRunId = activeRunId
+        self.unread = unread
+        self.needsAction = needsAction
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct Bootstrap: Codable, Equatable, Sendable {
+    public private(set) var type = "index"
+    public private(set) var protocolVersion = 1
+    public var serverVersion: String
+    public var models: [Model]
+    public var sessions: [SessionSummary]
+    public var pendingActionCount: Int
+
+    public init(serverVersion: String, models: [Model], sessions: [SessionSummary], pendingActionCount: Int) {
+        self.serverVersion = serverVersion
+        self.models = models
+        self.sessions = sessions
+        self.pendingActionCount = pendingActionCount
+    }
+}
+
+public enum AskWhenBusy: Codable, Hashable, Sendable {
+    case followUp, steer, unknown(String)
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = switch raw {
+        case "followUp": .followUp
+        case "steer": .steer
+        default: .unknown(raw)
+        }
+    }
+
+    public var raw: String {
+        switch self {
+        case .followUp: "followUp"
+        case .steer: "steer"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
+    }
+}
+
+public struct Ask: Codable, Equatable, Sendable {
+    public var branchId: String
+    public var inputId: String
+    public var create: Bool?
+    public var text: String
+    public var modelId: String
+    public var effort: String?
+    public var withoutMemory: Bool?
+    public var whenBusy: AskWhenBusy?
+
+    public init(branchId: String, inputId: String, create: Bool? = nil, text: String, modelId: String, effort: String? = nil, withoutMemory: Bool? = nil, whenBusy: AskWhenBusy? = nil) {
+        self.branchId = branchId
+        self.inputId = inputId
+        self.create = create
+        self.text = text
+        self.modelId = modelId
+        self.effort = effort
+        self.withoutMemory = withoutMemory
+        self.whenBusy = whenBusy
+    }
+}
+
+public enum InputPhase: Codable, Hashable, Sendable {
+    case queued, running, done, stopped, failed, unknown(String)
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = switch raw {
+        case "queued": .queued
+        case "running": .running
+        case "done": .done
+        case "stopped": .stopped
+        case "failed": .failed
+        default: .unknown(raw)
+        }
+    }
+
+    public var raw: String {
+        switch self {
+        case .queued: "queued"
+        case .running: "running"
+        case .done: "done"
+        case .stopped: "stopped"
+        case .failed: "failed"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
+    }
+}
+
+public struct Accepted: Codable, Equatable, Sendable {
+    public var sessionId: String
+    public var branchId: String
+    public var inputId: String
+    public var phase: InputPhase
+    public var runId: String?
+    public var deduplicated: Bool
+
+    public init(sessionId: String, branchId: String, inputId: String, phase: InputPhase, runId: String? = nil, deduplicated: Bool) {
+        self.sessionId = sessionId
+        self.branchId = branchId
+        self.inputId = inputId
+        self.phase = phase
+        self.runId = runId
+        self.deduplicated = deduplicated
+    }
+}
+
+public enum StopTargetType: Codable, Hashable, Sendable {
+    case input, run, unknown(String)
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = switch raw {
+        case "input": .input
+        case "run": .run
+        default: .unknown(raw)
+        }
+    }
+
+    public var raw: String {
+        switch self {
+        case .input: "input"
+        case .run: "run"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
+    }
+}
+
+public struct StopTarget: Codable, Equatable, Sendable {
+    public var type: StopTargetType
+    public var id: String
+
+    public init(type: StopTargetType, id: String) {
+        self.type = type
+        self.id = id
+    }
+}
+
+public struct Stop: Codable, Equatable, Sendable {
+    public var requestId: String
+    public var branchId: String
+    public var target: StopTarget
+
+    public init(requestId: String, branchId: String, target: StopTarget) {
+        self.requestId = requestId
+        self.branchId = branchId
+        self.target = target
+    }
+}
+
+public enum StopResultOutcome: Codable, Hashable, Sendable {
+    case cancelledBeforeStart, withdrawn, stopping, alreadyFinished, alreadyStopped, unknown(String)
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = switch raw {
+        case "cancelledBeforeStart": .cancelledBeforeStart
+        case "withdrawn": .withdrawn
+        case "stopping": .stopping
+        case "alreadyFinished": .alreadyFinished
+        case "alreadyStopped": .alreadyStopped
+        default: .unknown(raw)
+        }
+    }
+
+    public var raw: String {
+        switch self {
+        case .cancelledBeforeStart: "cancelledBeforeStart"
+        case .withdrawn: "withdrawn"
+        case .stopping: "stopping"
+        case .alreadyFinished: "alreadyFinished"
+        case .alreadyStopped: "alreadyStopped"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
+    }
+}
+
+public struct StopResult: Codable, Equatable, Sendable {
+    public var requestId: String
+    public var target: StopTarget
+    public var stopApplied: Bool
+    public var outcome: StopResultOutcome
+    public var activeRunId: String?
+
+    public init(requestId: String, target: StopTarget, stopApplied: Bool, outcome: StopResultOutcome, activeRunId: String? = nil) {
+        self.requestId = requestId
+        self.target = target
+        self.stopApplied = stopApplied
+        self.outcome = outcome
+        self.activeRunId = activeRunId
+    }
+}
+
+public struct TextBlock: Codable, Equatable, Sendable {
+    public private(set) var type = "text"
+    public var id: String
+    public var text: String
+
+    public init(id: String, text: String) {
+        self.id = id
+        self.text = text
+    }
+}
+
+/// Unrecognized presentation only. The client must display fallbackText as inert text.
+public struct ExtensionBlock: Codable, Equatable, Sendable {
+    public var type: String
+    public var id: String
+    public var fallbackText: String
+    public var data: [String: JSONValue]?
+
+    public init(type: String, id: String, fallbackText: String, data: [String: JSONValue]? = nil) {
+        self.type = type
+        self.id = id
+        self.fallbackText = fallbackText
+        self.data = data
+    }
+}
+
+public enum Block: Codable, Equatable, Sendable {
+    case text(TextBlock)
+    case unknown(ExtensionBlock)
+
+    private enum Key: String, CodingKey { case type }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch type {
+        case "text": self = .text(try TextBlock(from: decoder))
+        default: self = .unknown(try ExtensionBlock(from: decoder))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        switch self {
+        case .text(let value): try value.encode(to: encoder)
+        case .unknown(let value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct Input: Codable, Equatable, Sendable {
+    public private(set) var type = "input"
+    public var inputId: String
+    public var text: String
+    public var phase: InputPhase
+    public var at: Date
+    public var problem: Problem?
+
+    public init(inputId: String, text: String, phase: InputPhase, at: Date, problem: Problem? = nil) {
+        self.inputId = inputId
+        self.text = text
+        self.phase = phase
+        self.at = at
+        self.problem = problem
+    }
+}
+
+public enum AnswerPhase: Codable, Hashable, Sendable {
+    case running, done, stopped, failed, unknown(String)
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = switch raw {
+        case "running": .running
+        case "done": .done
+        case "stopped": .stopped
+        case "failed": .failed
+        default: .unknown(raw)
+        }
+    }
+
+    public var raw: String {
+        switch self {
+        case .running: "running"
+        case .done: "done"
+        case .stopped: "stopped"
+        case .failed: "failed"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
+    }
+}
+
+public struct Answer: Codable, Equatable, Sendable {
+    public private(set) var type = "answer"
+    public var answerId: String
+    public var runId: String
+    public var inputIds: [String]
+    public var modelId: String
+    public var blocks: [Block]
+    public var phase: AnswerPhase
+    public var at: Date
+    public var problem: Problem?
+
+    public init(answerId: String, runId: String, inputIds: [String], modelId: String, blocks: [Block], phase: AnswerPhase, at: Date, problem: Problem? = nil) {
+        self.answerId = answerId
+        self.runId = runId
+        self.inputIds = inputIds
+        self.modelId = modelId
+        self.blocks = blocks
+        self.phase = phase
+        self.at = at
+        self.problem = problem
+    }
+}
+
+public enum Line: Codable, Equatable, Sendable {
+    case input(Input)
+    case answer(Answer)
+    case unknown(String)
+
+    private enum Key: String, CodingKey { case type }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch type {
+        case "input": self = .input(try Input(from: decoder))
+        case "answer": self = .answer(try Answer(from: decoder))
+        default: self = .unknown(type)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        switch self {
+        case .input(let value): try value.encode(to: encoder)
+        case .answer(let value): try value.encode(to: encoder)
+        case .unknown(let type):
+            var container = encoder.container(keyedBy: Key.self)
+            try container.encode(type, forKey: .type)
+        }
+    }
+}
+
+public struct SubscribeIndex: Codable, Equatable, Sendable {
+    public private(set) var type = "subscribe"
+    public var sub: String
+    public private(set) var scope = "index"
+
+    public init(sub: String) {
+        self.sub = sub
+    }
+}
+
+public struct SubscribeSession: Codable, Equatable, Sendable {
+    public private(set) var type = "subscribe"
+    public var sub: String
+    public private(set) var scope = "session"
+    public var sessionId: String
+    public var from: String?
+    public var older: Int?
+
+    public init(sub: String, sessionId: String, from: String? = nil, older: Int? = nil) {
+        self.sub = sub
+        self.sessionId = sessionId
+        self.from = from
+        self.older = older
+    }
+}
+
+public struct Unsubscribe: Codable, Equatable, Sendable {
+    public private(set) var type = "unsubscribe"
+    public var sub: String
+
+    public init(sub: String) {
+        self.sub = sub
+    }
+}
+
+public enum ClientFrame: Codable, Equatable, Sendable {
+    case subscribeIndex(SubscribeIndex)
+    case subscribeSession(SubscribeSession)
+    case unsubscribe(Unsubscribe)
+    case unknown(String)
+
+    private enum Key: String, CodingKey { case type, scope }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch (type, try container.decodeIfPresent(String.self, forKey: .scope)) {
+        case ("subscribe", "index"): self = .subscribeIndex(try SubscribeIndex(from: decoder))
+        case ("subscribe", "session"): self = .subscribeSession(try SubscribeSession(from: decoder))
+        case ("unsubscribe", _): self = .unsubscribe(try Unsubscribe(from: decoder))
+        default: self = .unknown(type)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        switch self {
+        case .subscribeIndex(let value): try value.encode(to: encoder)
+        case .subscribeSession(let value): try value.encode(to: encoder)
+        case .unsubscribe(let value): try value.encode(to: encoder)
+        case .unknown(let type):
+            var container = encoder.container(keyedBy: Key.self)
+            try container.encode(type, forKey: .type)
+        }
+    }
+}
+
+public struct SessionView: Codable, Equatable, Sendable {
+    public private(set) var type = "session"
+    public var summary: SessionSummary
+    public var lines: [Line]
+    public var hasOlder: Bool
+
+    public init(summary: SessionSummary, lines: [Line], hasOlder: Bool) {
+        self.summary = summary
+        self.lines = lines
+        self.hasOlder = hasOlder
+    }
+}
+
+public enum SnapshotValue: Codable, Equatable, Sendable {
+    case index(Bootstrap)
+    case session(SessionView)
+    case unknown(String)
+
+    private enum Key: String, CodingKey { case type }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch type {
+        case "index": self = .index(try Bootstrap(from: decoder))
+        case "session": self = .session(try SessionView(from: decoder))
+        default: self = .unknown(type)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        switch self {
+        case .index(let value): try value.encode(to: encoder)
+        case .session(let value): try value.encode(to: encoder)
+        case .unknown(let type):
+            var container = encoder.container(keyedBy: Key.self)
+            try container.encode(type, forKey: .type)
+        }
+    }
+}
+
+public struct Snapshot: Codable, Equatable, Sendable {
+    public private(set) var type = "snapshot"
+    public var sub: String
+    public var n: Int
+    public var value: SnapshotValue
+
+    public init(sub: String, n: Int, value: SnapshotValue) {
+        self.sub = sub
+        self.n = n
+        self.value = value
+    }
+}
+
+public enum PutItem: Codable, Equatable, Sendable {
+    case summary(SessionSummary)
+    case input(Input)
+    case answer(Answer)
+    case unknown(String)
+
+    private enum Key: String, CodingKey { case type }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch type {
+        case "summary": self = .summary(try SessionSummary(from: decoder))
+        case "input": self = .input(try Input(from: decoder))
+        case "answer": self = .answer(try Answer(from: decoder))
+        default: self = .unknown(type)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        switch self {
+        case .summary(let value): try value.encode(to: encoder)
+        case .input(let value): try value.encode(to: encoder)
+        case .answer(let value): try value.encode(to: encoder)
+        case .unknown(let type):
+            var container = encoder.container(keyedBy: Key.self)
+            try container.encode(type, forKey: .type)
+        }
+    }
+}
+
+public struct Put: Codable, Equatable, Sendable {
+    public private(set) var type = "put"
+    public var sub: String
+    public var n: Int
+    public var item: PutItem
+
+    public init(sub: String, n: Int, item: PutItem) {
+        self.sub = sub
+        self.n = n
+        self.item = item
+    }
+}
+
+public struct Append: Codable, Equatable, Sendable {
+    public private(set) var type = "append"
+    public var sub: String
+    public var n: Int
+    public var answerId: String
+    public var blockId: String
+    public var text: String
+
+    public init(sub: String, n: Int, answerId: String, blockId: String, text: String) {
+        self.sub = sub
+        self.n = n
+        self.answerId = answerId
+        self.blockId = blockId
+        self.text = text
+    }
+}
+
+public enum GoneReason: Codable, Hashable, Sendable {
+    case unavailable, revoked, unknown(String)
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = switch raw {
+        case "unavailable": .unavailable
+        case "revoked": .revoked
+        default: .unknown(raw)
+        }
+    }
+
+    public var raw: String {
+        switch self {
+        case .unavailable: "unavailable"
+        case .revoked: "revoked"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
+    }
+}
+
+public struct Gone: Codable, Equatable, Sendable {
+    public private(set) var type = "gone"
+    public var sub: String
+    public var n: Int
+    public var reason: GoneReason
+
+    public init(sub: String, n: Int, reason: GoneReason) {
+        self.sub = sub
+        self.n = n
+        self.reason = reason
+    }
+}
+
+public enum ServerFrame: Codable, Equatable, Sendable {
+    case snapshot(Snapshot)
+    case put(Put)
+    case append(Append)
+    case gone(Gone)
+    case unknown(String)
+
+    private enum Key: String, CodingKey { case type }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch type {
+        case "snapshot": self = .snapshot(try Snapshot(from: decoder))
+        case "put": self = .put(try Put(from: decoder))
+        case "append": self = .append(try Append(from: decoder))
+        case "gone": self = .gone(try Gone(from: decoder))
+        default: self = .unknown(type)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        switch self {
+        case .snapshot(let value): try value.encode(to: encoder)
+        case .put(let value): try value.encode(to: encoder)
+        case .append(let value): try value.encode(to: encoder)
+        case .gone(let value): try value.encode(to: encoder)
+        case .unknown(let type):
+            var container = encoder.container(keyedBy: Key.self)
+            try container.encode(type, forKey: .type)
+        }
+    }
+}
