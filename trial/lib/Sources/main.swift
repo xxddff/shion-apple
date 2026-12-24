@@ -30,8 +30,12 @@ let began = Date.now
         NSApp.activate(ignoringOtherApps: true); panel.makeKeyAndOrderFront(nil)
         guard let takes = option("--take") else { return }
         Task {
-            func pick(_ name: String) -> Task<Void, Never> {
-                Task { do throws(TakeError) { let got = try await ThisMac.take(.window); note(name + "：" + (got.map(describe) ?? "空的")) } catch { note(name + "：没带成 \(error.problem.code) \(error.problem.params)") } }
+            @MainActor func pick(_ name: String) -> Task<Void, Never> {
+                Task { @MainActor in
+                    do throws(TakeError) {
+                        if let got = try await ThisMac.take(.window) { note(name + "：" + describe(got)) } else { note(name + "：空的") }
+                    } catch { note(name + "：没带成 \(error.problem.code) \(error.problem.params)") }
+                }
             }
             if takes == "both" {        // 主窗和随手问都点了“选窗口”
                 let one = pick("先点的"); try? await Task.sleep(for: .seconds(3)); let two = pick("后点的"); await one.value; note("先点的已经回来了"); await two.value
