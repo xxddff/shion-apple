@@ -4032,19 +4032,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Source %@: %@"
+            "value": "Source {0}: {1}"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "出典 %@：%@"
+            "value": "出典 {0}：{1}"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "出处 %@：%@"
+            "value": "出处 {0}：{1}"
           }
         }
       }
@@ -4055,19 +4055,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Source %@ (not verified in original): %@"
+            "value": "Source {0} (not verified in original): {1}"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "出典 %@（原文未確認）：%@"
+            "value": "出典 {0}（原文未確認）：{1}"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "出处 %@（原文未核对到）：%@"
+            "value": "出处 {0}（原文未核对到）：{1}"
           }
         }
       }
@@ -4124,19 +4124,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Page %lld"
+            "value": "Page {0}"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld ページ"
+            "value": "{0} ページ"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "第 %lld 页"
+            "value": "第 {0} 页"
           }
         }
       }

@@ -149,14 +149,7 @@ public enum CitationSupport: Sendable {
     public static func formatLocation(for cite: Cite, language: ShionLanguage) -> String? {
         let resolved = language.resolved()
         if let page = cite.page, page > 0 {
-            let formatted = ShionL10n.format("talk.cite.page", Int64(page), language: resolved)
-            if formatted.contains("%lld") {
-                return formatted.replacingOccurrences(of: "%lld", with: String(page))
-            }
-            if formatted.contains("%d") {
-                return formatted.replacingOccurrences(of: "%d", with: String(page))
-            }
-            return formatted
+            return ShionL10n.format("talk.cite.page", page, language: resolved)
         } else if let startMs = cite.startMs, startMs >= 0 {
             if let endMs = cite.endMs, endMs > startMs {
                 return "\(formatMediaTimestamp(startMs))–\(formatMediaTimestamp(endMs))"
@@ -221,35 +214,12 @@ public enum CitationSupport: Sendable {
         let location = formatLocation(for: cite, language: resolved)
         let targetParts = [cite.name.isEmpty ? nil : cite.name, location].compactMap { $0 }
         let targetSummary = targetParts.isEmpty ? item.badgeText : targetParts.joined(separator: " · ")
-        let numberString = String(item.number)
-
-        if cite.found {
-            let formatted = ShionL10n.format(
-                "talk.cite.badge_accessibility",
-                numberString,
-                targetSummary,
-                language: resolved
-            )
-            return replacePercentAtIfNeeded(
-                formatted,
-                hasBracedTokens: ShionL10n.catalog(for: resolved)["talk.cite.badge_accessibility"]?.contains("{0}") == true,
-                first: numberString,
-                second: targetSummary
-            )
-        } else {
-            let formatted = ShionL10n.format(
-                "talk.cite.badge_unverified_accessibility",
-                numberString,
-                targetSummary,
-                language: resolved
-            )
-            return replacePercentAtIfNeeded(
-                formatted,
-                hasBracedTokens: ShionL10n.catalog(for: resolved)["talk.cite.badge_unverified_accessibility"]?.contains("{0}") == true,
-                first: numberString,
-                second: targetSummary
-            )
-        }
+        return ShionL10n.format(
+            cite.found ? "talk.cite.badge_accessibility" : "talk.cite.badge_unverified_accessibility",
+            item.number,
+            targetSummary,
+            language: resolved
+        )
     }
 
     // MARK: - Private Formatting Helpers
@@ -275,29 +245,6 @@ public enum CitationSupport: Sendable {
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
-    }
-
-    private static func replacePercentAtIfNeeded(
-        _ rawFormatted: String,
-        hasBracedTokens: Bool,
-        first: String,
-        second: String
-    ) -> String {
-        guard !hasBracedTokens, rawFormatted.contains("%@") else {
-            return rawFormatted
-        }
-        var output = ""
-        var remaining = rawFormatted[...]
-        let args = [first, second]
-        var index = 0
-        while index < args.count, let range = remaining.range(of: "%@") {
-            output += remaining[..<range.lowerBound]
-            output += args[index]
-            remaining = remaining[range.upperBound...]
-            index += 1
-        }
-        output += remaining
-        return output
     }
 }
 
@@ -359,7 +306,8 @@ public struct AnswerCitationsStripView: View {
         VStack(alignment: .leading, spacing: compact ? 8 : 10) {
             CitationPillFlowLayout(
                 horizontalSpacing: compact ? 6 : 7,
-                verticalSpacing: compact ? 6 : 7
+                verticalSpacing: compact ? 6 : 7,
+                widestItem: compact ? 240 : 300
             ) {
                 ForEach(sources) { item in
                     citationPillButton(for: item)
@@ -420,7 +368,6 @@ public struct AnswerCitationsStripView: View {
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .frame(maxWidth: compact ? 160 : 210, alignment: .leading)
                 }
 
                 if let location, !location.isEmpty {
@@ -467,18 +414,73 @@ public struct AnswerCitationsStripView: View {
                         }
                     }
                 )
-                .environment(\.shionOpenCitationFileAction, openCitationFileAction)
-                .environment(\.shionLanguage, language)
-                .environment(\.shionLanguageOverride, language)
-                .environment(\.locale, language.locale)
-                .environment(\.colorScheme, palette.colorScheme)
-                .preferredColorScheme(palette.colorScheme)
+                .inPopover(opening: openCitationFileAction)
             }
         }
     }
 }
 
 // MARK: - Citation Detail Popover & Compact Inline Card View
+
+extension CitationDetailPopoverView {
+    /// 浮层是另一扇窗：语言、深浅色、打开原件的动作一起带过去，按 Esc 收起。
+    func inPopover(opening action: ShionOpenCitationFileHandler?) -> some View {
+        environment(\.shionOpenCitationFileAction, action)
+            .environment(\.shionLanguage, language)
+            .environment(\.shionLanguageOverride, language)
+            .environment(\.locale, language.locale)
+            .environment(\.colorScheme, palette.colorScheme)
+            .preferredColorScheme(palette.colorScheme)
+            .modifier(ClosesOnEscape { onDismiss?() })
+    }
+}
+
+private struct ClosesOnEscape: ViewModifier {
+    let close: @MainActor () -> Void
+    #if os(macOS)
+    @State private var watching: Any?
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+            .onAppear {
+                watching = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    guard event.keyCode == 53 else { return event }
+                    close()
+                    return nil
+                }
+            }
+            .onDisappear {
+                if let watching { NSEvent.removeMonitor(watching) }
+                watching = nil
+            }
+        #else
+        content
+        #endif
+    }
+}
+
+/// 正文里的小标点在哪，说明就从哪弹出来。长回答里，底下那排早就不在眼前了。
+///
+/// 回答在窗口里的位置滚一下就变，所以记在这里，不放进会引起重画的状态。
+@MainActor
+final class CitationClick {
+    var origin = CGPoint.zero
+
+    /// 这一下鼠标点在回答的哪里。键盘、读屏点的没有位置。
+    var spot: CGRect? {
+        #if os(macOS)
+        guard let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown,
+              let content = event.window?.contentView else { return nil }
+        var point = content.convert(event.locationInWindow, from: nil)
+        if !content.isFlipped { point.y = content.bounds.height - point.y }
+        return CGRect(x: point.x - origin.x - 8, y: point.y - origin.y - 9, width: 16, height: 18)
+        #else
+        return nil
+        #endif
+    }
+}
 
 public struct CitationDetailPopoverView: View {
     public let answerID: String
@@ -799,6 +801,7 @@ public struct CitationDetailPopoverView: View {
 private struct CitationPillFlowLayout: SwiftUI.Layout {
     let horizontalSpacing: CGFloat
     let verticalSpacing: CGFloat
+    let widestItem: CGFloat
 
     private struct Placement {
         let origin: CGPoint
@@ -812,7 +815,8 @@ private struct CitationPillFlowLayout: SwiftUI.Layout {
         guard !subviews.isEmpty else {
             return ([], .zero)
         }
-        let limit = (maxWidth?.isFinite == true && (maxWidth ?? 0) > 0) ? maxWidth! : .infinity
+        // 系统会拿 0 来问最窄能到多窄。当成不限宽来答，窗口小的时候整个界面都会被撑出去。
+        let limit = maxWidth ?? .infinity
         var placements: [Placement] = []
         placements.reserveCapacity(subviews.count)
 
@@ -822,10 +826,8 @@ private struct CitationPillFlowLayout: SwiftUI.Layout {
         var usedWidth: CGFloat = 0
 
         for subview in subviews {
-            let natural = subview.sizeThatFits(
-                ProposedViewSize(width: limit.isFinite ? limit : nil, height: nil)
-            )
-            let itemWidth = limit.isFinite ? min(limit, ceil(natural.width)) : ceil(natural.width)
+            let natural = subview.sizeThatFits(ProposedViewSize(width: min(limit, widestItem), height: nil))
+            let itemWidth = min(limit, ceil(natural.width))
             let itemHeight = ceil(natural.height)
 
             if cursorX > 0 && cursorX + itemWidth > limit {

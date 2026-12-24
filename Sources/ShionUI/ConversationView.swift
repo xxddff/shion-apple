@@ -36,6 +36,10 @@ public struct ConversationLineRow: View {
     @State private var expandedSearchGroupIDs: Set<String> = []
     @State private var didCopyAnswer = false
     @State private var selectedCitationNumber: Int? = nil
+    @State private var clickedCitation: IndexedCitationSource? = nil
+    @State private var clickedSpot = CGRect.zero
+    @State private var citationClick = CitationClick()
+    @Environment(\.shionOpenCitationFileAction) private var openCitationFileAction
 
     public init(
         shion: Shion,
@@ -343,7 +347,12 @@ public struct ConversationLineRow: View {
                                     cites: Set(block.cites.map(\.mark)),
                                     citationBadges: citationPlan.badges(for: block),
                                     onSelectCitation: { number in
-                                        selectedCitationNumber = (selectedCitationNumber == number) ? nil : number
+                                        if let spot = citationClick.spot {
+                                            clickedSpot = spot
+                                            clickedCitation = citationPlan.displayedSources.first { $0.number == number }
+                                        } else {
+                                            selectedCitationNumber = (selectedCitationNumber == number) ? nil : number
+                                        }
                                     }
                                 )
                             } else if isGrowingTail {
@@ -402,6 +411,20 @@ public struct ConversationLineRow: View {
                     Spacer(minLength: 0)
                 }
             }
+        }
+        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { citationClick.origin = $0 }
+        .popover(item: $clickedCitation, attachmentAnchor: .rect(.rect(clickedSpot)), arrowEdge: .bottom) { item in
+            CitationDetailPopoverView(
+                answerID: answered.id,
+                item: item,
+                shion: shion,
+                talk: talk,
+                language: lang,
+                palette: p,
+                contrast: colorSchemeContrast,
+                onDismiss: { clickedCitation = nil }
+            )
+            .inPopover(opening: openCitationFileAction)
         }
     }
 
