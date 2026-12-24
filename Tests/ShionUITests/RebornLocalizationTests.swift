@@ -263,6 +263,8 @@ final class RebornLocalizationTests: XCTestCase {
                 name: "Claude Sonnet 4.6",
                 provider: "Anthropic",
                 account: "研究组",
+                billing: "api",
+                supportsImages: true,
                 efforts: ["low", "medium", "high"],
                 available: true,
                 problem: nil
