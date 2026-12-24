@@ -103,13 +103,12 @@ enum WindowPicture {
         while Date() < deadline {
             while let event = NSApp.nextEvent(
                 matching: .any,
-                until: Date(timeIntervalSinceNow: 0.006),
+                until: Date(timeIntervalSinceNow: 0.008),
                 inMode: .default,
                 dequeue: true
             ) {
                 NSApp.sendEvent(event)
             }
-            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.004))
             try await Task.sleep(for: .milliseconds(12))
         }
     }
