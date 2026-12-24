@@ -94,8 +94,15 @@ import Testing
                 }
             }
         }
-        for turn in 2...5 { #expect(try read(switchingAt: [turn]) == Taken(content: .page("第 1 页的正文"), app: "浏览器", title: "第 1 页", address: URL(string: "https://example.org/1"))) }
+        for turn in 2...6 { #expect(try read(switchingAt: [turn]) == Taken(content: .page("第 1 页的正文"), app: "浏览器", title: "第 1 页", address: URL(string: "https://example.org/1"))) }
         #expect(throws: TakeError(.pageChanged, ["app": "浏览器"])) { try read(switchingAt: [3, 8]) }
+        // 网址一样，标题换了，也不是那一页了
+        var asked = 0
+        let page = try Browser.read(app: "浏览器", .safari) { question throws(TakeError) in
+            asked += 1
+            return switch question { case .address: "https://example.org/editor"; case .title: asked < 3 ? "甲" : "乙"; case .text: "乙的正文"; case .run: "" }
+        }
+        #expect(page.data == Data("乙\nhttps://example.org/editor\n\n乙的正文".utf8))
     }
 
     /// 用户名、口令和本机的路径不写进提问。
@@ -108,6 +115,41 @@ import Testing
     /// 不肯答网址的原因要原样交出去，不能当成空白页。
     @Test func aRefusalIsPassedOn() {
         #expect(throws: TakeError(.browserSilent)) { try read(.safari, [(.title, "山田の来信")]) }
+    }
+}
+
+/// 选窗口时怎么等、怎么算了，不碰系统的选取器。
+@MainActor @Suite(.serialized) struct WindowPickerTests {
+    let picture = Taken(content: .image(Data([1])))
+
+    @Test func aPictureComesBackOnce() async throws {
+        let picker = WindowPicker(), picture = picture
+        var ended: [Bool] = []
+        let got = try await picker.wait { picker.finish { picture }; picker.finish { nil } } end: { ended.append($0) }
+        #expect(got == picture && ended == [true])
+    }
+
+    /// 选好了，第一帧还没来就不要了：不再等，拍的那边也停，晚到的不给。
+    @Test(.timeLimit(.minutes(1))) func cancelledWhileShooting() async throws {
+        let picker = WindowPicker(), picture = picture, (shooting, started) = AsyncStream<Void>.makeStream(), (stopped, noticed) = AsyncStream<Void>.makeStream()
+        let picking = Task { try await picker.wait { picker.finish { started.yield(); try? await Task.sleep(for: .seconds(30)); if Task.isCancelled { noticed.yield() }; return picture } } end: { _ in } }
+        for await _ in shooting { break }
+        picking.cancel()
+        #expect(try await picking.value == nil)
+        for await _ in stopped { break }
+    }
+
+    /// 主窗和随手问都点了：前一个当场算取消，结果只给后一个，选取器也等后一个用完才关。
+    @Test func onlyTheLastOneGetsIt() async throws {
+        let one = WindowPicker(), two = WindowPicker(), picture = picture
+        var ended: [String] = []
+        let first = Task { try await one.wait {} end: { ended.append("先 \($0)") } }
+        await Task.yield()
+        let second = Task { try await two.wait {} end: { ended.append("后 \($0)") } }
+        #expect(try await first.value == nil)
+        one.finish { picture }; two.finish { picture }
+        #expect(try await second.value == picture)
+        #expect(ended == ["先 false", "后 true"])
     }
 }
 
