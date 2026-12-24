@@ -121,11 +121,12 @@ import Testing
                 returned.formUnion(names(talk.draft))       // 撤下来还给输入框的，这里要改写掉，先记着
                 talk.draft.files = []
                 if Live.asksWithFiles, Int.random(in: 0..<4, using: &dice) == 0 {
-                    // 短文本她读得到；二进制的、超过 64 KiB 的只存着
-                    let isText = Bool.random(using: &dice), code = "暗号 \(1000 + step)"
+                    // 短文本她读得到；二进制的、超过 64 KiB 的只存着。照片后面跟着另转的一份
+                    let isText = Bool.random(using: &dice), isPhoto = !isText && Live.takesCopies && Bool.random(using: &dice), code = "暗号 \(1000 + step)"
                     let data = isText ? Data((code + String(repeating: "，凑字数", count: Int.random(in: 0...8000, using: &dice))).utf8) : Data(repeating: UInt8(step), count: Int.random(in: 0...3_000_000, using: &dice))
-                    let name = "第\(step)份" + (isText ? ".txt" : ".bin")
-                    #expect(await talk.attach(data, name: name, mediaType: isText ? "text/plain" : "application/octet-stream") == nil)
+                    let name = "第\(step)份" + (isText ? ".txt" : isPhoto ? ".heic" : ".bin")
+                    #expect(await talk.attach(data, name: name, mediaType: isText ? "text/plain" : isPhoto ? "image/heic" : "application/octet-stream") == nil)
+                    #expect((talk.draft.files.first?.readable != nil) == isPhoto)
                     if Bool.random(using: &dice) { text = "" }          // 只有文件，读得到才有回答
                     let question = text.isEmpty ? "〔\(name)〕" : text
                     brought[question] = name + " \(data.count)"
@@ -196,6 +197,7 @@ import Testing
     nonisolated static var isReady: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"] != nil }
     nonisolated static var takesFiles: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].map { FileManager.default.fileExists(atPath: $0 + "/src/files.ts") } ?? false }
     nonisolated static var asksWithFiles: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].flatMap { try? String(contentsOfFile: $0 + "/protocol/shion-protocol.schema.json", encoding: .utf8) }?.contains("\"InputFile\"") ?? false }
+    nonisolated static var takesCopies: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].flatMap { try? String(contentsOfFile: $0 + "/protocol/shion-protocol.schema.json", encoding: .utf8) }?.contains("\"ReadableImage\"") ?? false }
     nonisolated static var readsText: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].map { FileManager.default.fileExists(atPath: $0 + "/src/file-context.ts") } ?? false }
     /// 服务端没起来的时候送不过去，过会儿再叫一次，和 App 里一样。
     nonisolated static func carry(_ file: URL, as id: String, to server: HTTPServer, _ tools: Tools) async throws(ServerError) {
@@ -252,7 +254,8 @@ import Testing
         init(keys: MemoryKeys, folder: URL) {
             let connections = Connections()
             self.keys = keys; self.folder = folder; self.connections = connections
-            let tools = Tools(sleep: { try? await Task.sleep(for: min($0, .milliseconds(300))) })
+            var tools = Tools(sleep: { try? await Task.sleep(for: min($0, .milliseconds(300))) })
+            tools.convert = { file, type, place in type == "image/heic" ? (try? (Data("转好的".utf8) + Data(contentsOf: file)).write(to: place)).map { .imageJpeg } : nil }
             shion = Shion(keys: keys, shelf: Shelf(folder: folder), tools: tools) { access in
                 HTTPServer(base: access.address, token: access.token) { request throws(ServerError) in
                     if connections.isClosed { throw .unreachable(Problem(.connectionLost)) }
