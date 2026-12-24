@@ -52,7 +52,7 @@ actor Tape {
     }
     private(set) var recording: Recording
     private(set) var look = Look()
-    private let folder: URL
+    nonisolated let folder: URL
     private let pickup: @Sendable (Recorder.Source) -> any Pickup
     private let inbox = Mutex<[(source: Recorder.Source, heard: Heard)]>([])
     private let lines = [Recorder.Source: Line](uniqueKeysWithValues: Recorder.Source.allCases.map { ($0, Line()) })
@@ -129,7 +129,7 @@ actor Tape {
         look.tracks = lines.mapValues { Recorder.Track(isOn: $0.isOn, silent: $0.isOn ? max(0, Int(now.awake - $0.loud)) : 0, problem: $0.problem) }
     }
 
-    /// 收尾：来了的都写完，文件变成普通的 m4a。
+    /// 收尾：来了的都写完，文件变成普通的 m4a。中途或者收尾写不成的，`seconds` 空着，和被强行结束的一样找回。
     func finish(at now: Moment) async -> Recording {
         for line in lines.values { line.pickup?.close(); line.pickup = nil }
         collect(until: now)
@@ -139,9 +139,9 @@ actor Tape {
             track.finish()
             await withCheckedContinuation { done in writer.finishWriting { done.resume() } }
             if let error = writer.error { throw error }
-            recording.seconds = Double(written) / Double(Lane.rate)
-        } catch { look.trouble = Problem(RecorderProblem.unwritable) }
-        save()
+            if look.trouble == nil { recording.seconds = Double(written) / Double(Lane.rate) }
+            try recording.save(in: folder)
+        } catch { recording.seconds = nil; look.trouble = Problem(RecorderProblem.unwritable) }
         return recording
     }
 

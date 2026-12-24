@@ -303,6 +303,47 @@ private struct Device {
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
+    /// 刚点开始就点停，权限的询问还在屏幕上：停得下来，不留空文件，等他点完设备也不会自己开着。再点开始是新的一段。
+    @MainActor @Test func stoppedRightAfterStarting() async throws {
+        let slow = [FakePickup(slow: .milliseconds(200)), FakePickup(slow: .milliseconds(200))], studio = studio
+        nonisolated(unsafe) var left = slow
+        let recorder = Recorder { source in left.isEmpty ? studio.make(source) : left.removeFirst() }
+        let starting = Task { await recorder.start([.microphone, .computer], in: folder) }
+        while recorder.recording == nil { await Task.yield() }
+        #expect(await recorder.stop() == nil)
+        await starting.value
+        #expect(recorder.recording == nil && recorder.trouble == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+
+        await recorder.start([.computer], in: folder); try await opened(1)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(slow.allSatisfy { $0.hear == nil && $0.closed }, "停了以后又开起来了")
+        #expect(recorder.recording != nil && recorder.tracks[.computer]?.isOn == true && recorder.tracks[.microphone]?.isOn == false)
+        #expect(await recorder.stop()?.sources == [.computer])
+    }
+
+    /// 上一段迟到的消息，不能把新的一段停掉。
+    @MainActor @Test func lateNewsFromTheLastOne() async throws {
+        let studio = studio, recorder = Recorder { studio.make($0) }
+        await recorder.start([.computer], in: folder)
+        let old = try #require(recorder.recording?.id)
+        await recorder.stop(); await recorder.start([.computer], in: folder)
+        recorder.show(.init(seconds: 99, trouble: Problem(RecorderProblem.unwritable)), of: old)
+        #expect(recorder.seconds < 90 && recorder.trouble == nil && recorder.recording != nil)
+        await recorder.stop()
+    }
+
+    /// 收尾的时候写不进去：说出来，也不能说成录好了，以后才找得回。
+    @MainActor @Test func saysSoWhenTheEndCannotBeWritten() async throws {
+        let studio = studio, recorder = Recorder { studio.make($0) }
+        await recorder.start([.computer], in: folder); try await opened(1)
+        let note = folder.appending(path: recorder.recording!.id + ".json")
+        for _ in 0..<400 where try !String(contentsOf: note, encoding: .utf8).contains("computer") { try await Task.sleep(for: .milliseconds(5)) }
+        try FileManager.default.removeItem(at: folder)
+        let done = try #require(await recorder.stop())
+        #expect(done.seconds == nil && recorder.trouble == Problem(RecorderProblem.unwritable) && recorder.recording == nil)
+    }
+
     @MainActor @Test func saysSoWhenNothingCanBeWritten() async throws {
         try Data().write(to: folder)        // 要放录音的地方是个文件，不是文件夹
         let recorder = Recorder { _ in FakePickup() }
