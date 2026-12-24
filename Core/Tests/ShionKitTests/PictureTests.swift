@@ -41,7 +41,7 @@ import UniformTypeIdentifiers
     /// 竖着拍的照片，存的时候是躺着的，方向另外写着。转出来是正的，拍摄地点不带。
     @Test func aPhotoComesOutUpright() throws {
         let photo = try save([picture(400, 300)], .heic, [kCGImagePropertyOrientation: 6, kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 35.0, kCGImagePropertyGPSLatitudeRef: "N"]])
-        #expect(Picture.convert(photo, "image/heic", to: copy) == "image/jpeg")
+        #expect(Picture.convert(photo, "image/heic", to: copy) == .imageJpeg)
         let (image, facts) = try look()
         #expect(image.width == 300 && image.height == 400)
         #expect(try isRed(image, 0.75, 0.25) && !isRed(image, 0.25, 0.25))
@@ -50,14 +50,14 @@ import UniformTypeIdentifiers
 
     /// 透明的地方不能变黑，字会看不见。
     @Test func transparentOnesStayTransparent() throws {
-        #expect(Picture.convert(try save([picture(40, 30, clear: true)], .tiff), "image/tiff", to: copy) == "image/png")
+        #expect(Picture.convert(try save([picture(40, 30, clear: true)], .tiff), "image/tiff", to: copy) == .imagePng)
         #expect(try ![.none, .noneSkipFirst, .noneSkipLast].contains(look().image.alphaInfo))
-        #expect(Picture.convert(try save([picture(40, 30)], .tiff), "image/tiff", to: folder.appending(path: "又一份")) == "image/jpeg")
+        #expect(Picture.convert(try save([picture(40, 30)], .tiff), "image/tiff", to: folder.appending(path: "又一份")) == .imageJpeg)
     }
 
     /// 太大的缩到模型看得到的那么大，小的不放大。
     @Test func hugeOnesShrink() throws {
-        #expect(Picture.convert(try save([picture(6000, 1500)], .bmp), "image/bmp", to: copy) == "image/jpeg")
+        #expect(Picture.convert(try save([picture(6000, 1500)], .bmp), "image/bmp", to: copy) == .imageJpeg)
         #expect(try look().image.width == 4096 && look().image.height == 1024)
     }
 

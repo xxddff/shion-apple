@@ -133,7 +133,7 @@ import ShionProtocol
     private func ask(_ text: String, _ files: [Attached], model: String, effort: String?, withoutMemory: Bool, steering: Bool) {
         guard let shion else { return }
         let ask = Ask(branchId: state.branch, inputId: shion.tools.newID(), text: text,
-                      files: files.isEmpty ? nil : files.map { AskFile(id: $0.hash, name: $0.name, mediaType: $0.mediaType) }, modelId: model,
+                      files: files.isEmpty ? nil : files.map { AskFile(id: $0.hash, name: $0.name, mediaType: $0.mediaType, readable: $0.readable) }, modelId: model,
                       effort: effort, withoutMemory: withoutMemory ? true : nil, whenBusy: steering ? .steer : nil)
         guard let body = try? Wire.encode(ask) else { return }
         perform(state.ask(Outgoing(id: ask.inputId, text: text, files: files.isEmpty ? nil : files, body: body, at: shion.tools.now(), after: lines.last?.id ?? (state.isNew ? "" : nil))))

@@ -10,7 +10,7 @@ import Testing
     let folder = Scratch.folder()
 
     /// 等待都当场过，只有心跳那 20 秒一直等到取消。
-    func make(now: @escaping @Sendable () -> Date = { .now }, convert: @escaping @Sendable (URL, String, URL) -> String? = { _, _, _ in nil }) -> Shion {
+    func make(now: @escaping @Sendable () -> Date = { .now }, convert: @escaping @Sendable (URL, String, URL) -> ReadableImageMediaType? = { _, _, _ in nil }) -> Shion {
         var tools = Tools(sleep: { wait in if wait == .seconds(20) { try? await Task.sleep(for: .seconds(3600)) } else { try? await Task.sleep(for: .milliseconds(2)) } }, now: now)
         tools.convert = convert
         return Shion(keys: keys, shelf: Shelf(folder: folder), tools: tools) { [server] _ in server }

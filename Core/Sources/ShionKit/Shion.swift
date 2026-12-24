@@ -34,7 +34,7 @@ public struct Tools: Sendable {
     public var newID: @Sendable () -> String
     public var now: @Sendable () -> Date
     /// 模型读不了的图，转一份放到第三个参数那里，回转成了哪一种；不用转、转不了的回空的。
-    var convert: @Sendable (_ file: URL, _ mediaType: String, _ place: URL) -> String? = Picture.convert
+    var convert: @Sendable (_ file: URL, _ mediaType: String, _ place: URL) -> ReadableImageMediaType? = Picture.convert
     public init(sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
                 newID: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() },
                 now: @escaping @Sendable () -> Date = { .now }) {
@@ -442,8 +442,8 @@ public struct Tools: Sendable {
                 guard let place = depot.place(of: file.hash) else { return .refused(Problem(.fileUnreadable, ["name": file.name])) }
                 try await Carrier(server: server, tools: tools).carry(place, as: file.hash, name: file.name) { [weak talk] count in await talk?.progressed(file.hash, to: count, for: item.id) ?? false }
                 // 原件到了，再传给模型看的那份
-                if let copy = file.readable, let place = depot.place(of: copy.hash) {
-                    try await Carrier(server: server, tools: tools).carry(place, as: copy.hash, name: file.name) { [weak talk] _ in await talk?.progressed(file.hash, to: file.size, for: item.id) ?? false }
+                if let copy = file.readable, let place = depot.place(of: copy.id) {
+                    try await Carrier(server: server, tools: tools).carry(place, as: copy.id, name: file.name) { [weak talk] _ in await talk?.progressed(file.hash, to: file.size, for: item.id) ?? false }
                 }
                 guard talk.progressed(file.hash, to: file.size, for: item.id) else { return .lost }
             }
