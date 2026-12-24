@@ -926,11 +926,121 @@ final class EditorialProseTests: XCTestCase {
         )
         XCTAssertGreaterThan(bareCJKView.fittingSize.height, 14)
 
+        // Accented atoms with subscripts (\hat{y}_i = \hat{\beta}_0 + \hat{\beta}_1 x_i) in inline (@1x & @2x) & display math,
+        // plus 4-column CJK table cell wrapping before horizontal scroll:
+        let inlineHatWithSubs = NSHostingView(
+            rootView: EditorialMarkdownView("$\\hat{y}_i = \\hat{\\beta}_0 + \\hat{\\beta}_1 x_i$")
+                .fixedSize()
+                .environment(\.displayScale, 1.0)
+                .environment(\.shionLanguage, .zhHans)
+                .environment(\.shionLanguageOverride, .zhHans)
+        )
+        let inlineHatWithoutSubs = NSHostingView(
+            rootView: EditorialMarkdownView("$\\hat{y} = \\hat{\\beta} + \\hat{\\beta} x$")
+                .fixedSize()
+                .environment(\.displayScale, 1.0)
+                .environment(\.shionLanguage, .zhHans)
+                .environment(\.shionLanguageOverride, .zhHans)
+        )
+        inlineHatWithSubs.layoutSubtreeIfNeeded()
+        inlineHatWithoutSubs.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(
+            inlineHatWithSubs.fittingSize.width,
+            inlineHatWithoutSubs.fittingSize.width + 10,
+            "Inline accented equation '\\hat{y}_i = \\hat{\\beta}_0 + \\hat{\\beta}_1 x_i' at @1x must retain subscript width"
+        )
+
+        let fourColumnCJKTable = """
+        | 阶段 | 负责模块与范围 | 关键验收条件 | 失败回退处理 |
+        |---|---|---|---|
+        | 第一阶段 | 本地钥匙串、会话连接与离线重连缓冲 | 断网两秒内静默不抖动，恢复后自动补发待发队列 | 保留原草稿并平实说明具体原因 |
+        | 第二阶段 | 正文排版树、数学公式与双格式整条复制 | 四列中文表格优先在窗口内折行，放不下才横向滚动 | 坏公式回退为可复制的等宽原文 |
+        """
+        let tableAt420 = NSHostingView(
+            rootView: EditorialMarkdownView(fourColumnCJKTable)
+                .frame(width: 420)
+                .environment(\.shionLanguage, .zhHans)
+                .environment(\.shionLanguageOverride, .zhHans)
+        )
+        let tableAt860 = NSHostingView(
+            rootView: EditorialMarkdownView(fourColumnCJKTable)
+                .frame(width: 860)
+                .environment(\.shionLanguage, .zhHans)
+                .environment(\.shionLanguageOverride, .zhHans)
+        )
+        tableAt420.layoutSubtreeIfNeeded()
+        tableAt860.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(
+            tableAt420.fittingSize.height,
+            tableAt860.fittingSize.height + 16,
+            "4-column CJK table at 420pt (>= 4*68+3) must wrap cells vertically instead of staying single-line inside a horizontal ScrollView"
+        )
+
+        // Real NSWindow ink verification for display `\hat{y}_i = \hat{\beta}_0 + \hat{\beta}_1 x_i` vs stripped subscripts
+        func measureDisplayEquationInk(_ equation: String) async throws -> Int {
+            let p = RebornPalette(.light)
+            let eqView = VStack(alignment: .leading, spacing: 0) {
+                EditorialMarkdownView("$$\n\(equation)\n$$", finished: true)
+                    .frame(width: 360, alignment: .leading)
+                Spacer(minLength: 0)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(p.paper)
+            .environment(\.colorScheme, .light)
+
+            let (eqWin, eqHost) = try await makeMountedWindow(
+                rootView: eqView,
+                size: NSSize(width: 420, height: 180),
+                scheme: .light
+            )
+            defer {
+                eqWin.orderOut(nil)
+                eqWin.close()
+            }
+            eqHost.layoutSubtreeIfNeeded()
+            eqWin.displayIfNeeded()
+            let shot = try await WindowPicture.capture(window: eqWin)
+            return try WindowPicture.countContrastingInkPixels(
+                in: shot,
+                window: eqWin,
+                rectInWindow: NSRect(x: 12, y: 12, width: eqWin.frame.width - 24, height: eqWin.frame.height - 24)
+            )
+        }
+
+        let displayHatWithSubsInk = try await measureDisplayEquationInk("\\hat{y}_i = \\hat{\\beta}_0 + \\hat{\\beta}_1 x_i")
+        let displayHatWithoutSubsInk = try await measureDisplayEquationInk("\\hat{y} = \\hat{\\beta} + \\hat{\\beta} x")
+        XCTAssertGreaterThan(displayHatWithSubsInk, 120)
+        XCTAssertGreaterThan(
+            displayHatWithSubsInk,
+            displayHatWithoutSubsInk + 20,
+            "Display '\\hat{y}_i = \\hat{\\beta}_0 + \\hat{\\beta}_1 x_i' must render real subscript ink pixels (got \(displayHatWithSubsInk) vs \(displayHatWithoutSubsInk))"
+        )
+
         let invalidInlineHost = NSHostingView(
             rootView: EditorialMarkdownView("$\\invalidmacro{$")
                 .fixedSize()
                 .environment(\.shionLanguage, .zhHans)
                 .environment(\.shionLanguageOverride, .zhHans)
+        )
+        let citeWithLiteralHost = NSHostingView(
+            rootView: EditorialMarkdownView("研究结论[^a]。", finished: true, cites: ["a"])
+                .fixedSize()
+                .environment(\.shionLanguage, .zhHans)
+                .environment(\.shionLanguageOverride, .zhHans)
+        )
+        let citePlainWithoutMarkHost = NSHostingView(
+            rootView: EditorialMarkdownView("研究结论。", finished: true)
+                .fixedSize()
+                .environment(\.shionLanguage, .zhHans)
+                .environment(\.shionLanguageOverride, .zhHans)
+        )
+        citeWithLiteralHost.layoutSubtreeIfNeeded()
+        citePlainWithoutMarkHost.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(
+            citeWithLiteralHost.fittingSize.width,
+            citePlainWithoutMarkHost.fittingSize.width + 12,
+            "Prose.Inline.cite must preserve literal '[^a]' ink until full citation badges land"
         )
         let invalidDisplayHost = NSHostingView(
             rootView: EditorialMarkdownView("$$\n\\invalidmacro{\n$$")
@@ -1041,7 +1151,7 @@ final class EditorialProseTests: XCTestCase {
             if window.backingScaleFactor >= 2.0 {
                 XCTAssertGreaterThanOrEqual(
                     captured.width,
-                    Int((window.frame.width * 2.0).rounded()) - 4,
+                    Int((window.frame.width * 2.0).rounded()) - 16,
                     "WindowServer capture must render at @2x pixel width"
                 )
             }

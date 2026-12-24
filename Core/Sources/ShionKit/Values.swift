@@ -4,6 +4,8 @@ import ShionProtocol
 /// 哪里不对。界面按 `code` 翻成三种语言，`params` 填进句子里；不认识的 `code` 给一句通用的。
 public typealias Problem = ShionProtocol.Problem
 public typealias Model = ShionProtocol.Model
+/// 一处出处：依据哪一份、哪一处的哪句原文。`found` 是假的，就是原文里没找到这句，照样画，写明没对上。
+public typealias Cite = ShionProtocol.Cite
 
 /// 一句提问或一段回答走到哪一步。
 public enum Phase: Equatable, Sendable {
@@ -53,6 +55,31 @@ public struct Block: Identifiable, Equatable, Sendable {
     }
     public let id: String
     public var kind: Kind
+    /// 这段文字里的出处。正文里写作 `[^a]`，a 就是它的 `mark`；没列在这里的 `[^…]` 是普通的字。
+    public var cites: [Cite] = []
+}
+
+/// 一条出处，和正文里指着它的那几个小标。
+public struct Source: Equatable, Sendable {
+    public var marks: [String]
+    public let cite: Cite
+}
+
+extension Answered {
+    /// 整条回答的出处，按读到的次序，第几条就是第几号。同一处再引一次还是那一条，中间查过资料也不重新排。
+    ///
+    /// shown 说一段文字里画出了哪几个小标，依次给出来，用 `Prose.marks`。只写在代码、公式里没画出来的，排在最后，不占前面的号。
+    public func sources(shown: (Block) -> [String]) -> [Source] {
+        let cites = blocks.flatMap(\.cites), marks = blocks.filter { !$0.cites.isEmpty }.flatMap(shown)
+        return (marks.compactMap { mark in cites.first { $0.mark == mark } } + cites).reduce(into: []) { sources, cite in
+            guard let i = sources.firstIndex(where: { $0.cite.isSamePlace(as: cite) }) else { return sources.append(Source(marks: [cite.mark], cite: cite)) }
+            if !sources[i].marks.contains(cite.mark) { sources[i].marks.append(cite.mark) }
+        }
+    }
+}
+
+private extension Cite {
+    func isSamePlace(as other: Cite) -> Bool { var other = other; other.mark = mark; return self == other }
 }
 
 /// 用什么查了什么。查到了不等于打开看过。
@@ -142,6 +169,7 @@ public enum LinkState: Equatable, Sendable {
 
 extension Asked {
     init(_ input: Input) {
+        // `unread` 空着是还没定读不读得到，先不说没读到
         let files = input.files?.map { Attached(hash: $0.id, name: $0.name, mediaType: $0.mediaType, size: $0.size, unread: $0.unread ?? false) }
         self.init(id: input.inputId, text: input.text, files: files ?? [], phase: Phase(input.phase), at: input.at, problem: input.problem)
     }
@@ -155,7 +183,7 @@ extension Answered {
 extension Block {
     init(_ block: ShionProtocol.Block) {
         switch block {
-        case .text(let text): self.init(id: text.id, kind: .text(text.text))
+        case .text(let text): self.init(id: text.id, kind: .text(text.text), cites: text.cites ?? [])
         case .search(let search): self.init(id: search.id, kind: .search(Search(search.data)))
         case .unknown(let other): self.init(id: other.id, kind: .unknown(type: other.type, fallback: other.fallbackText))
         }

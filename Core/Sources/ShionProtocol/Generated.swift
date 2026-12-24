@@ -450,14 +450,39 @@ public struct StopResult: Codable, Equatable, Sendable {
     }
 }
 
+/// A quote from one referenced version. found only reports whether the original wording matched.
+public struct Cite: Codable, Equatable, Sendable {
+    public var mark: String
+    public var fileId: String
+    public var name: String
+    public var quote: String
+    public var found: Bool
+    public var page: Int?
+    public var startMs: Int?
+    public var endMs: Int?
+
+    public init(mark: String, fileId: String, name: String, quote: String, found: Bool, page: Int? = nil, startMs: Int? = nil, endMs: Int? = nil) {
+        self.mark = mark
+        self.fileId = fileId
+        self.name = name
+        self.quote = quote
+        self.found = found
+        self.page = page
+        self.startMs = startMs
+        self.endMs = endMs
+    }
+}
+
 public struct TextBlock: Codable, Equatable, Sendable {
     public private(set) var type = "text"
     public var id: String
     public var text: String
+    public var cites: [Cite]?
 
-    public init(id: String, text: String) {
+    public init(id: String, text: String, cites: [Cite]? = nil) {
         self.id = id
         self.text = text
+        self.cites = cites
     }
 }
 

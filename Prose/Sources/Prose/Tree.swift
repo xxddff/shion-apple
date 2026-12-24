@@ -55,13 +55,14 @@ enum Tree {
             }
             if !line.isEmpty { blocks.append(.paragraph(line)); line = [] }
         }
-        /// 遮住的公式、网址或 `<br>`。
+        /// 遮住的公式、网址、小标或 `<br>`。
         func add(_ source: String, isOpen: Bool) {
             switch source.prefix(2) {
             case "$$", "\\[":
                 end()
                 blocks.append(.math(source.dropFirst(2).dropLast(isOpen ? 0 : 2).trimmingCharacters(in: .whitespacesAndNewlines), closed: !isOpen))
             case "<b", "<B": line.append(.lineBreak)
+            case "[^": line.append(.cite(String(source.dropFirst(2).dropLast())))
             case "\\(": line.append(.math(source.dropFirst(2).dropLast(2).trimmingCharacters(in: .whitespacesAndNewlines)))
             case let head where head.first == "$": line.append(.math(String(source.dropFirst().dropLast())))
             default:

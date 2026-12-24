@@ -240,16 +240,18 @@ public struct EditorialMarkdownView: View {
     public let markdown: String
     public var finished: Bool
     public var compact: Bool
+    public var cites: Set<String>
 
     @Environment(\.shionLanguage) private var environmentLanguage
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
-    public init(_ markdown: String, finished: Bool = true, compact: Bool = false) {
+    public init(_ markdown: String, finished: Bool = true, compact: Bool = false, cites: Set<String> = []) {
         self.markdown = markdown
         self.finished = finished
         self.compact = compact
+        self.cites = cites
     }
 
     private var activeLanguage: ShionLanguage {
@@ -269,7 +271,7 @@ public struct EditorialMarkdownView: View {
     public var body: some View {
         let lang = activeLanguage
         let p = palette
-        let blocks = Prose.parse(markdown, finished: finished)
+        let blocks = Prose.parse(markdown, finished: finished, cites: cites)
 
         EditorialBlockStackView(
             blocks: blocks,
@@ -560,17 +562,19 @@ private struct EditorialTableBlockView: View {
 
     var body: some View {
         if !table.columns.isEmpty {
+            // Try wrapping cells inside the available width first; fall back to horizontal scrolling
+            // only when shrinking every column to minColumnWidth still cannot fit.
             ViewThatFits(in: .horizontal) {
-                tableCard
+                tableCard(shrinks: true)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    tableCard
+                    tableCard(shrinks: false)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var tableCard: some View {
+    private func tableCard(shrinks: Bool) -> some View {
         let colCount = table.columns.count
         let rowCount = 1 + table.rows.count
         let hDividerCount = max(0, rowCount - 1)
@@ -581,7 +585,8 @@ private struct EditorialTableBlockView: View {
             columns: table.columns,
             rowCount: rowCount,
             minColumnWidth: compact ? 56 : 68,
-            maxColumnIdealWidth: compact ? 210 : 280
+            maxColumnIdealWidth: compact ? 210 : 280,
+            shrinks: shrinks
         ) {
             Rectangle()
                 .fill(palette.codeBlock)
@@ -663,6 +668,9 @@ private struct EditorialTableGridLayout: SwiftUI.Layout {
     let rowCount: Int
     let minColumnWidth: CGFloat
     let maxColumnIdealWidth: CGFloat
+    /// When `true`, reports the minimum viable table width to `ViewThatFits(in: .horizontal)` (`proposal.width == nil`)
+    /// so tables wrap cells instead of immediately scrolling horizontally whenever `available >= minTotal`.
+    let shrinks: Bool
 
     private var colCount: Int { columns.count }
     private var hDividerCount: Int { max(0, rowCount - 1) }
@@ -707,6 +715,12 @@ private struct EditorialTableGridLayout: SwiftUI.Layout {
                         let extra = max(0, colWidths[c] - minColumnWidth)
                         colWidths[c] = floor(minColumnWidth + extra * shrinkRatio)
                     }
+                    if let last = colWidths.indices.last {
+                        let rest = budget - colWidths.reduce(0, +)
+                        if rest > 0, rest <= CGFloat(colCount) {
+                            colWidths[last] += rest
+                        }
+                    }
                 }
             }
         }
@@ -744,7 +758,12 @@ private struct EditorialTableGridLayout: SwiftUI.Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        measure(proposal: proposal, subviews: subviews)?.totalSize ?? .zero
+        let size = measure(proposal: proposal, subviews: subviews)?.totalSize ?? .zero
+        guard shrinks, proposal.width == nil else { return size }
+        return CGSize(
+            width: min(size.width, CGFloat(colCount) * minColumnWidth + CGFloat(vDividerCount)),
+            height: size.height
+        )
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -838,14 +857,28 @@ private struct EditorialDisplayMathBlockView: View {
     var body: some View {
         if closed {
             let trimmed = tex.trimmingCharacters(in: .whitespacesAndNewlines)
-            let normalized = EditorialMathSupport.normalizeTeX(tex)
+            // SwiftUIMath 0.1.0 re-typesets with constrained width on fractional width mismatches, which hits a
+            // Typesetter bug that drops subscripts/superscripts on accented atoms (\hat{y}_i). Wrapping in `gather`
+            // places the equation in an unconstrained cell; expressions with bare `&` fall back to `plain`.
+            let plain = EditorialMathSupport.normalizeTeX(tex)
+            let gathered = "\\begin{gather}\(plain)\\end{gather}"
             let font = SwiftUIMath.Math.Font(name: .latinModern, size: mathFontSize)
-            let bounds = SwiftUIMath.Math.typographicBounds(
-                for: normalized,
+            let gatheredBounds = SwiftUIMath.Math.typographicBounds(
+                for: gathered,
                 fitting: .unspecified,
                 font: font,
                 style: .display
             )
+            let useGathered = EditorialMathSupport.isValidBounds(gatheredBounds)
+            let normalized = useGathered ? gathered : plain
+            let bounds = useGathered
+                ? gatheredBounds
+                : SwiftUIMath.Math.typographicBounds(
+                    for: plain,
+                    fitting: .unspecified,
+                    font: font,
+                    style: .display
+                )
 
             if !trimmed.isEmpty, EditorialMathSupport.isValidBounds(bounds) {
                 let mathView = SwiftUIMath.Math(normalized)
@@ -919,7 +952,9 @@ private enum EditorialInlineMathCache {
         inkHex: UInt32,
         scale: CGFloat
     ) -> Entry? {
-        let effectiveScale = max(scale, 1.0)
+        // Always rasterize inline math at >= 2x so 1x non-Retina displays never hit whole-point width rounding
+        // mismatches that trigger SwiftUIMath's constrained-width accent/subscript bug.
+        let effectiveScale = max(scale, 2.0)
         let sizeKey = Int((font.size * 100).rounded())
         let scaleKey = Int((effectiveScale * 100).rounded())
         let key = "\(normalizedTeX)|\(sizeKey)|\(scaleKey)|\(String(inkHex, radix: 16))" as NSString
@@ -1081,6 +1116,17 @@ private struct EditorialInlineTextView: View {
                     } else if !tex.isEmpty {
                         currentAttributed.append(styledRun(tex, style: style, isCode: true))
                     }
+
+                case .cite(let mark):
+                    guard !mark.isEmpty else { continue }
+                    currentAttributed.append(
+                        styledRun(
+                            "[^\(mark)]",
+                            style: style,
+                            isCode: false,
+                            foregroundOverride: palette.inkMuted
+                        )
+                    )
                 }
             }
         }
@@ -1202,6 +1248,8 @@ private struct EditorialInlineTextView: View {
             switch inline {
             case .text(let s), .code(let s), .math(let s):
                 result += s
+            case .cite(let mark):
+                result += "[^\(mark)]"
             case .lineBreak:
                 result += " "
             case .strong(let inner),
