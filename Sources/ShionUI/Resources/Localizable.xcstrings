@@ -2669,6 +2669,29 @@
         }
       }
     },
+    "problem.page_changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} switched pages while Shion was reading. Try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み取り中に {app} のページが切り替わりました。もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刚才 {app} 换了一页，再点一次。"
+          }
+        }
+      }
+    },
     "problem.page_missing": {
       "extractionState": "manual",
       "localizations": {

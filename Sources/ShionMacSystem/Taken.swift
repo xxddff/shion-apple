@@ -51,6 +51,7 @@ public struct TakeError: Error, Equatable, Sendable {
         case browserDenied = "browser_denied"           // 用户没让 Shion 问 `app`
         case browserSilent = "browser_silent"           // `app` 没回话，`error` 同上
         case pageMissing = "page_missing"               // `app` 开着，但没有打开网页
+        case pageChanged = "page_changed"               // 正在读的时候，`app` 换了一页
         case clipboardEmpty = "clipboard_empty"         // 剪贴板里没有能带的
     }
     public let problem: Problem

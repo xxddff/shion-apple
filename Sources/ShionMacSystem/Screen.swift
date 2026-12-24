@@ -18,9 +18,12 @@ enum Screen {
         let frames = Frames(), stream = SCStream(filter: filter, configuration: settings, delegate: frames)
         try stream.addStreamOutput(frames, type: .screen, sampleHandlerQueue: nil)
         try await stream.startCapture()
-        let first = try await frames.pictures.stream.first { _ in true }
-        try? await stream.stopCapture()
-        guard let first else { throw CancellationError() }
+        // 窗口刚好关了、缩起来了，就不会再来画面，等 5 秒算没拍成
+        let late = Task { try await Task.sleep(for: .seconds(5)); frames.pictures.continuation.finish(throwing: CancellationError()) }
+        let first: Result<Data?, any Error>
+        do { first = .success(try await frames.pictures.stream.first { _ in true }) } catch { first = .failure(error) }
+        late.cancel(); try? await stream.stopCapture()
+        guard let first = try first.get() else { throw CancellationError() }
         let window = filter.includedWindows.first
         return Taken(content: .image(first), app: window?.owningApplication?.applicationName, title: window?.title)
     }
@@ -28,6 +31,8 @@ enum Screen {
 
 /// 系统的选取器，由控制中心画出来，只让选一个窗口。
 @MainActor final class WindowPicker: NSObject, SCContentSharingPickerObserver {
+    /// 选取器全 App 只有一个，选好了谁都会收到。所以又开一次，前一次就算取消。
+    private static var current: WindowPicker?
     private var done: CheckedContinuation<Taken?, any Error>?
 
     func pick() async throws -> Taken? {
@@ -36,10 +41,14 @@ enum Screen {
         rules.allowedPickerModes = .singleWindow
         rules.excludedBundleIDs = [Bundle.main.bundleIdentifier].compactMap(\.self)     // 不然速问自己也在候选里
         picker.defaultConfiguration = rules
+        Self.current?.giveUp(); Self.current = self
         picker.add(self); picker.isActive = true                                        // 不打开的话，叫了也不出来
-        defer { picker.remove(self); picker.isActive = false }
-        return try await withCheckedThrowingContinuation { done = $0; picker.present(using: .window) }
+        defer { picker.remove(self); if Self.current === self { Self.current = nil; picker.isActive = false } }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { done = $0; picker.present(using: .window) }
+        } onCancel: { Task { @MainActor in giveUp() } }
     }
+    private func giveUp() { done?.resume(returning: nil); done = nil }
 
     nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
         nonisolated(unsafe) let filter = filter                                         // 系统交过来以后只有这里用

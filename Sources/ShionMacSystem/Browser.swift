@@ -32,12 +32,24 @@ enum Browser {
     enum Question: Equatable { case address, title, text, run(String) }
 
     static func read(app: String, _ dialect: Dialect, ask: (Question) throws(TakeError) -> String) throws(TakeError) -> Taken {
-        guard let address = URL(string: try ask(.address)), ["http", "https", "file"].contains(address.scheme) else { throw TakeError(.pageMissing, ["app": app]) }
-        var page = Taken(content: .address, app: app, title: try ask(.title), address: address)
-        // 用户在浏览器里打开过“允许 Apple 事件中的 JavaScript”才跑得了，默认是关的
-        if let selected = try? ask(.run("String(getSelection()).trim()")), !selected.isEmpty { page.content = .selection(selected) }
-        else if let text = try? ask(dialect == .safari ? .text : .run("document.body.innerText")), !text.isEmpty { page.content = .page(text) }
-        return page
+        // 是一样样问的，中间用户可能切了标签：问完再看一眼还是不是那一页，不是就从头问，不能拿甲的网址配乙的正文
+        for _ in 0..<2 {
+            let now = try ask(.address)
+            guard let address = URL(string: now), ["http", "https", "file"].contains(address.scheme) else { throw TakeError(.pageMissing, ["app": app]) }
+            var page = Taken(content: .address, app: app, title: try ask(.title), address: shareable(address))
+            // 用户在浏览器里打开过“允许 Apple 事件中的 JavaScript”才跑得了，默认是关的
+            if let selected = try? ask(.run("String(getSelection()).trim()")), !selected.isEmpty { page.content = .selection(selected) }
+            else if let text = try? ask(dialect == .safari ? .text : .run("document.body.innerText")), !text.isEmpty { page.content = .page(text) }
+            if try ask(.address) == now { return page }
+        }
+        throw TakeError(.pageChanged, ["app": app])
+    }
+
+    /// 写进提问的网址：不带用户名和口令。打开的是本机的文件就不写，路径里有用户的名字。
+    static func shareable(_ address: URL) -> URL? {
+        guard address.scheme != "file", var parts = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return nil }
+        parts.user = nil; parts.password = nil
+        return parts.url
     }
 }
 

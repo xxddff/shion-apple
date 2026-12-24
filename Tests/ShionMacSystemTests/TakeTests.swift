@@ -80,6 +80,31 @@ import Testing
         #expect(throws: TakeError(.pageMissing, ["app": "浏览器"])) { try read(.safari, [(.address, address), (.title, "起始页"), (.text, "")]) }
     }
 
+    /// 读到一半用户切了标签：不能拿甲的网址配乙的正文。切完停下来的，重读一遍就好；一直在换的说出来。
+    @Test func switchingTabsHalfway() throws {
+        func read(switchingAt turns: [Int]) throws -> Taken {
+            var asked = 0, tab = 0
+            return try Browser.read(app: "浏览器", .safari) { question throws(TakeError) in
+                asked += 1; if turns.contains(asked) { tab += 1 }
+                switch question {
+                case .address: return "https://example.org/\(tab)"
+                case .title: return "第 \(tab) 页"
+                case .text: return "第 \(tab) 页的正文"
+                case .run: return ""
+                }
+            }
+        }
+        for turn in 2...5 { #expect(try read(switchingAt: [turn]) == Taken(content: .page("第 1 页的正文"), app: "浏览器", title: "第 1 页", address: URL(string: "https://example.org/1"))) }
+        #expect(throws: TakeError(.pageChanged, ["app": "浏览器"])) { try read(switchingAt: [3, 8]) }
+    }
+
+    /// 用户名、口令和本机的路径不写进提问。
+    @Test func addressesSafeToShare() throws {
+        #expect(try read(.chromium, [(.address, "https://yamada:secret@example.org:8443/a?b=1#c"), (.title, "")]).address?.absoluteString == "https://example.org:8443/a?b=1#c")
+        let local = try read(.safari, [(.address, "file:///Users/yamada/%E8%AE%B2%E4%B9%89.html"), (.title, "讲义"), (.text, "全文")])
+        #expect(local.address == nil && local.data == Data("讲义\n\n全文".utf8))
+    }
+
     /// 不肯答网址的原因要原样交出去，不能当成空白页。
     @Test func aRefusalIsPassedOn() {
         #expect(throws: TakeError(.browserSilent)) { try read(.safari, [(.title, "山田の来信")]) }
