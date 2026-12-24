@@ -573,19 +573,87 @@ final class NativeWindowTests: XCTestCase {
         return visibleInSplit.isNull || visibleInSplit.width <= 2.0
     }
 
+    private struct SidebarGeometrySample: Equatable {
+        let isCollapsed: Bool
+        let isSubviewCollapsed: Bool
+        let isHidden: Bool
+        let frameMinXHalfPt: Int
+        let frameWidthHalfPt: Int
+        let visibleWidthHalfPt: Int
+    }
+
+    private func sampleSidebarGeometry(splitView: NSSplitView, sidebarColumn: NSView) -> SidebarGeometrySample {
+        let visible = splitView.bounds.intersection(sidebarColumn.frame)
+        let visibleWidthHalfPt = visible.isNull ? 0 : Int((visible.width * 2.0).rounded())
+        return SidebarGeometrySample(
+            isCollapsed: isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn),
+            isSubviewCollapsed: splitView.isSubviewCollapsed(sidebarColumn),
+            isHidden: sidebarColumn.isHiddenOrHasHiddenAncestor,
+            frameMinXHalfPt: Int((sidebarColumn.frame.minX * 2.0).rounded()),
+            frameWidthHalfPt: Int((sidebarColumn.frame.width * 2.0).rounded()),
+            visibleWidthHalfPt: visibleWidthHalfPt
+        )
+    }
+
+    /// Waits until the sidebar reaches `expectedCollapsed` AND its physical subview frame/visibility remains
+    /// completely unchanged for `quietDuration` continuous seconds so in-flight AppKit/SwiftUI split-view
+    /// animations and completion callbacks have fully settled before issuing the next toggle.
+    private func waitForStableSidebarState(
+        splitView: NSSplitView,
+        sidebarColumn: NSView,
+        expectedCollapsed: Bool,
+        minimumExpandedVisibleWidth: CGFloat = 200.0,
+        quietDuration: TimeInterval = 0.55,
+        timeout: TimeInterval = 4.5,
+        description: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        var stableSample: SidebarGeometrySample?
+        var stableSince: Date?
+
+        while Date() < deadline {
+            let current = sampleSidebarGeometry(splitView: splitView, sidebarColumn: sidebarColumn)
+            let visible = splitView.bounds.intersection(sidebarColumn.frame)
+            let widthSatisfied = expectedCollapsed
+                || (!visible.isNull && visible.width >= minimumExpandedVisibleWidth)
+            if current.isCollapsed == expectedCollapsed && widthSatisfied {
+                if current == stableSample, let since = stableSince {
+                    if Date().timeIntervalSince(since) >= quietDuration {
+                        return
+                    }
+                } else {
+                    stableSample = current
+                    stableSince = Date()
+                }
+            } else {
+                stableSample = nil
+                stableSince = nil
+            }
+            try await WindowPicture.settle(0.04)
+        }
+        XCTFail("Timed out waiting for stable sidebar state: \(description)", file: file, line: line)
+    }
+
     /// Triggers the window toolbar / split-view sidebar toggle control (`toggleSidebar:`).
     private func triggerSidebarToggle(window: NSWindow, splitView: NSSplitView) -> Bool {
         let toggleSel = #selector(NSSplitViewController.toggleSidebar(_:))
         let searchRoot = window.contentView?.superview ?? window.contentView
+        let sidebarSubview = splitView.subviews.first
+        let detailSubview = splitView.subviews.count > 1 ? splitView.subviews.last : nil
 
-        // Ensure firstResponder lies inside splitView so nil-targeted toggleSidebar: reaches NSSplitViewController
-        // even right after a modal sheet closes (which leaves firstResponder in the titlebar/window frame).
+        // Ensure firstResponder lies in the non-collapsed detail side of splitView so nil-targeted toggleSidebar:
+        // always reaches NSSplitViewController even after a modal sheet closes or the sidebar column collapses.
         let currentResponderView = window.firstResponder as? NSView
+        let responderInSidebar = sidebarSubview.map { currentResponderView === $0 || currentResponderView?.isDescendant(of: $0) == true } ?? false
         if currentResponderView == nil
+            || currentResponderView?.isHiddenOrHasHiddenAncestor == true
+            || responderInSidebar
             || !(currentResponderView === splitView || currentResponderView?.isDescendant(of: splitView) == true) {
-            if let editor = firstEditor(in: splitView) {
+            if let detailSubview, let editor = firstEditor(in: detailSubview) {
                 window.makeFirstResponder(editor)
-            } else if let detailSubview = splitView.subviews.last {
+            } else if let detailSubview {
                 window.makeFirstResponder(detailSubview)
             } else {
                 window.makeFirstResponder(splitView)
@@ -1091,12 +1159,13 @@ final class NativeWindowTests: XCTestCase {
             triggerSidebarToggle(window: window, splitView: splitView),
             "Failed to trigger sidebar collapse toggle"
         )
-        try await waitUntil(timeout: 2.5, description: "NSSplitView sidebar column collapse") {
-            self.isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn)
-        }
-        // Let AppKit's sidebar collapse NSAnimationContext and SwiftUI's NavigationSplitView binding settle completely
-        // before issuing the expand toggle; toggling mid-collapse animation is dropped or reverted on completion.
-        try await WindowPicture.settle(0.65)
+        try await waitForStableSidebarState(
+            splitView: splitView,
+            sidebarColumn: sidebarColumn,
+            expectedCollapsed: true,
+            quietDuration: 0.55,
+            description: "NSSplitView sidebar column collapse settled"
+        )
         XCTAssertTrue(
             isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn),
             "Sidebar column must collapse after toggleSidebar:"
@@ -1109,13 +1178,14 @@ final class NativeWindowTests: XCTestCase {
             triggerSidebarToggle(window: window, splitView: splitView),
             "Failed to trigger sidebar expand toggle"
         )
-        try await waitUntil(timeout: 3.0, description: "NSSplitView sidebar column expand") {
-            let visibleIntersection = splitView.bounds.intersection(sidebarColumn.frame)
-            return !self.isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn)
-                && !visibleIntersection.isNull
-                && visibleIntersection.width >= 200.0
-        }
-        try await WindowPicture.settle(0.35)
+        try await waitForStableSidebarState(
+            splitView: splitView,
+            sidebarColumn: sidebarColumn,
+            expectedCollapsed: false,
+            minimumExpandedVisibleWidth: 200.0,
+            quietDuration: 0.45,
+            description: "NSSplitView sidebar column expand settled"
+        )
         XCTAssertFalse(
             isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn),
             "Sidebar column must expand back after second toggleSidebar:"
