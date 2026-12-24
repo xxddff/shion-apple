@@ -16,6 +16,8 @@ public typealias TranscriptSegment = ShionProtocol.TranscriptSegment
 /// 转写到哪一步。`failed` 才有 `problem`。
 public typealias TranscriptStatus = ShionProtocol.TranscriptStatus
 public typealias TranscriptState = ShionProtocol.TranscriptState
+/// 本机存 JSON 也用协议那一套：时间留到毫秒，读的时候整秒的也认。
+public typealias Wire = ShionProtocol.Wire
 
 /// 一句提问或一段回答走到哪一步。
 public enum Phase: Equatable, Sendable {

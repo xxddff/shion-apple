@@ -326,6 +326,33 @@ private struct Device {
         #expect(one.info == RecordingInfo(startedAt: one.started, sources: [.microphone, .computer], sleeps: [RecordingSleep(atMs: 60_000, ms: 602_250), RecordingSleep(atMs: 90_000, ms: 1)]))
     }
 
+    /// 一点声音也没写进去的才收走，拿不准的都留着。
+    @Test func onlyBareOnesAreCleared() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        func box(_ name: String, _ body: Int = 0, long: Bool = false, size: Int? = nil) -> Data {
+            let real = size ?? body + (long ? 16 : 8)
+            func bytes(_ n: Int, _ count: Int) -> [UInt8] { (0..<count).reversed().map { UInt8(n >> ($0 * 8) & 255) } }
+            return Data(bytes(long ? 1 : real, 4) + Array(name.utf8) + (long ? bytes(real, 8) : []) + [UInt8](repeating: 7, count: body))
+        }
+        func isBare(_ parts: Data...) throws -> Bool { let file = folder.appending(path: UUID().uuidString); try parts.reduce(Data(), +).write(to: file); return Recording.isBare(file) }
+        #expect(try isBare() && isBare(box("ftyp", 20), box("free", 0)) && isBare(box("ftyp", 20), box("wide"), box("mdat")) && isBare(box("ftyp", 20), box("moov", 600)) && isBare(box("ftyp", 20), box("mdat", long: true)))
+        #expect(try !isBare(box("ftyp", 20), box("mdat", 100)) && !isBare(box("ftyp", 20), box("moov", 600), box("moof", 90), box("mdat", 100)) && !isBare(box("ftyp", 20), box("mdat", 100, long: true)))
+        #expect(try !isBare(box("ftyp", 20), box("mdat", 50, size: 0)), "写着一直到末尾的，里面有东西")
+        #expect(try !isBare(Data("不是声音".utf8)) && !isBare(box("ftyp", 20), Data([0, 0, 0])), "看不懂的、只剩半截的")
+        #expect(!Recording.isBare(folder.appending(path: "没有这个文件")))
+    }
+
+    /// 几点开始的留到毫秒：马上发和重开以后再发，说的是同一刻。以前存的只有整秒，也认得。
+    @Test func whenItStartedSurvivesReopening() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let one = Recording(id: "one", started: Date(timeIntervalSince1970: 1_800_000_000.873), sources: [.computer], sleeps: [.init(at: 1.5, seconds: 60)])
+        try one.save(in: folder); for id in ["one", "old"] { try Data().write(to: folder.appending(path: id + ".m4a")) }
+        try Data(#"{"id":"old","started":"2027-01-15T08:00:00Z","sources":["microphone"],"sleeps":[]}"#.utf8).write(to: folder.appending(path: "old.json"))
+        let all = Recording.all(in: folder)
+        #expect(all.map(\.id) == ["old", "one"] && all[0].started == Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(try Wire.encode(all[1].info) == Wire.encode(one.info))
+    }
+
     /// 一时读不出多长，不能就记成 0 秒，不然以后再也找不回来。
     @Test func oneThatCannotBeReadNowIsTriedAgain() async throws {
         let tape = try await tape(.computer)
@@ -334,7 +361,7 @@ private struct Device {
         var left = await tape.finish(at: at(3))
         left.seconds = nil; try left.save(in: folder)
         let sound = left.sound(in: folder), away = folder.appending(path: "away"), recorder = await Recorder()
-        try FileManager.default.moveItem(at: sound, to: away); try Data(String(repeating: "不是声音", count: 1000).utf8).write(to: sound)
+        try FileManager.default.moveItem(at: sound, to: away); try Data("不是声音".utf8).write(to: sound)
         #expect(await recorder.unfinished(in: folder) == [left])
         try FileManager.default.removeItem(at: sound); try FileManager.default.moveItem(at: away, to: sound)
         let found = await recorder.unfinished(in: folder)
