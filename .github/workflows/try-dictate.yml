@@ -68,14 +68,18 @@ jobs:
         if: always()
         timeout-minutes: 10
         run: bash scripts/dictate/app.sh out shots quick
+      - name: 换语言换得快，三种语言各听到什么
+        if: always()
+        timeout-minutes: 4
+        run: bash scripts/dictate/pairs.sh out pairs
+      - name: 哪种用法会让系统的识别崩
+        if: always()
+        timeout-minutes: 20
+        run: bash scripts/dictate/storm.sh out shots 480 5 100125 200307 300011
       - name: 连着说十分钟
         if: always()
         timeout-minutes: 14
         run: bash scripts/dictate/soak.sh out shots 600
-      - name: 哪种用法会让系统的识别崩
-        if: always()
-        timeout-minutes: 28
-        run: bash scripts/dictate/storm.sh out shots 1080
       - uses: actions/upload-artifact@v6
         if: always()
         with:

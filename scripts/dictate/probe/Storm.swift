@@ -15,9 +15,9 @@ struct Dice: RandomNumberGenerator {
 }
 
 struct Storm {
-    /// 一句怎么收：`cut` 叫它定到停顿那里，后面的声音照样给着；`end` 声音给到那时为止，让它自己定到最后。
+    /// 一句怎么收：`cut` 叫它定到停顿那里，后面的声音照样给着，直到它完了；`end` 声音给到那时为止，让它自己定到最后。
     enum Ending: String { case cut, end }
-    struct Round { let seed: UInt64, name: String, next: String, locales: [String], ending: Ending, base: Double, cut: Double, stopAt: Double, sound: [Int16] }
+    struct Round { let seed: UInt64, name: String, next: String; var locales: [String]; let ending: Ending, base: Double, cut: Double, stopAt: Double, sound: [Int16] }
     let sounds: [String: [Int16]], names: [String]
 
     init(folder: URL) throws {
@@ -54,19 +54,21 @@ struct Storm {
         let analyzer = SpeechAnalyzer(modules: modules, options: .init(priority: .userInitiated, modelRetention: .lingering))
         let (inputs, feed) = AsyncStream.makeStream(of: AnalyzerInput.self)
         try await analyzer.start(inputSequence: inputs)
-        let feeder = Task {
+        var sound = round.sound
+        if ending == .cut { while sound.count < round.sound.count + 90 * 16000 { sound += sounds[round.next] ?? sounds[round.name]!; sound += Array(repeating: 0, count: 16000) } }
+        let feeder = Task { [sound] in
             var due = ContinuousClock.now, asked = false
-            for at in stride(from: 0, to: round.sound.count, by: 1600) {
+            for at in stride(from: 0, to: sound.count, by: 1600) {
                 if Double(at) / 16000 >= round.stopAt, !asked {
                     asked = true
                     if ending == .end { break }
                     Task { try? await analyzer.finalizeAndFinish(through: CMTime(seconds: round.base + round.cut, preferredTimescale: 48000)) }
                 }
-                let piece = round.sound[at..<min(at + 1600, round.sound.count)]
+                let piece = sound[at..<min(at + 1600, sound.count)]
                 let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(piece.count))!
                 buffer.frameLength = AVAudioFrameCount(piece.count)
                 for (i, value) in piece.enumerated() { buffer.int16ChannelData![0][i] = value }
-                feed.yield(AnalyzerInput(buffer: buffer, bufferStartTime: CMTime(value: Int64((round.base * 16000).rounded()) + Int64(at), timescale: 16000)))
+                if case .terminated = feed.yield(AnalyzerInput(buffer: buffer, bufferStartTime: CMTime(value: Int64((round.base * 16000).rounded()) + Int64(at), timescale: 16000))) { break }
                 due += .seconds(0.1 / pace)
                 try? await Task.sleep(until: due)
             }
@@ -87,23 +89,28 @@ struct Storm {
         }
     }
 
-    /// 从 `seed` 起一句句往后，直到时间到。
+    /// 从 `seed` 起一句句往后，三种语言一起听，直到时间到。
     static func storm(_ folder: URL, from seed: UInt64, seconds: Double, pace: Double) async throws {
         let storm = try Storm(folder: folder), end = ContinuousClock.now + .seconds(seconds)
+        let ending = ProcessInfo.processInfo.environment["ENDING"].flatMap(Ending.init)
         var seed = seed
-        while ContinuousClock.now < end { try await storm.one(storm.round(seed), pace: pace); seed += 1 }
+        while ContinuousClock.now < end {
+            var round = storm.round(seed); seed += 1
+            round.locales = ["zh_CN", "ja_JP", "en_US"]
+            try await storm.one(round, ending: ending, pace: pace)
+        }
     }
 
-    /// 同一句按两种断法各来几遍，看崩不崩是不是由这一句定的。
-    static func again(_ folder: URL, _ seed: UInt64, times: Int, pace: Double) async throws {
-        let storm = try Storm(folder: folder), round = storm.round(seed)
-        for _ in 0..<times { for ending in [Ending.end, .cut] { try await storm.one(round, ending: ending, pace: pace) } }
+    /// 指定的一句，按指定的断法来一遍。
+    static func again(_ folder: URL, _ seed: UInt64, _ ending: String, pace: Double) async throws {
+        let storm = try Storm(folder: folder)
+        try await storm.one(storm.round(seed), ending: Ending(rawValue: ending)!, pace: pace)
     }
 
     private func one(_ round: Round, ending: Ending? = nil, pace: Double) async throws {
         let ending = ending ?? round.ending, start = ContinuousClock.now
         say("开始", round.seed, ending.rawValue, round.locales.count == 1 ? round.locales[0] : "三种", round.name, round.next, show(round.base), show(round.cut), show(round.stopAt))
-        let watch = Task { try await Task.sleep(for: .seconds(60)); say("卡住了", round.seed); exit(4) }
+        let watch = Task { try await Task.sleep(for: .seconds(25)); say("卡住了", round.seed); exit(4) }
         defer { watch.cancel() }
         do {
             let texts = try await run(round, ending: ending, pace: pace)

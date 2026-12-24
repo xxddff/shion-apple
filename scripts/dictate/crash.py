@@ -1,5 +1,6 @@
 # 试验用的程序崩过的话，把崩在哪里打出来，原样的报告也留一份。用法：python3 crash.py <放哪里>
 import collections, glob, json, os, shutil, sys
+os.makedirs(sys.argv[1], exist_ok=True)
 where = collections.Counter()
 for path in sorted(p for name in ("Hear", "probe") for p in glob.glob(os.path.expanduser(f"~/Library/Logs/DiagnosticReports/{name}*.ips"))):
     shutil.copy(path, sys.argv[1])

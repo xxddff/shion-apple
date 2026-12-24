@@ -45,6 +45,8 @@ turns() { sleep 4; say -v Tingting "明天下午三点和田中开会。 [[slnc 
 echo "== 三种语言轮着说，不告诉它是哪种"
 for i in 1; do turns & load 12 & run Hear "turns$i" --mic 42 --in $three --quiet; wait %% 2>/dev/null; sleep 3; done
 echo "== 真人的，中日英各一句，再一句夹英文的"; ( sleep 3; afplay sound/human-all.wav ) & run Hear human-all --mic 36 --in $three --quiet
+echo "== 听到一半，系统那边干活的进程没了"; speak 4 & ( sleep 8; sudo pkill -9 -x localspeechrecognition ) & run Hear killed --mic 14 --in $three --quiet
+echo "== 给用户试的那个对照"; speak 5 & run Hear compare --compare $three --seconds 18
 [ "${3:-}" = quick ] && exit 0
 echo "== 真人的，夹着英文，十五段"; ( sleep 3; afplay sound/human-mix.wav ) & run Hear human-mix --mic 112 --in $three --quiet
 echo "== 短句，两秒半一句"; ( sleep 3; afplay sound/short.wav ) & run Hear short --mic 58 --in $three --quiet

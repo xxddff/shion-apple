@@ -2,7 +2,7 @@
 # 把编好的 probe 和三种签法的小 App 打成一包。用法：pack.sh <编好的在哪> <放哪里>
 set -euo pipefail
 bin=$1 out=$2; here=$(cd "$(dirname "$0")" && pwd); stage=$(mktemp -d)
-mkdir -p "$out"; cp "$bin/probe" "$stage/"
+mkdir -p "$out"; cp "$bin/probe" "$here"/{try.sh,storm.sh,storm.py,crash.py,short.tsv,sentences.tsv} "$stage/"
 make() {                                                            # make <名字> <包名后缀> [codesign 的参数…]
   local app="$stage/$1.app" id=$2; shift 2
   mkdir -p "$app/Contents/MacOS"; cp "$bin/Hear" "$app/Contents/MacOS/Hear"
@@ -24,4 +24,4 @@ PLIST
 make Hear hear                                                      # 平常的临时签名；Info.plist 里只写麦克风，没写语音识别
 make Hard hard --options runtime                                    # 开了强化运行时，没给麦克风的 entitlement
 make HardMic hardmic --options runtime --entitlements "$here/mic.entitlements"
-tar -czf "$out/out.tgz" -C "$stage" probe Hear.app Hard.app HardMic.app
+tar -czf "$out/out.tgz" -C "$stage" .
