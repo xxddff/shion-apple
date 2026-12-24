@@ -1,0 +1,62 @@
+name: Try capture
+# 试验做完了，平时不触发，省得占 Mac 机器。要再跑，把 workflow_dispatch 换回 push: { branches: [claude/try-capture] }
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency:
+  group: try-capture
+  cancel-in-progress: true
+env:
+  OUT_ROOT: ${{ github.workspace }}/out
+# Mac 机器大家共用，能放在一台上的都放在一台上，按次序跑，一个失败不影响后面的。
+jobs:
+  new:
+    name: macOS 27：编译、测试，走一遍正式的接口
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 编译和单元测试
+        run: bash trial/build.sh "$OUT_ROOT/built"
+      - name: 正式的接口
+        if: always()
+        run: OUT="$OUT_ROOT/lib" bash trial/lib.sh "$OUT_ROOT/built/lib.tgz"
+      - name: 系统自己的中文和日文怎么说
+        if: always()
+        run: python3 trial/wording.py
+      - name: 真的 App 里的服务
+        if: always()
+        run: OUT="$OUT_ROOT/app" bash trial/app.sh
+      - name: 把错误放回去，看测试拦不拦得住
+        if: always()
+        run: python3 trial/mutate.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: macos-27
+          path: out
+          retention-days: 7
+          compression-level: 0
+
+  # macOS 26 的机器更少，只留 27 上看不了的这一题。shots.sh、lib.sh 在 26.7.3 上也跑过，见运行 51498809310
+  old:
+    name: macOS 26：剪贴板的预览开关
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 剪贴板
+        run: OUT="$OUT_ROOT/clipboard" bash trial/clipboard.sh
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: macos-26
+          path: out
+          retention-days: 7
+          compression-level: 0
