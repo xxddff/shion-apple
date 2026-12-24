@@ -35,16 +35,21 @@ import Testing
         #expect(html("![图](https://example.com/a.png?q=\"1\"&b=2)![](https://example.com/b.png)[信](mailto:yamada@example.com)") == """
         <p><a href="https://example.com/a.png?q=%221%22&amp;b=2">图</a><a href="https://example.com/b.png">https://example.com/b.png</a><a href="mailto:yamada@example.com">信</a></p>
         """)
-        #expect(html("[文件](file:///etc/hosts)[脚本](JavaScript:alert(1))[相对](README.md)![本机](/tmp/a.png)") == "<p>文件脚本相对本机</p>")
+        #expect(html("[文件](file:///etc/hosts)[脚本](JavaScript:alert(1))[相对](README.md)![本机](/tmp/a.png)[没有主机](https:/a)[空的](https://)") == "<p>文件脚本相对本机没有主机空的</p>")
+        // 链接里的图，点了去外面那个网址
+        #expect(html("[**![图](https://example.com/a.png)**](https://example.com/b)[![](https://example.com/a.png)](https://example.com/c)[![图](https://example.com/d.png)](README.md)") == """
+        <p><a href="https://example.com/b"><strong>图</strong></a><a href="https://example.com/c">https://example.com/c</a><a href="https://example.com/d.png">图</a></p>
+        """)
         #expect(Prose.address("HTTPS://example.com/東京")?.absoluteString == "HTTPS://example.com/%E6%9D%B1%E4%BA%AC")
     }
 
-    /// 随便什么写法，标签都成对。
+    /// 随便什么写法，标签都成对，链接里不再套链接。
     @Test func alwaysPaired() {
         for seed in 0..<3000 {
             let source = SoupTests.soup(seed), html = html(source)
             var open: [Substring] = []
             for tag in html.matches(of: /<(\/?)([a-z0-9]+)[^<>]*>/) where !["br", "hr"].contains(tag.2) {
+                if tag.2 == "a", tag.1.isEmpty, open.contains("a") { open.append("错"); break }
                 if tag.1.isEmpty { open.append(tag.2) } else if open.popLast() != tag.2 { open.append("错"); break }
             }
             guard open.isEmpty, html.replacing(/<[^<>]*>/, with: "").contains(/[<>"]/) == false else {

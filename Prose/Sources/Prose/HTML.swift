@@ -11,8 +11,9 @@ extension Prose {
 
     /// 能放心打开的网址，只有 http、https、mailto。本机文件、相对路径、别的 App 的协议都给空的。
     public static func address(_ url: String) -> URL? {
-        guard let url = URL(string: url), ["http", "https", "mailto"].contains(url.scheme?.lowercased()) else { return nil }
-        return url
+        guard let url = URL(string: url), let scheme = url.scheme?.lowercased() else { return nil }
+        // `https:/设置` 这种没有主机的，贴进网页里会变成那个网站自己的地址
+        return scheme == "mailto" || ["http", "https"].contains(scheme) && url.host()?.isEmpty == false ? url : nil
     }
 }
 
@@ -80,24 +81,25 @@ private struct HTML {
         return "<table border=\"1\" cellspacing=\"0\" cellpadding=\"6\">" + row(table.header, "th") + table.rows.map { row($0, "td") }.joined() + "</table>"
     }
 
-    private static func inlines(_ line: [Prose.Inline]) -> String {
+    /// inLink：已经在链接里了，里面的图和网址只留字。
+    private static func inlines(_ line: [Prose.Inline], inLink: Bool = false) -> String {
         line.map { inline in
             switch inline {
             case .text(let text): escape(text)
-            case .strong(let line): "<strong>\(inlines(line))</strong>"
-            case .emphasis(let line): "<em>\(inlines(line))</em>"
-            case .strikethrough(let line): "<s>\(inlines(line))</s>"
+            case .strong(let line): "<strong>\(inlines(line, inLink: inLink))</strong>"
+            case .emphasis(let line): "<em>\(inlines(line, inLink: inLink))</em>"
+            case .strikethrough(let line): "<s>\(inlines(line, inLink: inLink))</s>"
             case .code(let code): "<code>\(escape(code))</code>"
-            case .link(let line, let url, _), .image(let line, let url, _): link(inlines(line), url)
+            case .link(let line, let url, _), .image(let line, let url, _): link(line, inLink ? nil : url) ?? inlines(line, inLink: inLink)
             case .math(let tex): "$\(escape(tex))$"
             case .lineBreak: "<br>"
             }
         }.joined()
     }
 
-    private static func link(_ text: String, _ url: String?) -> String {
-        guard let url = url.flatMap(Prose.address) else { return text }
-        let address = escape(url.absoluteString)
+    private static func link(_ line: [Prose.Inline], _ url: String?) -> String? {
+        guard let url = url.flatMap(Prose.address) else { return nil }
+        let address = escape(url.absoluteString), text = inlines(line, inLink: true)
         return "<a href=\"\(address)\">\(text.isEmpty ? address : text)</a>"
     }
 
