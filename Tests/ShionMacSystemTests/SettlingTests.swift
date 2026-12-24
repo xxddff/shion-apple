@@ -98,6 +98,16 @@ import Testing
         #expect(settling.settle() == .settled("To the north", language: 2))
     }
 
+    /// 没什么把握，可听到字的只有这一种，或者都没把握：画出来过的不能悄悄没了，留最像的那种。
+    @Test(arguments: [0, 0.12, 0.19]) mutating func unsureWordsAreKept(sure: Double) {
+        #expect(settling.take(heard("把灯关一下", 0, 8, sure: sure, final: true), from: 0) == .pending("把灯关一下"))
+        #expect(settling.settle() == .settled("把灯关一下"))
+        #expect(settling.take(heard("好", 10, 11), from: 0) == .pending("，好"))
+        _ = settling.take(heard("好", 10, 14, sure: sure, final: true), from: 0)
+        _ = settling.take(heard("ほう", 10, 14, sure: sure / 2 - 0.1, final: true), from: 1)
+        #expect(settling.settle() == .settled("，好"))
+    }
+
     /// 断在真停下来的地方，不断在一个字中间的小缺口。
     @Test func cutsWhereItIsReallyQuiet() {
         #expect([80, 90, 0, 90, 80, 10, 5, 10, 70].quietest == 6)
