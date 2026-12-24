@@ -10,7 +10,7 @@ struct RealWindowApp: App {
     var body: some Scene {
         Window("给山田的回信", id: "workspace") {
             DemoRoot(bands: UserDefaults.standard.object(forKey: "bands") == nil || UserDefaults.standard.bool(forKey: "bands"),
-                     sidebarBar: UserDefaults.standard.bool(forKey: "sidebarBar"))
+                     rigidPage: UserDefaults.standard.bool(forKey: "rigidPage"))
                 .frame(minWidth: 780, minHeight: 540)
         }
         .defaultSize(width: 1080, height: 735)

@@ -19,23 +19,15 @@ private struct Bands: View {
     }
 }
 
-/// 真应用在侧栏列表底下也挂了一条 safeAreaBar，单独试它对列表有没有影响。
-private struct SidebarBar: ViewModifier {
-    let on: Bool
-    func body(content: Content) -> some View {
-        if on { content.safeAreaBar(edge: .bottom) { Text("未配对").padding(8) } } else { content }
-    }
-}
-
 public struct DemoRoot: View {
     @Environment(\.colorScheme) private var scheme
     @State private var selection: String? = "reply"
     @State private var draft = "先谢谢山田，再说改了哪几处。"
-    private let bands: Bool, sidebarBar: Bool
+    private let bands: Bool, rigidPage: Bool
 
-    public init(bands: Bool = true, sidebarBar: Bool = false) {
+    public init(bands: Bool = true, rigidPage: Bool = false) {
         self.bands = bands
-        self.sidebarBar = sidebarBar
+        self.rigidPage = rigidPage
     }
 
     public var body: some View {
@@ -53,9 +45,8 @@ public struct DemoRoot: View {
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 206, ideal: 228, max: 264)
-            .modifier(SidebarBar(on: sidebarBar))
         } detail: {
-            letter
+            page
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
                         Button("新讨论", systemImage: "square.and.pencil") {}
@@ -63,6 +54,20 @@ public struct DemoRoot: View {
                 }
         }
         .tint(Paper.accent)
+    }
+
+    @ViewBuilder private var page: some View {
+        if rigidPage { rigid } else { letter }
+    }
+
+    /// 照着真应用的空白页：不能滚动，两句话都硬要按内容给高度。单独试它会不会把侧栏顶出窗口。
+    private var rigid: some View {
+        VStack(spacing: 12) {
+            Text("今天想一起梳理什么？").font(.system(size: 30)).fixedSize(horizontal: false, vertical: true)
+            Text("把零散的线索、草稿或问题放在桌上，我们慢慢理清。").fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Paper.background(scheme))
     }
 
     private var letter: some View {

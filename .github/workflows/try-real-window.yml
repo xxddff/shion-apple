@@ -42,7 +42,8 @@ jobs:
               bash scripts/shoot.sh "$APP" "$OUT/plain-$look-$round" $look -AppleLanguages '(zh-Hans)' -panel YES
             done
           done
-          bash scripts/shoot.sh "$APP" "$OUT/sidebar-bar-light" light -AppleLanguages '(zh-Hans)' -sidebarBar YES
+          BEFORE="osascript -l JavaScript scripts/tree.js RealWindow > '$OUT/rigid-page-tree.txt'" \
+            bash scripts/shoot.sh "$APP" "$OUT/rigid-page-light" light -AppleLanguages '(zh-Hans)' -rigidPage YES
       - name: 在测试进程里截
         run: swift test --skip-build
       - uses: actions/upload-artifact@v6
@@ -63,11 +64,11 @@ jobs:
         include:
           - name: reborn
             ref: 7c4acd044aa9a146c618784fbb072192a9a34e75
-            variants: asis no-bar bar-before-width inset no-width paper-stays no-visibility selection plain-rows no-group bare asis-again
+            variants: asis loose-heading loose-subtitle loose-both min-height detail-min-height turn asis-again
             arguments: ''
           - name: m1
             ref: 0431895877e367f0fc5ee2de76710915a5ce9c42
-            variants: asis no-bar bar-before-width inset paper-stays no-visibility
+            variants: asis min-height loose-both asis-again
             arguments: -- --shion-sample protocol/fixtures/02-reconnect.jsonl
     env:
       OUT: ${{ github.workspace }}/out
