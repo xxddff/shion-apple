@@ -504,6 +504,57 @@ public struct RecordingControlPopoverView: View {
     }
 }
 
+// MARK: - Small Pieces That Change While Recording
+
+/// 录了多久。只有它一秒重算一次。
+private struct RecordingClock: View {
+    let recorder: Recorder
+    var body: some View {
+        Text(ShionRecordingCoordinator.formatElapsedSeconds(recorder.seconds)).lineLimit(1).fixedSize()
+    }
+}
+
+/// 现在有多响。一秒变十次，大小固定，只有它自己重画。
+private struct RecordingLevel: View {
+    let recorder: Recorder
+    let source: Recorder.Source
+    let color: Color
+    var body: some View {
+        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+            .fill(color.opacity(0.30 + 0.70 * min(1, max(0, recorder.levels[source] ?? 0))))
+            .frame(width: 14, height: 4)
+            .accessibilityHidden(true)
+    }
+}
+
+/// 菜单里“录音”那一项。正在录的时候每秒都在变，单独一块，别的菜单和窗口不用跟着重算。
+/// open：把主窗带到前面。空着的，正在录的时候点不了。
+public struct RecordingMenuItem: View {
+    private let coordinator: ShionRecordingCoordinator, language: ShionLanguage, open: (@MainActor () -> Void)?
+
+    public init(coordinator: ShionRecordingCoordinator, language: ShionLanguage, open: (@MainActor () -> Void)? = nil) {
+        self.coordinator = coordinator; self.language = language; self.open = open
+    }
+
+    public var body: some View {
+        if coordinator.isRecording {
+            Button { open?() } label: {
+                Label(ShionL10n.format("desk.record.menu_active", ShionRecordingCoordinator.formatElapsedSeconds(coordinator.recorder.seconds), language: language), systemImage: "waveform.circle.fill")
+            }
+            .disabled(open == nil)
+            .accessibilityIdentifier("shion.attach.record")
+        } else {
+            Button {
+                if !coordinator.hasAcknowledgedConsent { open?() }
+                coordinator.requestStartRecording()
+            } label: {
+                Label(ShionL10n.string("desk.record.menu_start", language: language), systemImage: "waveform.circle")
+            }
+            .accessibilityIdentifier("shion.attach.record")
+        }
+    }
+}
+
 // MARK: - Shared Warm Editorial Recording Controls Layout
 
 private struct RecordingControlsStack: View {
@@ -744,11 +795,14 @@ private struct RecordingControlsStack: View {
                 Spacer(minLength: 6)
             }
 
-            Text(ShionRecordingCoordinator.formatElapsedSeconds(coordinator.recorder.seconds))
+            // 每秒都在变。占的地方固定，字叠在上面：不然每一秒整个窗口都要重排一遍，聊得长的时候打字会卡
+            Text(verbatim: "0:00:00")
+                .fixedSize()
+                .hidden()
+                .overlay(alignment: layoutMode == .popover ? .trailing : .leading) {
+                    RecordingClock(recorder: coordinator.recorder).foregroundStyle(palette.accent)
+                }
                 .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
-                .foregroundStyle(palette.accent)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
         }
     }
 
@@ -780,8 +834,6 @@ private struct RecordingControlsStack: View {
         probeID: String
     ) -> some View {
         let isActive = coordinator.isSourceActive(source)
-        let rawLevel = coordinator.isRecording ? (coordinator.recorder.levels[source] ?? 0) : 0
-        let clampedLevel = min(1.0, max(0.0, rawLevel))
         let fill = isActive ? palette.accent.opacity(0.14) : palette.paper
         let stroke = isActive ? palette.accent.opacity(0.65) : palette.hairline
         let fg = isActive ? palette.accent : palette.inkSecondary
@@ -803,10 +855,7 @@ private struct RecordingControlsStack: View {
                     .fixedSize(horizontal: true, vertical: false)
 
                 if coordinator.isRecording && isActive {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(palette.accent.opacity(0.30 + 0.70 * clampedLevel))
-                        .frame(width: 14, height: 4)
-                        .accessibilityHidden(true)
+                    RecordingLevel(recorder: coordinator.recorder, source: source, color: palette.accent)
                 }
             }
             .padding(.horizontal, 9)

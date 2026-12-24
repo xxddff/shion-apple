@@ -274,7 +274,8 @@ public struct ComposerView: View {
                     return true
                 }
                 return false
-            }
+            },
+            owner: talk.id
         )
         .frame(maxWidth: .infinity, minHeight: isReplyMode ? 36 : 42)
         .accessibilityIdentifier("shion.desk.composer.input")

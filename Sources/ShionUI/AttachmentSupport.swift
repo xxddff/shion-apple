@@ -525,27 +525,7 @@ struct AttachMenu<Title: View>: View {
                 .disabled(clip == nil)
             if let recordingCoordinator {
                 Divider()
-                if recordingCoordinator.isRecording {
-                    Button {} label: {
-                        Label(
-                            ShionL10n.format(
-                                "desk.record.menu_active",
-                                ShionRecordingCoordinator.formatElapsedSeconds(recordingCoordinator.recorder.seconds),
-                                language: language
-                            ),
-                            systemImage: "waveform.circle.fill"
-                        )
-                    }
-                    .disabled(true)
-                    .accessibilityIdentifier("shion.attach.record")
-                } else {
-                    Button {
-                        recordingCoordinator.requestStartRecording()
-                    } label: {
-                        Label(tr("desk.record.menu_start"), systemImage: "waveform.circle")
-                    }
-                    .accessibilityIdentifier("shion.attach.record")
-                }
+                RecordingMenuItem(coordinator: recordingCoordinator, language: language)
             }
             Divider()
             Text(tr("desk.capture.region_hint"))

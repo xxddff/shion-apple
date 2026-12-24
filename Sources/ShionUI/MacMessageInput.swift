@@ -15,6 +15,8 @@ struct MacMessageInput: NSViewRepresentable {
     var onAttachImageData: ((Data) -> Void)? = nil
     var pendingText: String = ""
     var onEscapeIntercept: (() -> Bool)? = nil
+    /// 哪一段讨论的草稿。换了讨论，输入框要从头来过。
+    var owner: String = ""
 
     static let minimumHeight: CGFloat = 33
     static let maximumHeight: CGFloat = 154
@@ -428,6 +430,8 @@ struct MacMessageInput: NSViewRepresentable {
         var value: Binding<String>
         var storage: NSTextStorage?
         var focus: Int?
+        /// 现在写的是哪一段讨论的草稿。
+        var owner: String?
         /// 输入框和草稿上一次对得上时的字。
         var agreed: String
         var adding = false
@@ -520,6 +524,20 @@ struct MacMessageInput: NSViewRepresentable {
 
     func updateNSView(_ scroll: InputScroll, context: Context) {
         guard let editor = scroll.documentView as? Editor else { return }
+        if context.coordinator.owner != owner {
+            // 换了一段讨论，输入框还是这一个。拼到一半的先落在原来那段里，能撤销的几步也不带过来：不然会盖掉这一段的草稿
+            if context.coordinator.owner != nil, editor.hasMarkedText() {
+                editor.unmarkText()
+                editor.inputContext?.discardMarkedText()
+            }
+            context.coordinator.owner = owner
+            context.coordinator.value = $text
+            context.coordinator.adding = true
+            scroll.restore(text, in: editor)
+            context.coordinator.adding = false
+            editor.needsDisplay = true
+            editor.undoManager?.removeAllActions(withTarget: editor)
+        }
         context.coordinator.value = $text
         editor.hint = placeholder
         editor.setAccessibilityLabel(placeholder)

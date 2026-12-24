@@ -770,7 +770,8 @@ private struct TranscriptBadgeFlowLayout: SwiftUI.Layout {
         for (index, subview) in subviews.enumerated() {
             let natural = subview.sizeThatFits(.unspecified)
             let itemSize: CGSize
-            if let limit = maxLineWidth, limit >= 120, natural.width > limit {
+            // 系统会拿 0 来问最窄能到多窄。当成不限宽来答，长一点的失败原因会把整个窗口撑出去
+            if let limit = maxLineWidth, natural.width > limit {
                 let constrained = subview.sizeThatFits(ProposedViewSize(width: limit, height: nil))
                 itemSize = CGSize(width: min(limit, ceil(constrained.width)), height: ceil(constrained.height))
             } else {

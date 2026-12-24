@@ -230,7 +230,8 @@ public struct QuickAskFloatingBarView: View {
                             return true
                         }
                         return false
-                    }
+                    },
+                    owner: talk.id
                 )
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("shion.quick.input")
