@@ -73,11 +73,15 @@ import Testing
         #expect(desk.heard == ["明天下午"] && dictation.problem == nil)
     }
 
+    /// 屋里一直有点声响、没有字，也照样半分钟就停，不重新数。
     @Test func saysSoWhenNothingWasHeard() async throws {
         let dictation = desk.dictation
         dictation.start(in: [en]) { desk.heard.append($0) }
         desk.say(.listening)
         try await until { desk.naps.count == 1 }
+        desk.say(.pending(""), .pending(""))
+        await settle()
+        #expect(desk.naps.count == 1)
         desk.wake(0)
         try await until { dictation.state == .off }
         #expect(dictation.problem?.code == "dictation_nothing_heard" && desk.heard.isEmpty)
