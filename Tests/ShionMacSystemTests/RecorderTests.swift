@@ -1,0 +1,312 @@
+import AVFoundation
+import CoreAudio
+import ShionKit
+import Testing
+@testable import ShionMacSystem
+
+/// 造出来的一路声音：什么时候来了什么，由测试说。
+private final class FakePickup: Pickup, @unchecked Sendable {
+    var hear: (@Sendable (Heard) -> Void)?, isCurrent = true, closed = false
+    let refusal: (any Error)?, slow: Duration?
+    init(_ refusal: (any Error)? = nil, slow: Duration? = nil) { self.refusal = refusal; self.slow = slow }
+    func open(_ hear: @escaping @Sendable (Heard) -> Void) async throws {
+        if let slow { try await Task.sleep(for: slow) }
+        if let refusal { throw refusal }
+        self.hear = hear
+    }
+    func close() { closed = true; hear = nil }
+}
+
+/// 造出来的设备们，按打开的次序留着。
+private final class Studio: @unchecked Sendable {
+    var opened: [Recorder.Source: [FakePickup]] = [:], refusals: [Recorder.Source: [any Error]] = [:]
+    func make(_ source: Recorder.Source) -> any Pickup {
+        let refusal = refusals[source, default: []].isEmpty ? nil : refusals[source]!.removeFirst()
+        let pickup = FakePickup(refusal)
+        opened[source, default: []].append(pickup)
+        return pickup
+    }
+}
+
+/// 一个麦克风或者声卡。它自以为一秒收 rate 个，其实时钟快慢差 drift。
+private struct Device {
+    var rate = 48_000.0, drift = 0.0, taken = 0
+
+    /// 每个整秒过半时响一声，20 毫秒，中间最响。别的时候没有声音。
+    static func sound(_ time: Double) -> Float {
+        let off = time - time.rounded(.down) - 0.5
+        guard abs(off) < 0.01 else { return 0 }
+        let tone = sin(off * 1000 * 2 * Double.pi), swell = 1 + cos(off * 100 * Double.pi)
+        return Float(tone * swell * 0.4)
+    }
+    /// 到 time 为止新来的，10 毫秒一段。
+    mutating func arrive(until time: Double, from began: Double) -> [Heard] {
+        let real = rate * (1 + drift), n = Int(rate / 100)
+        var all: [Heard] = []
+        while Double(taken + n) / real <= time - began {
+            let start = began + Double(taken) / real
+            all.append(Heard(samples: (0..<n).map { Self.sound(start - began + Double($0) / real) }, from: start, to: start + Double(n) / rate))
+            taken += n
+        }
+        return all
+    }
+}
+
+/// macOS 26 上，系统交来的电脑声音会突然断断续续，再就全是死静。认得出来才能重开；正常说话的停顿不能算坏。
+@Suite struct HealthTests {
+    /// 一秒 100 段，每段 10 毫秒。sound：第几段到第几毫秒为止有声音，后面是零。
+    private func good(after seconds: Double, _ sound: (Int) -> Int) -> Double {
+        var health = Health(since: 0)
+        for i in 0..<Int(seconds * 100) {
+            let samples = (0..<480).map { $0 < sound(i) * 48 ? Float(0.3) : 0 }
+            health.take(Heard(samples: samples, from: Double(i) / 100, to: Double(i + 1) / 100))
+        }
+        return health.good
+    }
+    @Test func tellsBrokenSoundFromPauses() {
+        #expect(good(after: 10) { _ in 10 } > 9.9)
+        #expect(good(after: 10) { $0 % 200 < 120 ? 10 : 0 } > 9, "说 1.2 秒停 0.8 秒，是正常说话")
+        #expect(good(after: 10) { $0 < 500 ? 10 : 0 } < 5.1, "全是死静")
+        #expect(good(after: 10) { $0 < 500 ? 10 : [0, 10, 4, 0, 10, 10, 0, 1, 10, 0][$0 % 10] } < 5.1, "断断续续")
+    }
+}
+
+/// 换设备的时候，新旧两套会同时交一小会儿，两套的时刻还差几毫秒。重的不能挤进去，不然那一下会咔哒一声。
+@Suite struct LaneTests {
+    @Test func dropsWhatItAlreadyHas() {
+        func tone(_ from: Int) -> [Float] { (0..<480).map { i -> Float in sinf(Float(from + i) * 0.0576) * 0.5 } }
+        var lane = Lane()
+        for i in 0..<100 {
+            lane.add(tone(i * 480), from: i * 480, to: (i + 1) * 480)
+            if (40..<60).contains(i) { lane.add(tone(i * 480 + 200), from: i * 480 + 200, to: (i + 1) * 480 + 200) }
+        }
+        let all = Array(lane.first(48_000)), jumps = zip(all, all.dropFirst()).map { abs($0 - $1) }
+        #expect(lane.end >= 48_000 && jumps.max()! < 0.06, "跳了 \(jumps.max()!)")
+    }
+}
+
+@Suite final class RecorderTests: Sendable {
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "shion-recorder-" + UUID().uuidString)
+    private let studio = Studio()
+    private let began = Moment(awake: 1000, real: 5000)
+    deinit { try? FileManager.default.removeItem(at: folder) }
+
+    private func at(_ seconds: Double, asleep: Double = 0) -> Moment { Moment(awake: began.awake + seconds, real: began.real + seconds + asleep) }
+
+    private func tape(_ sources: Recorder.Source...) async throws -> Tape {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let studio = studio
+        let tape = try Tape(Recording(id: "one", started: Date(timeIntervalSince1970: 1_800_000_000)), in: folder, at: began) { studio.make($0) }
+        for source in sources { await tape.turn(source, on: true) }
+        try await opened(sources.count)
+        return tape
+    }
+    /// 打开设备是另外一个任务，等它好了再往下。
+    private func opened(_ count: Int) async throws {
+        for _ in 0..<400 { if studio.opened.values.joined().filter({ $0.hear != nil || $0.refusal != nil || $0.closed }).count >= count { return }; try await Task.sleep(for: .milliseconds(5)) }
+        Issue.record("设备没打开")
+    }
+
+    /// 每半声响在文件里的第几毫秒，差多少。没听到的不算。
+    private func bells(_ file: URL, channel: Int) throws -> [Int: Double] {
+        let file = try AVAudioFile(forReading: file), buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+        try file.read(into: buffer)
+        var found: [Int: Double] = [:]
+        for second in 0..<Int(buffer.frameLength) / 48_000 {
+            var power = 0.0, moment = 0.0
+            for i in second * 48_000 ..< (second + 1) * 48_000 { let x = Double(buffer.floatChannelData![channel][i]); power += x * x; moment += x * x * Double(i) }
+            if power > 1 { found[second] = (moment / power / 48 - Double(second) * 1000 - 500) }
+        }
+        return found
+    }
+
+    /// 几个设备一起从 start 录到 end，每 0.1 秒一轮。没开着的设备收了也没人要。
+    private func play(_ tape: Tape, _ devices: inout [Recorder.Source: Device], from start: Double = 0, to end: Double) async {
+        for tick in Int((start * 10).rounded()) + 1 ... Int((end * 10).rounded()) {
+            for source in devices.keys {
+                for heard in devices[source]!.arrive(until: began.awake + Double(tick) / 10, from: began.awake) { studio.opened[source]?.last?.hear?(heard) }
+            }
+            await tape.step(at: at(Double(tick) / 10))
+        }
+    }
+
+    @Test func bothSidesStayTogetherWhenClocksDrift() async throws {
+        let tape = try await tape(.microphone, .computer)
+        // 差千分之五，30 秒就差出 150 毫秒，抵得上真设备录三小时
+        var devices = [Recorder.Source.microphone: Device(rate: 44_100, drift: 0.005), .computer: Device(drift: -0.003)]
+        await play(tape, &devices, to: 30)
+        let done = await tape.finish(at: at(30))
+        #expect(abs(done.seconds! - 30) < 0.01)
+        for channel in 0...1 {
+            let bells = try bells(done.sound(in: folder), channel: channel)
+            #expect(bells.count == 30 && bells.values.allSatisfy { abs($0) < 2 }, "\(bells)")
+        }
+    }
+
+    /// 设备总要晚一点才交出来。没等它就写，每一轮都会缺一小块。
+    @Test func waitsForSoundThatComesLate() async throws {
+        let tape = try await tape(.computer)
+        for tick in 1...500 {
+            let now = Double(tick) / 100, from = now - 0.05
+            let tone = (0..<480).map { i -> Float in Float(sin((from + Double(i) / 48_000) * 440 * 2 * Double.pi) * 0.5) }
+            if from >= 0 { studio.opened[.computer]![0].hear!(Heard(samples: tone, from: began.awake + from, to: began.awake + from + 0.01)) }
+            if tick % 10 == 0 { await tape.step(at: at(now)) }
+        }
+        let file = try AVAudioFile(forReading: await tape.finish(at: at(5)).sound(in: folder)), buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+        try file.read(into: buffer)
+        let right = Array(UnsafeBufferPointer(start: buffer.floatChannelData![1], count: Int(buffer.frameLength)))
+        let quietest = (50..<450).map { i -> Float in right[i * 480..<(i + 1) * 480].map { abs($0) }.max()! }.min()!
+        #expect(quietest > 0.4, "中间有一块只有 \(quietest)")
+    }
+
+    @Test func turningOneSideOffLeavesTheOtherAlone() async throws {
+        let tape = try await tape(.microphone, .computer)
+        var devices = [Recorder.Source.microphone: Device(), .computer: Device()]
+        await play(tape, &devices, to: 3)
+        await tape.turn(.microphone, on: false)
+        await play(tape, &devices, from: 3, to: 6)
+        #expect(studio.opened[.microphone]![0].closed)
+        await tape.turn(.microphone, on: true); try await opened(3)
+        await tape.turn(.computer, on: true)
+        #expect(studio.opened[.computer]!.count == 1, "本来就开着，不能关了重开")
+        await play(tape, &devices, from: 6, to: 9)
+        let done = await tape.finish(at: at(9))
+        let mine = try bells(done.sound(in: folder), channel: 0), theirs = try bells(done.sound(in: folder), channel: 1)
+        #expect(mine.keys.sorted() == [0, 1, 2, 6, 7, 8] && theirs.keys.sorted() == Array(0..<9))
+        #expect((Array(mine.values) + Array(theirs.values)).allSatisfy { abs($0) < 2 }, "\(mine) \(theirs)")
+    }
+
+    /// 换了麦克风，或者设备三秒没动静（系统的声音服务重启、睡醒），都要重新打开，后面的声音还在原来的钟点上。
+    @Test(arguments: [true, false]) func aBrokenMicrophoneIsOpenedAgain(replaced: Bool) async throws {
+        let tape = try await tape(.microphone)
+        var devices = [Recorder.Source.microphone: Device()]
+        await play(tape, &devices, to: 2)
+        let first = studio.opened[.microphone]![0]
+        if replaced { first.isCurrent = false } else { first.hear = nil }
+        await play(tape, &devices, from: 2, to: replaced ? 2.1 : 5.2); try await opened(2)
+        #expect(studio.opened[.microphone]!.count == 2 && first.closed)
+        await play(tape, &devices, from: replaced ? 2.1 : 5.2, to: 9)
+        let done = await tape.finish(at: at(9)), bells = try bells(done.sound(in: folder), channel: 0)
+        #expect(bells.keys.sorted() == (replaced ? Array(0..<9) : [0, 1, 5, 6, 7, 8]) && bells.values.allSatisfy { abs($0) < 2 }, "\(bells)")
+    }
+
+    /// 权限的询问还在屏幕上，用户就又关掉了。等他点完，设备不能自己开着。
+    @Test func aSourceTurnedOffWhileAskingStaysOff() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pickup = FakePickup(slow: .milliseconds(200))
+        let tape = try Tape(Recording(id: "one", started: .now), in: folder, at: began) { _ in pickup }
+        await tape.turn(.microphone, on: true); try await Task.sleep(for: .milliseconds(50))
+        await tape.turn(.microphone, on: false)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(pickup.hear == nil)
+    }
+
+    @Test func aRefusedSourceTurnsItselfOffAndSaysWhy() async throws {
+        studio.refusals[.computer] = [RecorderProblem.computerDenied]
+        let tape = try await tape(.microphone, .computer)
+        var devices = [Recorder.Source.microphone: Device()]
+        await play(tape, &devices, to: 8)
+        #expect(await tape.look.tracks[.computer] == Recorder.Track(isOn: false, problem: Problem(RecorderProblem.computerDenied)))
+        #expect(studio.opened[.computer]!.count == 1, "没给权限还反复去开")
+        let done = await tape.finish(at: at(8))
+        #expect(done.sources == [.microphone], "没录到的那一路不能说录了")
+        #expect(try bells(done.sound(in: folder), channel: 0).count == 8)
+    }
+
+    /// 没插麦克风，或者设备出错了：说清楚为什么，过三秒自己再试，后面的照样录到。
+    @Test(arguments: [true, false]) func aMicrophoneThatDidNotOpenIsTriedAgain(missing: Bool) async throws {
+        let refusal: any Error = missing ? RecorderProblem.microphoneMissing : AudioHardwareError(kAudioHardwareNotRunningError)
+        studio.refusals[.microphone] = [refusal]
+        let why = missing ? Problem(RecorderProblem.microphoneMissing) : Problem(RecorderProblem.deviceFailed, ["reason": "\(kAudioHardwareNotRunningError)"])
+        let tape = try await tape(.microphone)
+        var devices = [Recorder.Source.microphone: Device()]
+        await play(tape, &devices, to: 2)
+        #expect(await tape.look.tracks[.microphone] == Recorder.Track(isOn: true, silent: 2, problem: why))
+        await play(tape, &devices, from: 2, to: 3.2); try await opened(2)
+        await play(tape, &devices, from: 3.2, to: 6)
+        #expect(await tape.look.tracks[.microphone]?.problem == nil)
+        let done = await tape.finish(at: at(6)), bells = try bells(done.sound(in: folder), channel: 0)
+        #expect(bells.keys.sorted() == [3, 4, 5] && bells.values.allSatisfy { abs($0) < 2 }, "\(bells)")
+    }
+
+    @Test func aKilledRecordingIsFoundAndPlaysFromAnySecond() async throws {
+        let tape = try await tape(.microphone, .computer)
+        var devices = [Recorder.Source.microphone: Device(), .computer: Device()]
+        await play(tape, &devices, to: 10)
+        for _ in 0..<300 {      // 写文件的在后面赶，等它一下
+            await tape.step(at: at(10))
+            if let written = try? await AVURLAsset(url: folder.appending(path: "one.m4a")).load(.duration).seconds, written > 8.5 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // 没收尾就把文件夹整个抄走，抄到的就是被强行结束那一刻磁盘上的样子
+        let left = folder.appending(path: "left")
+        try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
+        for name in ["one.m4a", "one.json"] { try FileManager.default.copyItem(at: folder.appending(path: name), to: left.appending(path: name)) }
+        let recorder = await Recorder(), found = await recorder.unfinished(in: left)
+        #expect(found.count == 1 && Set(found[0].sources) == [.microphone, .computer])
+        #expect(found[0].seconds! > 8 && found[0].seconds! <= 10)
+        for channel in 0...1 {
+            let bells = try bells(found[0].sound(in: left), channel: channel)
+            #expect(bells.count >= 8 && bells.values.allSatisfy { abs($0) < 2 }, "\(bells)")
+        }
+        #expect(await recorder.unfinished(in: left).isEmpty)
+    }
+
+    @Test func sleepTakesNoRoomButIsWrittenDown() async throws {
+        let tape = try await tape(.computer)
+        var devices = [Recorder.Source.computer: Device()]
+        await play(tape, &devices, to: 2)
+        await tape.step(at: at(2, asleep: 3600))
+        await tape.step(at: at(4, asleep: 3600))
+        let done = await tape.finish(at: at(4, asleep: 3600))
+        #expect(abs(done.seconds! - 4) < 0.01)
+        #expect(done.sleeps == [Recording.Sleep(at: 2, seconds: 3600)])
+        #expect(Recording.all(in: folder) == [done])
+    }
+
+    @Test func saysHowLoudAndHowLongSilent() async throws {
+        let tape = try await tape(.microphone)
+        var devices = [Recorder.Source.microphone: Device()], loudest = 0.0
+        for tick in 0..<6 { await play(tape, &devices, from: Double(tick) / 10, to: Double(tick + 1) / 10); loudest = max(loudest, await tape.look.levels[.microphone]!) }
+        #expect(loudest > 0.9)
+        devices = [:]       // 之后一点声音都没有，设备还在交空的
+        for tick in 7...40 {
+            let now = began.awake + Double(tick) / 10
+            studio.opened[.microphone]![0].hear!(Heard(samples: [Float](repeating: 0, count: 4800), from: now - 0.1, to: now))
+            await tape.step(at: at(Double(tick) / 10))
+        }
+        #expect(await tape.look.levels[.microphone] == 0)
+        #expect(await tape.look.tracks[.microphone]?.silent == 3)
+        #expect(studio.opened[.microphone]!.count == 1, "没声音不等于断了")
+    }
+
+    @MainActor @Test func theInterfaceSeesItStartAndStop() async throws {
+        let studio = studio, recorder = Recorder { studio.make($0) }
+        await recorder.start([.computer], in: folder)
+        let first = recorder.recording
+        await recorder.start([.microphone], in: folder)
+        #expect(first != nil && recorder.recording == first, "正在录，再点一次不能另起一段")
+        try await opened(1)
+        var loudest = 0.0
+        for _ in 0..<50 where recorder.seconds < 1 || loudest < 0.8 {        // 照真的时间走，机器忙的时候慢一点也等
+            let now = Moment.now.awake
+            let tone = (0..<4800).map { i -> Float in sinf(Float(i) / 8) * 0.5 }
+            studio.opened[.computer]![0].hear!(Heard(samples: tone, from: now - 0.1, to: now))
+            try await Task.sleep(for: .milliseconds(100)); loudest = max(loudest, recorder.levels[.computer] ?? 0)
+        }
+        #expect(recorder.seconds >= 1 && loudest > 0.8 && recorder.tracks[.computer]?.isOn == true && recorder.tracks[.microphone]?.isOn == false)
+        #expect(await recorder.unfinished(in: folder).isEmpty, "正在录的不算没停好")
+        let done = await recorder.stop()
+        #expect(done?.id == first?.id && done?.sources == [.computer] && done!.seconds! >= 1)
+        #expect(recorder.recording == nil && recorder.tracks.isEmpty)
+        try done?.remove(in: folder)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
+    @MainActor @Test func saysSoWhenNothingCanBeWritten() async throws {
+        try Data().write(to: folder)        // 要放录音的地方是个文件，不是文件夹
+        let recorder = Recorder { _ in FakePickup() }
+        await recorder.start([.computer], in: folder)
+        #expect(recorder.recording == nil && recorder.trouble == Problem(RecorderProblem.unwritable))
+    }
+}

@@ -2232,6 +2232,29 @@
         }
       }
     },
+    "problem.computer_sound_denied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shion isn’t allowed to record this Mac’s sound. Turn it on in System Settings > Privacy & Security > Screen & System Audio Recording."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac の音声の録音が許可されていません。「システム設定 > プライバシーとセキュリティ > 画面収録とシステムオーディオ録音」で許可してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统没让 Shion 录电脑的声音。请到「系统设置 > 隐私与安全性 > 录屏与系统录音」里打开。"
+          }
+        }
+      }
+    },
     "problem.connection_lost": {
       "extractionState": "manual",
       "localizations": {
@@ -3129,6 +3152,29 @@
         }
       }
     },
+    "problem.recording_unwritable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording stopped because nothing more could be written to disk. What was recorded so far is kept."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスクに書き込めなくなったため、録音を止めました。ここまでの録音は残っています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磁盘写不进去了，录音先停下。前面录到的都在。"
+          }
+        }
+      }
+    },
     "problem.request_id_conflict": {
       "extractionState": "manual",
       "localizations": {
@@ -3286,6 +3332,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "这个地址要先登录才能进，Shion 连不过去。请换一个不用登录的地址，或者让前面的代理放行 Shion。"
+          }
+        }
+      }
+    },
+    "problem.sound_device_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There’s a problem with the sound device. Reconnecting."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サウンドデバイスに問題が起きています。接続し直しています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "声音设备出了点问题，正在重新接。"
           }
         }
       }

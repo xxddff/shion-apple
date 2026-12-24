@@ -1,3 +1,4 @@
 "NSAppleEventsUsageDescription" = "表示中のページを質問に添えるときだけ、このブラウザからアドレス、タイトル、本文を取得します。勝手に読み取ることはありません。";
-"NSMicrophoneUsageDescription" = "デバイス上で音声を編集可能な下書きに変換します。録音には「ボイスメモ」を選択します。";
+"NSAudioCaptureUsageDescription" = "オンライン授業や通話など、この Mac で流れている音声を録音します。録音を始めたときだけです。";
+"NSMicrophoneUsageDescription" = "音声入力では、話した言葉をこの Mac 上で文字にします。音声が残るのは、録音を始めたときだけです。";
 "NSSpeechRecognitionUsageDescription" = "音声はデバイス上でテキストに変換されます。音声入力の録音はアップロードされません。";

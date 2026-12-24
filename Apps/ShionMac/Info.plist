@@ -39,10 +39,12 @@
 	</dict>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>When you add the page you’re viewing to a question, Shion asks this browser for its address, title and text. It never reads pages on its own.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Records what plays on this Mac, such as an online class or a call. Only after you start a recording.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Dictate into an editable text draft on this device. Recording a voice memo is a separate action.</string>
+	<string>Dictation turns what you say into text on this Mac. Sound is kept only after you start a recording.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Shion converts speech into editable text on this device. Audio from dictation is not uploaded.</string>
 	<key>SUEnableAutomaticChecks</key>

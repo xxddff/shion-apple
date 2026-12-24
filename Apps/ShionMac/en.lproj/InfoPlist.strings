@@ -1,3 +1,4 @@
 "NSAppleEventsUsageDescription" = "When you add the page you’re viewing to a question, Shion asks this browser for its address, title and text. It never reads pages on its own.";
-"NSMicrophoneUsageDescription" = "Dictate into an editable text draft on this device. Recording a voice memo is a separate action.";
+"NSAudioCaptureUsageDescription" = "Records what plays on this Mac, such as an online class or a call. Only after you start a recording.";
+"NSMicrophoneUsageDescription" = "Dictation turns what you say into text on this Mac. Sound is kept only after you start a recording.";
 "NSSpeechRecognitionUsageDescription" = "Speech becomes editable text on this device. Dictation audio is not uploaded.";
