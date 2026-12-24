@@ -51,6 +51,7 @@ struct ShionMacApp: App {
     @State private var newDiscussionTrigger = 0
     @State private var pairingOpenTrigger = 0
     @State private var menuGraceClock: Date = .now
+    @State private var hasReachedOnlineInCurrentPairing: Bool
 
     @Environment(\.openWindow) private var openWindow
 
@@ -73,6 +74,7 @@ struct ShionMacApp: App {
             }
         }
         _shion = State(initialValue: rootShion)
+        _hasReachedOnlineInCurrentPairing = State(initialValue: rootShion.link == .online)
         _quickAskController = State(initialValue: panelController)
         _globalHotKey = State(initialValue: GlobalHotKeyController {
             panelController.togglePanel()
@@ -94,9 +96,13 @@ struct ShionMacApp: App {
         ShionL10n.string(key, language: lang)
     }
 
+    private var effectiveHasConnectedOnce: Bool {
+        hasReachedOnlineInCurrentPairing || shion.link == .online
+    }
+
     private var effectiveMenuLink: LinkState {
         let _ = menuGraceClock
-        return shion.link.effectiveState(at: .now)
+        return shion.link.effectiveState(at: .now, hasConnectedOnce: effectiveHasConnectedOnce)
     }
 
     private var menuBarSymbolName: String {
@@ -125,9 +131,13 @@ struct ShionMacApp: App {
             ) {
                 MacIntegrationsSettingsSection(hotKey: globalHotKey, sparkle: sparkleUpdater)
             }
+            .environment(\.shionQuickAskShortcutConflict, globalHotKey.conflict != nil)
             .frame(minWidth: 780, minHeight: 540)
             .onChange(of: ShionLocaleManager.shared.resolvedLanguage) { _, _ in
                 quickAskController.refreshPanelLocalization()
+            }
+            .onChange(of: shion.serverAddress) { _, _ in
+                hasReachedOnlineInCurrentPairing = (shion.link == .online)
             }
             .task {
                 quickAskController.setOpenWorkspaceHandler {
@@ -141,6 +151,14 @@ struct ShionMacApp: App {
                 }
             }
             .task(id: shion.link) {
+                switch shion.link {
+                case .online:
+                    hasReachedOnlineInCurrentPairing = true
+                case .unpaired, .connecting:
+                    hasReachedOnlineInCurrentPairing = false
+                case .offline, .needsUpdate:
+                    break
+                }
                 menuGraceClock = .now
                 if let wait = shion.link.remainingOfflineGrace(at: .now) {
                     try? await Task.sleep(for: .seconds(wait + 0.05))
@@ -186,7 +204,7 @@ struct ShionMacApp: App {
         }
 
         Settings {
-            PairingSettingsView(shion: shion) {
+            PairingSettingsView(shion: shion, initiallyConnectedOnce: effectiveHasConnectedOnce) {
                 MacIntegrationsSettingsSection(hotKey: globalHotKey, sparkle: sparkleUpdater)
             }
             .environment(\.shionLanguage, lang.resolved())

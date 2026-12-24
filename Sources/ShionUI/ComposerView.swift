@@ -16,10 +16,12 @@ public struct ComposerView: View {
     public var focusTrigger: Int
     public var onQuickAsk: (@MainActor () -> Void)?
     public var onRequestPairing: (@MainActor () -> Void)?
+    internal var debugSendProblemOverride: Problem? = nil
 
     @Environment(\.shionLanguage) private var environmentLanguage
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.shionOpenAttachmentAction) private var openAttachmentAction
+    @Environment(\.shionQuickAskShortcutConflict) private var shionQuickAskShortcutConflict
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
@@ -87,8 +89,12 @@ public struct ComposerView: View {
         return model
     }
 
+    private var activeSendProblem: Problem? {
+        debugSendProblemOverride ?? talk.sendProblem
+    }
+
     private var inlineSendProblem: Problem? {
-        guard !talk.removed, let problem = talk.sendProblem else { return nil }
+        guard !talk.removed, let problem = activeSendProblem else { return nil }
         let quietWhenEmpty = problem.code == LocalProblem.modelMissing.rawValue
             || problem.code == LocalProblem.notPaired.rawValue
         if !talk.draft.isEmpty
@@ -139,7 +145,7 @@ public struct ComposerView: View {
             showSendProblemHint = false
         }
         .onChange(of: talk.model) { _, _ in
-            if talk.sendProblem == nil {
+            if activeSendProblem == nil {
                 showSendProblemHint = false
             }
         }
@@ -429,6 +435,7 @@ public struct ComposerView: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(p.hairline, lineWidth: 1)
         )
+        .shionDebugFrameProbe("shion.desk.composer.problem")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shion.desk.composer.problem")
     }
@@ -473,20 +480,49 @@ public struct ComposerView: View {
 
             withoutMemoryTogglePill(palette: p, iconOnly: compactMemoryIcon)
 
-            if showQuickAskHint, let onQuickAsk {
-                Button(action: onQuickAsk) {
-                    Text(tr("quickask.shortcut_hint"))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(p.inkMuted)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+            if showQuickAskHint {
+                if shionQuickAskShortcutConflict, let openSettings = onRequestPairing ?? onQuickAsk {
+                    Button(action: openSettings) {
+                        HStack(spacing: 4.5) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(p.accent)
+                            Text(tr("quickask.shortcut_conflict_hint"))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(p.accent)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
                         .padding(.horizontal, 8.5)
                         .padding(.vertical, 5)
-                        .background(p.paper, in: Capsule())
-                        .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
+                        .background(p.accent.opacity(0.10), in: Capsule())
+                        .overlay(Capsule().strokeBorder(p.accent.opacity(0.55), lineWidth: borderWidth))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .shionDebugFrameProbe("shion.desk.composer.quickAskConflictHint")
+                    .help(tr("mac.settings.hotkey_already_claimed"))
+                    .accessibilityLabel(tr("quickask.shortcut_conflict_hint"))
+                    .accessibilityIdentifier("shion.desk.composer.quickAskConflictHint")
+                } else if let onQuickAsk {
+                    Button(action: onQuickAsk) {
+                        Text(tr("quickask.shortcut_hint"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(p.inkMuted)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 8.5)
+                            .padding(.vertical, 5)
+                            .background(p.paper, in: Capsule())
+                            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .shionDebugFrameProbe("shion.desk.composer.quickAskHint")
+                    .accessibilityIdentifier("shion.desk.composer.quickAskHint")
                 }
-                .buttonStyle(.plain)
-                .fixedSize(horizontal: true, vertical: false)
             }
 
             Spacer(minLength: compactMemoryIcon ? 6 : 8)
@@ -620,52 +656,56 @@ public struct ComposerView: View {
     ) -> some View {
         let currentEffort = talk.effort
         let pillTitle = ShionL10n.effortDisplayName(currentEffort, in: lang)
+        let defaultTitle = tr("talk.effort.default")
 
         return Menu {
-            Toggle(
-                isOn: Binding(
-                    get: { currentEffort == nil },
-                    set: { _ in talk.effort = nil }
-                )
-            ) {
-                Text(tr("talk.effort.default"))
+            Button {
+                talk.effort = nil
+            } label: {
+                if currentEffort == nil {
+                    Label(defaultTitle, systemImage: "checkmark")
+                } else {
+                    Text(verbatim: defaultTitle)
+                }
             }
 
             Divider()
 
             ForEach(model.efforts, id: \.self) { level in
-                Toggle(
-                    isOn: Binding(
-                        get: { currentEffort == level },
-                        set: { _ in talk.effort = level }
-                    )
-                ) {
-                    Text(ShionL10n.effortDisplayName(level, in: lang))
+                let levelTitle = ShionL10n.effortDisplayName(level, in: lang)
+                Button {
+                    talk.effort = level
+                } label: {
+                    if currentEffort == level {
+                        Label(levelTitle, systemImage: "checkmark")
+                    } else {
+                        Text(verbatim: levelTitle)
+                    }
                 }
             }
         } label: {
-            Text(pillTitle)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(p.inkSecondary)
-                .lineLimit(1)
+            HStack(spacing: 5) {
+                Text(pillTitle)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(p.inkSecondary)
+                    .lineLimit(1)
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(p.inkMuted)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5.5)
+            .background(p.paper, in: Capsule())
+            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
+            .contentShape(Capsule())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        .menuStyle(.button)
         .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .disabled(talk.removed)
         .fixedSize(horizontal: true, vertical: false)
-        .padding(.leading, 10)
-        .padding(.trailing, 22)
-        .padding(.vertical, 5.5)
-        .overlay(alignment: .trailing) {
-            Image(systemName: "chevron.down")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(p.inkMuted)
-                .padding(.trailing, 8.5)
-                .allowsHitTesting(false)
-        }
-        .background(p.paper, in: Capsule())
-        .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
+        .shionDebugFrameProbe("shion.desk.composer.effort")
         .help(tr("desk.composer.effort_picker"))
         .accessibilityLabel("\(tr("desk.composer.effort_picker")): \(pillTitle)")
         .accessibilityIdentifier("shion.desk.composer.effort")
@@ -680,27 +720,36 @@ public struct ComposerView: View {
         allowCompression: Bool = false
     ) -> some View {
         if shion.models.isEmpty {
-            let staticTitle = talk.model ?? (
-                shion.link == .online
-                    ? tr("desk.composer.model_catalog_pending")
-                    : tr("desk.composer.model_unpaired")
-            )
+            let isNoModelsProblem = (activeSendProblem?.code == "no_models")
+            let staticTitle = isNoModelsProblem
+                ? (talk.model ?? tr("desk.composer.model_none"))
+                : (talk.model ?? (
+                    shion.link == .online
+                        ? tr("desk.composer.model_catalog_pending")
+                        : tr("desk.composer.model_unpaired")
+                ))
             let hasExplicitModel = (talk.model != nil)
 
             HStack(spacing: 5) {
                 Text(staticTitle)
                     .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(hasExplicitModel ? p.inkSecondary : p.inkMuted)
+                    .foregroundStyle(isNoModelsProblem ? p.accent : (hasExplicitModel ? p.inkSecondary : p.inkMuted))
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(p.inkMuted.opacity(hasExplicitModel ? 1.0 : 0.7))
+                    .foregroundStyle(isNoModelsProblem ? p.accent : p.inkMuted.opacity(hasExplicitModel ? 1.0 : 0.7))
             }
             .fixedSize(horizontal: !allowCompression, vertical: false)
             .padding(.horizontal, 10)
             .padding(.vertical, 5.5)
-            .background(p.paper.opacity(hasExplicitModel ? 1.0 : 0.74), in: Capsule())
-            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
+            .background(p.paper.opacity((hasExplicitModel || isNoModelsProblem) ? 1.0 : 0.74), in: Capsule())
+            .overlay(
+                Capsule().strokeBorder(
+                    isNoModelsProblem ? p.accent.opacity(0.65) : p.hairline,
+                    lineWidth: borderWidth
+                )
+            )
+            .shionDebugFrameProbe("shion.desk.composer.model")
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(tr("desk.composer.model_picker")): \(staticTitle)")
             .accessibilityIdentifier("shion.desk.composer.model")
@@ -711,46 +760,48 @@ public struct ComposerView: View {
 
             Menu {
                 ForEach(shion.models, id: \.id) { model in
-                    Toggle(
-                        isOn: Binding(
-                            get: { currentId == model.id },
-                            set: { _ in selectModel(model) }
-                        )
-                    ) {
-                        Text(verbatim: modelMenuItemLabel(for: model, language: lang))
+                    let labelText = modelMenuItemLabel(for: model, language: lang)
+                    Button {
+                        selectModel(model)
+                    } label: {
+                        if currentId == model.id {
+                            Label(labelText, systemImage: "checkmark")
+                        } else {
+                            Text(verbatim: labelText)
+                        }
                     }
                     .disabled(!model.available)
                 }
             } label: {
-                Text(displayTitle)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(isModelProblem ? p.accent : (currentId == nil ? p.inkMuted : p.inkSecondary))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                HStack(spacing: 5) {
+                    Text(displayTitle)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(isModelProblem ? p.accent : (currentId == nil ? p.inkMuted : p.inkSecondary))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(isModelProblem ? p.accent : p.inkMuted)
+                }
+                .frame(minWidth: allowCompression ? 64 : nil)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5.5)
+                .background(p.paper, in: Capsule())
+                .overlay(
+                    Capsule().strokeBorder(
+                        isModelProblem ? p.accent.opacity(0.65) : p.hairline,
+                        lineWidth: borderWidth
+                    )
+                )
+                .contentShape(Capsule())
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
+            .menuStyle(.button)
             .buttonStyle(.plain)
+            .menuIndicator(.hidden)
             .disabled(talk.removed)
             .fixedSize(horizontal: !allowCompression, vertical: false)
-            .frame(minWidth: allowCompression ? 84 : nil)
-            .padding(.leading, 10)
-            .padding(.trailing, 22)
-            .padding(.vertical, 5.5)
-            .overlay(alignment: .trailing) {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(isModelProblem ? p.accent : p.inkMuted)
-                    .padding(.trailing, 8.5)
-                    .allowsHitTesting(false)
-            }
-            .background(p.paper, in: Capsule())
-            .overlay(
-                Capsule().strokeBorder(
-                    isModelProblem ? p.accent.opacity(0.65) : p.hairline,
-                    lineWidth: borderWidth
-                )
-            )
+            .shionDebugFrameProbe("shion.desk.composer.model")
             .help(tr("desk.composer.model_picker"))
             .accessibilityLabel("\(tr("desk.composer.model_picker")): \(displayTitle)")
             .accessibilityIdentifier("shion.desk.composer.model")
@@ -795,7 +846,7 @@ public struct ComposerView: View {
         if let eff = talk.draft.effort, !eff.isEmpty, !model.efforts.contains(eff) {
             talk.effort = nil
         }
-        if talk.sendProblem == nil {
+        if activeSendProblem == nil {
             showSendProblemHint = false
         }
     }
@@ -808,7 +859,7 @@ public struct ComposerView: View {
 
         if let stopId = talk.stopTarget {
             HStack(spacing: 6) {
-                if canSend && talk.sendProblem == nil {
+                if canSend && activeSendProblem == nil {
                     steerAndQueueSplitControl(palette: p)
                 }
 
@@ -943,7 +994,7 @@ public struct ComposerView: View {
             onRequestPairing?()
             return
         }
-        if talk.sendProblem != nil {
+        if activeSendProblem != nil {
             showSendProblemHint = true
             return
         }

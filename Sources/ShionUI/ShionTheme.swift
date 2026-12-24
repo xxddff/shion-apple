@@ -303,6 +303,10 @@ private struct ShionDeskStyleKey: EnvironmentKey {
     static let defaultValue: RebornDeskStyle = .flatEditorialPaper
 }
 
+private struct ShionQuickAskShortcutConflictKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
 extension EnvironmentValues {
     public var shionLanguage: ShionLanguage {
         get { self[ShionLanguageKey.self] }
@@ -317,6 +321,11 @@ extension EnvironmentValues {
     public var shionDeskStyle: RebornDeskStyle {
         get { self[ShionDeskStyleKey.self] }
         set { self[ShionDeskStyleKey.self] = newValue }
+    }
+
+    public var shionQuickAskShortcutConflict: Bool {
+        get { self[ShionQuickAskShortcutConflictKey.self] }
+        set { self[ShionQuickAskShortcutConflictKey.self] = newValue }
     }
 }
 

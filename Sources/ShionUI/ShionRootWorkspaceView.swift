@@ -24,6 +24,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
     @State private var composerFocusCounter: Int = 1
     @State private var fallbackTalk: Talk
     @State private var graceClock: Date = .now
+    @State private var hasReachedOnlineInCurrentPairing: Bool
 
     @MainActor
     public init(
@@ -44,6 +45,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         self.macPreferencesSection = macPreferencesSection()
         self._columnVisibility = State(initialValue: initialSidebarOpen ? .all : .detailOnly)
         self._showPairingSheet = State(initialValue: initialShowPairingSheet)
+        self._hasReachedOnlineInCurrentPairing = State(initialValue: shion.link == .online)
 
         let initialTalk = shion.shown(in: .main) ?? shion.newTalk(in: .main)
         if shion.shown(in: .main) == nil {
@@ -91,8 +93,15 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         shion.shown(in: .main) ?? fallbackTalk
     }
 
+    private var effectiveHasConnectedOnce: Bool {
+        hasReachedOnlineInCurrentPairing || shion.link == .online
+    }
+
     private var displayedLink: LinkState {
-        shion.link.effectiveState(at: max(graceClock, .now))
+        shion.link.effectiveState(
+            at: max(graceClock, .now),
+            hasConnectedOnce: effectiveHasConnectedOnce
+        )
     }
 
     private var selectedTalkIDBinding: Binding<String?> {
@@ -118,18 +127,22 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             .environment(\.shionLanguage, lang)
             .environment(\.locale, lang.locale)
             .onAppear {
+                syncConnectionHistory()
                 reconcileMainTalk()
             }
             .onChange(of: shion.link) { _, _ in
+                syncConnectionHistory()
                 reconcileMainTalk()
             }
             .onChange(of: shion.serverAddress) { _, _ in
+                hasReachedOnlineInCurrentPairing = (shion.link == .online)
                 reconcileMainTalk()
             }
             .onChange(of: shion.shown(in: .main)?.id) { _, _ in
                 reconcileMainTalk()
             }
             .task(id: shion.link) {
+                syncConnectionHistory()
                 graceClock = .now
                 if let wait = shion.link.remainingOfflineGrace(at: .now) {
                     try? await Task.sleep(for: .seconds(wait + 0.05))
@@ -145,6 +158,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             .sheet(isPresented: $showPairingSheet) {
                 PairingSettingsSheet(
                     shion: shion,
+                    initiallyConnectedOnce: effectiveHasConnectedOnce,
                     onDismiss: { showPairingSheet = false }
                 ) {
                     macPreferencesSection
@@ -701,6 +715,17 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         }
     }
 
+    private func syncConnectionHistory() {
+        switch shion.link {
+        case .online:
+            hasReachedOnlineInCurrentPairing = true
+        case .unpaired, .connecting:
+            hasReachedOnlineInCurrentPairing = false
+        case .offline, .needsUpdate:
+            break
+        }
+    }
+
     private func linkIndicatorColor(for link: LinkState, palette p: RebornPalette) -> Color {
         switch link {
         case .online:
@@ -740,18 +765,21 @@ public struct PairingSettingsView<ExtraSection: View>: View {
     @State private var pairedSuccessMessage: String?
     @State private var isWorking: Bool = false
     @State private var graceClock: Date = .now
+    @State private var hasReachedOnlineInCurrentPairing: Bool
 
     @MainActor
     public init(
         shion: Shion,
         localeManager: ShionLocaleManager = .shared,
         expandProxyByDefault: Bool = false,
+        initiallyConnectedOnce: Bool = false,
         onDismiss: (@MainActor () -> Void)? = nil,
         @ViewBuilder extraSection: () -> ExtraSection
     ) {
         self.shion = shion
         self.localeManager = localeManager
         self._showProxyHeaders = State(initialValue: expandProxyByDefault)
+        self._hasReachedOnlineInCurrentPairing = State(initialValue: initiallyConnectedOnce || shion.link == .online)
         self.onDismiss = onDismiss
         self.extraSection = extraSection()
     }
@@ -761,12 +789,14 @@ public struct PairingSettingsView<ExtraSection: View>: View {
         shion: Shion,
         localeManager: ShionLocaleManager = .shared,
         expandProxyByDefault: Bool = false,
+        initiallyConnectedOnce: Bool = false,
         onDismiss: (@MainActor () -> Void)? = nil
     ) where ExtraSection == EmptyView {
         self.init(
             shion: shion,
             localeManager: localeManager,
             expandProxyByDefault: expandProxyByDefault,
+            initiallyConnectedOnce: initiallyConnectedOnce,
             onDismiss: onDismiss
         ) {
             EmptyView()
@@ -781,8 +811,15 @@ public struct PairingSettingsView<ExtraSection: View>: View {
         RebornPalette(colorScheme, contrast: colorSchemeContrast)
     }
 
+    private var effectiveHasConnectedOnce: Bool {
+        hasReachedOnlineInCurrentPairing || shion.link == .online
+    }
+
     private var displayedLink: LinkState {
-        shion.link.effectiveState(at: max(graceClock, .now))
+        shion.link.effectiveState(
+            at: max(graceClock, .now),
+            hasConnectedOnce: effectiveHasConnectedOnce
+        )
     }
 
     private func tr(_ key: String) -> String {
@@ -846,15 +883,24 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                         prompt: Text(verbatim: tr("pairing.address_placeholder"))
                     )
                     .shionTechnicalFieldStyle()
+                    .onSubmit(submitPairingIfReady)
                     .accessibilityIdentifier("shion.pairing.address")
 
-                    SecureField(
+                    TextField(
                         tr("pairing.code_label"),
                         text: $pairingCodeInput,
                         prompt: Text(tr("pairing.code_placeholder"))
                     )
+                    .font(.system(.body, design: .monospaced))
                     .shionTechnicalFieldStyle()
+                    .onSubmit(submitPairingIfReady)
                     .accessibilityIdentifier("shion.pairing.code")
+
+                    Text(tr("pairing.code_once_hint"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .shionDebugFrameProbe("shion.pairing.codeOnceHint")
+                        .accessibilityIdentifier("shion.pairing.codeOnceHint")
 
                     DisclosureGroup(tr("pairing.proxy_disclosure"), isExpanded: $showProxyHeaders) {
                         TextField(
@@ -863,6 +909,7 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                             prompt: Text(tr("pairing.proxy_client_id_placeholder"))
                         )
                         .shionTechnicalFieldStyle()
+                        .onSubmit(submitPairingIfReady)
                         .accessibilityIdentifier("shion.pairing.cfClientId")
 
                         SecureField(
@@ -871,6 +918,7 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                             prompt: Text(tr("pairing.proxy_client_secret_placeholder"))
                         )
                         .shionTechnicalFieldStyle()
+                        .onSubmit(submitPairingIfReady)
                         .accessibilityIdentifier("shion.pairing.cfClientSecret")
 
                         Text(tr("pairing.proxy_footer"))
@@ -889,12 +937,15 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                             .foregroundStyle(.green)
                     }
 
+                    let submitShortcut: KeyboardShortcut? = (!isWorking && canPair) ? .defaultAction : nil
                     Button(action: performPairing) {
                         Label(tr("pairing.pair_button"), systemImage: "link.badge.plus")
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(p.accent)
                     .disabled(isWorking || !canPair)
+                    .keyboardShortcut(submitShortcut)
+                    .shionDebugFrameProbe("shion.pairing.submit")
                     .accessibilityIdentifier("shion.pairing.submit")
                 } header: {
                     Text(tr("pairing.form_section"))
@@ -925,7 +976,7 @@ public struct PairingSettingsView<ExtraSection: View>: View {
             .navigationTitle(tr("pairing.title"))
             .toolbar {
                 if let onDismiss {
-                    ToolbarItem(placement: .confirmationAction) {
+                    ToolbarItem(placement: .cancellationAction) {
                         Button {
                             onDismiss()
                         } label: {
@@ -937,6 +988,7 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                 }
             }
             .onAppear {
+                syncConnectionHistory()
                 if addressInput.isEmpty, let existing = shion.serverAddress?.absoluteString {
                     addressInput = existing
                 }
@@ -948,7 +1000,14 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                     break
                 }
             }
+            .onChange(of: shion.link) { _, _ in
+                syncConnectionHistory()
+            }
+            .onChange(of: shion.serverAddress) { _, _ in
+                hasReachedOnlineInCurrentPairing = (shion.link == .online)
+            }
             .task(id: shion.link) {
+                syncConnectionHistory()
                 graceClock = .now
                 if let wait = shion.link.remainingOfflineGrace(at: .now) {
                     try? await Task.sleep(for: .seconds(wait + 0.05))
@@ -964,7 +1023,24 @@ public struct PairingSettingsView<ExtraSection: View>: View {
     private var trimmedCode: String { pairingCodeInput.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canPair: Bool { !trimmedCode.isEmpty && !addressInput.allSatisfy(\.isWhitespace) }
 
+    private func syncConnectionHistory() {
+        switch shion.link {
+        case .online:
+            hasReachedOnlineInCurrentPairing = true
+        case .unpaired, .connecting:
+            hasReachedOnlineInCurrentPairing = false
+        case .offline, .needsUpdate:
+            break
+        }
+    }
+
+    private func submitPairingIfReady() {
+        guard !isWorking, canPair else { return }
+        performPairing()
+    }
+
     private func performPairing() {
+        guard !isWorking, canPair else { return }
         feedbackProblem = nil
         pairedSuccessMessage = nil
         guard let address = Access.address(from: addressInput) else {
