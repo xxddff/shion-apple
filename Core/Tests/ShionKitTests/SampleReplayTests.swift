@@ -87,7 +87,7 @@ import Testing
     }
 
     /// 点得开的只有网页。
-    @Test(arguments: ["file:///etc/hosts", "javascript:alert(1)", "shion://x", "https://", "不是地址", "HTTPS://a.example/一?q=二"]) func onlyWebAddresses(_ text: String) {
+    @Test(arguments: ["file:///etc/hosts", "javascript:alert(1)", "shion://x", "https://", "不是地址", "https://user@a.example/", "https://user:pass@a.example/", "HTTPS://a.example/一?q=二"]) func onlyWebAddresses(_ text: String) {
         #expect((Cite(mark: "a", fileId: "f", name: "n", quote: "q", found: true, url: text).link != nil) == text.hasPrefix("HTTPS://a"))
     }
 

@@ -138,9 +138,9 @@ extension Cite {
     public var link: URL? { url.flatMap(URL.init(web:)) }
 }
 extension URL {
-    /// 只认 http 和 https。别的写法点下去会打开别的程序。
+    /// 只认 http 和 https，别的写法点下去会打开别的程序；里面夹着用户名密码的也不要。
     init?(web text: String) {
-        guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased()), url.host()?.isEmpty == false else { return nil }
+        guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased()), url.host()?.isEmpty == false, url.user() == nil, url.password() == nil else { return nil }
         self = url
     }
 }
