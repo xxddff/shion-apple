@@ -16,7 +16,7 @@ import ci_plan
 
 pattern = os.environ.get("SWIFT_FILTER", "")
 if not pattern:
-    print("Core Prose .")
+    print(os.environ.get("SWIFT_PACKAGES") or "Core Prose .")
     raise SystemExit(0)
 
 suites, tests = ci_plan.discover_swift_tests(Path(".").resolve())

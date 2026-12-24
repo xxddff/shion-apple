@@ -66,7 +66,7 @@ struct ShionMacApp: App {
         ) ?? .flatEditorialPaper
 
         let rootShion = Self.sample(info.arguments) ?? Shion.onThisMac()
-        rootShion.start()
+        rootShion.launch()
         let panelController = QuickAskPanelController(shion: rootShion)
         if !info.arguments.contains("--shion-sample") {
             ThisMac.onSelection { taken in

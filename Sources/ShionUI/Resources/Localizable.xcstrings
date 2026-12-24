@@ -3267,6 +3267,29 @@
         }
       }
     },
+    "problem.keychain_asking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS is asking whether Shion may read its pairing from your keychain. Enter your Mac login password and choose Always Allow."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キーチェーンにあるペアリング情報を読んでよいか、macOS が確認しています。この Mac のログインパスワードを入力して「常に許可」を選んでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统在问能不能从钥匙串读配对信息。填这台 Mac 的登录密码，点“始终允许”。"
+          }
+        }
+      }
+    },
     "problem.microphone_denied": {
       "extractionState": "manual",
       "localizations": {
@@ -3336,25 +3359,71 @@
         }
       }
     },
+    "problem.model_credentials_missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server has no API key for this model yet. Add it to credentials.env on the server, then restart it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーにこのモデルの API キーがまだありません。サーバーの credentials.env に書いてから、再起動してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务端还没有填这个模型的密钥。在服务器的 credentials.env 里填好，再重启它。"
+          }
+        }
+      }
+    },
+    "problem.model_credentials_rejected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The model provider didn’t accept the server’s API key. Check it on the server, then restart it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデルの提供元が、サーバーの API キーを受け付けませんでした。サーバーでキーを確認してから、再起動してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型那边不认服务端填的密钥。请到服务器上核对，改好再重启。"
+          }
+        }
+      }
+    },
     "problem.model_missing": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a model first."
+            "value": "Not connected to the server yet, so its models are not known. Send again once connected."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "先にモデルを選んでください。"
+            "value": "まだサーバーに接続できていないため、使えるモデルがわかりません。接続してから、もう一度送ってください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请先选一个模型。"
+            "value": "还没连上服务端，不知道有哪些模型。连上以后再发，写好的字会留着。"
           }
         }
       }
@@ -3451,6 +3520,29 @@
         }
       }
     },
+    "problem.no_models": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server has no models yet. Add them to models.json on the server, then restart it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーにまだモデルがありません。サーバーの models.json に書いてから、再起動してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务端还没有配模型。在服务器上写好 models.json，再重启它。"
+          }
+        }
+      }
+    },
     "problem.not_downloaded": {
       "extractionState": "manual",
       "localizations": {
@@ -3470,6 +3562,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "还在云端，没下载到这台 Mac。在访达里打开一次就会收进来。"
+          }
+        }
+      }
+    },
+    "problem.not_encrypted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t make an encrypted connection to this address. If the server doesn’t use https, put http:// in front of it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアドレスと暗号化した接続ができませんでした。サーバーが https でない場合は、先頭に http:// を付けてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没能和这个地址建立加密连接。服务端要是没设 https，就在地址前面写上 http://。"
           }
         }
       }
@@ -3595,19 +3710,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pairing code was not accepted. Check the code and try again."
+            "value": "This pairing code is wrong, already used or expired. Get a new one on the server: each code works once, within 10 minutes."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ペアリングコードが確認できませんでした。コードを確認して再試行してください。"
+            "value": "ペアリングコードが違うか、使用済みか、期限切れです。サーバーで新しいコードを発行してください。コードは 10 分間、1 回だけ使えます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "配对码未通过校验，请核对后重试。"
+            "value": "配对码不对，或者已经用过、过期了。请到服务器上再要一个：10 分钟内有效，只能用一次。"
           }
         }
       }
