@@ -560,17 +560,18 @@ private struct EditorialTableBlockView: View {
 
     var body: some View {
         if !table.columns.isEmpty {
+            // 先试着折行放下，每列都缩到最窄还放不下，才横着滚
             ViewThatFits(in: .horizontal) {
-                tableCard
+                tableCard(shrinks: true)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    tableCard
+                    tableCard(shrinks: false)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var tableCard: some View {
+    private func tableCard(shrinks: Bool) -> some View {
         let colCount = table.columns.count
         let rowCount = 1 + table.rows.count
         let hDividerCount = max(0, rowCount - 1)
@@ -581,7 +582,8 @@ private struct EditorialTableBlockView: View {
             columns: table.columns,
             rowCount: rowCount,
             minColumnWidth: compact ? 56 : 68,
-            maxColumnIdealWidth: compact ? 210 : 280
+            maxColumnIdealWidth: compact ? 210 : 280,
+            shrinks: shrinks
         ) {
             Rectangle()
                 .fill(palette.codeBlock)
@@ -663,6 +665,8 @@ private struct EditorialTableGridLayout: SwiftUI.Layout {
     let rowCount: Int
     let minColumnWidth: CGFloat
     let maxColumnIdealWidth: CGFloat
+    /// 问“至少要多宽”时答最窄的，不答最舒服的。
+    let shrinks: Bool
 
     private var colCount: Int { columns.count }
     private var hDividerCount: Int { max(0, rowCount - 1) }
@@ -744,7 +748,9 @@ private struct EditorialTableGridLayout: SwiftUI.Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        measure(proposal: proposal, subviews: subviews)?.totalSize ?? .zero
+        let size = measure(proposal: proposal, subviews: subviews)?.totalSize ?? .zero
+        guard shrinks, proposal.width == nil else { return size }
+        return CGSize(width: min(size.width, CGFloat(colCount) * minColumnWidth + CGFloat(vDividerCount)), height: size.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -852,6 +858,8 @@ private struct EditorialDisplayMathBlockView: View {
                     .mathTypesettingStyle(.display)
                     .mathFont(font)
                     .foregroundStyle(palette.inkPrimary)
+                    // 库在限了宽度时会把 \hat{y}_i 拼成一个普通字，下标丢了。不限宽度量，画的也是对的
+                    .fixedSize()
                     .padding(.vertical, 6)
                     .padding(.horizontal, 4)
 
