@@ -151,9 +151,9 @@ struct Ending {
 }
 
 /// 录到的十分之一秒：从第几秒起，有多响。
-struct Moment { var start: Double, loudness: Int }
+struct Slice { var start: Double, loudness: Int }
 
-extension [Moment] {
+extension [Slice] {
     /// 下一句从哪里听起：第 `time` 秒以后一秒里最安静的一刻，切不到字，后面没听到的也不漏。
     /// 第 `words` 秒起有字要重新听，就在它前面挑，关了也要听；不然已经关了、声音都给过（到第 `given` 秒）、后面又不剩一秒的，不用再听，是空的。
     func next(after time: Double, before words: Double?, given: Double, closed: Bool) -> Double? {

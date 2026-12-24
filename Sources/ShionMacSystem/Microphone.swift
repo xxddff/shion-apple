@@ -69,9 +69,9 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, 
         }
     }
 
-    /// 下一句从哪里要起，见 `[Moment].next`。`time` 空着就从给到的地方接着。
+    /// 下一句从哪里要起，见 `[Slice].next`。`time` 空着就从给到的地方接着。
     func next(after time: Double?, before words: Double?) -> Double? {
-        queue.sync { pieces.map { Moment(start: $0.start, loudness: $0.loudness) }.next(after: time ?? given, before: words, given: given, closed: closed) }
+        queue.sync { pieces.map { Slice(start: $0.start, loudness: $0.loudness) }.next(after: time ?? given, before: words, given: given, closed: closed) }
     }
 
     /// 关麦克风要等一下，不占着主线程；已经录到的先交完再结束。

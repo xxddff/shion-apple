@@ -59,7 +59,7 @@ import Testing
     /// 停一下，换个语言说一个短词，紧接着就手动停：这个词也要重新听，恰好写出来一次。
     @Test mutating func aShortWordRightBeforeStopping() {
         // 1 秒说完「确认」，1.65 到 1.95 秒说「OK」，2 秒关。声音都给过了，后面不剩一秒
-        let sound = (0..<20).map { Moment(start: Double($0) / 10, loudness: (10..<16).contains($0) ? 20 : 900) }
+        let sound = (0..<20).map { Slice(start: Double($0) / 10, loudness: (10..<16).contains($0) ? 20 : 900) }
         _ = settling.take(heard("确认", 0, 1, sure: 0.9, final: true), from: 0)
         _ = settling.take(heard("OK", 1.65, 1.95, sure: 0.8, final: true), from: 2)
         #expect(settling.settle() == .settled("确认") && settling.end == 1 && settling.rest?.words == ", OK")
@@ -209,7 +209,7 @@ import Testing
     /// 下一句从停顿里听起。要重新听的那个词很短、后面更安静，也不跳过它。
     @Test func theNextSentenceStartsInThePause() {
         // 说到 1 秒，停到 1.6 秒，再说 0.2 秒，后面更安静
-        let sound = (0..<40).map { Moment(start: Double($0) / 10, loudness: (10..<16).contains($0) ? 30 : $0 < 18 ? 900 : 5) }
+        let sound = (0..<40).map { Slice(start: Double($0) / 10, loudness: (10..<16).contains($0) ? 30 : $0 < 18 ? 900 : 5) }
         func next(after time: Double, before words: Double? = nil, given: Double = 4, closed: Bool = false) -> Double? { sound.next(after: time, before: words, given: given, closed: closed) }
         #expect(next(after: 1, before: 1.6).map((1..<1.6).contains) == true)
         #expect(next(after: 2.1) == 2.2)
