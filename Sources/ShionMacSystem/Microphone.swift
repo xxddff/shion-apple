@@ -9,8 +9,11 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, 
     // 下面这些只在 `queue` 上碰
     private var format = AVAudioFormat(), heard = Data(), frames: Int64 = 0
     /// 这一句从头录到现在的，十分之一秒一份，和它有多响。
-    private var pieces: [(sound: AnalyzerInput, start: Double, loudness: Int)] = []
-    private var feed: AsyncStream<AnalyzerInput>.Continuation?, closed = false
+    private var pieces: [Piece] = []
+    private typealias Piece = (sound: AnalyzerInput, start: Double, loudness: Int)
+    private var feed: AsyncStream<AnalyzerInput>.Continuation?, ending = Ending(), closed = false
+    /// 这一句给到第几秒了。
+    private var given = 0.0
 
     /// 问用户让不让听。
     func ask() async throws {
@@ -35,25 +38,40 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, 
         }
     }
 
-    /// 从第 `time` 秒起的声音，还没录到的随录随给，直到 `cut` 或者 `close`。这之前的不留了。
+    /// 从第 `time` 秒起的声音，还没录到的随录随给，直到停了一秒，或者 `cut`、`close`。这之前的不留了。
     func sound(from time: Double) -> AsyncStream<AnalyzerInput> {
         queue.sync {
             pieces.removeAll { $0.start < time }
             let (sound, feed) = AsyncStream.makeStream(of: AnalyzerInput.self)
-            pieces.forEach { feed.yield($0.sound) }
-            if closed { feed.finish() } else { self.feed = feed }
+            self.feed = feed; ending = Ending(); given = time
+            pieces.forEach(give)
+            if closed { self.feed?.finish(); self.feed = nil }
             return sound
         }
     }
 
-    /// 这一句给到现在为止，断在第 `time` 秒以后最安静的一刻：切不到字。下一句从那里要起。已经关了就不用断，是空的。
+    private func give(_ piece: Piece) {
+        guard let feed else { return }
+        feed.yield(piece.sound); given = piece.start + 0.1
+        if ending.reached(with: piece.loudness) { feed.finish(); self.feed = nil }
+    }
+
+    /// 录到第几秒了。
+    var seconds: Double { queue.sync { Double(frames) / format.sampleRate } }
+
+    /// 这一句给到现在为止，断在第 `time` 秒以后最安静的一刻：切不到字。下一句从那里要起。已经给完了就不用断，是空的。
     func cut(after time: Double) -> Double? {
         queue.sync {
-            guard !closed else { return nil }
+            guard !closed, feed != nil else { return nil }
             feed?.finish(); feed = nil
             let later = pieces.filter { $0.start >= time }
             return later.map(\.loudness).quietest.map { later[$0].start } ?? time
         }
+    }
+
+    /// 下一句从哪里要起，见 `[Slice].next`。`time` 空着就从给到的地方接着。
+    func next(after time: Double?, before words: Double?) -> Double? {
+        queue.sync { pieces.map { Slice(start: $0.start, loudness: $0.loudness) }.next(after: time ?? given, before: words, given: given, closed: closed) }
     }
 
     /// 关麦克风要等一下，不占着主线程；已经录到的先交完再结束。
@@ -79,6 +97,6 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, 
         heard = Data()
         let start = CMTime(value: frames, timescale: CMTimeScale(format.sampleRate)), sound = AnalyzerInput(buffer: buffer, bufferStartTime: start)
         frames += Int64(count)
-        pieces.append((sound, start.seconds, loudness)); feed?.yield(sound)
+        let piece = (sound, start.seconds, loudness); pieces.append(piece); give(piece)
     }
 }
