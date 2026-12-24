@@ -274,16 +274,18 @@ enum WindowPicture {
         if backingScaleFactor >= 2.0 {
             let expectedW = Int((expectedPointSize.width * backingScaleFactor).rounded())
             let expectedH = Int((expectedPointSize.height * backingScaleFactor).rounded())
+            // ScreenCaptureKit's `SCContentFilter(desktopIndependentWindow:).contentRect` on macOS 26/27
+            // insets rounded window corners by up to 6pt (12px @2x). Allow 16px margin while enforcing @2x resolution.
             XCTAssertGreaterThanOrEqual(
                 image.width,
-                expectedW - 4,
+                expectedW - 16,
                 "\(filename) expected @2x pixel width ~\(expectedW), got \(image.width)",
                 file: file,
                 line: line
             )
             XCTAssertGreaterThanOrEqual(
                 image.height,
-                expectedH - 4,
+                expectedH - 16,
                 "\(filename) expected @2x pixel height ~\(expectedH), got \(image.height)",
                 file: file,
                 line: line
@@ -291,14 +293,14 @@ enum WindowPicture {
         } else {
             XCTAssertGreaterThanOrEqual(
                 image.width,
-                max(1, Int(expectedPointSize.width.rounded()) - 2),
+                max(1, Int(expectedPointSize.width.rounded()) - 8),
                 "\(filename) pixel width below 1x point width",
                 file: file,
                 line: line
             )
             XCTAssertGreaterThanOrEqual(
                 image.height,
-                max(1, Int(expectedPointSize.height.rounded()) - 2),
+                max(1, Int(expectedPointSize.height.rounded()) - 8),
                 "\(filename) pixel height below 1x point height",
                 file: file,
                 line: line
