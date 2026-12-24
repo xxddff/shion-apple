@@ -119,15 +119,16 @@ extension TimeZone {
         isLaunching = true; link = .connecting
         let telling = Task { [weak self] in
             await tools.sleep(.seconds(1))
-            if !Task.isCancelled { self?.trouble = Problem(.keychainAsking) }
+            // 别盖掉别的事；等的时候重新配过对了，也不用再说
+            if !Task.isCancelled, let self, pairing == now, trouble == nil { trouble = Problem(.keychainAsking) }
         }
         Task { [weak self] in
             let found = await withCheckedContinuation { done in DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: Result { try keys.load() }) } }
             telling.cancel()
             guard let self else { return }
             isLaunching = false
-            if trouble == Problem(.keychainAsking) { trouble = nil }
             guard pairing == now else { return }         // 等的时候重新配过对了，旧的不要
+            if trouble == Problem(.keychainAsking) { trouble = nil }
             link = before; begin(with: found)
         }
     }
@@ -266,7 +267,7 @@ extension TimeZone {
     }
 
     private func remember(_ access: Access?) {
-        do { try keys.save(access); if trouble == Problem(.keychain) { trouble = nil } } catch { trouble = Problem(.keychain) }
+        do { try keys.save(access); if trouble == Problem(.keychain) || trouble == Problem(.keychainAsking) { trouble = nil } } catch { trouble = Problem(.keychain) }
     }
 
     private func forget(_ problem: Problem?) {

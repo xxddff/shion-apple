@@ -192,15 +192,26 @@ import Testing
         else { await until("说要重新配对") { shion.trouble == Problem(.keychain) }; #expect(shion.link == .unpaired()) }
     }
 
-    /// 没答之前就重新配了一台：迟到的旧凭据不能把新的顶掉。没配过对的，照旧是没配对。
-    @Test func pairingWhileTheKeychainAsks() async throws {
-        let gate = DispatchSemaphore(value: 0), shion = make()
+    /// 没答之前就重新配了一台：迟到的旧凭据不能把新的顶掉；等待的提示马上收掉，之后也不再冒出来，更不能盖掉“没存成”的警告。
+    @Test(arguments: [true, false], [true, false]) func pairingWhileTheKeychainAsks(told: Bool, saved: Bool) async throws {
+        let gate = DispatchSemaphore(value: 0), late = Mutex(told), keys = keys
+        // told：重新配对的时候，等待的提示已经在屏幕上了；不然就是配完了它才到点
+        let tools = Tools(sleep: { wait in if wait == .seconds(20) { try? await Task.sleep(for: .seconds(3600)) }; while wait == .seconds(1), !late.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(1)) } })
+        let shion = Shion(keys: keys, shelf: Shelf(folder: folder), tools: tools) { [server] _ in server }
         keys.gate = gate; shion.launch()
+        if told { await until("说清在等什么") { shion.trouble == Problem(.keychainAsking) } }
+        keys.broken = !saved
         try await shion.pair(address: URL(string: "http://new.example")!, code: "对的码", deviceName: "测试")
+        let right = saved ? nil : Problem(.keychain)
+        #expect(shion.trouble == right)
         await until("连上新的") { shion.link == .online }
+        late.withLock { $0 = true }; try await Task.sleep(for: .milliseconds(50)); #expect(shion.trouble == right)
         gate.signal(); try await Task.sleep(for: .milliseconds(100))
-        #expect(shion.serverAddress?.absoluteString == "http://new.example" && shion.link == .online && shion.trouble == nil)
+        #expect(shion.serverAddress?.absoluteString == "http://new.example" && shion.link == .online && shion.trouble == right)
+    }
 
+    /// 没配过对的，照旧是没配对；样例不受影响。
+    @Test func launchingWithNothingPaired() async throws {
         let fresh = Shion(keys: MemoryKeys(nil), shelf: Shelf(folder: nil)) { [server] _ in server }
         fresh.launch(); await until("没配对") { fresh.link == .unpaired() }
         let sample = try Shion.replay(#"{"step":"receive","frame":{"type":"snapshot","sub":"x","n":0}}"#); let shown = sample.link
