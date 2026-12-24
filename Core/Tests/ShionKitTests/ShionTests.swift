@@ -125,6 +125,21 @@ import Testing
         #expect(next.effort == "low" && talk.effort == "high")
     }
 
+    /// 上次选过“仔细想”，这次选回默认：这句按默认发，以后的新讨论也是默认。
+    @Test func backToTheDefaultEffort() async {
+        let shion = await online()
+        shion.chose(model: "m1", effort: "high")
+        let talk = shion.newTalk(in: .main)
+        shion.show(talk, in: .main)
+        #expect(talk.effort == "high")
+        talk.effort = nil
+        #expect(talk.effort == nil)
+        talk.draft.text = "随便答"; talk.send()
+        await until("答完") { texts(talk).last == "答 收到 done" }
+        let ask = await server.bodies.first.flatMap { try? Wire.decode(Ask.self, from: $0) }
+        #expect(ask != nil && ask?.effort == nil && shion.newTalk(in: .main).effort == nil)
+    }
+
     @Test func reopensWhereYouWere() async {
         await server.seed("s", turns: 1); await server.seed("t", turns: 1)
         let before = await online()
@@ -149,6 +164,7 @@ import Testing
         before.stop(); await server.set { $0.up = false }
         let after = make(); after.start()
         let talk = after.shown(in: .main)!
+        #expect(talk.lines.isEmpty && !talk.isNew, "旧讨论还没取到，不是新讨论")
         talk.draft.model = "m1"
         for text in ["断着写的", "又一句"] { talk.draft.text = text; talk.send() }
         #expect(texts(talk) == ["问 断着写的 sending", "问 又一句 sending"])
@@ -173,7 +189,7 @@ import Testing
             let after = make(); after.start(); await until("连上") { after.link == .online }
             try? await Task.sleep(for: .milliseconds(30))
             let talk = after.shown(in: .main)
-            #expect(talk != nil && talk?.removed == false && talk?.state.isNew == true && talk?.lines.isEmpty == true)
+            #expect(talk != nil && talk?.removed == false && talk?.isNew == true && talk?.lines.isEmpty == true)
         }
         #expect(await server.subscribes.isEmpty)
     }
@@ -517,16 +533,18 @@ import Testing
         let before = make(); before.start()
         let talk = before.newTalk(in: .main)
         talk.draft.model = "m1"; talk.draft.text = "没送到就退出了"; talk.send()
-        talk.draft.text = "写了一半"; talk.reading = "某一行"
+        talk.draft.text = "写了一半"; talk.reading = "某一行"; talk.readingPart = 0.4
         before.flush()
         await server.set { $0.up = true }
         let after = await online()
         await until("重开之后自己送到") { await server.lines[talk.id]?.count == 2 }
         let again = after.talk(talk.id)
-        #expect(again.draft.text == "写了一半" && again.reading == "某一行" && again.draft.model == "m1")
+        #expect(again.draft.text == "写了一半" && again.reading == "某一行" && again.readingPart == 0.4 && again.draft.model == "m1")
         after.show(again, in: .main)
         await until("看得到") { texts(again) == ["问 没送到就退出了 done", "答 收到 done"] }
-        await until("不再留着") { !FileManager.default.fileExists(atPath: folder.appending(path: "shion.example_8443/outbox/\(talk.id).json").path) }
+        let kept = folder.appending(path: Shion.folder(for: after.serverAddress!) + "/outbox/")
+        #expect(FileManager.default.fileExists(atPath: kept.path))
+        await until("不再留着") { !FileManager.default.fileExists(atPath: kept.appending(path: talk.id + ".json").path) }
     }
 
     @Test func halfWrittenNewTalkComesBack() async {

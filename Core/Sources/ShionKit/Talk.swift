@@ -24,6 +24,8 @@ import ShionProtocol
     public private(set) var stopTarget: Line.ID?
     /// 哪一行能再答一次：最后那句没答成，或者被停了。没有就是空的。
     public private(set) var retryTarget: Line.ID?
+    /// 还没说第一句的新讨论。`lines` 空着、这里又是 false，就是旧讨论，内容还没取到。
+    public private(set) var isNew = false
     /// 整段没了：别处删了，或者没权限了。
     public private(set) var removed = false
     /// 整段打不开：服务端给的东西这一版读不懂，或者太大。`Shion.reconnect()` 会再试一次。
@@ -32,6 +34,8 @@ import ShionProtocol
     public var draft: Draft { didSet { if draft != oldValue { shion?.noteChanged(self) } } }
     /// 读到哪一行，重开时回到那里。
     public var reading: Line.ID? { didSet { if reading != oldValue { shion?.noteChanged(self) } } }
+    /// 读到那一行的哪里，0 是开头，1 是结尾。一条回答有几屏长时要靠它。
+    public var readingPart: Double? { didSet { if readingPart != oldValue { shion?.noteChanged(self) } } }
 
     @ObservationIgnored private(set) var state: TalkState
     @ObservationIgnored private weak var shion: Shion?
@@ -46,18 +50,18 @@ import ShionProtocol
 
     init(state: TalkState, note: Note, head: TalkHead?, shion: Shion?) {
         id = state.session; self.state = state; self.head = head; self.shion = shion; pairing = shion?.pairing ?? 0
-        draft = note.draft; reading = note.reading
+        draft = note.draft; reading = note.reading; readingPart = note.readingPart
         refresh()
     }
 
     /// 跟着讨论落盘的：没发出去的话，读到哪里。
     struct Note: Codable, Equatable, Sendable {
-        var draft = Draft(), reading: String?
+        var draft = Draft(), reading: String?, readingPart: Double?
         /// 还没说第一句的新讨论，分支号也是本机起的，要记着；是不是随手问的也记着。
         var newBranch: String?, quick: Bool?
     }
     var note: Note? {
-        let note = Note(draft: draft, reading: reading, newBranch: state.isNew ? state.branch : nil, quick: state.isNew && state.isQuick ? true : nil)
+        let note = Note(draft: draft, reading: reading, readingPart: readingPart, newBranch: state.isNew ? state.branch : nil, quick: state.isNew && state.isQuick ? true : nil)
         return note.draft == Draft() && note.reading == nil ? nil : note
     }
 
@@ -66,11 +70,16 @@ import ShionProtocol
     /// 这句话会用哪个模型：这次选的，没选就沿用这段讨论的，新讨论沿用上次选的。
     public var model: String? { draft.model ?? head?.model ?? shion?.choice.model }
 
-    /// 思考强度：这次选的，新讨论沿用上次选的。换了模型、新的那个没有这一档，就是空的。
+    /// 思考强度，空的就是模型的默认。没选过时，新讨论沿用上次选的；选了默认，就不再沿用。
+    /// 换了模型、新的那个没有这一档，也是默认。
     public var effort: String? {
-        let wanted = draft.effort ?? (draft.model == nil && head == nil ? shion?.choice.effort : nil)
-        guard let wanted, let found = shion?.models.first(where: { $0.id == model }) else { return wanted }
-        return found.efforts.contains(wanted) ? wanted : nil
+        get {
+            let wanted = draft.effort ?? (draft.model == nil && head == nil ? shion?.choice.effort : nil)
+            guard let wanted, !wanted.isEmpty else { return nil }
+            guard let found = shion?.models.first(where: { $0.id == model }) else { return wanted }
+            return found.efforts.contains(wanted) ? wanted : nil
+        }
+        set { draft.effort = newValue ?? "" }
     }
 
     /// 现在发不出去的原因。空着就能发。
@@ -280,7 +289,7 @@ import ShionProtocol
         }
         if new.map(\.id) != lines.map(\.id) { lines = new }
         if let summary = state.feed.summary { set(\.head, TalkHead(summary)) }
-        set(\.hasOlder, state.feed.hasOlder); set(\.stopTarget, state.stopTarget); set(\.retryTarget, state.retryTarget); set(\.removed, state.removed)
+        set(\.isNew, state.isNew); set(\.hasOlder, state.feed.hasOlder); set(\.stopTarget, state.stopTarget); set(\.retryTarget, state.retryTarget); set(\.removed, state.removed)
     }
     /// 没变就不碰，免得界面白画一遍。
     private func set<Value: Equatable>(_ path: ReferenceWritableKeyPath<Talk, Value>, _ value: Value) {
