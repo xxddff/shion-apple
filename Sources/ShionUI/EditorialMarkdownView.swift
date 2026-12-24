@@ -241,17 +241,28 @@ public struct EditorialMarkdownView: View {
     public var finished: Bool
     public var compact: Bool
     public var cites: Set<String>
+    public var citationBadges: [String: IndexedCitationSource]
+    public var onSelectCitation: (@MainActor (Int) -> Void)?
 
     @Environment(\.shionLanguage) private var environmentLanguage
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
-    public init(_ markdown: String, finished: Bool = true, compact: Bool = false, cites: Set<String> = []) {
+    public init(
+        _ markdown: String,
+        finished: Bool = true,
+        compact: Bool = false,
+        cites: Set<String> = [],
+        citationBadges: [String: IndexedCitationSource] = [:],
+        onSelectCitation: (@MainActor (Int) -> Void)? = nil
+    ) {
         self.markdown = markdown
         self.finished = finished
         self.compact = compact
         self.cites = cites
+        self.citationBadges = citationBadges
+        self.onSelectCitation = onSelectCitation
     }
 
     private var activeLanguage: ShionLanguage {
@@ -279,12 +290,18 @@ public struct EditorialMarkdownView: View {
             language: lang,
             palette: p,
             contrast: colorSchemeContrast,
-            listDepth: 0
+            listDepth: 0,
+            citationBadges: citationBadges,
+            hasCitationAction: onSelectCitation != nil
         )
         .frame(maxWidth: .infinity, alignment: .leading)
         .environment(
             \.openURL,
             OpenURLAction { url in
+                if let citationNumber = CitationSupport.parseInlineCitationNumber(from: url) {
+                    onSelectCitation?(citationNumber)
+                    return .handled
+                }
                 guard let safe = Prose.address(url.absoluteString) else {
                     return .discarded
                 }
@@ -304,6 +321,8 @@ private struct EditorialBlockStackView: View {
     let contrast: ColorSchemeContrast
     let listDepth: Int
     var spacingOverride: CGFloat? = nil
+    var citationBadges: [String: IndexedCitationSource] = [:]
+    var hasCitationAction: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: spacingOverride ?? (compact ? 10 : 13)) {
@@ -314,7 +333,9 @@ private struct EditorialBlockStackView: View {
                     language: language,
                     palette: palette,
                     contrast: contrast,
-                    listDepth: listDepth
+                    listDepth: listDepth,
+                    citationBadges: citationBadges,
+                    hasCitationAction: hasCitationAction
                 )
             }
         }
@@ -328,6 +349,8 @@ private struct EditorialProseBlockView: View {
     let palette: RebornPalette
     let contrast: ColorSchemeContrast
     let listDepth: Int
+    var citationBadges: [String: IndexedCitationSource] = [:]
+    var hasCitationAction: Bool = false
 
     private var bodyFontSize: CGFloat {
         compact ? 14.5 : 15.5
@@ -357,7 +380,9 @@ private struct EditorialProseBlockView: View {
                 baseColor: palette.inkPrimary,
                 baseColorHex: palette.inkPrimaryRGB.hexValue,
                 language: language,
-                palette: palette
+                palette: palette,
+                citationBadges: citationBadges,
+                hasCitationAction: hasCitationAction
             )
             .shionEditorialSerif(size: size, weight: .semibold, language: language)
             .foregroundStyle(palette.inkPrimary)
@@ -373,7 +398,9 @@ private struct EditorialProseBlockView: View {
                 baseColor: palette.inkPrimary,
                 baseColorHex: palette.inkPrimaryRGB.hexValue,
                 language: language,
-                palette: palette
+                palette: palette,
+                citationBadges: citationBadges,
+                hasCitationAction: hasCitationAction
             )
             .shionEditorialSerif(size: bodyFontSize, weight: .regular, language: language)
             .foregroundStyle(palette.inkPrimary)
@@ -403,7 +430,9 @@ private struct EditorialProseBlockView: View {
                     palette: palette,
                     contrast: contrast,
                     listDepth: listDepth,
-                    spacingOverride: compact ? 8 : 10
+                    spacingOverride: compact ? 8 : 10,
+                    citationBadges: citationBadges,
+                    hasCitationAction: hasCitationAction
                 )
                 .opacity(0.94)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -418,7 +447,9 @@ private struct EditorialProseBlockView: View {
                 language: language,
                 palette: palette,
                 contrast: contrast,
-                listDepth: listDepth
+                listDepth: listDepth,
+                citationBadges: citationBadges,
+                hasCitationAction: hasCitationAction
             )
 
         case .table(let table):
@@ -427,7 +458,9 @@ private struct EditorialProseBlockView: View {
                 compact: compact,
                 language: language,
                 palette: palette,
-                contrast: contrast
+                contrast: contrast,
+                citationBadges: citationBadges,
+                hasCitationAction: hasCitationAction
             )
 
         case .math(let tex, let closed):
@@ -459,6 +492,8 @@ private struct EditorialListView: View {
     let palette: RebornPalette
     let contrast: ColorSchemeContrast
     let listDepth: Int
+    var citationBadges: [String: IndexedCitationSource] = [:]
+    var hasCitationAction: Bool = false
 
     private var leadingIndent: CGFloat {
         if listDepth > 0 {
@@ -501,7 +536,9 @@ private struct EditorialListView: View {
                             palette: palette,
                             contrast: contrast,
                             listDepth: listDepth + 1,
-                            spacingOverride: compact ? 7 : 9
+                            spacingOverride: compact ? 7 : 9,
+                            citationBadges: citationBadges,
+                            hasCitationAction: hasCitationAction
                         )
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -551,6 +588,8 @@ private struct EditorialTableBlockView: View {
     let language: ShionLanguage
     let palette: RebornPalette
     let contrast: ColorSchemeContrast
+    var citationBadges: [String: IndexedCitationSource] = [:]
+    var hasCitationAction: Bool = false
 
     private var borderWidth: CGFloat {
         contrast == .increased ? 1.5 : 1.0
@@ -652,7 +691,9 @@ private struct EditorialTableBlockView: View {
             baseColor: palette.inkPrimary,
             baseColorHex: palette.inkPrimaryRGB.hexValue,
             language: language,
-            palette: palette
+            palette: palette,
+            citationBadges: citationBadges,
+            hasCitationAction: hasCitationAction
         )
         .shionEditorialSerif(size: cellFontSize, weight: weight, language: language)
         .foregroundStyle(palette.inkPrimary)
@@ -994,6 +1035,8 @@ private struct EditorialInlineTextView: View {
     let baseColorHex: UInt32
     let language: ShionLanguage
     let palette: RebornPalette
+    var citationBadges: [String: IndexedCitationSource] = [:]
+    var hasCitationAction: Bool = false
 
     @Environment(\.displayScale) private var displayScale
 
@@ -1119,14 +1162,30 @@ private struct EditorialInlineTextView: View {
 
                 case .cite(let mark):
                     guard !mark.isEmpty else { continue }
-                    currentAttributed.append(
-                        styledRun(
-                            "[^\(mark)]",
-                            style: style,
-                            isCode: false,
-                            foregroundOverride: palette.inkMuted
+                    if let item = citationBadges[mark] {
+                        let isFound = item.source.cite.found
+                        let badgeSize = max(10.5, (baseFontSize * 0.74).rounded(.toNearestOrAwayFromZero))
+                        var attr = AttributedString(item.badgeText)
+                        attr.font = SwiftUI.Font.system(size: badgeSize, weight: .semibold, design: .rounded)
+                            .monospacedDigit()
+                        attr.baselineOffset = 2.5
+                        attr.foregroundColor = isFound ? palette.accent : palette.inkSecondary
+                        attr.backgroundColor = isFound ? palette.accent.opacity(0.14) : palette.codeBlock
+                        attr.underlineStyle = nil
+                        if style.linkState == .none, hasCitationAction {
+                            attr.link = CitationSupport.inlineCitationURL(number: item.number)
+                        }
+                        currentAttributed.append(attr)
+                    } else {
+                        currentAttributed.append(
+                            styledRun(
+                                "[^\(mark)]",
+                                style: style,
+                                isCode: false,
+                                foregroundOverride: palette.inkMuted
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
