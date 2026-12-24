@@ -329,7 +329,7 @@ extension TimeZone {
                 let bytes = try Wire.encode(body), ask = try Wire.decode(Ask.self, from: bytes), talk = shion.talk(session)
                 asks[key] = (talk, ask.inputId)
                 if !talk.lines.contains(where: { $0.id == ask.inputId }) {
-                    talk.replay(Outgoing(id: ask.inputId, text: ask.text, files: ask.files?.map { Attached(hash: $0.id, name: $0.name, mediaType: $0.mediaType, size: 0) }, body: bytes, at: .now, after: talk.lines.last?.id))
+                    talk.replay(Outgoing(id: ask.inputId, text: ask.text, files: ask.files?.map { Attached(hash: $0.id, name: $0.name, mediaType: $0.mediaType, size: 0, recording: $0.recording) }, body: bytes, at: .now, after: talk.lines.last?.id))
                 }
             case "request" where step.op == "stop":
                 let stop = try Wire.decode(Stop.self, from: Wire.encode(step.body ?? .null))

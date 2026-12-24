@@ -64,6 +64,16 @@ import Testing
         #expect(checked > 0)
     }
 
+    /// 还在发、服务端没回音的时候，自己录的那张卡片也认得是录音，不会先当成普通音频画一下。
+    @Test func aRecordingIsOneFromTheStart() throws {
+        let jsonl = try String(contentsOf: Self.folder.appending(path: "12-recording.jsonl"), encoding: .utf8)
+        let cards = try (0...jsonl.split(separator: "\n").count).compactMap { steps -> Attached? in
+            guard case .asked(let asked)? = try Shion.replay(jsonl, steps: steps).shown(in: .main)?.lines.first?.content else { return nil }
+            return asked.files.first
+        }
+        #expect(cards.count > 5 && cards.allSatisfy { $0.recording?.sources == [.computer, .microphone] })
+    }
+
     /// 样例里的 resubscribe：缺了一帧就要求重订，之后旧的那一串不再往下拼。
     @Test func aMissingFrameAsksAgain() throws {
         var state = TalkState(session: "S1", branch: "B1", isNew: false)
