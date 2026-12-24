@@ -1171,6 +1171,9 @@ final class NativeWindowTests: XCTestCase {
             "Sidebar column must collapse after toggleSidebar:"
         )
 
+        if let detailColumn = splitView.subviews.last {
+            window.makeFirstResponder(detailColumn)
+        }
         XCTAssertTrue(
             triggerSidebarToggle(window: window, splitView: splitView),
             "Failed to trigger sidebar expand toggle"
