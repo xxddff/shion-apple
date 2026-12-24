@@ -24,7 +24,7 @@ busy() { # busy <图名> <说明> <带什么…>
   local n=$1 what=$2; shift 2; fresh; start; size 1080 800; choose_model 0; ctl 'speed=0&queue=0.2&think=0.5&words=260&gap=0.04'; click role:AXTextArea 0.4
   [ $# -gt 0 ] && { board files "$@"; paste 4; }; sys 'keystroke "go"' > /dev/null; hand key 36; sleep 4
   local before after; before=$(ps -o cputime= -p "$pid"); sample "$pid" 4 1 -mayDie -file "$OUT/sample-answer-$n.txt" > /dev/null 2>&1; after=$(ps -o cputime= -p "$pid")
-  echo "- $what：处理器用时 $before → $after；占内存 $(footprint "$pid" 2>/dev/null | grep -o 'Footprint: [0-9.]* [KMG]B' | head -1)"; python3 shots/stacks.py "$OUT/sample-answer-$n.txt"; shot "answer-$n"
+  echo "- ${what}：处理器用时 $before → ${after}；占内存 $(footprint "$pid" 2>/dev/null | grep -o 'Footprint: [0-9.]* [KMG]B' | head -1)"; python3 shots/stacks.py "$OUT/sample-answer-$n.txt"; shot "answer-$n"
 }
 busy none "什么都没带"; busy photo "一张 4000×4000 的照片" "$things/照片 4000.jpg"; busy three "照片、20 MB 的 PNG、小图" "$things/照片 4000.jpg" "$things/大图 20MB.png" "$things/合照.jpg"
 say "六、速问里带着附件发"; fresh; start; ctl 'words=12&gap=0.05&think=0.8&unread=true&speed=2000000'; choose_model 0; hand key 49 alt; sleep 1.5; board files "$things/合照.jpg" "$things/录音 12-24.m4a" "$long_name"; paste 2.5; full quicktalk-1-draft; sys 'keystroke "what is in these"' > /dev/null; hand key 36; sleep 1; full quicktalk-2-sending; sleep 6; full quicktalk-3-done

@@ -12,7 +12,7 @@ textedit() { open -a TextEdit "$things/会议记录.txt"; sleep 3; in_front=$(fr
 over() { osascript -l JavaScript shots/windows.js | awk -F' \\| ' '$2 !~ /Window Server|Dock/ {print "  层"$1, $2, $5, $6}' | head -"${1:-8}"; }
 
 for kind in plain fixed; do
-  say "一、速问里按 ⌘V（$kind）"; use $kind; fresh; start; textedit; echo "前台 $in_front"; quick; [ $kind = plain ] && { qx tree > "$OUT/tree-quick.txt"; full quick-0-open; }
+  say "一、速问里按 ⌘V（${kind}）"; use $kind; fresh; start; textedit; echo "前台 $in_front"; quick; [ $kind = plain ] && { qx tree > "$OUT/tree-quick.txt"; full quick-0-open; }
   echo "- 只有图（系统截图到剪贴板）"; screencapture -c -x -R 200,200,400,300; board types; hand key 9 cmd; sleep 2; qsay; full "quick-paste-$kind-1-screenshot"; qwipe
   echo "- 访达那样放一个文件"; board files "$things/合照.jpg"; hand key 9 cmd; sleep 2; qsay; full "quick-paste-$kind-2-file"; qwipe
   echo "- 表格里几格，文字带图"; board table "$things/clip.png"; hand key 9 cmd; sleep 1.5; qsay; full "quick-paste-$kind-3-table"; hand key 0 cmd; hand key 51; sleep 0.4
@@ -29,7 +29,11 @@ echo "- 剪贴板里是图、是文字"; hand key 53; sleep 0.8; board image "$t
 
 say "三、从速问拍一个窗口"; textedit; quick; for k in 4 14 37 37 31; do hand key $k; done; sleep 0.5; qsay
 pick 1 4; full quick-window-1-picker; echo "- 选取器出来了："; over 8; hand key 53; sleep 2.5; full quick-window-2-cancelled; echo "- 按 Esc 之后："; over 6; qsay; hand key 0; sleep 0.5; echo "- 接着打一个字："; qsay
-pick 1 4; read -r x y w h <<< "$(osascript -l JavaScript shots/windows.js | awk -F' \\| ' '$2=="TextEdit" && $1==0 {split($5,a,","); if (a[3]>300) {print a[1], a[2], a[3], a[4]; exit}}')"; echo "- 文本编辑在 $x $y $w $h，点它"; hand click $((x + w / 2)) $((y + h / 2)); sleep 1; full quick-window-3-clicked; sleep 3; full quick-window-4-taken; over 6; qsay; hand key 11; sleep 0.5; echo "- 接着打一个字："; qsay
+pick 1 4; read -r x y w h <<< "$(osascript -l JavaScript shots/windows.js | awk -F' \\| ' '$2=="TextEdit" && $1==0 {split($5,a,","); if (a[3]>300) {print a[1], a[2], a[3], a[4]; exit}}')"; echo "- 文本编辑在 $x $y $w ${h}，点它"; hand click $((x + w / 2)) $((y + h / 2)); sleep 1; full quick-window-3-clicked; sleep 3; full quick-window-4-taken; over 6; qsay; hand key 11; sleep 0.5; echo "- 接着打一个字："; qsay
+
+say "三半、从速问里选文件"; qwipe; pick 0 3; full quick-choose-1-panel; echo "- 选文件的窗口出来了："; over 8
+hand key 5 cmd shift; sleep 1.2; board text "$things/会议记录.txt"; hand key 9 cmd; sleep 0.8; hand key 36; sleep 1.5; full quick-choose-2-found; hand key 36; sleep 3; full quick-choose-3-after; over 6; qsay; hand key 2; sleep 0.5; echo "- 接着打一个字："; qsay
+echo "- 再开一次，按 Esc 不选了"; pick 0 3; hand key 53; sleep 2; full quick-choose-4-cancelled; over 6; qsay; hand key 14; sleep 0.5; echo "- 接着打一个字："; qsay
 
 say "四、服务菜单（装上去的样子，什么都没改）"; hand key 53; sleep 0.6; quit; swiftc -swift-version 5 -O shots/perform.swift -o "$T/perform" 2>/dev/null
 register() { /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"; /System/Library/CoreServices/pbs -flush; /System/Library/CoreServices/pbs -update; sleep 4; }

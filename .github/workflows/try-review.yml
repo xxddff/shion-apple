@@ -20,7 +20,7 @@ jobs:
       matrix:
         include:
           - { name: sidebar, groups: sidebar }
-          - { name: a, groups: draft prose }
+          - { name: a, groups: draft }
           - { name: b, groups: system }
           - { name: c, groups: talk looks }
     env:

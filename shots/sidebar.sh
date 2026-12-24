@@ -9,7 +9,7 @@ loop() { # loop <说明> <几遍>
   for _ in $(seq "$2"); do
     if swift test --skip-build --filter "$T" > "$RUNNER_TEMP/one.log" 2>&1 && grep -q "Executed 1 test" "$RUNNER_TEMP/one.log"; then ok=$((ok + 1)); else bad=$((bad + 1)); grep -E 'error:|Executed' "$RUNNER_TEMP/one.log" | cut -c1-260 | head -3; fi
   done
-  echo "$1：$2 遍，过 $ok，没过 $bad，用了 $((SECONDS - began)) 秒"
+  echo "$1：$2 遍，过 ${ok}，没过 ${bad}，用了 $((SECONDS - began)) 秒"
 }
 both() {
   swift build --build-tests 2>&1 | grep -E 'error:|Compiling|Build complete' | tail -2

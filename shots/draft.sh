@@ -4,7 +4,7 @@ paste_into() { # paste_into <图名>：点进输入框，真的按 ⌘V
   click role:AXTextArea 0.5; echo "$(board types)"; echo "  “编辑”菜单里：$(ax key V)"; hand key 9 cmd; sleep 2; ax chips; echo "  输入框里：「$(ax value role:AXTextArea)」"; shot "$1"
 }
 for kind in plain fixed; do
-  say "一、按 ⌘V（$kind）"; use $kind; fresh; start; [ $kind = plain ] && ax tree > "$OUT/tree-empty.txt"
+  say "一、按 ⌘V（${kind}）"; use $kind; fresh; start; [ $kind = plain ] && ax tree > "$OUT/tree-empty.txt"
   echo "- 只有图（系统截图到剪贴板）"; screencapture -c -x -R 200,200,400,300; paste_into "paste-$kind-1-screenshot"
   if [ $kind = plain ]; then
     hand click 95 12; sleep 0.8; full paste-$kind-1-editmenu; hand key 53; sleep 0.3
