@@ -57,7 +57,7 @@ public struct TalkHead: Identifiable, Equatable, Sendable {
 /// 还没发出去的一句话，和它要用的选择。
 public struct Draft: Codable, Equatable, Sendable {
     public var text = ""
-    /// 空着就沿用这段讨论的；新讨论沿用上次选的。
+    /// 空着就沿用这段讨论的；新讨论沿用上次选的。`effort` 是空字串，就是选了默认，界面用 `Talk.effort` 来设。
     public var model: String?, effort: String?
     public var withoutMemory = false
     public init() {}
