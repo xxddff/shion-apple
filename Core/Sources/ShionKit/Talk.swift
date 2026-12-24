@@ -112,6 +112,12 @@ import ShionProtocol
     @discardableResult public func attach(_ file: URL, name: String, recording: RecordingInfo) async -> Problem? {
         await attach(name, "audio/mp4", recording) { try Depot.copy(file, to: $0) }
     }
+    /// 要带的还没到手：拖进来的在取地址，窗口在选，好几份在一份份拷。做完之前发不出去，切去别的讨论也不收起，回来都在。
+    public func preparing<Result, Failure: Error>(_ work: () async throws(Failure) -> Result) async throws(Failure) -> Result {
+        attaching += 1
+        defer { attaching -= 1; shion?.rest(self) }
+        return try await work()
+    }
     private func attach(_ name: String, _ mediaType: String?, _ recording: RecordingInfo? = nil, _ put: @escaping @Sendable (URL) throws -> Void) async -> Problem? {
         guard let shion else { return nil }
         let depot = shion.depot

@@ -113,6 +113,22 @@ extension ShionTests {
         #expect(await talk.attach(pipe)?.code == "file_unreadable", "读不完的东西不收，也不会卡住")
     }
 
+    /// 拖进来几份，地址还没取到就切去了别的讨论：什么时候回来都一份不少。到齐之前发不出去。
+    @Test(arguments: [false, true]) func switchingAwayWhilePreparing(isBackEarly: Bool) async throws {
+        await server.seed("s", turns: 1); await server.seed("t", turns: 1)
+        let shion = await online(), originals = [try note("甲", "甲.txt"), try note("乙", "乙.txt")], (gate, open) = AsyncStream<Void>.makeStream()
+        let talk = shion.talk("s"); shion.show(talk, in: .main); talk.draft.model = "m1"; talk.draft.text = "看看这两份"
+        let bringing = Task.immediate { await talk.preparing { for await _ in gate { break }; for original in originals { await talk.attach(original) } } }
+        #expect(talk.attaching == 1, "一接下就算")
+        talk.send(); #expect(talk.draft.text == "看看这两份")
+        shion.show(shion.talk("t"), in: .main)
+        if isBackEarly { shion.show(shion.talk("s"), in: .main) }
+        open.yield(); await bringing.value
+        let back = shion.talk("s"); shion.show(back, in: .main)
+        #expect(back.draft.files.map(\.name) == ["甲.txt", "乙.txt"] && back.attaching == 0)
+        back.send(); #expect(back.draft.isEmpty)
+    }
+
     /// 两处同时拿去看，谁也看不到放了一半的。
     @Test func openedByTwoAtOnce() async throws {
         let depot = Shelf(folder: folder).depot, data = Data((0..<4_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31) }), id = try await depot.take { try data.write(to: $0) }.id
