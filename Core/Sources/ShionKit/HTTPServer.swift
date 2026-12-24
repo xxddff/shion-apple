@@ -98,13 +98,14 @@ public struct HTTPServer: Server {
     // MARK: - 看回应
 
     /// 正文只有解得开才算数。代理自己回的 401、404 不是 Shion 说的，不能当真：当成没配对会把凭据丢掉。
+    /// 401 还要写明是配对失效，别的原因也留着凭据。
     private static func answer<Answer: Decodable>(status: Int, body: Data) throws(ServerError) -> Answer {
         if 200..<300 ~= status, let answer = try? Wire.decode(Answer.self, from: body) { return answer }
         let problem = try? Wire.decode(Problem.self, from: body)
         switch (status, problem) {
         case (408, _), (425, _), (429, _): throw .unreachable(Problem(.serverFault, ["status": "\(status)"]))
-        case (401, let problem?): throw .unpaired(problem)
-        case (400..<500, let problem?): throw .refused(status: status, problem)
+        case (401, let problem?) where ["unpaired", "revoked"].contains(problem.code): throw .unpaired(problem)
+        case (400..<500, let problem?) where status != 401: throw .refused(status: status, problem)
         default: throw .notShion(status)
         }
     }

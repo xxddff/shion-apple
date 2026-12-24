@@ -67,13 +67,12 @@ extension NetworkTests {
 
         /// 401 要重新配对。
         @Test func unpaired() async {
-            let problem = Problem(code: "problem-401", params: ["status": "401"])
-            #expect(await failure { try await server("401").stop(stop, session: "S1") } == .unpaired(problem))
+            #expect(await failure { try await server("401").stop(stop, session: "S1") } == .unpaired(Problem(.unpaired)))
             #expect(await failure { try await server("ok", token: "过期的").ask(Data(), session: "S1") } == .unpaired(Problem(.unpaired)))
         }
 
         /// 回应不是 Shion 给的，按状态码说原因。
-        @Test(arguments: [("html401", LocalProblem.signInRequired), ("html403", .signInRequired), ("html404", .notShion), ("html200", .notShion), ("html502", .serverFault), ("429", .serverFault)])
+        @Test(arguments: [("html401", LocalProblem.signInRequired), ("other401", .signInRequired), ("html403", .signInRequired), ("html404", .notShion), ("html200", .notShion), ("html502", .serverFault), ("429", .serverFault)])
         func notFromShion(scene: String, reason: LocalProblem) async {
             #expect(await failure { try await server(scene).ask(Data(), session: "S1") } == .unreachable(Problem(reason, ["status": String(scene.suffix(3))])))
         }

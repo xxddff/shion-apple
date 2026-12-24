@@ -34,9 +34,10 @@ extension ServerError {
     }
 
     /// WebSocket 握手没成。URLSession 不给正文，看不出 401 是 Shion 说的还是前面的代理说的，当成配对失效会把凭据丢掉。
-    /// 所以 Shion 自己说的，在 `WWW-Authenticate` 里写着 `realm="shion"`；没写的都不算。
+    /// 所以只认协议里定下的这一整句：代理的登录区域也可能就叫 Shion，光看名字不行。认不出的都留着配对。
+    /// - Parameter challenge: `WWW-Authenticate` 的值。几家的要求可以写在一个头里。
     static func handshake(_ status: Int, challenge: String?) -> ServerError {
-        status == 401 && challenge?.lowercased().contains(#"realm="shion""#) == true ? .unpaired(Problem(.unpaired)) : .notShion(status)
+        status == 401 && challenge?.contains(#"Bearer realm="shion", error="invalid_token""#) == true ? .unpaired(Problem(.unpaired)) : .notShion(status)
     }
 
     static func unreachable(because error: (any Error)?) -> ServerError {

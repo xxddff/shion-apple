@@ -120,11 +120,12 @@ extension NetworkTests {
         /// 握手时 401，要重新配对。
         @Test(arguments: Client.usable) func unpaired(client: Client) async {
             #expect(await soon { await failure { try await client.open("401") } } == .unpaired(Problem(.unpaired)))
+            #expect(await soon { await failure { try await client.open("proxy401-both") } } == .unpaired(Problem(.unpaired)))
             #expect(await soon { await failure { try await client.open(token: "过期的") } } == .unpaired(Problem(.unpaired)))
         }
 
         /// 代理拦下的 401，不管长什么样都不当成配对失效。
-        @Test(arguments: Client.usable, ["html401", "proxy401", "empty401"]) func blockedByProxy(client: Client, scene: String) async {
+        @Test(arguments: Client.usable, ["html401", "empty401", "proxy401-basic", "proxy401-bearer", "proxy401-other", "proxy401-split"]) func blockedByProxy(client: Client, scene: String) async {
             #expect(await soon { await failure { try await client.open(scene) } } == .unreachable(Problem(.signInRequired, ["status": "401"])))
         }
 
