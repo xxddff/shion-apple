@@ -33,6 +33,8 @@ public struct Tools: Sendable {
     public var sleep: @Sendable (Duration) async -> Void
     public var newID: @Sendable () -> String
     public var now: @Sendable () -> Date
+    /// 模型读不了的图，转一份放到第三个参数那里，回转成了哪一种；不用转、转不了的回空的。
+    var convert: @Sendable (_ file: URL, _ mediaType: String, _ place: URL) -> ReadableImageMediaType? = Picture.convert
     public init(sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
                 newID: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() },
                 now: @escaping @Sendable () -> Date = { .now }) {
@@ -227,8 +229,8 @@ public struct Tools: Sendable {
         guard shelf.isAllWritten else { return }        // 有没写成的，磁盘上看不全是谁在用
         var used = Set<String>()
         for shelf in root.places.map(root.at) {
-            for id in shelf.names(in: "notes") { used.formUnion(shelf.read("notes/" + id, as: Talk.Note.self)?.draft.files.map(\.hash) ?? []) }
-            for id in shelf.names(in: "outbox") { used.formUnion(shelf.read("outbox/" + id, as: Waiting.self)?.outbox.flatMap { $0.files ?? [] }.map(\.hash) ?? []) }
+            for id in shelf.names(in: "notes") { used.formUnion(shelf.read("notes/" + id, as: Talk.Note.self)?.draft.files.flatMap(\.kept) ?? []) }
+            for id in shelf.names(in: "outbox") { used.formUnion(shelf.read("outbox/" + id, as: Waiting.self)?.outbox.flatMap { $0.files ?? [] }.flatMap(\.kept) ?? []) }
         }
         depot.tidy(keeping: used, cap: cap)
     }
@@ -439,6 +441,10 @@ public struct Tools: Sendable {
             for file in item.files ?? [] {
                 guard let place = depot.place(of: file.hash) else { return .refused(Problem(.fileUnreadable, ["name": file.name])) }
                 try await Carrier(server: server, tools: tools).carry(place, as: file.hash, name: file.name) { [weak talk] count in await talk?.progressed(file.hash, to: count, for: item.id) ?? false }
+                // 原件到了，再传给模型看的那份
+                if let copy = file.readable, let place = depot.place(of: copy.id) {
+                    try await Carrier(server: server, tools: tools).carry(place, as: copy.id, name: file.name) { [weak talk] _ in await talk?.progressed(file.hash, to: file.size, for: item.id) ?? false }
+                }
                 guard talk.progressed(file.hash, to: file.size, for: item.id) else { return .lost }
             }
             return nil

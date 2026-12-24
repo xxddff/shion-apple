@@ -25,53 +25,74 @@ import ShionKit
     public private(set) var tracks: [Source: Track] = [:]
     /// 现在有多响，0 到 1，一秒变十次。
     public private(set) var levels: [Source: Double] = [:]
-    /// 写不进磁盘，已经停了。录到的还在，用 `unfinished(in:)` 找回。
+    /// 写不进磁盘，收尾没写成的也算。这里有了，就是已经停好了；录到的还在，用 `unfinished(in:)` 找回。
     public private(set) var trouble: Problem?
 
     @ObservationIgnored private let pickup: @Sendable (Source) -> any Pickup
     @ObservationIgnored private var tape: Tape?
+    @ObservationIgnored private var starting: Task<Void, Never>?
     @ObservationIgnored private var running: Task<Void, Never>?
+    @ObservationIgnored private var stopping: Task<Recording?, Never>?
 
     public convenience init() { self.init { DevicePickup($0) } }
     init(pickup: @escaping @Sendable (Source) -> any Pickup) { self.pickup = pickup }
 
     /// 开始录，从这一刻起就写进 folder。第一次用某一路时系统会问权限，不等用户点完就返回。
+    /// 上一段还在收尾的，等它收好再开始。
     public func start(_ sources: Set<Source>, in folder: URL) async {
+        _ = await stopping?.value
         guard recording == nil else { return }
         let recording = Recording(id: UUID().uuidString.lowercased(), started: .now)
         self.recording = recording; trouble = nil
-        do {
-            let tape = try await Tape.begin(recording, in: folder, pickup: pickup)
-            self.tape = tape
-            for source in sources { await tape.turn(source, on: true) }
-            running = Task { [weak self] in
-                // 录着的时候别让 Mac 自己睡着，也别被系统放慢。合上盖子还是会睡
-                let busy = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "recording")
-                await tape.run { look in Task { @MainActor in self?.show(look) } }
-                ProcessInfo.processInfo.endActivity(busy)
-            }
-        } catch { self.recording = nil; trouble = Problem(RecorderProblem.unwritable) }
+        let starting = Task {
+            do {
+                let tape = try await Tape.begin(recording, in: folder, pickup: pickup)
+                for source in sources { await tape.turn(source, on: true) }
+                self.tape = tape
+                running = Task { [weak self] in
+                    // 录着的时候别让 Mac 自己睡着，也别被系统放慢。合上盖子还是会睡
+                    let busy = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "recording")
+                    await tape.run { look in Task { @MainActor in self?.show(look, of: recording.id) } }
+                    ProcessInfo.processInfo.endActivity(busy)
+                }
+            } catch { self.recording = nil; trouble = Problem(RecorderProblem.unwritable) }
+        }
+        self.starting = starting
+        await starting.value
     }
 
     /// 录的时候随时开关某一路。另一路不受影响，关着的那一边是静音。
-    public func turn(_ source: Source, on: Bool) async { await tape?.turn(source, on: on) }
+    public func turn(_ source: Source, on: Bool) async { await starting?.value; await tape?.turn(source, on: on) }
 
-    /// 停下，返回录好的这一段。
-    @discardableResult public func stop() async -> Recording? {
-        guard let tape else { return nil }
-        self.tape = nil
-        running?.cancel(); await running?.value
-        let done = await tape.finish(at: .now)
-        recording = nil; seconds = 0; tracks = [:]; levels = [:]
-        return done
+    /// 停下，返回录好的这一段。返回了就是写完了，可以退出程序；同时有几处叫停，等的是同一次，拿到的也是同一段。
+    /// 哪一路都没开成的，什么也没录到，不留文件，给空的。收尾没写成的，`seconds` 空着，原因在 `trouble`。
+    @discardableResult public func stop() async -> Recording? { await end().value }
+
+    private func end() -> Task<Recording?, Never> {
+        if let stopping { return stopping }
+        let stopping = Task { () -> Recording? in
+            defer { self.stopping = nil }
+            // 刚点了开始，文件还在建：等它建好再停，一眨眼的事。不等的话，停了以后设备又会自己开起来
+            await starting?.value
+            guard let tape else { return nil }
+            self.tape = nil
+            running?.cancel(); await running?.value
+            let done = await tape.finish(at: .now), problem = await tape.look.trouble
+            // 停好了才说出了什么问题：界面一看到就会去找回，那时这一段不能还算正在录
+            recording = nil; seconds = 0; tracks = [:]; levels = [:]; trouble = problem
+            if done.sources.isEmpty { try? done.remove(in: tape.folder); return nil }
+            return done
+        }
+        self.stopping = stopping
+        return stopping
     }
 
     /// 上次没停好的：App 被强行结束了，或者断电了。算好各有多长，以后就和正常停下的一样。
+    /// 这次读不出多长的，`seconds` 照旧空着，声音不动，下次再叫还会给。
     public func unfinished(in folder: URL) async -> [Recording] {
         var found: [Recording] = []
         for var one in Recording.all(in: folder) where one.seconds == nil && one.id != recording?.id {
-            one.seconds = (try? await AVURLAsset(url: one.sound(in: folder)).load(.duration).seconds) ?? 0
-            try? one.save(in: folder)
+            if let length = try? await AVURLAsset(url: one.sound(in: folder)).load(.duration), length.isNumeric { one.seconds = length.seconds; try? one.save(in: folder) }
             found.append(one)
         }
         return found
@@ -85,12 +106,13 @@ import ShionKit
         return recorder
     }
 
-    private func show(_ look: Tape.Look) {
-        guard tape != nil else { return }
+    /// id：是哪一段的。上一段的可能来晚了，不能算到这一段头上。
+    func show(_ look: Tape.Look, of id: String) {
+        guard tape != nil, recording?.id == id else { return }
         if seconds != look.seconds { seconds = look.seconds }
         if tracks != look.tracks { tracks = look.tracks }
         if levels != look.levels { levels = look.levels }
-        if let problem = look.trouble { trouble = problem; Task { await stop() } }
+        if look.trouble != nil { _ = end() }
     }
 }
 

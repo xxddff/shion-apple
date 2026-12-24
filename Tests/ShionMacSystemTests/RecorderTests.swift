@@ -7,6 +7,8 @@ import Testing
 /// 造出来的一路声音：什么时候来了什么，由测试说。
 private final class FakePickup: Pickup, @unchecked Sendable {
     var hear: (@Sendable (Heard) -> Void)?, isCurrent = true, closed = false
+    /// 放了它，关设备就卡在那里，直到测试放行：收尾停在半路是什么样，靠它看。
+    var gate: DispatchSemaphore?
     let refusal: (any Error)?, slow: Duration?
     init(_ refusal: (any Error)? = nil, slow: Duration? = nil) { self.refusal = refusal; self.slow = slow }
     func open(_ hear: @escaping @Sendable (Heard) -> Void) async throws {
@@ -14,7 +16,7 @@ private final class FakePickup: Pickup, @unchecked Sendable {
         if let refusal { throw refusal }
         self.hear = hear
     }
-    func close() { closed = true; hear = nil }
+    func close() { gate?.wait(); closed = true; hear = nil }
 }
 
 /// 造出来的设备们，按打开的次序留着。
@@ -82,6 +84,27 @@ private struct Device {
         }
         let all = Array(lane.first(48_000)), jumps = zip(all, all.dropFirst()).map { abs($0 - $1) }
         #expect(lane.end >= 48_000 && jumps.max()! < 0.06, "跳了 \(jumps.max()!)")
+    }
+}
+
+/// 声卡把声道交错放在一块里，或者一个声道一块，都要听得到：话筒插在第二个口上是常事。
+@Suite struct DevicePickupTests {
+    /// 每块几个声道。第几个声道就全是几。
+    private func mono(_ blocks: [Int]) -> [Float] {
+        let list = AudioBufferList.allocate(maximumBuffers: blocks.count); defer { free(list.unsafeMutablePointer) }
+        var next: Float = 1, held: [UnsafeMutablePointer<Float>] = []; defer { held.forEach { $0.deallocate() } }
+        for (i, channels) in blocks.enumerated() {
+            let data = UnsafeMutablePointer<Float>.allocate(capacity: 3 * max(channels, 1)); held.append(data)
+            for frame in 0..<3 { for channel in 0..<channels { data[frame * channels + channel] = next + Float(channel) } }
+            next += Float(channels)
+            list[i] = AudioBuffer(mNumberChannels: UInt32(channels), mDataByteSize: UInt32(3 * channels * MemoryLayout<Float>.size), mData: channels == 0 ? nil : data)
+        }
+        return DevicePickup.mono(list.unsafePointer)
+    }
+    @Test func hearsTheFirstTwoChannelsHoweverTheyAreLaidOut() {
+        #expect(mono([1]) == [1, 1, 1] && mono([2]) == [1.5, 1.5, 1.5] && mono([1, 1]) == [1.5, 1.5, 1.5])
+        #expect(mono([8]) == [1.5, 1.5, 1.5] && mono([1, 1, 1, 1]) == [1.5, 1.5, 1.5] && mono([1, 2]) == [1.5, 1.5, 1.5])
+        #expect(mono([0, 1]) == [1, 1, 1] && mono([0]).isEmpty, "没有内容的那一块跳过")
     }
 }
 
@@ -252,6 +275,22 @@ private struct Device {
         #expect(await recorder.unfinished(in: left).isEmpty)
     }
 
+    /// 一时读不出多长，不能就记成 0 秒，不然以后再也找不回来。
+    @Test func oneThatCannotBeReadNowIsTriedAgain() async throws {
+        let tape = try await tape(.computer)
+        var devices = [Recorder.Source.computer: Device()]
+        await play(tape, &devices, to: 3)
+        var left = await tape.finish(at: at(3))
+        left.seconds = nil; try left.save(in: folder)
+        let sound = left.sound(in: folder), away = folder.appending(path: "away"), recorder = await Recorder()
+        try FileManager.default.moveItem(at: sound, to: away); try Data("不是声音".utf8).write(to: sound)
+        #expect(await recorder.unfinished(in: folder) == [left])
+        try FileManager.default.removeItem(at: sound); try FileManager.default.moveItem(at: away, to: sound)
+        let found = await recorder.unfinished(in: folder)
+        #expect(found.count == 1 && abs((found.first?.seconds ?? 0) - 3) < 0.1)
+        #expect(await recorder.unfinished(in: folder).isEmpty)
+    }
+
     @Test func sleepTakesNoRoomButIsWrittenDown() async throws {
         let tape = try await tape(.computer)
         var devices = [Recorder.Source.computer: Device()]
@@ -299,8 +338,89 @@ private struct Device {
         let done = await recorder.stop()
         #expect(done?.id == first?.id && done?.sources == [.computer] && done!.seconds! >= 1)
         #expect(recorder.recording == nil && recorder.tracks.isEmpty)
-        try done?.remove(in: folder)
+        // 声音已经不在了也收拾得干净
+        try FileManager.default.removeItem(at: done!.sound(in: folder)); try done?.remove(in: folder)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
+    /// 刚点开始就点停，权限的询问还在屏幕上：停得下来，不留空文件，等他点完设备也不会自己开着。再点开始是新的一段。
+    @MainActor @Test func stoppedRightAfterStarting() async throws {
+        let slow = [FakePickup(slow: .milliseconds(200)), FakePickup(slow: .milliseconds(200))], studio = studio
+        nonisolated(unsafe) var left = slow
+        let recorder = Recorder { source in left.isEmpty ? studio.make(source) : left.removeFirst() }
+        let starting = Task { await recorder.start([.microphone, .computer], in: folder) }
+        while recorder.recording == nil { await Task.yield() }
+        #expect(await recorder.stop() == nil)
+        await starting.value
+        #expect(recorder.recording == nil && recorder.trouble == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+
+        await recorder.start([.computer], in: folder); try await opened(1)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(slow.allSatisfy { $0.hear == nil && $0.closed }, "停了以后又开起来了")
+        #expect(recorder.recording != nil && recorder.tracks[.computer]?.isOn == true && recorder.tracks[.microphone]?.isOn == false)
+        #expect(await recorder.stop()?.sources == [.computer])
+    }
+
+    /// 上一段迟到的消息，不能把新的一段停掉。
+    @MainActor @Test func lateNewsFromTheLastOne() async throws {
+        let studio = studio, recorder = Recorder { studio.make($0) }
+        await recorder.start([.computer], in: folder)
+        let old = try #require(recorder.recording?.id)
+        await recorder.stop(); await recorder.start([.computer], in: folder)
+        recorder.show(.init(seconds: 99, trouble: Problem(RecorderProblem.unwritable)), of: old)
+        #expect(recorder.seconds < 90 && recorder.trouble == nil && recorder.recording != nil)
+        await recorder.stop()
+    }
+
+    /// 收尾要写一会儿盘。这时候又点了停止，或者要退出程序：都等同一次写完，拿到同一段；再点开始的，等收好了接着录下一段。
+    @MainActor @Test func everyoneWaitsForTheSameEnd() async throws {
+        let studio = studio, recorder = Recorder { studio.make($0) }, gate = DispatchSemaphore(value: 0)
+        await recorder.start([.computer], in: folder); try await opened(1)
+        let id = try #require(recorder.recording?.id)
+        studio.opened[.computer]![0].gate = gate
+        var back = 0
+        let stops = (0..<3).map { _ in Task { let done = await recorder.stop(); back += 1; return done } }
+        let again = Task { await recorder.start([.computer], in: folder); back += 1 }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(back == 0 && recorder.recording?.id == id, "还没写完就说好了")
+        gate.signal()
+        var all: [Recording?] = []
+        for stop in stops { all.append(await stop.value) }
+        await again.value
+        #expect(all[0]?.id == id && all[0]?.seconds != nil && all.allSatisfy { $0 == all[0] }, "\(all)")
+        #expect(recorder.recording != nil && recorder.recording?.id != id)
+        await recorder.stop()
+    }
+
+    /// 录到一半写不进去，自己停。停好了才说，界面一看到就去找回，得找得到。
+    @MainActor @Test func troubleIsSaidOnceItCanBeFound() async throws {
+        let pickup = FakePickup(slow: .milliseconds(200)), recorder = Recorder { _ in pickup }, gate = DispatchSemaphore(value: 0)
+        pickup.gate = gate
+        await recorder.start([.computer], in: folder)
+        let id = try #require(recorder.recording?.id), files = FileManager.default, folder = folder
+        // 已经开着的声音文件还写得进，说明写不进了：设备一开就要改说明
+        try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        try await Task.sleep(for: .milliseconds(600))       // 够设备开好、它发现写不进、自己开始停了
+        var back = false
+        let quit = Task { await recorder.stop(); back = true }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!back && recorder.recording?.id == id && recorder.trouble == nil, "还没停好就说了")
+        gate.signal(); await quit.value
+        #expect(recorder.recording == nil && recorder.trouble == Problem(RecorderProblem.unwritable))
+        #expect(await recorder.unfinished(in: folder).map(\.id) == [id])
+    }
+
+    /// 收尾的时候写不进去：说出来，也不能说成录好了，以后才找得回。
+    @MainActor @Test func saysSoWhenTheEndCannotBeWritten() async throws {
+        let studio = studio, recorder = Recorder { studio.make($0) }
+        await recorder.start([.computer], in: folder); try await opened(1)
+        let note = folder.appending(path: recorder.recording!.id + ".json")
+        for _ in 0..<400 where try !String(contentsOf: note, encoding: .utf8).contains("computer") { try await Task.sleep(for: .milliseconds(5)) }
+        try FileManager.default.removeItem(at: folder)
+        let done = try #require(await recorder.stop())
+        #expect(done.seconds == nil && recorder.trouble == Problem(RecorderProblem.unwritable) && recorder.recording == nil)
     }
 
     @MainActor @Test func saysSoWhenNothingCanBeWritten() async throws {

@@ -42,7 +42,7 @@ final class DevicePickup: Pickup, @unchecked Sendable {
     private struct Wire { var device: AudioHardwareDevice?, proc: AudioDeviceIOProcID?, tap: AudioHardwareTap? }
     // 这几个只在 queue 上动
     private var hear: @Sendable (Heard) -> Void = { _ in }
-    private var wire = Wire(), watch: (any DispatchSourceTimer)?
+    private var wire = Wire(), watch: (any DispatchSourceTimer)?, closed = false
     /// 几秒没好过就重新接一套。
     private var patience = 2.0
 
@@ -51,10 +51,11 @@ final class DevicePickup: Pickup, @unchecked Sendable {
     func open(_ hear: @escaping @Sendable (Heard) -> Void) async throws {
         if source == .microphone, await !AVCaptureDevice.requestAccess(for: .audio) { throw RecorderProblem.microphoneDenied }
         try await withCheckedThrowingContinuation { done in
-            queue.async { self.hear = hear; done.resume(with: Result { try self.start() }) }
+            // 问权限的时候已经关掉的，点了允许也不能再开，不然麦克风的提示会闪一下
+            queue.async { self.hear = hear; done.resume(with: Result { if self.closed { throw CancellationError() }; try self.start() }) }
         }
     }
-    func close() { queue.async { self.stop() } }
+    func close() { queue.async { self.closed = true; self.stop() } }
     var isCurrent: Bool { opened.withLock { $0?.isCurrent ?? true } }
 
     private func start() throws {
@@ -134,12 +135,15 @@ final class DevicePickup: Pickup, @unchecked Sendable {
         return device
     }
 
-    /// 声道多的声卡只取头两个，平均成一个：麦克风一般插在那里。
-    private static func mono(_ list: UnsafePointer<AudioBufferList>) -> [Float] {
-        let first = list.pointee.mBuffers, channels = Int(first.mNumberChannels)
-        guard let data = first.mData?.assumingMemoryBound(to: Float.self), channels > 0 else { return [] }
-        let count = Int(first.mDataByteSize) / MemoryLayout<Float>.size / channels
-        return (0..<count).map { channels == 1 ? data[$0] : (data[$0 * channels] + data[$0 * channels + 1]) / 2 }
+    /// 声道多的声卡只取头两个，平均成一个：麦克风一般插在那里。有的声卡把声道交错放在一块里，有的一个声道一块。
+    static func mono(_ list: UnsafePointer<AudioBufferList>) -> [Float] {
+        let channels = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list)).flatMap { buffer -> [(data: UnsafePointer<Float>, step: Int, count: Int)] in
+            guard let data = buffer.mData?.assumingMemoryBound(to: Float.self) else { return [] }
+            let step = Int(buffer.mNumberChannels)
+            return (0..<step).map { (UnsafePointer(data + $0), step, Int(buffer.mDataByteSize) / MemoryLayout<Float>.size / step) }
+        }.prefix(2)
+        guard let first = channels.first, let last = channels.last else { return [] }
+        return (0..<min(first.count, last.count)).map { (first.data[$0 * first.step] + last.data[$0 * last.step]) / 2 }
     }
 
     private func check(_ status: OSStatus) throws { if status != noErr { throw AudioHardwareError(status) } }

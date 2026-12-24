@@ -41,6 +41,32 @@ extension ShionTests {
         #expect(try String(contentsOf: await shion.file(file), encoding: .utf8) == "第一页", "手上没有，就从服务端取")
     }
 
+    /// 模型读不了的图：先传原件，再传转好的一份给模型看。看的、打开的都是原件；停了再发，转好的还在。
+    @Test func aPictureTheModelCannotRead() async throws {
+        let shion = make(convert: { file, type, place in type == "image/heic" ? (try? Data("转好的".utf8).write(to: place)).map { .imageJpeg } : nil })
+        shion.start(); await until("连上") { shion.link == .online }
+        let talk = shion.newTalk(in: .main), photo = Data(repeating: 9, count: 3_000_000)
+        shion.show(talk, in: .main); talk.draft.model = "m1"
+        #expect(await talk.attach(photo, name: "IMG_0012.HEIC", mediaType: "image/heic") == nil)
+        #expect(await talk.attach(try note("第一页")) == nil)
+        let copy = try #require(talk.draft.files[0].readable)
+        #expect(copy.mediaType == .imageJpeg && talk.draft.files[1].readable == nil && kept.count == 3)
+
+        await server.set { $0.stall = 1_000_000 }; talk.send()
+        await until("传了一部分") { talk.sent.values.first == 1 << 20 }
+        #expect(await server.files[copy.id] == nil, "原件没到，先不传转好的")
+        talk.stop(talk.lines[0].id); #expect(talk.draft.files[0].readable == copy)
+        await server.set { $0.stall = .max }; talk.send()
+        await until("收下了") { texts(talk) == ["问  done"] }
+        #expect(await server.files[copy.id] == Data("转好的".utf8))
+        let file = files(talk)[0][0]
+        #expect(file.name == "IMG_0012.HEIC" && shion.local(file).flatMap { try? Data(contentsOf: $0) } == photo)
+
+        // 发过的可以清掉，草稿里用着的两份都留着
+        await talk.attach(photo, name: "IMG_0012.HEIC", mediaType: "image/heic"); shion.flush(); shion.depot.tidy(keeping: Set(talk.draft.files.flatMap { $0.kept }), cap: 0)
+        #expect(kept == [file.hash, copy.id].sorted())
+    }
+
     /// 编号是服务端给的，拼不出别处的路径；手上没有的去取，核过内容才放。
     @Test(arguments: ["../../../../etc/hosts", "", "..", String(repeating: "A", count: 64), String(repeating: "a", count: 63) + "/"])
     func idsThatAreNotHashes(_ id: String) async {

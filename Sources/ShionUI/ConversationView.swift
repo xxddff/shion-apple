@@ -1,4 +1,5 @@
 import Foundation
+import Prose
 import SwiftUI
 import ShionKit
 #if os(macOS)
@@ -327,14 +328,14 @@ public struct ConversationLineRow: View {
             if answered.blocks.isEmpty && answered.phase == .running {
                 runningProsePlaceholder(palette: p, language: lang)
             } else {
-                ForEach(groupAnswerBlocks(answered.blocks)) { item in
+                ForEach(groupAnswerBlocks(answered.blocks, phase: answered.phase)) { item in
                     switch item {
-                    case .single(let block):
+                    case .single(let block, let isGrowingTail):
                         switch block.kind {
                         case .text(let text):
                             if !text.isEmpty {
-                                EditorialMarkdownView(text, compact: compact)
-                            } else if answered.phase == .running {
+                                EditorialMarkdownView(text, finished: !isGrowingTail, compact: compact)
+                            } else if isGrowingTail {
                                 runningProsePlaceholder(palette: p, language: lang)
                             }
                         case .search(let search):
@@ -379,6 +380,17 @@ public struct ConversationLineRow: View {
         }
     }
 
+    /// Only the trailing block of a `.running` answer can still be growing text; any block followed by a tool call
+    /// or subsequent block is already complete and must render with `finished: true` (and no empty placeholder).
+    internal static func isGrowingTextBlock(at index: Int, in blocks: [Block], phase: Phase) -> Bool {
+        guard phase == .running,
+              index == blocks.indices.last,
+              case .text = blocks[index].kind else {
+            return false
+        }
+        return true
+    }
+
     internal static func hasCopyableAnswerText(in blocks: [Block]) -> Bool {
         blocks.contains { block in
             guard case .text(let text) = block.kind else { return false }
@@ -408,27 +420,51 @@ public struct ConversationLineRow: View {
         return result
     }
 
+    /// Parses each non-whitespace `.text` block independently as a finished `Prose` document and concatenates
+    /// the resulting block trees before calling `Prose.html` once, matching on-screen per-block boundaries.
+    internal static func copyableAnswerHTML(in blocks: [Block]) -> String {
+        var parsedBlocks: [Prose.Block] = []
+        for block in blocks {
+            guard case .text(let text) = block.kind,
+                  !text.allSatisfy(\.isWhitespace) else {
+                continue
+            }
+            parsedBlocks.append(contentsOf: Prose.parse(text, finished: true))
+        }
+        return Prose.html(parsedBlocks)
+    }
+
+    @discardableResult
+    internal static func writeAnswerToPasteboard(
+        blocks: [Block],
+        pasteboardName: String? = nil
+    ) -> Bool {
+        let text = copyableAnswerText(in: blocks)
+        guard !text.isEmpty else { return false }
+        #if os(macOS)
+        let board: NSPasteboard = if let customName = pasteboardName {
+            NSPasteboard(name: NSPasteboard.Name(customName))
+        } else {
+            .general
+        }
+        let html = copyableAnswerHTML(in: blocks)
+        board.clearContents()
+        let htmlOK = board.setString(html, forType: .html)
+        let textOK = board.setString(text, forType: .string)
+        let wroteOK = htmlOK && textOK
+        return wroteOK
+        #else
+        return false
+        #endif
+    }
+
     private func copyFullAnswerButton(answered: Answered, palette p: RebornPalette) -> some View {
         let answerID = answered.id
         let labelText = didCopyAnswer ? tr("talk.action.copied_answer") : tr("talk.action.copy_answer")
         let iconName = didCopyAnswer ? "checkmark" : "doc.on.doc"
 
         return Button {
-            let text = Self.copyableAnswerText(in: answered.blocks)
-            guard !text.isEmpty else { return }
-            let wroteOK: Bool
-            #if os(macOS)
-            let board: NSPasteboard = if let customName = shionPasteboardName {
-                NSPasteboard(name: NSPasteboard.Name(customName))
-            } else {
-                .general
-            }
-            board.clearContents()
-            wroteOK = board.setString(text, forType: .string)
-            #else
-            wroteOK = false
-            #endif
-            guard wroteOK else { return }
+            guard Self.writeAnswerToPasteboard(blocks: answered.blocks, pasteboardName: shionPasteboardName) else { return }
             didCopyAnswer = true
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(1600))
@@ -455,12 +491,12 @@ public struct ConversationLineRow: View {
     }
 
     private enum GroupedAnswerBlockItem: Identifiable {
-        case single(Block)
+        case single(Block, isGrowingTail: Bool)
         case foldedDoneSearches(groupID: String, items: [(id: String, search: Search)])
 
         var id: String {
             switch self {
-            case .single(let block):
+            case .single(let block, _):
                 return block.id
             case .foldedDoneSearches(let groupID, _):
                 return groupID
@@ -470,7 +506,7 @@ public struct ConversationLineRow: View {
 
     /// Keeps 1–2 consecutive completed searches and any active/failed/stopped search directly legible inline,
     /// while folding runs of 3+ consecutive `.done` searches into an expandable summary pill.
-    private func groupAnswerBlocks(_ blocks: [Block]) -> [GroupedAnswerBlockItem] {
+    private func groupAnswerBlocks(_ blocks: [Block], phase: Phase) -> [GroupedAnswerBlockItem] {
         var result: [GroupedAnswerBlockItem] = []
         var index = 0
         while index < blocks.count {
@@ -487,12 +523,22 @@ public struct ConversationLineRow: View {
                     result.append(.foldedDoneSearches(groupID: "search-group-\(run[0].id)", items: run))
                 } else {
                     for offset in index..<cursor {
-                        result.append(.single(blocks[offset]))
+                        result.append(
+                            .single(
+                                blocks[offset],
+                                isGrowingTail: Self.isGrowingTextBlock(at: offset, in: blocks, phase: phase)
+                            )
+                        )
                     }
                 }
                 index = cursor
             } else {
-                result.append(.single(blocks[index]))
+                result.append(
+                    .single(
+                        blocks[index],
+                        isGrowingTail: Self.isGrowingTextBlock(at: index, in: blocks, phase: phase)
+                    )
+                )
                 index += 1
             }
         }

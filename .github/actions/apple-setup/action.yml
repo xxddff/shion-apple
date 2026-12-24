@@ -20,7 +20,7 @@ runs:
         path: |
           ~/Library/Caches/org.swift.swiftpm/repositories
           ~/Library/Caches/org.swift.swiftpm/artifacts
-        key: swiftpm-${{ runner.arch }}-${{ steps.tools.outputs.build }}-${{ hashFiles('Package.swift', 'Core/Package.swift', 'project.yml') }}
+        key: swiftpm-${{ runner.arch }}-${{ steps.tools.outputs.build }}-${{ hashFiles('Package.swift', 'Core/Package.swift', 'Prose/Package.swift', 'project.yml') }}
     - name: Generate the Xcode project
       if: inputs.project == 'true'
       shell: bash

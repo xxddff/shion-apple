@@ -52,7 +52,7 @@ actor Tape {
     }
     private(set) var recording: Recording
     private(set) var look = Look()
-    private let folder: URL
+    nonisolated let folder: URL
     private let pickup: @Sendable (Recorder.Source) -> any Pickup
     private let inbox = Mutex<[(source: Recorder.Source, heard: Heard)]>([])
     private let lines = [Recorder.Source: Line](uniqueKeysWithValues: Recorder.Source.allCases.map { ($0, Line()) })
@@ -109,10 +109,11 @@ actor Tape {
 
     // MARK: 一轮一轮地写
 
-    /// 每 0.1 秒一轮，直到取消，或者写不进磁盘了。
+    /// 每 0.1 秒一轮，直到取消，或者写不进磁盘了。写不进的，最后一轮要让界面看到。
     func run(_ show: @Sendable (Look) -> Void) async {
-        while !Task.isCancelled, look.trouble == nil {
+        while !Task.isCancelled {
             step(at: .now); show(look)
+            if look.trouble != nil { return }
             try? await Task.sleep(for: .milliseconds(100))
         }
     }
@@ -129,19 +130,21 @@ actor Tape {
         look.tracks = lines.mapValues { Recorder.Track(isOn: $0.isOn, silent: $0.isOn ? max(0, Int(now.awake - $0.loud)) : 0, problem: $0.problem) }
     }
 
-    /// 收尾：来了的都写完，文件变成普通的 m4a。
+    /// 收尾：来了的都写完，文件变成普通的 m4a。中途或者收尾写不成的，`seconds` 空着，和被强行结束的一样找回。
     func finish(at now: Moment) async -> Recording {
         for line in lines.values { line.pickup?.close(); line.pickup = nil }
         collect(until: now)
         do {
             // 平常一两轮就写完。编码器要是一直不收，十秒以后也收尾，前面写进去的都在
             for _ in 0..<2000 where written < frame(now.awake) { try write(to: frame(now.awake)); try? await Task.sleep(for: .milliseconds(5)) }
+            // 磁盘满了，它过一会儿才在后台发现。已经失败的再叫它收尾，整个 App 会被带倒
+            guard writer.status == .writing else { throw writer.error ?? RecorderProblem.unwritable }
             track.finish()
             await withCheckedContinuation { done in writer.finishWriting { done.resume() } }
             if let error = writer.error { throw error }
-            recording.seconds = Double(written) / Double(Lane.rate)
-        } catch { look.trouble = Problem(RecorderProblem.unwritable) }
-        save()
+            if look.trouble == nil { recording.seconds = Double(written) / Double(Lane.rate) }
+            try recording.save(in: folder)
+        } catch { recording.seconds = nil; look.trouble = Problem(RecorderProblem.unwritable) }
         return recording
     }
 
