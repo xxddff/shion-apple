@@ -4,6 +4,7 @@
   scripts/warm_mac.py                                  编一遍：核心、界面、App 和全部测试代码
   scripts/warm_mac.py ComposerTests                    跑这一组测试，名字的写法和 CI 的 swift_filter 一样
   scripts/warm_mac.py CitationUITests --pictures 目录    测试里存的真窗口截图也带回来
+  scripts/warm_mac.py --run '命令' --pictures 目录       在那台 Mac 上跑别的，从仓库根目录跑，往 $OUT 里放的都带回来
 
 拿去的是手上现在的样子，改了没提交的也算；新加的文件要先 `git add`，免得把不该公开的一起推上去。
 没有开着的 Mac 就开一台，这一次要排队。二十分钟没人用，它自己关。只图快，合并还是看 PR 自己的检查。
@@ -77,7 +78,7 @@ def start():
     git("push", "-q", "-f", "origin", f"{commit(git('rev-parse', base + '^{tree}'), f'开一台 Mac {time.time():.0f}')}:refs/heads/warm/on")
 
 
-def ask(name, pictures):
+def ask(name, pictures, run):
     try:
         name = ci_plan.swift_match(name)
     except ValueError as problem:
@@ -86,18 +87,18 @@ def ask(name, pictures):
     if missed:
         print(f"没带上的新文件，要带就先 git add：{'、'.join(missed[:5])}{' 等' if len(missed) > 5 else ''}")
     stamp, began, told = str(int(time.time() * 1000)), time.time(), ""
-    git("push", "-q", "origin", f"{snapshot({'filter': name, 'pictures': bool(pictures)})}:refs/warm/in/{stamp}")
+    git("push", "-q", "origin", f"{snapshot({'filter': name, 'pictures': bool(pictures), 'run': run})}:refs/warm/in/{stamp}")
     looked = opened = 0
     while not git("ls-remote", "origin", f"refs/warm/out/{stamp}", check=False):
         if time.time() - began > 45 * 60:
             raise SystemExit("等了四十五分钟还没有结果。")
         if time.time() - looked > 15:
-            run, looked = running(), time.time()
+            mac, looked = running(), time.time()
             # 推过去的时候它可能正好在关，所以每次看都算
-            if not run and time.time() - opened > 60:
+            if not mac and time.time() - opened > 60:
                 start()
                 opened = time.time()
-            now = "在做" if run and run["status"] == "in_progress" else "Mac 还在排队" if run else "没有开着的 Mac，开一台"
+            now = "在做" if mac and mac["status"] == "in_progress" else "Mac 还在排队" if mac else "没有开着的 Mac，开一台"
             if now != told:
                 print(f"{now}……", flush=True)
                 told = now
@@ -108,13 +109,13 @@ def ask(name, pictures):
     folder = Path(tempfile.gettempdir()) / f"warm-mac-{os.getuid()}"
     folder.mkdir(exist_ok=True)
     (folder / "log.txt").write_text(log)
-    print(worth_reading(log) or log[-2000:])
+    print(log[-6000:] if run else worth_reading(log) or log[-2000:])
     if pictures:
         Path(pictures).mkdir(parents=True, exist_ok=True)
         shots = [one for one in git("ls-tree", "-r", "--name-only", "-z", "FETCH_HEAD", "pictures/").split("\0") if one]
         for one in shots:
             (Path(pictures) / Path(one).name).write_bytes(subprocess.check_output(["git", "show", f"FETCH_HEAD:{one}"], cwd=ROOT))
-        print(f"{len(shots)} 张截图在 {pictures}" if shots else "这组测试没有存截图。")
+        print(f"带回来 {len(shots)} 个文件，在 {pictures}" if shots else "没有要带回来的文件。")
     git("push", "-q", "origin", f":refs/warm/out/{stamp}", check=False)
     print(f"{'过了' if answer['ok'] else '没过'}：在 Mac 上用了 {answer['seconds']} 秒，一共等了 {time.time() - began:.0f} 秒。整份日志：{folder / 'log.txt'}")
     return 0 if answer["ok"] else 1
@@ -148,19 +149,19 @@ def work(stamp):
     request = json.loads(git("log", "-1", "--format=%B"))
     print(f"{stamp} {request}", flush=True)
     with tempfile.TemporaryDirectory() as folder:
-        env = {**os.environ, "RUNNER_TEMP": folder, "SWIFT_FILTER": request["filter"], "CAPTURE_SCREENSHOTS": str(request["pictures"]).lower()}
+        out, shots = Path(folder) / "out", Path(folder) / "shion-ui-screenshots"
+        shots.mkdir()
+        env = {**os.environ, "RUNNER_TEMP": folder, "SWIFT_FILTER": request["filter"], "CAPTURE_SCREENSHOTS": str(request["pictures"]).lower(), "OUT": str(shots)}
         env.pop("GITHUB_STEP_SUMMARY", None)
+        do = ["bash", "-c", request["run"]] if request.get("run") else ["bash", "scripts/test_swift.sh"] if request["filter"] else ["swift", "build", "--build-tests"]
         try:
-            do = ["bash", "scripts/test_swift.sh"] if request["filter"] else ["swift", "build", "--build-tests"]
             done = subprocess.run(do, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=20 * 60)
             log, ok = done.stdout, done.returncode == 0
         except subprocess.TimeoutExpired as slow:
             log, ok = (slow.stdout or b"").decode(errors="replace") + "\nERROR: 二十分钟还没做完，停了。", False
-        out = Path(folder) / "out"
         out.mkdir()
         (out / "log.txt").write_text(log[-2_000_000:])
-        shots = Path(folder) / "shion-ui-screenshots"
-        if request["pictures"] and shots.is_dir():
+        if request["pictures"]:
             shutil.copytree(shots, out / "pictures")
         index = {"GIT_INDEX_FILE": f"{folder}/index", "GIT_WORK_TREE": str(out), "GIT_DIR": str(ROOT / ".git")}
         git("add", "-A", "-f", ".", env=index, cwd=out)
@@ -176,6 +177,7 @@ if __name__ == "__main__":
     else:
         read = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
         read.add_argument("filter", nargs="?", default="", help="测试名；不写就只编译")
-        read.add_argument("--pictures", metavar="目录", help="把截图放到这里")
+        read.add_argument("--pictures", metavar="目录", help="把截图和 $OUT 里的文件放到这里")
+        read.add_argument("--run", metavar="命令", default="", help="不编也不测，跑这条命令")
         given = read.parse_args()
-        sys.exit(ask(given.filter, given.pictures))
+        sys.exit(ask(given.filter, given.pictures, given.run))
