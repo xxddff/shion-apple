@@ -337,7 +337,8 @@ private struct Device {
         func isBare(_ parts: Data...) throws -> Bool { let file = folder.appending(path: UUID().uuidString); try parts.reduce(Data(), +).write(to: file); return Recording.isBare(file) }
         #expect(try isBare() && isBare(box("ftyp", 20), box("free", 0)) && isBare(box("ftyp", 20), box("wide"), box("mdat")) && isBare(box("ftyp", 20), box("moov", 600)) && isBare(box("ftyp", 20), box("mdat", long: true)))
         #expect(try !isBare(box("ftyp", 20), box("mdat", 100)) && !isBare(box("ftyp", 20), box("moov", 600), box("moof", 90), box("mdat", 100)) && !isBare(box("ftyp", 20), box("mdat", 100, long: true)))
-        #expect(try !isBare(box("ftyp", 20), box("mdat", 50, size: 0)), "写着一直到末尾的，里面有东西")
+        #expect(try isBare(box("ftyp", 20), box("wide"), box("mdat", 24, size: 0)), "头两三秒的，还没有目录")
+        #expect(try !isBare(box("ftyp", 20), box("mdat", 40_000, size: 0)) && !isBare(box("ftyp", 20), box("moov", 600), box("mdat", 24, size: 0)), "写了更久的，或者已经有目录的")
         #expect(try !isBare(Data("不是声音".utf8)) && !isBare(box("ftyp", 20), Data([0, 0, 0])), "看不懂的、头只剩半截的")
         #expect(try !isBare(box("ftyp", 20), box("moov", 10, size: 600)) && !isBare(box("ftyp", 20), box("free", 4, long: true, size: 900)), "正文只写了一半的")
         #expect(!Recording.isBare(folder.appending(path: "没有这个文件")))
