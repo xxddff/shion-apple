@@ -881,6 +881,7 @@ public struct ComposerView: View {
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: true, vertical: false)
+            .shionDebugFrameProbe("shion.desk.composer.steer")
             .help(tr("desk.composer.steer_help"))
             .accessibilityLabel(tr("desk.composer.steer"))
             .accessibilityIdentifier("shion.desk.composer.steer")
@@ -948,6 +949,7 @@ public struct ComposerView: View {
         }
         .buttonStyle(.plain)
         .disabled(talk.removed)
+        .shionDebugFrameProbe("shion.desk.composer.stop")
         .help(tr("desk.composer.stop"))
         .accessibilityLabel(tr("desk.composer.stop"))
         .accessibilityIdentifier("shion.desk.composer.stop")
@@ -968,6 +970,7 @@ public struct ComposerView: View {
         }
         .buttonStyle(.plain)
         .disabled(talk.removed || isPreparingAttachments)
+        .shionDebugFrameProbe("shion.desk.composer.send")
         .help(tr("desk.composer.send"))
         .accessibilityLabel(tr("desk.composer.send"))
         .accessibilityIdentifier("shion.desk.composer.send")
