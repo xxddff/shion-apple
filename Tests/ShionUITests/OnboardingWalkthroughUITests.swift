@@ -133,9 +133,13 @@ final class OnboardingWalkthroughUITests: XCTestCase {
                 }
             }
             #endif
-            let axID = view.accessibilityIdentifier()
+            let axIDOpt: String? = view.accessibilityIdentifier()
+            let axID = axIDOpt ?? ""
             if !axID.isEmpty, !winRect.isEmpty {
                 summary.axWindowFrames[axID] = winRect
+            }
+            if !axID.isEmpty, let tip = view.toolTip, !tip.isEmpty {
+                summary.toolTipsByProbe[axID] = tip
             }
             if let tf = view as? NSTextField, !tf.isHiddenOrHasHiddenAncestor {
                 if !tf.stringValue.isEmpty {
@@ -160,7 +164,7 @@ final class OnboardingWalkthroughUITests: XCTestCase {
             guard visited.insert(oid).inserted else { return }
 
             if let proto = node as? any NSAccessibilityProtocol {
-                let ident = proto.accessibilityIdentifier()
+                let ident = proto.accessibilityIdentifier() ?? ""
                 let frame = proto.accessibilityFrame()
                 if !ident.isEmpty, frame.width > 0, frame.height > 0 {
                     summary.axWindowFrames[ident] = window.convertFromScreen(frame)
@@ -217,6 +221,33 @@ final class OnboardingWalkthroughUITests: XCTestCase {
         return candidate == targetID || candidate.hasSuffix(targetID)
     }
 
+    private func performAXPress(on node: AnyObject) -> Bool {
+        if let button = node as? NSButton, button.isEnabled {
+            button.performClick(nil)
+            return true
+        }
+        if let view = node as? NSView, let button = allButtons(in: view).first(where: \.isEnabled) {
+            button.performClick(nil)
+            return true
+        }
+        if let proto = node as? any NSAccessibilityProtocol, proto.accessibilityPerformPress() {
+            return true
+        }
+        if let obj = node as? NSObject {
+            let performSel = NSSelectorFromString("accessibilityPerformAction:")
+            let actionsSel = NSSelectorFromString("accessibilityActionNames")
+            if obj.responds(to: performSel) {
+                if !obj.responds(to: actionsSel)
+                    || ((obj.perform(actionsSel)?.takeUnretainedValue() as? [String])?
+                        .contains(NSAccessibility.Action.press.rawValue) == true) {
+                    _ = obj.perform(performSel, with: NSAccessibility.Action.press.rawValue)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private func clickRealControl(
         identifiedBy targetID: String,
         localizedTitle: String? = nil,
@@ -246,6 +277,62 @@ final class OnboardingWalkthroughUITests: XCTestCase {
                 try await WindowPicture.settle(0.18)
                 return true
             }
+        }
+
+        var visitedAX = Set<ObjectIdentifier>()
+        func searchAX(_ node: AnyObject) -> Bool {
+            let oid = ObjectIdentifier(node)
+            guard visitedAX.insert(oid).inserted else { return false }
+
+            if let proto = node as? any NSAccessibilityProtocol {
+                if matchesID(proto.accessibilityIdentifier(), targetID: targetID) {
+                    if performAXPress(on: node) {
+                        return true
+                    }
+                    for child in (proto.accessibilityChildren() ?? []) {
+                        if performAXPress(on: child as AnyObject) {
+                            return true
+                        }
+                    }
+                }
+                for childList in [
+                    proto.accessibilityChildren(),
+                    proto.accessibilityVisibleChildren(),
+                    proto.accessibilityRows()
+                ] {
+                    if let children = childList {
+                        for child in children where searchAX(child as AnyObject) {
+                            return true
+                        }
+                    }
+                }
+            }
+
+            if let obj = node as? NSObject, let legacy = WindowPicture.legacyAXSnapshot(of: obj) {
+                if matchesID(legacy.identifier, targetID: targetID) {
+                    if performAXPress(on: obj) {
+                        return true
+                    }
+                    for child in legacy.children where performAXPress(on: child) {
+                        return true
+                    }
+                }
+                for child in legacy.children where searchAX(child) {
+                    return true
+                }
+            }
+
+            if let view = node as? NSView {
+                for sub in view.subviews where searchAX(sub) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        if searchAX(window) || searchAX(searchRoot) {
+            try await WindowPicture.settle(0.18)
+            return true
         }
 
         #if DEBUG
@@ -409,7 +496,109 @@ final class OnboardingWalkthroughUITests: XCTestCase {
         try await WindowPicture.settle(0.25)
     }
 
-    // MARK: - 1. Full-Capsule Hit-Target Geometry on Model & Effort Menu Pills (#1)
+    /// Dispatches a genuine `.leftMouseDown` + `.leftMouseUp` through `window.sendEvent(_:)` at `windowPoint`
+    /// without altering `window.firstResponder` beforehand, intercepts the real AppKit `NSMenu` as it opens,
+    /// optionally triggers the enabled item matching `selectingItemContaining`, and cancels modal menu tracking
+    /// on the tracking runloop so CI never blocks on `NSMenu.popUp(...)`.
+    @discardableResult
+    private func mouseClickCapsuleAndSelectMenuItem(
+        at windowPoint: NSPoint,
+        in window: NSWindow,
+        expectedTriggerID: String,
+        selectingItemContaining targetSubstring: String? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws -> [NSMenuItem] {
+        var openedCount = 0
+        var openedTriggerID: String?
+        var snapshotItems: [NSMenuItem] = []
+        var matchedIndex: Int?
+
+        MacMenuTriggerControl.testMenuWillOpenObserver = { triggerID, menu in
+            openedCount += 1
+            openedTriggerID = triggerID
+            snapshotItems = menu.items
+            if let targetSubstring {
+                matchedIndex = menu.items.firstIndex(where: {
+                    !$0.isSeparatorItem && $0.isEnabled && $0.title.contains(targetSubstring)
+                })
+            }
+            let indexToInvoke = matchedIndex
+            MacMenuTriggerControl.scheduleOnTrackingRunLoop {
+                if let indexToInvoke, indexToInvoke < menu.items.count {
+                    menu.performActionForItem(at: indexToInvoke)
+                }
+                menu.cancelTrackingWithoutAnimation()
+            }
+        }
+        defer {
+            MacMenuTriggerControl.testMenuWillOpenObserver = nil
+        }
+
+        Self.syntheticEventCounter &+= 1
+        let eventNum = Self.syntheticEventCounter
+        let now = ProcessInfo.processInfo.systemUptime
+        let down = try XCTUnwrap(
+            NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: windowPoint,
+                modifierFlags: [],
+                timestamp: now,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: eventNum,
+                clickCount: 1,
+                pressure: 1.0
+            ),
+            file: file,
+            line: line
+        )
+        let up = try XCTUnwrap(
+            NSEvent.mouseEvent(
+                with: .leftMouseUp,
+                location: windowPoint,
+                modifierFlags: [],
+                timestamp: now + 0.02,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: eventNum,
+                clickCount: 1,
+                pressure: 0.0
+            ),
+            file: file,
+            line: line
+        )
+
+        window.sendEvent(down)
+        window.sendEvent(up)
+        try await WindowPicture.settle(0.16)
+
+        XCTAssertEqual(
+            openedCount,
+            1,
+            "Expected real mouse click at \(windowPoint) to open real NSMenu once for '\(expectedTriggerID)'",
+            file: file,
+            line: line
+        )
+        XCTAssertEqual(
+            openedTriggerID,
+            expectedTriggerID,
+            "Expected opened NSMenu trigger ID '\(expectedTriggerID)', got '\(openedTriggerID ?? "nil")'",
+            file: file,
+            line: line
+        )
+        if let targetSubstring {
+            XCTAssertNotNil(
+                matchedIndex,
+                "Expected enabled NSMenuItem containing '\(targetSubstring)' in \(snapshotItems.map(\.title))",
+                file: file,
+                line: line
+            )
+        }
+        return snapshotItems
+    }
+
+    // MARK: - 1. Full-Capsule Hit-Target Geometry & Focused-Editor Real Mouse-Click Menu Selection (#1)
 
     func testModelAndEffortMenuPillsExposeFullCapsuleHitTargetsInRealWindow() async throws {
         let previousLang = ShionLocaleManager.shared.selectedLanguage
@@ -445,19 +634,26 @@ final class OnboardingWalkthroughUITests: XCTestCase {
         let searchRoot = window.contentView?.superview ?? host
         let summary = collectWindowSummary(window: window)
 
-        for pillID in ["shion.desk.composer.model", "shion.desk.composer.effort"] {
+        let pillSpecs: [(id: String, minWidth: CGFloat, edgeInset: CGFloat)] = [
+            ("shion.desk.composer.attach", 26, 4),
+            ("shion.desk.composer.model", 52, 6),
+            ("shion.desk.composer.effort", 52, 6)
+        ]
+
+        for spec in pillSpecs {
+            let pillID = spec.id
             let capsuleRect = try XCTUnwrap(
                 summary.windowFrame(for: pillID),
                 "Expected visible capsule frame for '\(pillID)'"
             )
-            XCTAssertGreaterThan(capsuleRect.width, 52, "'\(pillID)' capsule width too narrow: \(capsuleRect)")
+            XCTAssertGreaterThan(capsuleRect.width, spec.minWidth, "'\(pillID)' capsule width too narrow: \(capsuleRect)")
             XCTAssertGreaterThanOrEqual(capsuleRect.height, 24, "'\(pillID)' capsule height too short: \(capsuleRect)")
 
-            // Hit-test across leading padding, center text, AND trailing chevron region of the capsule!
+            // Hit-test across leading padding, center glyph/text, AND trailing padding/chevron region of the capsule!
             let sampleWindowPoints = [
-                NSPoint(x: capsuleRect.minX + 6, y: capsuleRect.midY),
+                NSPoint(x: capsuleRect.minX + spec.edgeInset, y: capsuleRect.midY),
                 NSPoint(x: capsuleRect.midX, y: capsuleRect.midY),
-                NSPoint(x: capsuleRect.maxX - 6, y: capsuleRect.midY)
+                NSPoint(x: capsuleRect.maxX - spec.edgeInset, y: capsuleRect.midY)
             ]
 
             var hitControls: [NSControl] = []
@@ -479,7 +675,7 @@ final class OnboardingWalkthroughUITests: XCTestCase {
             for other in hitControls.dropFirst() {
                 XCTAssertTrue(
                     other === primaryControl,
-                    "Leading, center, and trailing chevron points of '\(pillID)' must all resolve to the same full-capsule Menu button control"
+                    "Leading, center, and trailing points of '\(pillID)' must all resolve to the same full-capsule MacMenuTriggerControl"
                 )
             }
 
@@ -495,6 +691,130 @@ final class OnboardingWalkthroughUITests: XCTestCase {
                 "'\(pillID)' interactive button frame (\(controlRect.height)pt) must span the full capsule height (\(capsuleRect.height)pt)"
             )
         }
+
+        // Verify clicking the leading padding edge of the '+' attach capsule opens the real AttachMenu NSMenu!
+        let attachRect = try XCTUnwrap(summary.windowFrame(for: "shion.desk.composer.attach"))
+        let attachItems = try await mouseClickCapsuleAndSelectMenuItem(
+            at: NSPoint(x: attachRect.minX + 4, y: attachRect.midY),
+            in: window,
+            expectedTriggerID: "shion.desk.composer.attach"
+        )
+        let expectedAttachFilesTitle = ShionL10n.string("desk.composer.attach_files", language: .zhHans)
+        XCTAssertTrue(
+            attachItems.contains(where: { $0.title == expectedAttachFilesTitle && $0.isEnabled }),
+            "Expected '+' attach capsule edge click to open real AttachMenu containing '\(expectedAttachFilesTitle)'"
+        )
+    }
+
+    func testFocusedComposerEditorMouseClickOpensModelAndEffortMenusWithoutLosingCaretOrDraft() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let shion = try Shion.replay(
+            M2SampleFixtures.onlineEditorialConversation(language: .zhHans),
+            address: M2SampleFixtures.serverURL
+        )
+        defer { shion.stop() }
+
+        let talk = shion.newTalk(in: .main)
+        talk.draft.model = "anthropic/claude-sonnet-4-6"
+        shion.show(talk, in: .main)
+
+        let view = ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let (window, host) = try await makeMountedWindow(
+            rootView: view,
+            size: NSSize(width: 1080, height: 735),
+            scheme: .light
+        )
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+
+        let searchRoot = window.contentView?.superview ?? host
+        let editor = try XCTUnwrap(
+            firstEditor(in: searchRoot),
+            "Expected MacMessageInput.Editor NSTextView in workspace composer"
+        )
+
+        // 1. Focus the composer NSTextView as window.firstResponder and type an unsent draft (blinking caret active).
+        let unsentDraft = "测试草稿不丢光标"
+        XCTAssertTrue(window.makeFirstResponder(editor), "Expected MacMessageInput.Editor to become first responder")
+        let fullRange = NSRange(location: 0, length: (editor.string as NSString).length)
+        editor.insertText(unsentDraft, replacementRange: fullRange)
+        try await WindowPicture.settle(0.15)
+
+        XCTAssertTrue(window.firstResponder === editor, "Composer NSTextView must own window.firstResponder before menu click")
+        XCTAssertGreaterThan(editor.selectedRange().location, 0, "Insertion caret must sit at end of typed draft")
+        XCTAssertEqual(talk.draft.text, unsentDraft)
+        XCTAssertEqual(talk.model, "anthropic/claude-sonnet-4-6")
+        XCTAssertNil(talk.effort)
+
+        // 2. WITHOUT clicking blank space first (while editor STILL owns firstResponder!),
+        // mouse-click directly on the trailing chevron edge of the model capsule and select GPT-5.4 ("openai/gpt-5-4").
+        let summary1 = collectWindowSummary(window: window)
+        let modelRect1 = try XCTUnwrap(summary1.windowFrame(for: "shion.desk.composer.model"))
+        let modelItems = try await mouseClickCapsuleAndSelectMenuItem(
+            at: NSPoint(x: modelRect1.maxX - 6, y: modelRect1.midY),
+            in: window,
+            expectedTriggerID: "shion.desk.composer.model",
+            selectingItemContaining: "GPT-5.4"
+        )
+        XCTAssertTrue(
+            modelItems.contains(where: { $0.title.contains("Gemini Pro") && !$0.isEnabled }),
+            "Unavailable model item must remain disabled in native NSMenu"
+        )
+        XCTAssertEqual(talk.draft.model, "openai/gpt-5-4")
+        XCTAssertEqual(talk.model, "openai/gpt-5-4")
+        XCTAssertEqual(talk.draft.text, unsentDraft, "Switching model while focused must keep unsent draft intact")
+        XCTAssertTrue(
+            window.firstResponder === editor,
+            "Clicking model capsule must preserve composer NSTextView firstResponder caret"
+        )
+
+        // 3. Re-verify editor is still firstResponder, then mouse-click the leading padding edge of the effort capsule
+        // and select high thinking effort ("高" -> "high").
+        XCTAssertTrue(window.firstResponder === editor)
+        let summary2 = collectWindowSummary(window: window)
+        let effortRect = try XCTUnwrap(summary2.windowFrame(for: "shion.desk.composer.effort"))
+        let highEffortLabel = ShionL10n.effortDisplayName("high", in: .zhHans)
+        _ = try await mouseClickCapsuleAndSelectMenuItem(
+            at: NSPoint(x: effortRect.minX + 6, y: effortRect.midY),
+            in: window,
+            expectedTriggerID: "shion.desk.composer.effort",
+            selectingItemContaining: highEffortLabel
+        )
+        XCTAssertEqual(talk.effort, "high")
+        XCTAssertEqual(talk.draft.effort, "high")
+        XCTAssertEqual(talk.draft.text, unsentDraft, "Switching thinking effort while focused must keep unsent draft intact")
+        XCTAssertTrue(
+            window.firstResponder === editor,
+            "Clicking effort capsule must preserve composer NSTextView firstResponder caret"
+        )
+
+        // 4. Control check with unfocused editor (window.makeFirstResponder(nil)):
+        // mouse-click the leading padding edge of the model capsule to switch back to Claude Sonnet 4.6.
+        window.makeFirstResponder(nil)
+        try await WindowPicture.settle(0.06)
+        XCTAssertFalse(window.firstResponder === editor)
+
+        let summary3 = collectWindowSummary(window: window)
+        let modelRect3 = try XCTUnwrap(summary3.windowFrame(for: "shion.desk.composer.model"))
+        _ = try await mouseClickCapsuleAndSelectMenuItem(
+            at: NSPoint(x: modelRect3.minX + 6, y: modelRect3.midY),
+            in: window,
+            expectedTriggerID: "shion.desk.composer.model",
+            selectingItemContaining: "Claude Sonnet 4.6"
+        )
+        XCTAssertEqual(talk.draft.model, "anthropic/claude-sonnet-4-6")
+        XCTAssertEqual(talk.model, "anthropic/claude-sonnet-4-6")
+        XCTAssertEqual(talk.draft.text, unsentDraft)
     }
 
     // MARK: - 2. Pairing Sheet Plain Monospaced Code Field, 10-Min Hint & Return Key Submission (#2 & #6)
@@ -676,25 +996,26 @@ final class OnboardingWalkthroughUITests: XCTestCase {
         }
     }
 
-    // MARK: - 3. Zero Server Models Driven by sendProblem ("no_models") Without False Positives (#5)
+    // MARK: - 3. Zero Server Models Driven by Real Talk.sendProblem (.noModels) & Sticky Selection Recovery (#5)
 
     func testZeroServerModelsDrivenBySendProblemWithoutCatalogPendingFalsePositive() async throws {
         let previousLang = ShionLocaleManager.shared.selectedLanguage
         ShionLocaleManager.shared.selectedLanguage = .zhHans
         defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
 
-        // Part A: When models catalog has not arrived yet (models.isEmpty && sendProblem == nil),
-        // ComposerView must NOT falsely display an unconfigured-models problem row.
+        let expectedModelNoneLabel = ShionL10n.string("desk.composer.model_none", language: .zhHans)
+        let expectedProblemText = Problem(.noModels).localizedDescription(in: .zhHans)
+
+        // Part A: Before the server's model catalog has arrived (unpaired / connecting with models.isEmpty),
+        // ComposerView must NOT falsely display an unconfigured-models problem row on an empty draft.
         let pendingShion = try Shion.replay()
         defer { pendingShion.stop() }
         let pendingTalk = pendingShion.newTalk(in: .main)
         pendingTalk.draft.model = "anthropic/claude-sonnet-4-6"
         pendingShion.show(pendingTalk, in: .main)
 
-        var calmComposer = ComposerView(shion: pendingShion, talk: pendingTalk, isReplyMode: false)
-        calmComposer.debugSendProblemOverride = nil
         let (calmWin, _) = try await makeMountedWindow(
-            rootView: calmComposer
+            rootView: ComposerView(shion: pendingShion, talk: pendingTalk, isReplyMode: false)
                 .padding(24)
                 .environment(\.shionLanguage, .zhHans)
                 .environment(\.shionLanguageOverride, .zhHans)
@@ -711,48 +1032,149 @@ final class OnboardingWalkthroughUITests: XCTestCase {
             "Empty draft without a non-quiet sendProblem must not falsely render a server models error"
         )
 
-        // Part B: When sendProblem is 'no_models' (from Core's Talk.sendProblem when online server has models: []),
-        // ComposerView immediately displays shion.desk.composer.problem even on an empty draft AND highlights the model pill as '无可用模型'!
-        let noModelsProblem = Problem(code: "no_models", params: [:])
-        let emptyModelsTalk = pendingShion.newTalk(in: .main)
-        pendingShion.show(emptyModelsTalk, in: .main)
-        XCTAssertTrue(emptyModelsTalk.draft.isEmpty)
+        // Part B & C: Connect to a real UITestFakeServer initially serving ["m1", "m2"], select "m2" via both
+        // draft.model and sticky choice, then reconnect when the server returns an empty catalog [].
+        let shelfFolder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shion-onboard-nomodels-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: shelfFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: shelfFolder) }
 
-        var noModelsComposer = ComposerView(shion: pendingShion, talk: emptyModelsTalk, isReplyMode: false)
-        if emptyModelsTalk.sendProblem?.code != "no_models" {
-            noModelsComposer.debugSendProblemOverride = noModelsProblem
+        let modelM1 = Model(
+            id: "m1",
+            name: "Claude Sonnet 4.6",
+            provider: "Anthropic",
+            account: "研究组",
+            billing: "subscription",
+            supportsImages: true,
+            efforts: ["low", "medium", "high"],
+            available: true
+        )
+        let modelM2 = Model(
+            id: "m2",
+            name: "GPT-5.4",
+            provider: "OpenAI",
+            account: "API",
+            billing: "api",
+            supportsImages: true,
+            efforts: ["low", "medium", "high"],
+            available: true
+        )
+
+        let serverURL = URL(string: "https://nomodels.shion.test")!
+        let server = UITestFakeServer(tokenPrefix: "nm")
+        await server.setCustomModels([modelM1, modelM2])
+        let keys = UITestMemoryKeys(Access(address: serverURL, token: "nm-1"))
+        let shion = M2SampleFixtures.makeMultiServerShion(
+            servers: [serverURL: server],
+            keys: keys,
+            shelfFolder: shelfFolder
+        )
+        defer { shion.stop() }
+        shion.start()
+        try await waitUntil(description: "Connected with initial [m1, m2] model catalog") {
+            shion.link == .online && shion.models.map(\.id) == ["m1", "m2"]
         }
 
-        let (problemWin, _) = try await makeMountedWindow(
-            rootView: noModelsComposer
-                .padding(24)
-                .environment(\.shionLanguage, .zhHans)
-                .environment(\.shionLanguageOverride, .zhHans)
-                .environment(\.locale, ShionLanguage.zhHans.locale),
-            size: NSSize(width: 720, height: 260),
-            scheme: .light,
-            settleSeconds: 0.3
-        )
+        // Select "m2" via explicit draft.model on one talk AND via sticky shion.chose(model: "m2") on another talk
+        shion.chose(model: "m2", effort: nil)
+        let stickyDraftTalk = shion.talk("s-sticky-draft-m2")
+        stickyDraftTalk.draft.model = "m2"
+        let inheritedChoiceTalk = shion.talk("s-inherited-choice-m2")
+        XCTAssertEqual(stickyDraftTalk.model, "m2")
+        XCTAssertEqual(inheritedChoiceTalk.model, "m2")
+        XCTAssertNil(stickyDraftTalk.sendProblem)
+        XCTAssertNil(inheritedChoiceTalk.sendProblem)
+
+        // Now server drops all models and returns empty catalog [] on reconnect!
+        await server.setCustomModels([])
+        await server.drop()
+        shion.reconnect()
+        try await waitUntil(description: "Reconnected online with empty server model catalog []") {
+            shion.link == .online && shion.models.isEmpty
+        }
+
+        // Verify real Core Talk.sendProblem == Problem(.noModels) ("no_models") on both sticky talks AND a clean talk
+        var cleanShionShelf: URL?
+        let cleanFolder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shion-onboard-nomodels-clean-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: cleanFolder, withIntermediateDirectories: true)
+        cleanShionShelf = cleanFolder
         defer {
-            problemWin.orderOut(nil)
-            problemWin.close()
+            if let cleanShionShelf {
+                try? FileManager.default.removeItem(at: cleanShionShelf)
+            }
+        }
+        let cleanShion = M2SampleFixtures.makeMultiServerShion(
+            servers: [serverURL: server],
+            keys: UITestMemoryKeys(Access(address: serverURL, token: "nm-clean")),
+            shelfFolder: cleanFolder
+        )
+        defer { cleanShion.stop() }
+        cleanShion.start()
+        try await waitUntil(description: "Clean client connects directly to empty model catalog []") {
+            cleanShion.link == .online && cleanShion.models.isEmpty
+        }
+        let freshEmptyTalk = cleanShion.newTalk(in: .main)
+        cleanShion.show(freshEmptyTalk, in: .main)
+        XCTAssertNil(freshEmptyTalk.model)
+        XCTAssertEqual(freshEmptyTalk.sendProblem, Problem(.noModels))
+
+        for (hostShion, candidateTalk, expectsStickyM2) in [
+            (cleanShion, freshEmptyTalk, false),
+            (shion, stickyDraftTalk, true),
+            (shion, inheritedChoiceTalk, true)
+        ] {
+            XCTAssertEqual(candidateTalk.sendProblem, Problem(.noModels))
+            let (win, _) = try await makeMountedWindow(
+                rootView: ComposerView(shion: hostShion, talk: candidateTalk, isReplyMode: false)
+                    .padding(24)
+                    .environment(\.shionLanguage, .zhHans)
+                    .environment(\.shionLanguageOverride, .zhHans)
+                    .environment(\.locale, ShionLanguage.zhHans.locale),
+                size: NSSize(width: 720, height: 260),
+                scheme: .light,
+                settleSeconds: 0.3
+            )
+            let snap = collectWindowSummary(window: win)
+            win.orderOut(nil)
+            win.close()
+
+            XCTAssertNotNil(
+                snap.windowFrame(for: "shion.desk.composer.problem"),
+                "no_models sendProblem must surface 'shion.desk.composer.problem' immediately even on an empty draft"
+            )
+            XCTAssertTrue(
+                snap.allTexts.contains(where: { $0.contains(expectedProblemText) }),
+                "Expected localized no_models problem description '\(expectedProblemText)' in composer notice row"
+            )
+            XCTAssertTrue(
+                snap.allTexts.contains(where: { $0.contains(expectedModelNoneLabel) }),
+                "Expected model capsule to display '\(expectedModelNoneLabel)' when sendProblem is no_models, got \(snap.allTexts)"
+            )
+            XCTAssertFalse(
+                snap.allTexts.contains(where: { $0 == "m2" || $0.hasSuffix(": m2") }),
+                "Model capsule must NOT display stale model ID 'm2' while server catalog is empty with no_models"
+            )
+            if expectsStickyM2 {
+                XCTAssertEqual(
+                    candidateTalk.model,
+                    "m2",
+                    "Talk.model must preserve sticky selection 'm2' untouched while no_models is active"
+                )
+            }
         }
 
-        let problemSummary = collectWindowSummary(window: problemWin)
-        XCTAssertNotNil(
-            problemSummary.windowFrame(for: "shion.desk.composer.problem"),
-            "no_models sendProblem must surface 'shion.desk.composer.problem' immediately even before the user types"
-        )
-        let expectedExpectedProblemText = noModelsProblem.localizedDescription(in: .zhHans)
-        XCTAssertTrue(
-            problemSummary.allTexts.contains(where: { $0.contains(expectedExpectedProblemText) }),
-            "Expected localized no_models problem description '\(expectedExpectedProblemText)' in composer notice row"
-        )
-        let expectedModelNoneLabel = ShionL10n.string("desk.composer.model_none", language: .zhHans)
-        XCTAssertTrue(
-            problemSummary.allTexts.contains(where: { $0.contains(expectedModelNoneLabel) }),
-            "Expected static model pill to display '\(expectedModelNoneLabel)' instead of '尚未选择模型' when sendProblem is no_models"
-        )
+        // Finally, when server restores [m1, m2], sticky selection "m2" automatically recovers with sendProblem == nil!
+        await server.setCustomModels([modelM1, modelM2])
+        await server.drop()
+        shion.reconnect()
+        try await waitUntil(description: "Server restores [m1, m2] and sticky 'm2' selection recovers") {
+            shion.link == .online && shion.models.map(\.id) == ["m1", "m2"]
+        }
+        XCTAssertEqual(stickyDraftTalk.model, "m2")
+        XCTAssertEqual(inheritedChoiceTalk.model, "m2")
+        XCTAssertNil(stickyDraftTalk.sendProblem)
+        XCTAssertNil(inheritedChoiceTalk.sendProblem)
     }
 
     // MARK: - 4. Cold-Launch Offline Shows "Connecting…" (Never False "Connected"), Mid-Session Blip Smooths to "Connected" (#9)
@@ -988,6 +1410,114 @@ final class OnboardingWalkthroughUITests: XCTestCase {
             0,
             "Clicking conflict hint pill must open Settings to rebind shortcut rather than invoking Quick Ask"
         )
+    }
+
+    // MARK: - 6. Narrow 780x540 Window Keeps Shortcut Conflict Warning & Send Button Visible & Clickable (#10)
+
+    func testNarrow780x540WindowWithLongModelAndEffortKeepsShortcutConflictPillAndSendButtonClickable() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let longModelID = "anthropic/claude-opus-4-6-research-extended"
+        let replayJSONL = """
+        {"step":"send","frame":{"type":"subscribe","sub":"idx-narrow","scope":"index"}}
+        {"step":"receive","frame":{"type":"snapshot","sub":"idx-narrow","n":0,"value":{"type":"index","protocolVersion":1,"serverVersion":"0.2.0","models":[{"id":"\(longModelID)","name":"Claude Opus 4.6 Research Extended Preview","provider":"Anthropic","account":"实验室共享长名称账户","billing":"subscription","supportsImages":true,"efforts":["low","medium","high"],"available":true}],"sessions":[],"pendingActionCount":0}}}
+        """
+        let shion = try Shion.replay(replayJSONL, address: M2SampleFixtures.serverURL)
+        defer { shion.stop() }
+
+        let talk = shion.newTalk(in: .main)
+        talk.draft.model = longModelID
+        talk.draft.text = "窄窗下检查冲突提示与发送按钮是否都在窗内可点"
+        shion.show(talk, in: .main)
+
+        var quickAskToggleCount = 0
+        let view = ShionRootWorkspaceView(
+            shion: shion,
+            deskStyle: .flatEditorialPaper,
+            onQuickAsk: { quickAskToggleCount += 1 }
+        )
+        .environment(\.shionQuickAskShortcutConflict, true)
+        .environment(\.shionLanguage, .zhHans)
+        .environment(\.shionLanguageOverride, .zhHans)
+        .environment(\.locale, ShionLanguage.zhHans.locale)
+        .environment(\.colorScheme, .light)
+
+        let narrowSize = NSSize(width: 780, height: 540)
+        let (window, _) = try await makeMountedWindow(
+            rootView: view,
+            size: narrowSize,
+            scheme: .light
+        )
+        defer {
+            if let sheet = window.attachedSheet {
+                window.endSheet(sheet)
+            }
+            window.orderOut(nil)
+            window.close()
+        }
+
+        let layoutWidth = window.contentLayoutRect.width
+        XCTAssertEqual(layoutWidth, 780, accuracy: 2.0, "Expected 780pt narrow window layout width")
+
+        let summary = collectWindowSummary(window: window)
+        let conflictRect = try XCTUnwrap(
+            summary.windowFrame(for: "shion.desk.composer.quickAskConflictHint"),
+            "Shortcut conflict warning capsule MUST remain visible in narrow 780x540 window"
+        )
+        let effortRect = try XCTUnwrap(
+            summary.windowFrame(for: "shion.desk.composer.effort"),
+            "Thinking effort picker capsule must remain visible in narrow 780x540 window"
+        )
+        let modelRect = try XCTUnwrap(
+            summary.windowFrame(for: "shion.desk.composer.model"),
+            "Model picker capsule must remain visible in narrow 780x540 window"
+        )
+        let sendRect = try XCTUnwrap(
+            summary.windowFrame(for: "shion.desk.composer.send"),
+            "Send button must remain visible in narrow 780x540 window"
+        )
+        XCTAssertNil(
+            summary.windowFrame(for: "shion.desk.composer.quickAskHint"),
+            "Normal quickAskHint must stay hidden in narrow window while shortcut conflict warning is active"
+        )
+
+        // All bottom-bar controls must fit completely inside the 780pt window bounds without colliding or overflowing right!
+        for (label, rect) in [
+            ("quickAskConflictHint", conflictRect),
+            ("effort", effortRect),
+            ("model", modelRect),
+            ("send", sendRect)
+        ] {
+            XCTAssertGreaterThanOrEqual(
+                rect.minX,
+                0,
+                "'\(label)' (\(rect)) fell outside left edge of 780x540 window"
+            )
+            XCTAssertLessThanOrEqual(
+                rect.maxX,
+                min(780.0, layoutWidth) + 0.5,
+                "'\(label)' (\(rect)) overflowed right edge of 780x540 window (layoutWidth=\(layoutWidth))"
+            )
+        }
+        XCTAssertLessThanOrEqual(conflictRect.maxX, effortRect.minX + 1.0, "Conflict pill must not overlap effort pill")
+        XCTAssertLessThanOrEqual(effortRect.maxX, modelRect.minX + 1.0, "Effort pill must not overlap model pill")
+        XCTAssertLessThanOrEqual(modelRect.maxX, sendRect.minX + 1.0, "Compressed long model pill must not overlap Send button")
+
+        // Clicking the compact conflict pill in 780x540 window must still invoke onRequestPairing / open Settings sheet!
+        let expectedConflictLabel = ShionL10n.string("quickask.shortcut_conflict_hint", language: .zhHans)
+        XCTAssertNil(window.attachedSheet)
+        let clickedConflict = try await clickRealControl(
+            identifiedBy: "shion.desk.composer.quickAskConflictHint",
+            localizedTitle: expectedConflictLabel,
+            in: window
+        )
+        XCTAssertTrue(clickedConflict, "Expected clickable 'shion.desk.composer.quickAskConflictHint' in 780x540 window")
+        try await waitUntil(timeout: 2.0, description: "Clicking narrow-window conflict pill opens Settings sheet") {
+            window.attachedSheet != nil
+        }
+        XCTAssertEqual(quickAskToggleCount, 0)
     }
 }
 #endif
