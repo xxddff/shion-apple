@@ -109,11 +109,13 @@ import ShionProtocol
         await attach(name, mediaType) { try data.write(to: $0) }
     }
     private func attach(_ name: String, _ mediaType: String?, _ put: @escaping @Sendable (URL) throws -> Void) async -> Problem? {
-        guard let depot = shion?.depot else { return nil }
+        guard let shion else { return nil }
+        let depot = shion.depot
         attaching += 1
-        defer { attaching -= 1; shion?.rest(self) }
+        defer { attaching -= 1; shion.rest(self) }
         do {
-            let (hash, size) = try await depot.take(put), file = Attached(hash: hash, name: Depot.clean(name), mediaType: mediaType.map(Depot.clean(mediaType:)) ?? Depot.mediaType(of: name), size: size)
+            let (hash, size) = try await depot.take(put), mediaType = mediaType.map(Depot.clean(mediaType:)) ?? Depot.mediaType(of: name)
+            let file = Attached(hash: hash, name: Depot.clean(name), mediaType: mediaType, size: size, readable: await depot.readable(hash, mediaType, shion.tools.convert))
             if !draft.files.contains(where: { $0.id == file.id }) { draft.files.append(file) }
             return nil
         } catch { return Problem((error as? CocoaError)?.code == .fileWriteOutOfSpace ? .disk : .fileUnreadable, ["name": name]) }
