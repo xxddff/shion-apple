@@ -3520,6 +3520,29 @@
         }
       }
     },
+    "problem.page_unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page couldn’t be opened."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このページを開けませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个网页没打开。"
+          }
+        }
+      }
+    },
     "problem.pairing_code_invalid": {
       "extractionState": "manual",
       "localizations": {
@@ -3677,6 +3700,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "这台 Mac 的配对已被取消，请重新配对。"
+          }
+        }
+      }
+    },
+    "problem.search_rate_limited": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too many searches for now. Try again in a little while."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "検索の回数が多く、一時的に止められています。少し待ってからお試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜得太频繁，被对方限住了。过一会儿再试。"
+          }
+        }
+      }
+    },
+    "problem.search_unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The search didn’t go through. Try again in a little while."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "検索できませんでした。少し待ってからお試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这次没搜成，过一会儿再试。"
           }
         }
       }
