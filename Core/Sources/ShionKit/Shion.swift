@@ -190,7 +190,8 @@ public struct Tools: Sendable {
         open.values.forEach { $0.offline() }
     }
 
-    private func stop() {
+    /// 这次配对到此为止，什么都不再做。测试里也当成退出 App。
+    func stop() {
         flush()
         pairing += 1
         staying?.cancel(); staying = nil; trying?.cancel(); resting?.cancel(); connection?.close(); connection = nil
@@ -301,7 +302,7 @@ public struct Tools: Sendable {
             if talks != heads { talks = heads }
             if models != value.models { models = value.models }
             if pendingActionCount != value.pendingActionCount { pendingActionCount = value.pendingActionCount }
-            for session in value.sessions { open[session.sessionId]?.listed() }
+            for session in value.sessions { open[session.sessionId]?.listed(on: session.activeBranchId) }
             if link != .online {
                 link = .online
                 for id in Set(showing.values.map(\.id)) { if let talk = open[id] { subscribe(talk) } }

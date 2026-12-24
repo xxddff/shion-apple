@@ -153,7 +153,7 @@ import ShionProtocol
     }
 
     /// 目录里有这段讨论。
-    func listed() { let effects = state.listed(); if !effects.isEmpty { perform(effects) } }
+    func listed(on branch: String) { let effects = state.listed(on: branch); if !effects.isEmpty { perform(effects) } }
 
     /// 连上了：等着的话马上接着发。
     func online() { lost = 0; if sending == nil || lostWaiting { sending?.cancel(); sending = nil; lostWaiting = false }; pump() }

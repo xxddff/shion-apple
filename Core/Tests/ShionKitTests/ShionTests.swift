@@ -141,6 +141,30 @@ import Testing
         #expect(again.shown(in: .main) == nil)
     }
 
+    /// 断着网打开 App，接着上次那段写。那时还不知道分支，连上了照样送得到；那段要是已经没了，就把话还给用户。
+    @Test(arguments: [false, true]) func writesOfflineAfterReopening(_ gone: Bool) async {
+        await server.seed("s", turns: 1)
+        let before = await online()
+        before.show(before.talk("s"), in: .main); await until("到了") { before.talk("s").lines.count == 2 }
+        before.stop(); await server.set { $0.up = false }
+        let after = make(); after.start()
+        let talk = after.shown(in: .main)!
+        talk.draft.model = "m1"
+        for text in ["断着写的", "又一句"] { talk.draft.text = text; talk.send() }
+        #expect(texts(talk) == ["问 断着写的 sending", "问 又一句 sending"])
+        if gone { await server.forbid("s") }
+        await server.set { $0.up = true }
+        if gone {
+            await until("还给用户") { talk.removed && texts(talk) == ["问 断着写的 failed", "问 又一句 failed"] }
+            #expect(await server.bodies.isEmpty)
+            talk.takeBack(talk.lines[0].id)
+            #expect(talk.draft.text == "断着写的")
+        } else {
+            await until("都答了") { texts(talk).suffix(4) == ["问 断着写的 done", "答 收到 done", "问 又一句 done", "答 收到 done"] }
+            #expect(await server.bodies.count == 2)
+        }
+    }
+
     /// 停在一段还没写字的新讨论上退出，重开还是一段新的，不会说它“已经不在了”。
     @Test func reopensOnAnEmptyNewTalk() async {
         let before = await online()

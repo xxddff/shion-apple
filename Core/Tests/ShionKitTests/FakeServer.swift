@@ -30,6 +30,8 @@ actor FakeServer: Server {
         }
         if revoked { throw .unpaired(Problem(.unpaired)) }
         guard let ask = try? Wire.decode(Ask.self, from: body) else { throw .unreachable(Problem(.notShion)) }
+        if ask.branchId.isEmpty { throw .refused(status: 400, Problem(code: "invalid_request", params: [:])) }
+        if let head = heads[session], head.activeBranchId != ask.branchId { throw .refused(status: 409, Problem(code: "branch_changed", params: [:])) }
         if let refuses { throw .refused(status: 409, refuses) }
         let known = lines[session]?.contains { $0.id == ask.inputId } ?? false
         if !known {

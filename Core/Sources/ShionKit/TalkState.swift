@@ -13,7 +13,7 @@ struct Outgoing: Codable, Equatable, Sendable, Identifiable {
     let id: String
     let text: String
     /// 第一次编好的原样字节，重发时一字不差。
-    let body: Data
+    private(set) var body: Data
     let at: Date
     /// 说这句话时最后一行是哪行。没发成的留在原处，不跟着往下跑。
     let after: String?
@@ -22,6 +22,12 @@ struct Outgoing: Codable, Equatable, Sendable, Identifiable {
 
     /// 发的时候选的那些，都在原样的字节里。
     var ask: Ask? { try? Wire.decode(Ask.self, from: body) }
+    /// 写的时候还不知道是哪个分支，补上。只能用在从没发过的上面。
+    mutating func fill(branch: String) {
+        guard state == .waiting, var ask else { return }
+        ask.branchId = branch
+        if let body = try? Wire.encode(ask) { self.body = body }
+    }
 }
 
 /// 一段讨论在 Mac 上的全部状态。只有规则，不碰网络、磁盘和界面；要做的事交给外面去做。
@@ -35,6 +41,7 @@ struct TalkState: Sendable {
     }
 
     let session: String
+    /// 空着就是还不知道：断着网打开旧讨论，要等目录或者快照来了才知道。
     private(set) var branch: String
     private(set) var feed = TalkFeed()
     private(set) var outbox: [Outgoing]
@@ -67,7 +74,7 @@ struct TalkState: Sendable {
 
     /// 该发的下一句。一句有了回音再发下一句，不然先后会颠倒。
     var next: Outgoing? {
-        guard !outbox.contains(where: { $0.state == .sending }) else { return nil }
+        guard !branch.isEmpty, !outbox.contains(where: { $0.state == .sending }) else { return nil }
         return outbox.first { ($0.state == .waiting || $0.state == .unsure) && !$0.stopped }
     }
 
@@ -99,11 +106,20 @@ struct TalkState: Sendable {
         return [.save] + (first ? [.watch] : []) + [.send]
     }
 
-    /// 目录里出现了这段讨论。第一句撤下之后才迟到服务端时，讨论照样会建成。
-    mutating func listed() -> [Effect] {
-        guard !exists else { return [] }
+    /// 目录里有这段讨论。第一句撤下之后才迟到服务端时，讨论照样会建成。
+    mutating func listed(on branch: String) -> [Effect] {
+        let effects = learn(branch)
+        guard !exists else { return effects }
         exists = true
-        return [.save, .watch]
+        return effects + [.save, .watch]
+    }
+
+    /// 刚知道是哪个分支：之前写下的几句这时才发得出去。
+    private mutating func learn(_ branch: String) -> [Effect] {
+        guard self.branch.isEmpty else { return [] }
+        self.branch = branch
+        for i in outbox.indices { outbox[i].fill(branch: branch) }
+        return outbox.isEmpty ? [] : [.save, .send]
     }
 
     // MARK: 停
@@ -169,6 +185,8 @@ struct TalkState: Sendable {
         case .snapshot(let first): return settle(fresh: first)
         case .gone:
             frozen = [:]; stops = []; removed = true
+            // 从没发过的不用再试了，让用户拿回去
+            for i in outbox.indices where outbox[i].state == .waiting { outbox[i].state = .refused(Problem(.talkRemoved)) }
             return [.save]
         }
     }
@@ -186,9 +204,9 @@ struct TalkState: Sendable {
     /// fresh：刚重订过，拿到的是最新的整份。
     private mutating func settle(fresh: Bool) -> [Effect] {
         exists = true; removed = false
-        if let branch = feed.summary?.activeBranchId { self.branch = branch }
-        let before = outbox
         var effects: [Effect] = []
+        if let branch = feed.summary?.activeBranchId { effects = learn(branch); self.branch = branch }
+        let before = outbox
         for item in before {
             let here = feed.lines.contains { $0.id == item.id }
             // 有回音、整份里却没有的：被清掉了，或者在窗口上面

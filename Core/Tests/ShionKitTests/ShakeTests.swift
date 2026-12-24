@@ -232,7 +232,7 @@ private struct Trial {
         note("——收尾——")
         send(side.changes())
         calm = true; if !online { online = true }
-        if side.exists { perform(mac.listed()) }
+        if side.exists { perform(mac.listed(on: side.branch)) }
         watch(); post()
         var guardrail = 0
         while guardrail < 3000 {
@@ -244,7 +244,7 @@ private struct Trial {
             else if !stops.isEmpty { let target = stops.removeFirst(), never = side.stop(target); perform(mac.stopAnswered(target, never: never)) }
             else if case let new = side.changes(), !new.isEmpty { send(new) }
             else if !mac.overdue.isEmpty { watch() }
-            else if side.exists, mac.isNew { perform(mac.listed()) }
+            else if side.exists, mac.isNew { perform(mac.listed(on: side.branch)) }
             else if mac.next != nil { post() }
             else if let i = side.running { side.finish(i, .done) }
             else if side.lines.contains(where: { if case .input(let l) = $0 { l.phase == .queued } else { false } }) { side.begin() }
