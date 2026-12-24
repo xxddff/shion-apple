@@ -684,7 +684,7 @@ final class NativeWindowTests: XCTestCase {
         let start = CFAbsoluteTimeGetCurrent()
         for step in 1...25 {
             let chunk = wikiPrefix + String(repeating: "1024px-Long_Segment_Name_", count: step)
-            _ = ShionTypography.scrubExternalMarkdownImages(chunk, language: .zhHans)
+            _ = ShionTheme.scrubExternalMarkdownImages(chunk, language: .zhHans)
         }
         let elapsed = CFAbsoluteTimeGetCurrent() - start
         XCTAssertLessThan(elapsed, 0.25, "Streaming partial image URLs must never trigger catastrophic regex backtracking")

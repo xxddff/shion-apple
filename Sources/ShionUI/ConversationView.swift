@@ -422,8 +422,6 @@ public struct ConversationView: View {
     @State private var isRestoringScroll = false
     @State private var rowFrames: [String: CGRect] = [:]
 
-    private static let scrollContentSpaceName = "shion.talk.scrollContent"
-
     private struct ScrollMetrics: Equatable {
         var contentHeight: CGFloat
         var visibleMinY: CGFloat
@@ -570,7 +568,7 @@ public struct ConversationView: View {
                     )
                     .id(line.id)
                     .onGeometryChange(for: CGRect.self) { proxy in
-                        proxy.frame(in: .named(Self.scrollContentSpaceName))
+                        proxy.frame(in: .named("shion.talk.scrollContent"))
                     } action: { newRect in
                         let quantized = CGRect(
                             x: 0,
@@ -590,7 +588,7 @@ public struct ConversationView: View {
             .padding(.top, 24)
             .padding(.bottom, 18)
             .frame(maxWidth: .infinity)
-            .coordinateSpace(name: Self.scrollContentSpaceName)
+            .coordinateSpace(name: "shion.talk.scrollContent")
         }
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
