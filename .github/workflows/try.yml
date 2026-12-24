@@ -23,13 +23,16 @@ jobs:
           fetch-depth: 0
       - name: 合上最新的 reborn 再测
         run: git -c user.name=try -c user.email=try@example.com merge --no-edit origin/reborn && git log --oneline -2
-      - name: 全部测试
-        run: swift test 2>&1 | grep -vE '^\[[0-9 ]+/|Test case passing|started'; exit ${PIPESTATUS[0]}
-      - name: 映射着读的文件被原地截短
+      - name: 我的测试
+        run: swift test --filter ShionMacSystemTests 2>&1 | grep -E '✘|Test run with [1-9]|error:'; exit ${PIPESTATUS[0]}
+      - name: 界面那条截图测试，带我的文件和不带各跑两遍
         if: ${{ !cancelled() }}
         run: |
-          swiftc try/mapped.swift -o "$RUNNER_TEMP/mapped"
-          for how in 碰过 没碰过; do echo "—— $how"; "$RUNNER_TEMP/mapped" "$RUNNER_TEMP/mapped-$how.bin" "$how" || echo "退出码 $?（138 就是被系统用 SIGBUS 结束）"; done
+          look() { date +%T; swift test --filter testCapture01And02UnpairedEmptyDesk 2>&1 | grep -E 'error: -|Executed 1 test' | cut -c1-330 | sort -u; }
+          echo "—— 带我的文件"; look; look
+          git rm -q Sources/ShionMacSystem/WatchedFolder.swift Sources/ShionMacSystem/FolderWatch.swift Tests/ShionMacSystemTests/WatchedFolderTests.swift Tests/ShionMacSystemTests/FolderWatchTests.swift
+          git diff --stat origin/reborn -- Sources Tests Core Apps Package.swift | tail -3
+          echo "—— 和 reborn 一模一样"; look; look
       - uses: actions/upload-artifact@v6
         if: always()
         with:
