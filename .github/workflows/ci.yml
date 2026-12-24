@@ -168,20 +168,23 @@ jobs:
       - name: Stage @2x HiDPI virtual display and macOS transparency defaults
         run: bash scripts/stage_mac_display.sh
       - name: Run selected Swift tests
+        id: tests
         env:
           SWIFT_FILTER: ${{ needs.plan.outputs.swift_filter }}
           CAPTURE_SCREENSHOTS: ${{ needs.plan.outputs.screenshots }}
-        run: bash scripts/test_swift.sh
-      # 测试进程偶尔整个崩掉，日志里只有一个信号。系统写报告要几秒
-      - name: Collect crash reports
-        if: failure()
+        run: |
+          touch "$RUNNER_TEMP/tests-began"
+          bash scripts/test_swift.sh
+      # 测试进程偶尔整个崩掉，日志里只有一个信号。只留这次测试进程的报告，系统写它要几秒
+      - name: Collect crash reports of the tests
+        if: failure() && steps.tests.outcome == 'failure'
         run: |
           sleep 10
-          mkdir -p "$RUNNER_TEMP/crashes"
-          find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name '*.ips' -exec cp {} "$RUNNER_TEMP/crashes/" \; || true
+          mkdir -p "$RUNNER_TEMP/crashes" ~/Library/Logs/DiagnosticReports
+          find ~/Library/Logs/DiagnosticReports -newer "$RUNNER_TEMP/tests-began" \( -name 'xctest-*.ips' -o -name 'swiftpm-testing-helper-*.ips' \) -exec cp {} "$RUNNER_TEMP/crashes/" \;
           ls -l "$RUNNER_TEMP/crashes"
       - name: Upload crash reports
-        if: failure()
+        if: failure() && steps.tests.outcome == 'failure'
         uses: actions/upload-artifact@v6
         with:
           name: shion-crash-reports
