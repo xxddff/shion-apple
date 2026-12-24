@@ -206,3 +206,29 @@ $$
 
 最后一句。"""
 write("hats", "回归的公式怎么写", [ask("q1", "回归的公式怎么写？几种方法怎么选？"), answer("a1", "q1", HATS)])
+
+MORE = """行内：$\\hat{y}_i$，$\\hat{\\beta}_1 = \\frac{S_{xy}}{S_{xx}}$，$\\bar{x}_1 - \\bar{x}_2$，$\\tilde{\\theta}^{(t)}$，$\\hat{\\sigma}^2$，$\\dot{x}_t$，$\\hat{p}(1-\\hat{p})$。
+
+$$
+\\hat{y}_i = \\hat{\\beta}_0 + \\hat{\\beta}_1 x_i + \\varepsilon_i, \\quad \\bar{x}_1 = \\frac{1}{n}\\sum_{i=1}^{n} x_i
+$$
+
+$$
+\\hat{\\sigma}^2 = \\frac{1}{n-2} \\sum_{i=1}^{n} (y_i - \\hat{y}_i)^2
+$$
+
+$$
+\\begin{aligned}
+\\hat{\\beta}_1 &= \\frac{\\sum (x_i - \\bar{x})(y_i - \\bar{y})}{\\sum (x_i - \\bar{x})^2} \\\\
+\\hat{\\beta}_0 &= \\bar{y} - \\hat{\\beta}_1 \\bar{x}
+\\end{aligned}
+$$
+
+$$
+f(x) = \\begin{cases} \\hat{x}_1 & x > 0 \\\\ 0 & \\text{其他} \\end{cases}
+$$
+
+$$
+\\tilde{\\theta}^{(t+1)} = \\tilde{\\theta}^{(t)} - \\eta \\nabla \\hat{L}(\\tilde{\\theta}^{(t)})
+$$"""
+write("more", "再多几条公式", [ask("q1", "多写几条"), answer("a1", "q1", MORE)])

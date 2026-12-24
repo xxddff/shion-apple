@@ -736,6 +736,10 @@ private struct EditorialTableGridLayout: SwiftUI.Layout {
             rowHeights[r] = max(maxRowH, 24)
         }
 
+        if let available = proposal.width, available.isFinite, let last = colWidths.indices.last {
+            let rest = available - dividersWidth - colWidths.reduce(0, +)
+            if rest > 0, rest < CGFloat(colCount) { colWidths[last] += rest }
+        }
         let totalWidth = colWidths.reduce(0, +) + dividersWidth
         let totalHeight = rowHeights.reduce(0, +) + CGFloat(hDividerCount)
 
@@ -844,7 +848,8 @@ private struct EditorialDisplayMathBlockView: View {
     var body: some View {
         if closed {
             let trimmed = tex.trimmingCharacters(in: .whitespacesAndNewlines)
-            let normalized = EditorialMathSupport.normalizeTeX(tex)
+            // 限了宽度的时候，库会把 \hat{y}_i 拼成一个普通的字，下标也丢了。套一层 gather，里面那格不限宽度，画的才对
+            let normalized = "\\begin{gather}" + EditorialMathSupport.normalizeTeX(tex) + "\\end{gather}"
             let font = SwiftUIMath.Math.Font(name: .latinModern, size: mathFontSize)
             let bounds = SwiftUIMath.Math.typographicBounds(
                 for: normalized,
@@ -858,8 +863,6 @@ private struct EditorialDisplayMathBlockView: View {
                     .mathTypesettingStyle(.display)
                     .mathFont(font)
                     .foregroundStyle(palette.inkPrimary)
-                    // 库在限了宽度时会把 \hat{y}_i 拼成一个普通字，下标丢了。不限宽度量，画的也是对的
-                    .fixedSize()
                     .padding(.vertical, 6)
                     .padding(.horizontal, 4)
 
@@ -927,7 +930,8 @@ private enum EditorialInlineMathCache {
         inkHex: UInt32,
         scale: CGFloat
     ) -> Entry? {
-        let effectiveScale = max(scale, 1.0)
+        // 至少按两倍画：一倍时宽度会取整到整点，和库里存的对不上，它就按限了宽度重排，帽子和下标都会错
+        let effectiveScale = max(scale, 2.0)
         let sizeKey = Int((font.size * 100).rounded())
         let scaleKey = Int((effectiveScale * 100).rounded())
         let key = "\(normalizedTeX)|\(sizeKey)|\(scaleKey)|\(String(inkHex, radix: 16))" as NSString

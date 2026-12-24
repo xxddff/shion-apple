@@ -30,8 +30,9 @@ case $1 in
       shot table-light table light zh-Hans; shot edge-light edge light zh-Hans; shot states-light states light zh-Hans; shot running-light running light zh-Hans
       DO=$(size 780 540); shot search-small search light ja; shot running-small running light zh-Hans
       DO=; shot rich-default rich light zh-Hans; shot empty-default - light zh-Hans ;;
-  hats) DO=$(size 1080 930); shot hats-light hats light zh-Hans; shot tables-light tables light zh-Hans; shot steps-light steps light zh-Hans
-      DO=$(size 780 700); shot hats-small hats light zh-Hans; shot tables-small tables light zh-Hans ;;
+  hats) DO=$(size 1080 930); shot hats-light hats light zh-Hans; shot more-light more light zh-Hans; shot steps-light steps light zh-Hans
+      DO=$(size 803 731); shot hats-small hats light zh-Hans; shot more-small more light zh-Hans
+      pkill vdisplay; sleep 4; DO=$(size 1000 720); shot more-1x more light zh-Hans ;;
   prose) DO=$(size 1080 930); for look in light dark; do shot "steps-$look" steps $look zh-Hans; shot "tables-$look" tables $look zh-Hans; done; shot half-light half light zh-Hans; shot table-light table light zh-Hans; shot tables-ja tables light ja
       DO=$(size 780 700); shot steps-small steps light zh-Hans; shot tables-small tables light zh-Hans
       DO="$(size 1080 930); swift shots/ax.swift press \$(pgrep -x $name) shion.talk.copy.a1; sleep 1; osascript -e 'clipboard info' > '$OUT/copied.txt'; pbpaste | head -c 300 >> '$OUT/copied.txt'"; shot steps-copied steps light zh-Hans ;;
