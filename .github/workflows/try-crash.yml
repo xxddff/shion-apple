@@ -1,0 +1,25 @@
+name: Try crash
+on: { push: { branches: [claude/try-crash] } }
+permissions: { contents: read }
+concurrency: { group: try-crash, cancel-in-progress: true }
+jobs:
+  crash:
+    name: 真崩一次，看报告留没留下
+    runs-on: xcode-27
+    timeout-minutes: 10
+    env: { DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - run: |
+          D=~/Library/Logs/DiagnosticReports; mkdir -p "$D"
+          echo old > "$D/xctest-2020-01-01-000000.ips"; touch -t 202001010000 "$D/xctest-2020-01-01-000000.ips"
+          touch "$RUNNER_TEMP/tests-began"; sleep 1
+          echo other > "$D/SomethingElse-2026-12-24-000000.ips"
+          swift build --build-tests --package-path boom
+          swift test --package-path boom --filter OldTests || echo "旧框架退出 $?"
+          swift test --package-path boom --filter NewTests || echo "新框架退出 $?"
+          sleep 10; ls -l "$D"
+          mkdir -p "$RUNNER_TEMP/crashes"
+          find ~/Library/Logs/DiagnosticReports -newer "$RUNNER_TEMP/tests-began" \( -name 'xctest-*.ips' -o -name 'swiftpm-testing-helper-*.ips' \) -exec cp {} "$RUNNER_TEMP/crashes/" \;
+          echo "== 留下的"; ls -l "$RUNNER_TEMP/crashes"; for f in "$RUNNER_TEMP"/crashes/*.ips; do head -c 300 "$f"; echo; grep -o '"symbol":"[^"]*"' "$f" | head -8; done
