@@ -15,12 +15,23 @@ public struct Access: Codable, Equatable, Sendable {
         return id.isEmpty || secret.isEmpty ? [:] : ["CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret]
     }
 
-    /// 用户填的地址。没写开头的当成 https；空的就是填得不对。
+    /// 用户填的地址。没写开头的，本机和局域网的多半没设 https，当成 http，别的当成 https；空的就是填得不对。
     public static func address(from typed: String) -> URL? {
         let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: typed.contains("://") ? typed : "https://" + typed),
-              ["http", "https"].contains(url.scheme?.lowercased()), url.host()?.isEmpty == false else { return nil }
-        return url
+              ["http", "https"].contains(url.scheme?.lowercased()), let host = url.host(), !host.isEmpty else { return nil }
+        return typed.contains("://") || !isNearby(host.lowercased()) ? url : URL(string: "http://" + typed)
+    }
+
+    /// 本机、局域网、VPN 里的地址，和只有一个词的机器名。`010.0.0.1`、`0x08080808` 这样写的数字，系统会连到外面去，不算。
+    private static func isNearby(_ host: String) -> Bool {
+        if host.contains(":") { return host == "::1" || ["fe80", "fc", "fd"].contains(where: host.hasPrefix) }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        let n = parts.compactMap { part in UInt8(part).flatMap { String($0) == part ? $0 : nil } }
+        guard parts.count == 4, n.count == 4 else {
+            return !parts.contains("") && (parts.count == 1 || parts.last == "local") && host.wholeMatch(of: /[0-9]+|0x[0-9a-f]+/) == nil
+        }
+        return switch (n[0], n[1]) { case (127, _), (10, _), (192, 168), (169, 254), (172, 16...31), (100, 64...127): true; default: false }
     }
 }
 public protocol Keys: Sendable {
@@ -76,6 +87,7 @@ extension TimeZone {
     @ObservationIgnored private var trying: Task<Result<any Connection, ServerError>, Never>?
     @ObservationIgnored private var resting: Task<Void, Never>?
     @ObservationIgnored private var hurry = false
+    @ObservationIgnored private var isLaunching = false
     /// 每次配对换一个号。上一次配对留下的请求、重试和讨论，回来得再晚也只认得旧号，碰不到现在的。
     @ObservationIgnored private(set) var pairing = 0
     @ObservationIgnored private var index = IndexFeed()
@@ -90,6 +102,8 @@ extension TimeZone {
     @ObservationIgnored private var rewriting: Task<Void, Never>?
     @ObservationIgnored private var unsent = Set<String>()                   // 有草稿、或者有话没送到的讨论
     private(set) var choice = Choice()
+    /// 从没选过时用哪个：服务端列在最前面、现在能用的。一个都用不了也给第一个，好说出为什么。
+    var firstModel: String? { (models.first(where: \.available) ?? models.first)?.id }
 
     struct Choice: Codable, Equatable, Sendable { var model: String?, effort: String? }
 
@@ -100,19 +114,52 @@ extension TimeZone {
     // MARK: 配对和连接
 
     /// App 启动时叫一次。配过对就开始连，上次没送到的接着送。
+    ///
+    /// 换了一版 App，系统会问能不能读钥匙串，用户答完才读得到。窗口先出来，不跟着等，也说清楚在等什么。
+    public func launch() {
+        guard staying == nil, !isLaunching, case .unpaired = link else { return }
+        let before = link, keys = keys, tools = tools, now = pairing
+        isLaunching = true; link = .connecting
+        let telling = Task { [weak self] in
+            await tools.sleep(.seconds(1))
+            // 别盖掉别的事；等的时候重新配过对了，也不用再说
+            if !Task.isCancelled, let self, pairing == now, trouble == nil { trouble = Problem(.keychainAsking) }
+        }
+        Task { [weak self] in
+            let found = await withCheckedContinuation { done in DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: Result { try keys.load() }) } }
+            telling.cancel()
+            guard let self else { return }
+            isLaunching = false
+            guard pairing == now else { return }         // 等的时候重新配过对了，旧的不要
+            if trouble == Problem(.keychainAsking) { trouble = nil }
+            link = before; begin(with: found)
+        }
+    }
+
+    /// 和 `launch()` 一样，只是当场读凭据。预览、测试用，断开以后重连也用。
     public func start() {
-        guard staying == nil else { return }
+        guard staying == nil, !isLaunching else { return }
+        begin(with: Result { try keys.load() })
+    }
+
+    private func begin(with found: Result<Access?, any Error>) {
+        flush()                                         // 等的时候写的字先存好，用着的文件才不会被清掉
         tidyFiles(cap: 1 << 30)
         do {
-            guard let access = try keys.load() else { return }
+            guard let access = try found.get() else { return }
+            stop()                                      // 等的时候打开的讨论不归这台管，发不出去：都放下，写的字带过去
             begin(access)
         } catch { trouble = Problem(.keychain) }
     }
 
     public func pair(address: URL, code: String, deviceName: String, headers: [String: String] = [:]) async throws(ServerError) {
-        let reply = try await reach(Access(address: address, token: "", headers: headers)).pair(code: code, deviceName: deviceName)
+        let reply: PairResponse
+        do { reply = try await reach(Access(address: address, token: "", headers: headers)).pair(code: code, deviceName: deviceName) } catch {
+            // 还没连上过，谈不上“断了，正在重新连”。隧道开着、服务端没开，就是这样
+            throw error == .unreachable(Problem(.connectionLost)) ? .unreachable(Problem(.serverNotFound)) : error
+        }
         let access = Access(address: address, token: reply.deviceToken, headers: headers)
-        do { try keys.save(access) } catch { trouble = Problem(.keychain) }
+        remember(access)
         stop()
         tidyFiles(cap: 0)
         begin(access)
@@ -224,8 +271,12 @@ extension TimeZone {
         shelf = root.at(Self.loose); carried = []
     }
 
+    private func remember(_ access: Access?) {
+        do { try keys.save(access); if trouble == Problem(.keychain) || trouble == Problem(.keychainAsking) { trouble = nil } } catch { trouble = Problem(.keychain) }
+    }
+
     private func forget(_ problem: Problem?) {
-        do { try keys.save(nil) } catch { trouble = Problem(.keychain) }
+        remember(nil)
         stop()
         link = .unpaired(problem: problem)
         tidyFiles(cap: 0)
