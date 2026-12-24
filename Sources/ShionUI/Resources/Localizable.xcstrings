@@ -2255,6 +2255,98 @@
         }
       }
     },
+    "problem.dictation_download_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The files needed for dictation couldn’t be downloaded. Connect to the internet and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声入力に必要なファイルをダウンロードできませんでした。ネットワークに接続してからもう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "听写要用的文件没下下来。连上网再试一次。"
+          }
+        }
+      }
+    },
+    "problem.dictation_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dictation stopped unexpectedly. Everything heard so far is kept. Try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声入力が途中で止まりました。ここまでの文字は残っています。もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "听写中途断了。听到的字都留着，可以再点一次。"
+          }
+        }
+      }
+    },
+    "problem.dictation_language_unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac can’t take dictation in this language."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Mac では、この言語の音声入力を使えません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac 听不了这种语言。"
+          }
+        }
+      }
+    },
+    "problem.dictation_nothing_heard": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing was heard, so dictation stopped. Check that the right microphone is selected."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声が聞こえなかったため停止しました。正しいマイクが選ばれているか確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一直没听到声音，先停下了。看看选的是不是对的麦克风。"
+          }
+        }
+      }
+    },
     "problem.disk": {
       "extractionState": "manual",
       "localizations": {
@@ -2665,6 +2757,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "钥匙串没能读写，可能要重新配对。"
+          }
+        }
+      }
+    },
+    "problem.microphone_denied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shion isn’t allowed to use the microphone. Turn it on in System Settings > Privacy & Security > Microphone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shion のマイク使用が許可されていません。「システム設定 > プライバシーとセキュリティ > マイク」で許可してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统没让 Shion 用麦克风。请到「系统设置 > 隐私与安全性 > 麦克风」里打开。"
+          }
+        }
+      }
+    },
+    "problem.microphone_missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No microphone was found. Connect one, or a headset, and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マイクが見つかりません。マイクやヘッドセットを接続してからもう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没找到麦克风。接上一个，或者连上耳机再试。"
           }
         }
       }
