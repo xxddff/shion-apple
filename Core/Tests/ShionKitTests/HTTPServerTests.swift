@@ -61,7 +61,7 @@ extension NetworkTests {
         }
 
         /// 看懂了但没答应，原样交回去。
-        @Test(arguments: [400, 404, 409, 422]) func refused(status: Int) async {
+        @Test(arguments: [400, 404, 409, 422, 507]) func refused(status: Int) async {
             let problem = Problem(code: "problem-\(status)", params: ["status": "\(status)"])
             #expect(await failure { try await server("\(status)").ask(Data(), session: "S1") } == .refused(status: status, problem))
         }

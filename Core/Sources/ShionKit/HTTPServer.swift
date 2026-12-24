@@ -48,6 +48,29 @@ public struct HTTPServer: Server {
         try await post(read, to: "sessions/\(Self.escaped(session))/read")
     }
 
+    public func send(_ part: Data, of file: String, from: Int, size: Int) async throws(ServerError) -> UploadState {
+        var request = try request(to: "files/\(Self.escaped(file))?from=\(from)&size=\(size)")
+        request.httpMethod = "POST"
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let data: Data, response: URLResponse
+        do { (data, response) = try await Self.files.upload(for: request, from: part) } catch { throw .unreachable(because: error) }
+        return try Self.answer(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
+    }
+
+    public func fetch(_ file: String, to place: URL) async throws(ServerError) {
+        let request = try request(to: "files/\(Self.escaped(file))")
+        let got: URL, response: URLResponse
+        do { (got, response) = try await Self.files.download(for: request) } catch { throw .unreachable(because: error) }
+        defer { try? FileManager.default.removeItem(at: got) }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { let _: UploadState = try Self.answer(status: status, body: (try? Data(contentsOf: got)) ?? Data()); return }
+        do {
+            try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: place)
+            try FileManager.default.moveItem(at: got, to: place)
+        } catch { throw .unreachable(Problem(.disk)) }
+    }
+
     public func connect() async throws(ServerError) -> any Connection {
         let request = try request(to: "ws", socket: true)
         guard let openSocket else { return try await WebSocketConnection.open(request) }
@@ -77,8 +100,9 @@ public struct HTTPServer: Server {
         else { throw .unreachable(Problem(.addressInvalid)) }
         parts.scheme = socket ? socketScheme : scheme
         while parts.percentEncodedPath.hasSuffix("/") { parts.percentEncodedPath.removeLast() }
-        parts.percentEncodedPath += "/api/v1/" + path
-        parts.query = nil
+        let pieces = path.split(separator: "?", maxSplits: 1)
+        parts.percentEncodedPath += "/api/v1/" + pieces[0]
+        parts.percentEncodedQuery = pieces.count > 1 ? String(pieces[1]) : nil
         parts.fragment = nil
         guard let url = parts.url else { throw .unreachable(Problem(.addressInvalid)) }
 
@@ -97,11 +121,13 @@ public struct HTTPServer: Server {
         id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? ""
     }
 
-    private static let session: URLSession = {
+    private static let session = opened(giveUpAfter: 60)            // 一点一点拖着不给完的，一分钟也算超时
+    private static let files = opened(giveUpAfter: 60 * 60)         // 文件大，慢慢传是正常的；没有动静照样按请求的时限算
+    private static func opened(giveUpAfter seconds: TimeInterval) -> URLSession {
         let configuration = URLSessionConfiguration.bare
-        configuration.timeoutIntervalForResource = 60       // 一点一点拖着不给完的，一分钟也算超时
+        configuration.timeoutIntervalForResource = seconds
         return URLSession(configuration: configuration, delegate: StayPut(), delegateQueue: nil)
-    }()
+    }
 
     // MARK: - 看回应
 
@@ -114,6 +140,7 @@ public struct HTTPServer: Server {
         case (408, _), (425, _), (429, _): throw .unreachable(Problem(.serverFault, ["status": "\(status)"]))
         case (401, let problem?) where ["unpaired", "revoked"].contains(problem.code): throw .unpaired(problem)
         case (400..<500, let problem?) where status != 401: throw .refused(status: status, problem)
+        case (507, let problem?): throw .refused(status: status, problem)       // 服务器硬盘满了，再试也没用，要人去腾地方
         default: throw .notShion(status)
         }
     }

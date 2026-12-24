@@ -74,6 +74,32 @@ import Testing
         #expect(try mac.keys.load() == nil)
     }
 
+    /// 两台 Mac 同时传同一份，边传边杀掉服务端再起：取回来一个字节不差。撤销配对以后，传和取都不行。
+    @Test(.enabled(if: Live.takesFiles, "这个服务端还不收文件"), arguments: Live.seeds) func originals(_ seed: UInt64) async throws {
+        var dice = Seeded(state: seed)
+        try live.start(); defer { live.stop() }
+        var servers: [HTTPServer] = []
+        for _ in 0..<2 { let mac = live.mac(); try await mac.shion.pair(address: live.address, code: try live.newCode(), deviceName: "联调"); servers.append(HTTPServer(base: live.address, token: try mac.keys.load()!.token)) }
+        let folder = Scratch.folder(), tools = Tools(sleep: { try? await Task.sleep(for: min($0, .milliseconds(300))) })
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var ids: [String] = []
+        for size in [0, 1, Int.random(in: 2...300_000, using: &dice), Int.random(in: 20_000_000...45_000_000, using: &dice)] {
+            var bytes = Data(count: size); bytes.withUnsafeMutableBytes { for i in stride(from: 0, to: size, by: 97) { $0[i] = UInt8.random(in: 0...255, using: &dice) } }
+            let file = folder.appending(path: "\(size)"), back = folder.appending(path: "取回 \(size)")
+            try bytes.write(to: file)
+            let id = try Digest.sha256(of: file); ids.append(id)
+            let done = Task { try await withThrowingTaskGroup { group in for server in servers { group.addTask { try await Live.carry(file, as: id, to: server, tools) } }; try await group.waitForAll() } }
+            if size > 1_000_000 { for _ in 0..<4 { try await Task.sleep(for: .milliseconds(Int.random(in: 0...250, using: &dice))); live.kill(); try live.start() } }
+            try await done.value
+            try await servers[0].fetch(id, to: back)
+            #expect(try Data(contentsOf: back) == bytes)
+        }
+        try live.revokeAll()
+        await #expect(throws: ServerError.unpaired(Problem(.unpaired))) { _ = try await servers[1].send(Data(), of: ids[3], from: 0, size: 1) }
+        await #expect(throws: ServerError.unpaired(Problem(.unpaired))) { try await servers[1].fetch(ids[3], to: folder.appending(path: "不给")) }
+    }
+
     /// 一边问，一边随机断线、杀掉服务端再起、停、重答、重开 App。最后每句只答一次，两台看到的一样，没有一句还卡着。
     @Test(arguments: Live.seeds) func storm(_ seed: UInt64) async throws {
         var dice = Seeded(state: seed)
@@ -145,6 +171,13 @@ import Testing
 /// 起服务、杀服务，造客户端。
 @MainActor final class Live {
     nonisolated static var isReady: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"] != nil }
+    nonisolated static var takesFiles: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].map { FileManager.default.fileExists(atPath: $0 + "/src/files.ts") } ?? false }
+    /// 服务端没起来的时候送不过去，过会儿再叫一次，和 App 里一样。
+    nonisolated static func carry(_ file: URL, as id: String, to server: HTTPServer, _ tools: Tools) async throws(ServerError) {
+        for left in (0..<30).reversed() {
+            do throws(ServerError) { return try await Carrier(server: server, tools: tools).carry(file, as: id) { _ in true } } catch { guard error.isUnreachable, left > 0 else { throw error } }
+        }
+    }
     /// SHION_STORM=5-8 换几个种子。
     nonisolated static var seeds: [UInt64] {
         let range = (ProcessInfo.processInfo.environment["SHION_STORM"] ?? "1-4").split(separator: "-").compactMap { UInt64($0) }

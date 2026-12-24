@@ -9,6 +9,10 @@ final class RebornLocalizationTests: XCTestCase {
         "body_too_large",
         "branch_changed",
         "empty_input",
+        "file_mismatch",
+        "file_missing",
+        "file_size_conflict",
+        "file_too_large",
         "generation_failed",
         "internal_error",
         "invalid_request",
@@ -20,6 +24,7 @@ final class RebornLocalizationTests: XCTestCase {
         "request_id_conflict",
         "retry_unavailable",
         "session_exists",
+        "storage_full",
         "unavailable",
         "unsupported_effort"
     ]
@@ -226,7 +231,8 @@ final class RebornLocalizationTests: XCTestCase {
         let sampleParams: [String: String] = [
             "status": "502",
             "account": "研究组",
-            "modelId": "anthropic/claude-sonnet-4-6"
+            "modelId": "anthropic/claude-sonnet-4-6",
+            "name": "讲义 第3回.pdf"
         ]
 
         for lang in ShionLanguage.concreteCases {
