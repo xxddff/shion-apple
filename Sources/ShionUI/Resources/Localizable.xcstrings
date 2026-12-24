@@ -2761,29 +2761,6 @@
         }
       }
     },
-    "problem.storage_full": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The server’s disk is full. Free up space on the server and try again."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サーバーのディスク容量が不足しています。空き容量を確保してからやり直してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "服务端磁盘空间已满，请清理后再试。"
-          }
-        }
-      }
-    },
     "problem.talk_removed": {
       "extractionState": "manual",
       "localizations": {

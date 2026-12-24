@@ -5,6 +5,17 @@ import ShionKit
 import AppKit
 #endif
 
+private struct ShionPasteboardNameKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+extension EnvironmentValues {
+    var shionPasteboardName: String? {
+        get { self[ShionPasteboardNameKey.self] }
+        set { self[ShionPasteboardNameKey.self] = newValue }
+    }
+}
+
 // MARK: - Fine-Grained Conversation Line Row (Reusable in Main Desk & Quick Ask)
 
 public struct ConversationLineRow: View {
@@ -19,6 +30,7 @@ public struct ConversationLineRow: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.shionPasteboardName) private var shionPasteboardName
 
     @State private var expandedSearchGroupIDs: Set<String> = []
     @State private var didCopyAnswer = false
@@ -348,8 +360,9 @@ public struct ConversationLineRow: View {
                 )
             }
 
-            let copyableText = copyableAnswerText(for: answered)
-            let canShowCopy = !compact && answered.phase != .running && !copyableText.isEmpty
+            let canShowCopy = !compact
+                && answered.phase != .running
+                && Self.hasCopyableAnswerText(in: answered.blocks)
             let canShowRetry = (talk.retryTarget == answered.id)
 
             if canShowRetry || canShowCopy {
@@ -358,7 +371,7 @@ public struct ConversationLineRow: View {
                         inPlaceRetryButton(lineID: answered.id, titleKey: "talk.action.retry_answer", palette: p)
                     }
                     if canShowCopy {
-                        copyFullAnswerButton(answerID: answered.id, text: copyableText, palette: p)
+                        copyFullAnswerButton(answered: answered, palette: p)
                     }
                     Spacer(minLength: 0)
                 }
@@ -366,30 +379,56 @@ public struct ConversationLineRow: View {
         }
     }
 
-    private func copyableAnswerText(for answered: Answered) -> String {
-        answered.blocks.compactMap { block -> String? in
-            switch block.kind {
-            case .text(let text):
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                return trimmed.isEmpty ? nil : text
-            case .search, .unknown:
-                return nil
-            }
+    internal static func hasCopyableAnswerText(in blocks: [Block]) -> Bool {
+        blocks.contains { block in
+            guard case .text(let text) = block.kind else { return false }
+            return !text.allSatisfy(\.isWhitespace)
         }
-        .joined(separator: "\n\n")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func copyFullAnswerButton(answerID: Line.ID, text: String, palette p: RebornPalette) -> some View {
+    /// Concatenates non-whitespace `.text` blocks verbatim without stripping leading indentation or trailing newlines.
+    internal static func copyableAnswerText(in blocks: [Block]) -> String {
+        var result = ""
+        for block in blocks {
+            guard case .text(let text) = block.kind,
+                  !text.allSatisfy(\.isWhitespace) else {
+                continue
+            }
+            if !result.isEmpty {
+                if result.hasSuffix("\n\n") || text.hasPrefix("\n\n") {
+                    // Already separated by at least one blank line
+                } else if result.hasSuffix("\n") || text.hasPrefix("\n") {
+                    result.append("\n")
+                } else {
+                    result.append("\n\n")
+                }
+            }
+            result.append(text)
+        }
+        return result
+    }
+
+    private func copyFullAnswerButton(answered: Answered, palette p: RebornPalette) -> some View {
+        let answerID = answered.id
         let labelText = didCopyAnswer ? tr("talk.action.copied_answer") : tr("talk.action.copy_answer")
         let iconName = didCopyAnswer ? "checkmark" : "doc.on.doc"
 
         return Button {
+            let text = Self.copyableAnswerText(in: answered.blocks)
+            guard !text.isEmpty else { return }
+            let wroteOK: Bool
             #if os(macOS)
-            let board = NSPasteboard.general
+            let board: NSPasteboard = if let customName = shionPasteboardName {
+                NSPasteboard(name: NSPasteboard.Name(customName))
+            } else {
+                .general
+            }
             board.clearContents()
-            board.setString(text, forType: .string)
+            wroteOK = board.setString(text, forType: .string)
+            #else
+            wroteOK = false
             #endif
+            guard wroteOK else { return }
             didCopyAnswer = true
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(1600))

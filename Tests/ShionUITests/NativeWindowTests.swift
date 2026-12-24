@@ -1703,20 +1703,38 @@ final class NativeWindowTests: XCTestCase {
             )
         }
 
-        // Also verify 3 consecutive completed (.done) searches fold into one expandable summary pill
+        // Unit-verify exact leading indentation & trailing newline preservation after a search block
+        let searchThenIndentedBlocks: [Block] = [
+            Block(id: "s-only", kind: .search(Search(query: "缩进规范", tool: "demo_search", state: .done))),
+            Block(id: "t-indent", kind: .text("    print(1)\n    print(2)\n"))
+        ]
+        XCTAssertEqual(
+            ConversationLineRow.copyableAnswerText(in: searchThenIndentedBlocks),
+            "    print(1)\n    print(2)\n",
+            "Leading indentation and trailing newline must never be stripped when copying an answer"
+        )
+
+        // Also verify 3 consecutive completed (.done) searches fold into one expandable summary pill,
+        // and prose on BOTH sides of the search group (including CJK + 4-space indented code) copies verbatim
+        // into an isolated NSPasteboard without touching NSPasteboard.general.
         let threeSearchJSONL = """
         {"step":"send","frame":{"type":"subscribe","sub":"s3","scope":"session","sessionId":"S-fold"}}
-        {"step":"receive","frame":{"type":"snapshot","sub":"s3","n":0,"value":{"type":"session","summary":{"type":"summary","sessionId":"S-fold","activeBranchId":"B1","origin":"user","modelId":"anthropic/claude-sonnet-4-6","state":"idle","unread":false,"needsAction":false,"updatedAt":"2026-12-24T09:00:00Z","title":"三次连查"},"hasOlder":false,"lines":[{"type":"input","inputId":"QF1","phase":"done","at":"2026-12-24T09:00:00Z","text":"连查三处记录"},{"type":"answer","answerId":"AF1","runId":"RF1","inputIds":["QF1"],"modelId":"anthropic/claude-sonnet-4-6","blocks":[{"type":"search","id":"F1","fallbackText":"第一处","data":{"tool":"demo_search","query":"春季日程表","state":"done"}},{"type":"search","id":"F2","fallbackText":"第二处","data":{"tool":"demo_search","query":"教室借用单","state":"done"}},{"type":"search","id":"F3","fallbackText":"第三处","data":{"tool":"demo_search","query":"评委回执","state":"done"}},{"type":"text","id":"TF1","text":"三处都核对完毕。"}],"phase":"done","at":"2026-12-24T09:00:05Z"}]}}}
+        {"step":"receive","frame":{"type":"snapshot","sub":"s3","n":0,"value":{"type":"session","summary":{"type":"summary","sessionId":"S-fold","activeBranchId":"B1","origin":"user","modelId":"anthropic/claude-sonnet-4-6","state":"idle","unread":false,"needsAction":false,"updatedAt":"2026-12-24T09:00:00Z","title":"三次连查"},"hasOlder":false,"lines":[{"type":"input","inputId":"QF1","phase":"done","at":"2026-12-24T09:00:00Z","text":"连查三处记录"},{"type":"answer","answerId":"AF1","runId":"RF1","inputIds":["QF1"],"modelId":"anthropic/claude-sonnet-4-6","blocks":[{"type":"text","id":"TF0","text":"先查三处中文记录，再给出缩进代码："},{"type":"search","id":"F1","fallbackText":"第一处","data":{"tool":"demo_search","query":"春季日程表","state":"done"}},{"type":"search","id":"F2","fallbackText":"第二处","data":{"tool":"demo_search","query":"教室借用单","state":"done"}},{"type":"search","id":"F3","fallbackText":"第三处","data":{"tool":"demo_search","query":"评委回执","state":"done"}},{"type":"text","id":"TF1","text":"    print(1)\\n    print(\\"三处都核对完毕。\\")\\n"}],"phase":"done","at":"2026-12-24T09:00:05Z"}]}}}
         """
         let foldedShion = try Shion.replay(threeSearchJSONL, address: M2SampleFixtures.serverURL)
         defer { foldedShion.stop() }
+
+        let isolatedBoard = NSPasteboard.withUniqueName()
+        let isolatedBoardName = isolatedBoard.name.rawValue
+        defer { isolatedBoard.releaseGlobally() }
 
         let (foldWin, foldHost) = try await makeMountedWindow(
             rootView: ShionRootWorkspaceView(shion: foldedShion, deskStyle: .flatEditorialPaper)
                 .environment(\.shionLanguage, .zhHans)
                 .environment(\.shionLanguageOverride, .zhHans)
                 .environment(\.locale, ShionLanguage.zhHans.locale)
-                .environment(\.colorScheme, .light),
+                .environment(\.colorScheme, .light)
+                .environment(\.shionPasteboardName, isolatedBoardName),
             size: NSSize(width: 1080, height: 735),
             scheme: .light
         )
@@ -1740,16 +1758,16 @@ final class NativeWindowTests: XCTestCase {
                 && afterAX.screenFrame(for: "shion.talk.search.F3") != nil
         }
 
-        // Verify clicking the full-answer copy button copies prose text blocks without search chrome
+        // Verify clicking the full-answer copy button writes prose on both sides of the tool search verbatim
+        // (preserving 4-space indentation and trailing newline) into the isolated test pasteboard.
         try await WindowPicture.settle(0.15)
         foldHost.layoutSubtreeIfNeeded()
-        NSPasteboard.general.clearContents()
         let copied = try await clickRealControl(identifiedBy: "shion.talk.copy.AF1", in: foldWin)
         XCTAssertTrue(copied, "Expected 'shion.talk.copy.AF1' copy button on completed answer row")
         XCTAssertEqual(
-            NSPasteboard.general.string(forType: .string),
-            "三处都核对完毕。",
-            "Copy Full Answer must copy prose text blocks cleanly without search status chrome"
+            isolatedBoard.string(forType: .string),
+            "先查三处中文记录，再给出缩进代码：\n\n    print(1)\n    print(\"三处都核对完毕。\")\n",
+            "Copy Full Answer must preserve CJK prose on both sides of tool blocks plus leading indentation and trailing newlines"
         )
     }
 }

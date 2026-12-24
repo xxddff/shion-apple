@@ -20,7 +20,6 @@ final class RebornLocalizationTests: XCTestCase {
         "request_id_conflict",
         "retry_unavailable",
         "session_exists",
-        "storage_full",
         "unavailable",
         "unsupported_effort"
     ]
