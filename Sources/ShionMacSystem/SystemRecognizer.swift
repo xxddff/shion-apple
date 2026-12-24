@@ -48,7 +48,7 @@ import Speech
 
     private enum Event: Sendable { case reading(Reading, from: Int), pause(at: Double) }
 
-    /// 听一句：从第 `start` 秒起，停够一秒半就收。返回下一句从第几秒听起；声音到头了就是空的。
+    /// 听一句：从第 `start` 秒起，停了一秒就收。返回下一句从第几秒听起：留下的最后一个字后面；声音到头了就是空的。
     ///
     /// 系统自己要到最后才定，用户就一直改不了刚说的那几句。叫它中途定（`finalize(through:)`）又不行：已经收下、还没认出来的
     /// 那一小段会不见；几种语言一起听时，macOS 26 的识别还会崩，整个 App 跟着没。所以一句换一个，后一个从前一句说完的地方重新听起。
@@ -76,8 +76,9 @@ import Speech
                 guard cut == nil else { break }
                 end = max(end, reading.end)
                 pause?.cancel()
-                pause = Task { [end] in
-                    try? await Task.sleep(for: .seconds(1.5))
+                // 平常听声音停没停就够了。屋里吵，听不出停的时候，靠迟迟没有新字来断；识别跟不上，就多等它落后的那么久，免得断在话中间
+                pause = Task { [end, late = max(0, microphone.seconds - end)] in
+                    try? await Task.sleep(for: .seconds(1.5 + late))
                     if !Task.isCancelled { event.yield(.pause(at: end)) }
                 }
             case .pause(let time) where cut == nil: cut = microphone.cut(after: time)
@@ -87,23 +88,21 @@ import Speech
         pause?.cancel()
         try await heardAll                      // 中途出错就到此为止：画着的那几个字由 `Dictation` 留下
         tell(settling.settle(before: cut ?? .infinity) ?? .pending(""))
-        return cut
+        return microphone.next(after: settling.end.flatMap { $0 > start ? $0 : nil } ?? cut)
     }
 
     /// 用系统听写的那种：哪台 Mac 都有，每个词还说得出几分把握，拿来比是哪种语言。
+    /// 听别的语言时常常听成脏话，没定的时候也会画出来，所以叫系统换成星号；真说了的也会换。
     private nonisolated static func transcriber(_ locale: Locale) -> DictationTranscriber {
-        DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [.punctuation], reportingOptions: [.volatileResults], attributeOptions: [.transcriptionConfidence, .audioTimeRange])
+        DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [.punctuation, .etiquetteReplacements], reportingOptions: [.volatileResults], attributeOptions: [.transcriptionConfidence, .audioTimeRange])
     }
 }
 
 private extension Reading {
     init(_ result: DictationTranscriber.Result) {
-        var end = result.range.start.seconds
         let words = result.text.runs.map { run in
-            // 没有时间的，跟在前一个字后面
-            let time = run.audioTimeRange.flatMap { $0.start.isNumeric && $0.end.isNumeric ? $0 : nil }, start = time?.start.seconds ?? end
-            end = time?.end.seconds ?? end
-            return Word(text: String(result.text[run.range].characters), start: start, end: end, sure: run.transcriptionConfidence)
+            let time = run.audioTimeRange ?? result.range
+            return Word(text: String(result.text[run.range].characters), start: time.start.seconds, end: time.end.seconds, sure: run.transcriptionConfidence)
         }
         self.init(words: words, start: result.range.start.seconds, end: result.range.end.seconds, isFinal: result.isFinal)
     }
