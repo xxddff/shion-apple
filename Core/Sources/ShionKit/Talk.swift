@@ -110,7 +110,7 @@ import ShionProtocol
     @discardableResult public func attach(_ data: Data, name: String, mediaType: String) async -> Problem? {
         await attach(name, mediaType) { try data.write(to: $0) }
     }
-    /// Shion 自己录的一段。
+    /// Shion 自己录的一段。给空的，就是草稿也写在磁盘上了，录音文件夹里的那份才能删；没写成的给 `disk`，那份要留着。
     @discardableResult public func attach(_ file: URL, name: String, recording: RecordingInfo) async -> Problem? {
         await attach(name, "audio/mp4", recording) { try Depot.copy(file, to: $0) }
     }
@@ -129,7 +129,7 @@ import ShionProtocol
             let (hash, size) = try await depot.take(put), mediaType = mediaType.map(Depot.clean(mediaType:)) ?? Depot.mediaType(of: name)
             let file = Attached(hash: hash, name: Depot.clean(name), mediaType: mediaType, size: size, recording: recording, readable: await depot.readable(hash, mediaType, shion.tools.convert))
             if !draft.files.contains(where: { $0.id == file.id }) { draft.files.append(file) }
-            return nil
+            return recording == nil || shion.wrote(self) ? nil : Problem(.disk, ["name": name])
         } catch { return Problem((error as? CocoaError)?.code == .fileWriteOutOfSpace ? .disk : .fileUnreadable, ["name": name]) }
     }
 

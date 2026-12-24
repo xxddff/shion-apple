@@ -660,6 +660,12 @@ extension TimeZone {
             self?.save(id)
         }
     }
+    /// 这段讨论的草稿现在就写下去，不等那半秒。返回写成了没有。
+    func wrote(_ talk: Talk) -> Bool {
+        guard isCurrent(talk), open[talk.id] === talk else { return false }
+        save(talk.id); return shelf.isWritten("notes/" + talk.id)
+    }
+
     private func save(_ id: String) {
         unsaved.removeValue(forKey: id)?.cancel()
         guard let talk = open[id] else { return }

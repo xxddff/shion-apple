@@ -98,6 +98,29 @@ extension ShionTests {
         #expect(sent.map(\.request.source) == [.both, .computer, .microphone, .mixed] && sent.allSatisfy { $0.file == id } && Set(sent.map(\.request.requestId)).count == 4)
     }
 
+    /// 录音放进草稿，说放好了就是写在磁盘上了：马上断电也在。写不进的要说出来，外面那份才不会被删掉。
+    @Test func aRecordingIsOnDiskOnceAttached() async throws {
+        let info = RecordingInfo(startedAt: Date(timeIntervalSince1970: 1_798_000_000), sources: [.microphone]), sound = try note("录到的声音", "x.m4a")
+        // 打字停半秒才写的那个计时，永远不到点
+        let tools = Tools(sleep: { wait in try? await Task.sleep(for: [.milliseconds(500), .seconds(20)].contains(wait) ? .seconds(3600) : .milliseconds(2)) })
+        let shion = Shion(keys: keys, shelf: Shelf(folder: folder), tools: tools) { [server] _ in server }; shion.start(); await until("连上") { shion.link == .online }
+        let talk = shion.newTalk(in: .main); shion.show(talk, in: .main); talk.draft.text = "先写的字"
+        #expect(await talk.attach(sound, name: "第三回.m4a", recording: info) == nil)
+        let again = await online()                      // 没退出、没收尾，直接从磁盘上重开一份
+        #expect(again.shown(in: .main)?.draft.files.map(\.name) == ["第三回.m4a"] && again.shown(in: .main)?.draft.text == "先写的字")
+
+        // 收着尾就换走了的，一样
+        await talk.preparing { shion.show(nil, in: .main); #expect(await talk.attach(sound, name: "第四回.m4a", recording: info) == nil) }
+        #expect(await online().talk(talk.id).draft.files.map(\.name) == ["第三回.m4a", "第四回.m4a"])
+
+        // 草稿那里写不进
+        let full = shion.talk(talk.id); shion.show(full, in: .main)
+        let notes = try #require(FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.first { $0.lastPathComponent == "notes" })
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: notes.path); defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: notes.path) }
+        #expect(await full.attach(sound, name: "第五回.m4a", recording: info)?.code == "disk")
+        #expect(full.draft.files.map(\.name).last == "第五回.m4a", "草稿里照样看得到，只是说一声没写成")
+    }
+
     /// 录到第 60 秒合了十分钟盖子：第 90 秒说的话，是开始以后 11 分 30 秒说的。
     @Test func clockTimeSkipsNothing() {
         let info = RecordingInfo(startedAt: Date(timeIntervalSince1970: 0), sources: [.microphone], sleeps: [.init(atMs: 60_000, ms: 600_000), .init(atMs: 100_000, ms: 5000)])
