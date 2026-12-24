@@ -72,4 +72,59 @@ import Testing
         _ = state.take(.snapshot(Snapshot(sub: "s2", n: 0, value: .session(SessionView(summary: head, lines: [.answer(answer)], hasOlder: false)))))
         #expect(state.take(.append(Append(sub: "s2", n: 1, answerId: "A", blockId: "T", text: "表"))) == [.send])
     }
+
+    /// 点了停就断线，另一台接着重答：沿用同一行，但是新的一次，不能还画成停了。
+    @Test func anotherMacsRetryIsNotFrozen() {
+        var state = TalkState(session: "S1", branch: "B1", isNew: false)
+        func view(_ sub: String, run: String) -> ServerFrame {
+            let head = SessionSummary(sessionId: "S1", activeBranchId: "B1", origin: .user, modelId: "m", state: .running, unread: false, needsAction: false, updatedAt: .now)
+            let answer = Answer(answerId: "A", runId: run, inputIds: ["Q"], modelId: "m", blocks: [.text(TextBlock(id: "T", text: run))], phase: .running, at: .now)
+            return .snapshot(Snapshot(sub: sub, n: 0, value: .session(SessionView(summary: head, lines: [.input(Input(inputId: "Q", text: "问", phase: .running, at: .now)), .answer(answer)], hasOlder: false))))
+        }
+        func shown() -> String { if case .answered(let answer)? = state.rows.last { "\(answer.phase) \(answer.blocks.map(\.kind))" } else { "" } }
+        state.watching(as: "s1"); _ = state.take(view("s1", run: "R1"))
+        _ = state.stop("A")
+        #expect(shown() == #"stopped [ShionKit.Block.Kind.text("R1")]"#)
+        state.watching(as: "s2"); _ = state.take(view("s2", run: "R1"))
+        #expect(shown() == #"stopped [ShionKit.Block.Kind.text("R1")]"#, "还是那一次，照旧冻着")
+        state.watching(as: "s3"); _ = state.take(view("s3", run: "R2"))
+        #expect(shown() == #"running [ShionKit.Block.Kind.text("R2")]"#)
+        #expect(state.stopTarget == "A" && state.stop("A").first == .stop(StopTarget(type: .run, id: "R2")))
+    }
+
+    /// 重答还没开始就点停：停得到它；停好了，马上能再点重答。
+    @Test(arguments: [true, false]) func stoppingARetryBeforeItStarts(replied: Bool) {
+        var state = retrying(replied: replied)
+        _ = state.take(view("s2", [input(.queued)], of: &state))        // 排着的时候还重连过一次
+        let target = replied ? StopTarget(type: .run, id: "R2") : StopTarget(type: .retry, id: "again")
+        #expect(state.stopTarget == "Q" && state.stop("Q").first == .stop(target))
+        _ = state.take(.put(Put(sub: "s2", n: 1, item: .input(input(.stopped)))))
+        #expect(state.stops == [target], "停还没有回音，要记着")
+        _ = state.stopAnswered(target, never: false)
+        #expect(state.outbox.isEmpty && state.stops.isEmpty && state.retryTarget == "Q")
+    }
+
+    /// 重答都答完了，回音才到：马上放下，不再画停止按钮。
+    @Test func aRetryThatFinishedBeforeTheReply() {
+        var state = retrying(replied: false)
+        let answer = Answer(answerId: "A", runId: "R2", inputIds: ["Q"], modelId: "m", blocks: [], phase: .done, at: .now)
+        _ = state.take(.put(Put(sub: "s", n: 1, item: .input(input(.done))))); _ = state.take(.put(Put(sub: "s", n: 2, item: .answer(answer))))
+        _ = state.replied("again", .accepted(run: "R2"))
+        #expect(state.outbox.isEmpty && state.stopTarget == nil)
+    }
+
+    /// 停过的一句，刚点了重答。
+    private func retrying(replied: Bool) -> TalkState {
+        var state = TalkState(session: "S1", branch: "B1", isNew: false)
+        _ = state.take(view("s", [input(.stopped)], of: &state))
+        _ = state.ask(Outgoing(id: "again", text: "", body: Data(), at: .now, after: nil, again: state.again)); _ = state.sendNext()
+        if replied { _ = state.replied("again", .accepted(run: "R2")) }
+        return state
+    }
+    private func input(_ phase: InputPhase) -> Input { Input(inputId: "Q", text: "问", phase: phase, at: Date(timeIntervalSince1970: 0)) }
+    private func view(_ sub: String, _ inputs: [Input], of state: inout TalkState) -> ServerFrame {
+        let head = SessionSummary(sessionId: "S1", activeBranchId: "B1", origin: .user, modelId: "m", state: .idle, unread: false, needsAction: false, updatedAt: .now)
+        state.watching(as: sub)
+        return .snapshot(Snapshot(sub: sub, n: 0, value: .session(SessionView(summary: head, lines: inputs.map { .input($0) }, hasOlder: false))))
+    }
 }

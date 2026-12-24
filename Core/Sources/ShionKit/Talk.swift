@@ -26,7 +26,7 @@ import ShionProtocol
     public private(set) var retryTarget: Line.ID?
     /// 整段没了：别处删了，或者没权限了。
     public private(set) var removed = false
-    /// 整段打不开：服务端给的东西这一版读不懂。
+    /// 整段打不开：服务端给的东西这一版读不懂，或者太大。`Shion.reconnect()` 会再试一次。
     public private(set) var problem: Problem?
     /// 改了就落盘，退出 App 还在。
     public var draft: Draft { didSet { if draft != oldValue { shion?.noteChanged(self) } } }
@@ -182,8 +182,13 @@ import ShionProtocol
     /// 歇着等重发的，现在就发。
     private func wake() { lost = 0; if lostWaiting { sending?.cancel(); sending = nil; lostWaiting = false }; pump() }
     func offline() { finishOlder() }
-    /// 要的这一截太大，服务端给不了：退回最近一页，也不再往上要。
-    func narrow() { isNarrow = true; finishOlder() }
+    /// 要的这一截太大，服务端给不了：退回最近一页，也不再往上要。最近一页也太大，就先不订了：一订，整条连接都会断。
+    func narrow() {
+        if from == nil { problem = Problem(.windowTooLarge) }
+        isNarrow = true; finishOlder()
+    }
+    var isTooLarge: Bool { problem == Problem(.windowTooLarge) }
+    func tryAgain() { if isTooLarge { problem = nil } }
     /// 重订时从哪一行要起。
     var from: String? { isNarrow ? nil : state.feed.oldest }
     /// 这次配对到此为止。

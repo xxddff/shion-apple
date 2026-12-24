@@ -83,6 +83,7 @@ public enum LocalProblem: String, CaseIterable, Sendable {
     case keychain, disk
     // 讨论
     case unreadable                                     // 服务端给的东西这一版读不懂
+    case windowTooLarge = "window_too_large"            // 最近一页就超过了服务端一次能给的
     case talkRemoved = "talk_removed"
     case modelMissing = "model_missing"                 // 还没选过模型
     case modelUnknown = "model_unknown"                 // 目录里没有这个模型，`modelId` 是它

@@ -149,8 +149,8 @@ import Testing
         let range = (ProcessInfo.processInfo.environment["SHION_STORM"] ?? "1-4").split(separator: "-").compactMap { UInt64($0) }
         return range.count == 2 ? Array(range[0]...range[1]) : range
     }
-    private let home = FileManager.default.temporaryDirectory.appending(path: "shion-live-" + UUID().uuidString)
-    private var process: Process?, input: Pipe?
+    private let home = Scratch.folder()
+    private var process: Process?, input: Pipe?, macs: [Mac] = []
     private(set) var port = 0, code = ""
     var address: URL { URL(string: "http://127.0.0.1:\(port)")! }
 
@@ -169,7 +169,7 @@ import Testing
     }
     /// 断电那样，什么都来不及做。
     func kill() { if let process { Foundation.kill(process.processIdentifier, SIGKILL); process.waitUntilExit() }; process = nil }
-    func stop() { kill(); try? FileManager.default.removeItem(at: home) }
+    func stop() { macs.forEach { $0.close() }; kill() }
     /// 像在服务器上那样，再要一个配对码。
     func newCode() throws -> String {
         let process = Process(), output = Pipe()
@@ -214,7 +214,10 @@ import Testing
         try? FileManager.default.copyItem(at: folder, to: new)
         return new
     }
-    func mac(keys: MemoryKeys = MemoryKeys(nil), folder: URL? = nil) -> Mac { Mac(keys: keys, folder: folder ?? home.appending(path: "mac-" + UUID().uuidString)) }
+    func mac(keys: MemoryKeys = MemoryKeys(nil), folder: URL? = nil) -> Mac {
+        let mac = Mac(keys: keys, folder: folder ?? home.appending(path: "mac-" + UUID().uuidString))
+        macs.append(mac); return mac
+    }
 }
 private final class Connections: @unchecked Sendable {
     private let lock = NSLock(); private var _last: (any Connection)?, _closed = false

@@ -112,6 +112,7 @@ public struct Tools: Sendable {
         if link == .needsUpdate { stop() }
         if staying == nil { start(); return }
         hurry = true
+        open.values.forEach { $0.tryAgain() }
         connection?.close(); trying?.cancel(); resting?.cancel()
     }
 
@@ -156,8 +157,8 @@ public struct Tools: Sendable {
                 reason = error.problem
             }
             guard !Task.isCancelled else { return }
-            // 1009：有一份整的超过了服务端一次能给的
-            if reason.params["close"] == "1009" { subscribed.keys.forEach { open[$0]?.narrow() } }
+            // 1009：有一份整的超过了服务端一次能给的，多半是还没等到的那份
+            if reason.params["close"] == "1009" { open.values.filter { subscribed[$0.id] != nil && $0.state.feed.waiting }.forEach { $0.narrow() } }
             drop(reason)
             if link == .needsUpdate { return }
             if hurry { continue }
@@ -270,7 +271,8 @@ public struct Tools: Sendable {
                 talk.replay(Outgoing(id: retry.requestId, text: "", body: bytes, at: .now, after: nil, again: talk.state.again))
             case "reply":
                 guard let key = step.key, let (talk, input) = asks.removeValue(forKey: key), let status = step.status else { continue }
-                talk.replay(input, status < 400 ? .accepted() : .refused(try Wire.decode(Problem.self, from: Wire.encode(step.body ?? .null))))
+                let body = try Wire.encode(step.body ?? .null)
+                talk.replay(input, status < 400 ? .accepted(run: (try? Wire.decode(Accepted.self, from: body))?.runId) : .refused(try Wire.decode(Problem.self, from: body)))
             default: break
             }
         }
@@ -352,7 +354,7 @@ public struct Tools: Sendable {
     /// 换个新号订一段讨论，带上手上最早那一行。没在看的不订；还没建成的也不订，不然会收到“没有”。
     /// 返回订了没有。
     @discardableResult func subscribe(_ talk: Talk, older: Int? = nil) -> Bool {
-        guard isCurrent(talk), connected, watched(talk), !talk.state.isNew else { return false }
+        guard isCurrent(talk), connected, watched(talk), !talk.state.isNew, !talk.isTooLarge else { return false }
         if let old = subscribed[talk.id] { say(.unsubscribe(Unsubscribe(sub: old))) }
         let sub = tools.newID()
         subscribed[talk.id] = sub
@@ -415,7 +417,7 @@ public struct Tools: Sendable {
         // 目录里有的，以目录为准；没有的，看本机记没记着它是新起的
         let summary = index.value?.sessions.first { $0.sessionId == id }, listed = summary?.activeBranchId
         let isNew = listed == nil && (waiting?.isNew ?? (note.newBranch != nil))
-        return make(TalkState(session: id, branch: listed ?? waiting?.branch ?? note.newBranch ?? "", isNew: isNew, isQuick: isNew && note.quick == true, outbox: waiting?.outbox ?? [], stops: waiting?.stops ?? []), note, summary.map(TalkHead.init))
+        return make(TalkState(session: id, branch: listed ?? waiting?.branch ?? note.newBranch ?? "", isNew: isNew, isQuick: isNew && (waiting?.isQuick ?? (note.quick == true)), outbox: waiting?.outbox ?? [], stops: waiting?.stops ?? []), note, summary.map(TalkHead.init))
     }
 
     /// 新讨论。上次在这里写了一半、还没发的，接着用那一段。
@@ -483,14 +485,14 @@ public struct Tools: Sendable {
 
     // MARK: 落盘
 
-    struct Waiting: Codable, Equatable, Sendable { var branch: String, isNew: Bool, outbox: [Outgoing], stops: [StopTarget] }
+    struct Waiting: Codable, Equatable, Sendable { var branch: String, isNew: Bool, isQuick: Bool, outbox: [Outgoing], stops: [StopTarget] }
 
     func saveOutbox(of talk: Talk) {
         guard isCurrent(talk) else { return }
         let state = talk.state
         let empty = state.outbox.isEmpty && state.stops.isEmpty
         noteUnsent(talk)
-        keep { try shelf.write(empty ? nil : Waiting(branch: state.branch, isNew: state.isNew, outbox: state.outbox, stops: state.stops), to: "outbox/" + talk.id) }
+        keep { try shelf.write(empty ? nil : Waiting(branch: state.branch, isNew: state.isNew, isQuick: state.isQuick, outbox: state.outbox, stops: state.stops), to: "outbox/" + talk.id) }
     }
 
     /// 打字时不必每个字都写，停一小会儿再写。

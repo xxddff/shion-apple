@@ -7,7 +7,7 @@ import Testing
 /// 整套接起来：连接、重连、落盘、给界面看的对象。
 @MainActor @Suite struct ShionTests {
     let server = FakeServer(), keys = MemoryKeys(Access(address: URL(string: "https://shion.example:8443")!, token: "t0"))
-    let folder = FileManager.default.temporaryDirectory.appending(path: "shion-tests-" + UUID().uuidString)
+    let folder = Scratch.folder()
 
     /// 等待都当场过，只有心跳那 20 秒一直等到取消。
     func make(now: @escaping @Sendable () -> Date = { .now }) -> Shion {
@@ -422,6 +422,20 @@ import Testing
         #expect(await origins() == [nil, nil, .quick, nil])
     }
 
+    /// 断着网随手问了一句就退出，重开以后送到的，还是随手问。
+    @Test func aQuickAskFromBeforeQuittingStaysQuick() async {
+        await server.set { $0.up = false }
+        let before = make(); before.start()
+        before.chose(model: "m1", effort: nil)          // 沿用上次选的：这次选了模型，草稿不空，会顺带记住
+        let talk = before.quickTalk()
+        before.show(talk, in: .quick); talk.draft.text = "顺手问"; talk.send(); before.stop()
+        await server.set { $0.up = true }
+        let shion = await online()
+        await until("送到") { shion.talks.map(\.id) == [talk.id] }
+        let ask = await server.bodies.first.flatMap { try? Wire.decode(Ask.self, from: $0) }
+        #expect(ask?.create == true && ask?.origin == .quick)
+    }
+
     /// 随手问写了一半就退出，重开再发，还记得是随手问的。收起来的有草稿就先露出来。
     @Test func foldedUnlessSomethingIsUnsent() async {
         let before = await online(), draft = before.newTalk(in: .quick)
@@ -471,6 +485,21 @@ import Testing
         #expect(connects == 2 && talk.hasOlder)
         await talk.loadOlder()
         #expect(await server.connects == connects)
+    }
+
+    /// 连最近一页都太大：这一段说打不开，不再一遍遍重连，别的讨论照常用。
+    @Test func aTalkTooLargeToOpenLeavesTheRestAlone() async {
+        await server.seed("big", turns: 1); await server.seed("small", turns: 6); await server.set { $0.tooLarge = ["big"] }
+        let shion = await online(), big = shion.talk("big"), small = shion.talk("small")
+        shion.show(small, in: .quick); await until("到了") { small.lines.count == 4 }
+        await small.loadOlder()
+        shion.show(big, in: .main)
+        await until("说打不开") { big.problem?.code == "window_too_large" && shion.link == .online }
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(await server.connects == 2 && small.problem == nil && small.lines.count == 12, "翻出来的还在")
+        await server.set { $0.tooLarge = [] }
+        shion.reconnect()
+        await until("再试一次就好了") { big.lines.count == 2 && big.problem == nil }
     }
 
     @Test func lostReplyIsNotAskedTwice() async {

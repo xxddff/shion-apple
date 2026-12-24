@@ -22,7 +22,8 @@ extension ServerError {
 }
 
 extension NetworkTests {
-    @Suite struct HTTP {
+    /// 一个一个来：系统会让几个请求排同一条连接，`cut` 断掉一条，后面排着的也跟着失败。
+    @Suite(.serialized) struct HTTP {
         let stop = Stop(requestId: "X1", branchId: "B1", target: StopTarget(type: .run, id: "R4"))
 
         func server(_ scene: String, token: String? = TestServer.token, timeout: TimeInterval = 10) -> HTTPServer {

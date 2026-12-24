@@ -14,7 +14,7 @@ actor FakeServer: Server {
     private var cancelled = Set<String>(), live: FakeConnection?, watching: (sub: String, session: String, n: Int)?, index: (sub: String, n: Int)?
     private(set) var stuck = 0, held = 0                 // 卡在半路的连接、扣着没回的发问
     var dropsAsks = false                               // 发问没送到，那边也不知道
-    var windowLimit = Int.max                            // 一份最多几行，超了就关连接
+    var windowLimit = Int.max, tooLarge = Set<String>()  // 一份最多几行，超了就关连接；怎么取都超的是哪几段
     var up = true, hangs = false, holds = false, slowReplies = false, deaf = false, losesReplies = false, answersAtOnce = true, version = 1, garbles = 0, refuses: Problem?, pageLimit = 50, revoked = false
 
     func set(_ change: @Sendable (isolated FakeServer) -> Void) { change(self) }
@@ -191,7 +191,7 @@ actor FakeServer: Server {
             guard let all = lines[ask.sessionId], let head = heads[ask.sessionId] else { send(.gone(Gone(sub: ask.sub, n: 0, reason: .unavailable))); return }
             var from = max(0, all.count - 4)
             if let id = ask.from, let i = all.firstIndex(where: { $0.id == id }) { from = min(from, max(max(0, all.count - pageLimit), i - (ask.older ?? 0))) }
-            guard all.count - from <= windowLimit else { live?.fail(Problem(.connectionLost, ["close": "1009"])); live = nil; index = nil; return }
+            guard all.count - from <= windowLimit, !tooLarge.contains(ask.sessionId) else { live?.fail(Problem(.connectionLost, ["close": "1009"])); live = nil; index = nil; return }
             watching = (ask.sub, ask.sessionId, 0)
             send(.snapshot(Snapshot(sub: ask.sub, n: 0, value: .session(SessionView(summary: head, lines: Array(all[from...]), hasOlder: from > 0)))))
         case .unsubscribe(let ask): if watching?.sub == ask.sub { watching = nil }
