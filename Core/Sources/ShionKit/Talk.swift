@@ -108,6 +108,12 @@ import ShionProtocol
     @discardableResult public func attach(_ data: Data, name: String, mediaType: String) async -> Problem? {
         await attach(name, mediaType) { try data.write(to: $0) }
     }
+    /// 要带的还没到手：拖进来的在取地址，窗口在选，好几份在一份份拷。做完之前发不出去，切去别的讨论也不收起，回来都在。
+    public func preparing<Result, Failure: Error>(_ work: () async throws(Failure) -> Result) async throws(Failure) -> Result {
+        attaching += 1
+        defer { attaching -= 1; shion?.rest(self) }
+        return try await work()
+    }
     private func attach(_ name: String, _ mediaType: String?, _ put: @escaping @Sendable (URL) throws -> Void) async -> Problem? {
         guard let shion else { return nil }
         let depot = shion.depot
