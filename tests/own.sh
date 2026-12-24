@@ -3,6 +3,7 @@
 source "$(dirname "$0")/lib.sh"
 [ -d node_modules ] || npm ci --no-audit --no-fund 2>&1 | tail -1
 [ -x build/own ] || xcrun swiftc -swift-version 6 -O -o build/own mac/Uploader.swift mac/own.swift || exit 1
+[ -x build/timing ] || xcrun swiftc -swift-version 6 -O -parse-as-library -o build/timing mac/timing.swift || exit 1
 random_file build/20m.bin 20000000; random_file build/300m.bin "${BIG:-300000000}"
 serve() { start "o$1" node server/own-main.ts "$1" "out/own$1"; wait_port "$1"; }
 stored() { for file in out/own$1/*; do [ -e "$file" ] || continue; case $file in *.part) echo "半份 $(bytes "$file")";; *) echo "$(bytes "$file") 字节，编号和内容$([ "$(digest "$file")" = "$(basename "$file")" ] && echo 对得上 || echo 对不上)";; esac; done | sort | uniq -c; }
@@ -50,7 +51,16 @@ lid() { title "像合上盖子：应用冻住 20 秒，这期间它的连接全�
 half() { title "从另一块盘拖进来，正拷着就 kill -9 应用"; hdiutil create -quiet -size 420m -fs APFS -volname other build/other.dmg && hdiutil attach -quiet -nobrowse -mountpoint build/other build/other.dmg; cp build/300m.bin build/other/
   for wait in 0.03 0.06 0.1; do build/own add build/q-half build/other/300m.bin > /dev/null & app=$!; sleep $wait; kill -9 $app 2>/dev/null; echo "  $wait 秒时杀掉，队列里有 $(ls build/q-half 2>/dev/null | wc -l | tr -d ' ') 个，里面的文件 $(for f in build/q-half/*/300m.bin; do [ -e "$f" ] && bytes "$f"; done)"; rm -rf build/q-half; done; hdiutil detach -quiet build/other; }
 odd() { title "空文件、中文名字、一个文件夹"; serve 8395; mkdir -p build/odd/folder; : > build/odd/empty.txt; echo hi > "build/odd/会议 记录（终）.txt"; echo x > build/odd/folder/x; build/own add build/q-odd build/odd/*; limit 30 build/own run build/q-odd http://127.0.0.1:8395/files | grep -v '%'; stored 8395; }
-stall() { title "送到 3 MB 就没动静了，连接也不断（像换了网络）：多久发现"; serve 8391; start c8391 node tools/chaos.mjs 8392 8391 '{"stall":[3000000]}'; wait_port 8392; build/own add build/q-stall build/20m.bin
-  limit 55 build/own run build/q-stall http://127.0.0.1:8392/files; stored 8391; }
-
+silent() { # 端口 说明：送到 3 MB 就没动静了，连接也不断，看多久发现、发现之后接不接
+  title "没动静：$2"; serve "$1"; start "c$1" node tools/chaos.mjs $(($1 + 1)) "$1" '{"stall":[3000000]}'; wait_port $(($1 + 1)); build/own add "build/q-$1" build/20m.bin
+  limit 85 build/own run "build/q-$1" "http://127.0.0.1:$(($1 + 1))/files"; stored "$1"; }
+stall() { silent 8391 "什么都不设"; }
+stall30() { TIMEOUT=30 silent 8393 "会话上设 30 秒"; }
+stallwaits() { WAITS=1 TIMEOUT=30 silent 8395 "会话上设 30 秒，再加 waitsForConnectivity（上次没发现的那种）"; }
+timers() { title "哪种设置真的会超时（都设 8 秒，最多看 75 秒）"; start silent node tools/silent.mjs 8397 3000000; wait_port 8397; build/timing silent 8397 75 | sort -k3; }
+early() { title "服务器没收完就先回答，一路限速 20 MB/s"; serve 8399; start t8401 node server/tus.mjs 8401 out/tus8401; wait_port 8401; start c8400 node tools/chaos.mjs 8400 8399 '{"rate":20000000}'; start c8402 node tools/chaos.mjs 8402 8401 '{"rate":20000000}'; wait_port 8400; wait_port 8402
+  build/own add build/q-early build/20m.bin; QUIET=1 build/own run build/q-early http://127.0.0.1:8399/files; id=$(digest build/20m.bin)
+  build/timing early "自己那套，文件早就齐了" POST "http://127.0.0.1:8400/files/$id?from=0&size=20000000" 16000000
+  at=$(curl -sS -i -X POST http://127.0.0.1:8401/files -H 'Tus-Resumable: 1.0.0' -H 'Upload-Length: 99000000' | tr -d '\r' | sed -n 's/^[Ll]ocation: //p')
+  build/timing early "tus，位置不对" PATCH "http://127.0.0.1:8402$at" 8000000 Tus-Resumable=1.0.0 Upload-Offset=5 Content-Type=application/offset+octet-stream; }
 together "$@"

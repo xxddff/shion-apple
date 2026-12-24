@@ -6,9 +6,18 @@ import Foundation
 import Synchronization
 
 @main struct Own {
+    // WAITS=1、TIMEOUT=n：换掉会话的两个设置，看没动静时的差别
+    static func uploader(_ files: URL) -> Uploader {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["WAITS"] != nil || environment["TIMEOUT"] != nil else { return Uploader(files: files) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.waitsForConnectivity = environment["WAITS"] != nil
+        if let seconds = environment["TIMEOUT"].flatMap(Double.init) { configuration.timeoutIntervalForRequest = seconds }
+        return Uploader(files: files, session: URLSession(configuration: configuration))
+    }
     static func main() async throws {
         let arguments = CommandLine.arguments, began = Date()
-        let queue = UploadQueue(folder: URL(filePath: arguments[2]), uploader: Uploader(files: URL(string: arguments.count > 3 && arguments[1] == "run" ? arguments[3] : "http://127.0.0.1/")!, session: Uploader.session))
+        let queue = UploadQueue(folder: URL(filePath: arguments[2]), uploader: uploader(URL(string: arguments.count > 3 && arguments[1] == "run" ? arguments[3] : "http://127.0.0.1/")!))
         @Sendable func say(_ text: String) { print(String(format: "%7.2f  %@", Date().timeIntervalSince(began), text)); fflush(stdout) }
         if arguments[1] == "add" {
             for file in arguments.dropFirst(3) { _ = try queue.add(URL(filePath: file)) }

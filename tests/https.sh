@@ -34,7 +34,7 @@ https://localhost:9444 {
   reverse_proxy 127.0.0.1:8602
 }
 C
-start own node server/own-main.ts 8601 out/own8601; start native node server/draft.mjs 8602 out/store8602; wait_port 8601; wait_port 8602
+start own node server/own-main.ts 8601 out/own8601; start native node server/native-main.ts 8602 out/store8602; wait_port 8601; wait_port 8602
 start caddy build/caddy/caddy run --config build/caddy/Caddyfile --adapter caddyfile; wait_port 9443 && wait_port 9444 || { tail -2 out/caddy.log; exit 1; }; sleep 1
 root=$(find build/caddy/data -name root.crt | head -1); export NODE_EXTRA_CA_CERTS=$PWD/$root
 [ "$(uname)" != Darwin ] || sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$root" || exit 1
@@ -51,9 +51,9 @@ mkdir -p build/h40; for n in $(seq 40); do head -c $((RANDOM * 40 + 1000)) /dev/
 before=$(ls out/own8601 | wc -l); build/own add build/q-h40 build/h40/*; QUIET=1 limit 30 build/own run build/q-h40 https://localhost:9443/files; echo "  服务器多了 $(($(ls out/own8601 | wc -l) - before)) 个"
 
 title "系统自带的：HTTPS，断两次"
-limit 40 build/native-cli up https://localhost:9544/files build/64m.bin build/h.resume | grep -v 已发; echo "  断了 $(grep -c '"cut"' out/c2.log) 次；原文件 $(sha build/64m.bin)"; grep -oE '"method":"[A-Z]+"|"have":[0-9]+|"sha":"[^"]+"' out/native.log | tr '\n' ' '; echo; protocols out/caddy-native.log
+DIGEST=$(digest build/64m.bin) limit 40 build/native-cli up https://localhost:9544/files build/64m.bin build/h.resume | grep -v 已发; echo "  断了 $(grep -c '"cut"' out/c2.log) 次；原文件 $(sha build/64m.bin)，服务器上 $(ls out/store8602 | grep -v '\.' | command cut -c1-16)"; protocols out/caddy-native.log
 
 title "系统自带的：HTTPS，中间停 4 秒服务器（代理回 502）"
 start c3 node tools/chaos.mjs 9545 9444 '{"rate":20000000}'; wait_port 9545
-(sleep 1.5; kill -9 $PID_native; sleep 4; exec node server/draft.mjs 8602 out/store8602 > out/native2.log 2>&1) & later=$!
-limit 40 build/native-cli up https://localhost:9545/files build/64m.bin build/h2.resume | grep -v 已发; ls -l build/h2.resume 2>&1 | tail -1; sleep 5; kill -9 $later
+(sleep 1.5; kill -9 $PID_native; sleep 4; exec node server/native-main.ts 8602 out/store8602 > out/native2.log 2>&1) & later=$!
+head -c 40000000 /dev/urandom > build/40m.bin; DIGEST=$(digest build/40m.bin) limit 40 build/native-cli up https://localhost:9545/files build/40m.bin build/h2.resume | grep -v 已发; ls -l build/h2.resume 2>&1 | tail -1; sleep 5; kill -9 $later

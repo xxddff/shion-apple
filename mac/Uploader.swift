@@ -4,18 +4,11 @@ import Foundation
 /// 把文件送到服务器。编号是内容的 SHA-256，所以不用存进度：什么时候再叫一次，都从服务器已有的地方接着送。
 struct Uploader: Sendable {
     let files: URL
-    let session: URLSession
+    var session = URLSession(configuration: .ephemeral)
 
     enum Failure: Error { case refused(Int), mismatch }
     private struct State: Decodable { let received: Int, complete: Bool }
     private struct Busy: Error {}
-
-    static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.waitsForConnectivity = true
-        configuration.timeoutIntervalForRequest = 30  // 三十秒一个字节都没动，就当断了
-        return URLSession(configuration: configuration)
-    }()
 
     /// `file` 要是应用自己的那份拷贝：传的时候不能被别人改短。返回内容的编号。
     @concurrent func send(_ file: URL, progress: @escaping @Sendable (Int, Int) -> Void) async throws -> String {
