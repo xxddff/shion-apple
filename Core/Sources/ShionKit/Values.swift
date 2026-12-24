@@ -59,6 +59,11 @@ public struct Attached: Codable, Equatable, Sendable, Identifiable {
     var kept: [String] { [hash] + (readable.map { [$0.id] } ?? []) }
 }
 
+extension Attached {
+    /// 一条出处指着的原件，拿给 `Shion.file(_:)` 就取得回来。带着它的那句提问没翻出来也不要紧。
+    public init(_ cite: Cite) { self.init(hash: cite.fileId, name: cite.name, mediaType: Depot.mediaType(of: cite.name), size: 0) }
+}
+
 extension RecordingInfo {
     /// 文件里的第几毫秒，是那天的几点几分。合着盖子的那一阵没录进去，要加上。
     public func clock(at ms: Int) -> Date {
@@ -95,11 +100,14 @@ public struct Source: Equatable, Sendable {
 }
 
 extension Answered {
+    public func sources(shown: (Block) -> [String]) -> [Source] { blocks.sources(shown: shown) }
+}
+extension [Block] {
     /// 整条回答的出处，按读到的次序，第几条就是第几号。同一处再引一次还是那一条，中间查过资料也不重新排。
     ///
     /// shown 说一段文字里画出了哪几个小标，依次给出来，用 `Prose.marks`。只写在代码、公式里没画出来的，排在最后，不占前面的号。
     public func sources(shown: (Block) -> [String]) -> [Source] {
-        let cites = blocks.flatMap(\.cites), marks = blocks.filter { !$0.cites.isEmpty }.flatMap(shown)
+        let cites = flatMap(\.cites), marks = filter { !$0.cites.isEmpty }.flatMap(shown)
         return (marks.compactMap { mark in cites.first { $0.mark == mark } } + cites).reduce(into: []) { sources, cite in
             guard let i = sources.firstIndex(where: { $0.cite.isSamePlace(as: cite) }) else { return sources.append(Source(marks: [cite.mark], cite: cite)) }
             if !sources[i].marks.contains(cite.mark) { sources[i].marks.append(cite.mark) }
