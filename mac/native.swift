@@ -1,0 +1,93 @@
+// 只用系统自带的续传。
+//   native up   <地址> <文件> <续传数据>            前台会话；失败把续传数据写到第三个参数，下次有就接着传
+//   native bg   <地址> <文件> <会话名> <留几秒>      后台会话；留几秒之后直接退出，不等
+//   native join <会话名> <最多等几秒>                另一个进程接回同一个后台会话
+//   native hold <地址> <文件> <续传数据> <几秒后暂停>  主动暂停，拿到续传数据就退出
+import Foundation
+
+let began = Date()
+func say(_ text: String) {
+    print(String(format: "%7.2f  %@", Date().timeIntervalSince(began), text)); fflush(stdout)
+}
+
+final class Watcher: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate, @unchecked Sendable {
+    let finished = DispatchSemaphore(value: 0)
+    var resume: URL?
+    private var lastPercent = -1
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceiveInformationalResponse response: HTTPURLResponse) {
+        say("提示 \(response.statusCode) \(response.allHeaderFields)")
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        let percent = totalBytesExpectedToSend > 0 ? Int(totalBytesSent * 10 / totalBytesExpectedToSend) * 10 : -1
+        if percent != lastPercent { lastPercent = percent; say("已发 \(percent)% \(totalBytesSent)/\(totalBytesExpectedToSend)") }
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        if let error = error as? URLError {
+            say("失败 \(error.code.rawValue) \(error.localizedDescription) 续传数据 \(error.uploadTaskResumeData?.count ?? -1) 字节")
+            if let data = error.uploadTaskResumeData, let resume { try? data.write(to: resume) }
+        } else {
+            let answer = task.response as? HTTPURLResponse
+            say("结束 状态 \(answer?.statusCode ?? -1) 错误 \(String(describing: error)) 共发 \(task.countOfBytesSent) 期待 \(task.countOfBytesExpectedToSend)")
+        }
+        finished.signal()
+    }
+    func urlSession(_ session: URLSession, taskIsWaitingForConnectivity task: URLSessionTask) { say("等网络") }
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) { say("后台事件都交完了") }
+    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: (any Error)?) { say("会话失效 \(String(describing: error))") }
+}
+
+let arguments = CommandLine.arguments
+let watcher = Watcher()
+func request(_ address: String) -> URLRequest {
+    var request = URLRequest(url: URL(string: address)!)
+    request.httpMethod = "POST"
+    request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+    return request
+}
+
+switch arguments[1] {
+case "up", "hold":
+    let resume = URL(fileURLWithPath: arguments[4])
+    watcher.resume = resume
+    let session = URLSession(configuration: .ephemeral, delegate: watcher, delegateQueue: nil)
+    let task: URLSessionUploadTask
+    if let data = try? Data(contentsOf: resume) {
+        say("用上次的续传数据，\(data.count) 字节")
+        try? FileManager.default.removeItem(at: resume)
+        task = session.uploadTask(withResumeData: data)
+    } else {
+        task = session.uploadTask(with: request(arguments[2]), fromFile: URL(fileURLWithPath: arguments[3]))
+    }
+    task.resume()
+    if arguments[1] == "hold" {
+        Thread.sleep(forTimeInterval: Double(arguments[5])!)
+        let got = DispatchSemaphore(value: 0)
+        task.cancel(byProducingResumeData: { data in
+            say("暂停，续传数据 \(data?.count ?? -1) 字节")
+            try? data?.write(to: resume)
+            got.signal()
+        })
+        got.wait()
+    } else {
+        watcher.finished.wait()
+    }
+case "bg":
+    let configuration = URLSessionConfiguration.background(withIdentifier: arguments[4])
+    configuration.isDiscretionary = false
+    let session = URLSession(configuration: configuration, delegate: watcher, delegateQueue: nil)
+    let task = session.uploadTask(with: request(arguments[2]), fromFile: URL(fileURLWithPath: arguments[3]))
+    task.resume()
+    say("后台任务 \(task.taskIdentifier) 已交出去，包标识 \(Bundle.main.bundleIdentifier ?? "无")")
+    if watcher.finished.wait(timeout: .now() + Double(arguments[5])!) == .timedOut { say("不等了，直接退出"); exit(0) }
+case "join":
+    let configuration = URLSessionConfiguration.background(withIdentifier: arguments[2])
+    let session = URLSession(configuration: configuration, delegate: watcher, delegateQueue: nil)
+    let counted = DispatchSemaphore(value: 0)
+    session.getAllTasks { tasks in
+        for task in tasks { say("还在的任务 \(task.taskIdentifier) 状态 \(task.state.rawValue) 已发 \(task.countOfBytesSent)/\(task.countOfBytesExpectedToSend)") }
+        say("一共 \(tasks.count) 个任务"); counted.signal()
+    }
+    counted.wait()
+    if watcher.finished.wait(timeout: .now() + Double(arguments[3])!) == .timedOut { say("等到头了，没有结束的消息") }
+default: fatalError("?")
+}

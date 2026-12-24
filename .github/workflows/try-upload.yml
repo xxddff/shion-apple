@@ -1,0 +1,49 @@
+name: Try upload
+on:
+  push:
+    branches: [claude/try-upload]
+permissions:
+  contents: read
+concurrency:
+  group: try-upload
+  cancel-in-progress: true
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+jobs:
+  probe:
+    name: 系统自带的续传（xcode-27）
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash tests/native-probe.sh
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: probe-27
+          path: out/*.log
+          retention-days: 7
+  probe-26:
+    name: 系统自带的续传（macos-26）
+    runs-on: macos-26
+    timeout-minutes: 10
+    env:
+      DEVELOPER_DIR: ''
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 选最新的 Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          newest=$(ls -d /Applications/Xcode_2*.app | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$newest/Contents/Developer" >> "$GITHUB_ENV"
+      - run: bash tests/native-probe.sh
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: probe-26
+          path: out/*.log
+          retention-days: 7
