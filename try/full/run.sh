@@ -9,5 +9,6 @@ for how in none finish writing both; do
   ./fail small $how; echo "  退出码 $?"
 done
 rm -f small/*.m4a small/filler
+[ "${1:-all}" = system ] && { hdiutil detach -quiet -force small; exit 0; }
 FULL=$PWD/small swift test --skip-build --filter FullDiskTests 2>&1 | grep -E '满盘|找回|✘|✔|error|Fatal|crash|signal' ; st=${PIPESTATUS[0]}
 hdiutil detach -quiet -force small; exit $st

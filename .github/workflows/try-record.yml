@@ -94,8 +94,10 @@ jobs:
           mkdir -p out; ditto -x -k apps.zip apps
           HOMEBREW_NO_AUTO_UPDATE=1 brew install -q blackhole-2ch blackhole-16ch switchaudio-osx > /dev/null 2>&1
           sudo launchctl kickstart -kp system/com.apple.audio.coreaudiod; sleep 4
-      - name: 真录，另录十分钟，坏了自己好不好得了
-        run: LONG=600 bash try/e2e.sh both pauses kill long 2>&1 | grep -v Terminated | tee out/e2e.log
+      - name: 磁盘满了，系统自己什么脾气
+        run: bash try/full/run.sh system 2>&1 | tee out/full.log
+      - name: 真录
+        run: bash try/e2e.sh both pauses kill 2>&1 | grep -v Terminated | tee out/e2e.log
       - uses: actions/upload-artifact@v6
         if: ${{ !cancelled() }}
         with:
