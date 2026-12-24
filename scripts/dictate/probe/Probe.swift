@@ -15,10 +15,12 @@ enum Kind: String, CaseIterable {
         self == .dictation ? await DictationTranscriber.supportedLocale(equivalentTo: locale) : await SpeechTranscriber.supportedLocale(equivalentTo: locale)
     }
     /// 一个模块，和收它的字的任务。`each` 每来一次叫一次。
-    func make(_ locale: Locale, live: Bool, since start: ContinuousClock.Instant = .now, each: @escaping @Sendable (Heard) -> Void = { _ in }) -> (any SpeechModule, Listener) {
+    /// `style`：long 是平常的，often 多定几次，short 是一分钟以内的短句。
+    func make(_ locale: Locale, live: Bool, style: String = "long", since start: ContinuousClock.Instant = .now, each: @escaping @Sendable (Heard) -> Void = { _ in }) -> (any SpeechModule, Listener) {
         switch self {
         case .dictation:
-            let module = DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [.punctuation], reportingOptions: live ? [.volatileResults] : [], attributeOptions: [.transcriptionConfidence])
+            let module = DictationTranscriber(locale: locale, contentHints: style == "short" ? [.shortForm] : [], transcriptionOptions: [.punctuation],
+                                              reportingOptions: !live ? [] : style == "long" ? [.volatileResults] : [.volatileResults, .frequentFinalization], attributeOptions: [.transcriptionConfidence])
             return (module, Listener { var all: [Heard] = []; for try await r in module.results { all.append(heard(r.text, r.isFinal, r.range, start)); each(all.last!) }; return all })
         case .speech:
             let module = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: live ? [.volatileResults, .fastResults] : [], attributeOptions: [.transcriptionConfidence])
@@ -56,7 +58,7 @@ func table(_ path: String) throws -> [[String]] {
             case "assets": try await assets(Kind(rawValue: a[0])!, Locale(identifier: a[1]))
             case "files": try await files(folder: URL(filePath: a[0]), a[1], kinds: a[2])
             case "mix": try await mix(folder: URL(filePath: a[0]), a[1], kind: Kind(rawValue: a[2])!, locales: a[3], live: a.count > 4)
-            case "live": try await live(URL(filePath: a[0]), kind: Kind(rawValue: a[1])!, locales: a[2], words: a.count > 3 ? a[3].split(separator: ",").map(String.init) : [])
+            case "live": try await live(URL(filePath: a[0]), kind: Kind(rawValue: a[1])!, locales: a[2], words: a.count > 3 ? a[3].split(separator: ",").map(String.init) : [], style: a.count > 4 ? a[4] : "long", pause: a.count > 5 ? Double(a[5]) : nil)
             case "input": input(a[0])
             default: say("不认识", command)
             }
@@ -145,12 +147,14 @@ func table(_ path: String) throws -> [[String]] {
         }
     }
 
-    /// 按真的快慢一点点喂，看每一次结果什么时候来。
-    static func live(_ path: URL, kind: Kind, locales: String, words: [String]) async throws {
+    /// 按真的快慢一点点喂，看每一次结果什么时候来。`pause`：这么多秒没有变化，就叫它把前面的定下来。
+    static func live(_ path: URL, kind: Kind, locales: String, words: [String], style: String, pause: Double?) async throws {
         let start = ContinuousClock.now
+        let (changes, changed) = AsyncStream.makeStream(of: Heard.self)
         var modules: [any SpeechModule] = [], listeners: [Listener] = []
         for id in locales.split(separator: ",").map(String.init) {
-            let (module, listener) = kind.make(Locale(identifier: id), live: true, since: start) { h in
+            let (module, listener) = kind.make(Locale(identifier: id), live: true, style: style, since: start) { h in
+                changed.yield(h)
                 say(show(h.at), id, h.final ? "定了" : "没定", "[\(show(h.from))–\(show(h.to))]", show(h.sure), "「\(h.text)」")
             }
             modules.append(module); listeners.append(listener)
@@ -168,15 +172,32 @@ func table(_ path: String) throws -> [[String]] {
         let feeder = Task {
             let file = try AVAudioFile(forReading: path, commonFormat: format.commonFormat, interleaved: format.isInterleaved)
             let step = AVAudioFrameCount(file.processingFormat.sampleRate / 10)
+            var due = ContinuousClock.now
             while file.framePosition < file.length {
                 guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: step) else { break }
                 try file.read(into: buffer, frameCount: step)
                 feed.yield(AnalyzerInput(buffer: buffer))
-                try await Task.sleep(for: .milliseconds(100))
+                due += .milliseconds(100)
+                try await Task.sleep(until: due)
             }
             say(show(seconds(since: start)), "声音完了")
             feed.finish()
         }
+        let settler = Task {
+            guard let pause else { return }
+            var timer: Task<Void, Never>?
+            for await h in changes {
+                timer?.cancel()
+                guard !h.final else { continue }
+                timer = Task {
+                    try? await Task.sleep(for: .seconds(pause))
+                    guard !Task.isCancelled else { return }
+                    say(show(seconds(since: start)), "停了一下，叫它定下来")
+                    do { try await analyzer.finalize(through: nil) } catch { say(describe(error)) }
+                }
+            }
+        }
+        defer { settler.cancel() }
         let last = try await analyzer.analyzeSequence(inputs)
         say(show(seconds(since: start)), "读完了", last?.seconds ?? -1)
         if let last { try await analyzer.finalizeAndFinish(through: last) }

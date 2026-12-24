@@ -19,7 +19,7 @@ import Speech
     @MainActor static func run(_ a: [String]) async {
         func value(_ key: String) -> String? { a.firstIndex(of: key).map { a[$0 + 1] } }
         let locale = Locale(identifier: value("--in") ?? "en_US")
-        say("开", a.dropFirst().joined(separator: " "), "语音识别权限", SFSpeechRecognizer.authorizationStatus().rawValue, "麦克风权限", AVCaptureDevice.authorizationStatus(for: .audio).rawValue)
+        say("开", a.dropFirst().joined(separator: " "), "麦克风权限", AVCaptureDevice.authorizationStatus(for: .audio).rawValue)
         // 只认文件，不碰麦克风
         if let path = value("--file") {
             for kind in ["dictation", "speech"] {
@@ -45,13 +45,8 @@ import Speech
             return
         }
         // 真的听写
-        let engine = AVAudioEngine()
-        if let path = value("--record") {       // 同时有另一路在录
-            let format = engine.inputNode.outputFormat(forBus: 0)
-            let file = try! AVAudioFile(forWriting: URL(filePath: path), settings: format.settings)
-            engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in try? file.write(from: buffer) }
-            do { try engine.start(); say("录音开了", format) } catch { say("录音没开成", error) }
-        }
+        var recorder: AVAudioEngine?
+        if let path = value("--record") { do { recorder = try record(to: path) } catch { say("录音没开成", error) } }
         let dictation = Dictation(), seconds = Double(value("--mic") ?? "10")!
         var last = ""
         dictation.start(in: locale) { say("定了「\($0)」") }
@@ -64,7 +59,17 @@ import Speech
             if dictation.state == .off { break }
             try? await Task.sleep(for: .milliseconds(20))
         }
-        engine.stop()
+        recorder?.stop()
         say("做完了")
+    }
+
+    /// 同时有另一路在录。
+    static func record(to path: String) throws -> AVAudioEngine {
+        let engine = AVAudioEngine(), format = engine.inputNode.outputFormat(forBus: 0)
+        let file = try AVAudioFile(forWriting: URL(filePath: path), settings: format.settings)
+        engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in try? file.write(from: buffer) }
+        try engine.start()
+        say("录音开了", format)
+        return engine
     }
 }
