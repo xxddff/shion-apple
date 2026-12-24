@@ -5,6 +5,17 @@ import ShionKit
 import AppKit
 #endif
 
+private struct ShionPasteboardNameKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+extension EnvironmentValues {
+    var shionPasteboardName: String? {
+        get { self[ShionPasteboardNameKey.self] }
+        set { self[ShionPasteboardNameKey.self] = newValue }
+    }
+}
+
 // MARK: - Fine-Grained Conversation Line Row (Reusable in Main Desk & Quick Ask)
 
 public struct ConversationLineRow: View {
@@ -19,8 +30,10 @@ public struct ConversationLineRow: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.shionPasteboardName) private var shionPasteboardName
 
     @State private var expandedSearchGroupIDs: Set<String> = []
+    @State private var didCopyAnswer = false
 
     public init(
         shion: Shion,
@@ -347,10 +360,98 @@ public struct ConversationLineRow: View {
                 )
             }
 
-            if talk.retryTarget == answered.id {
-                inPlaceRetryButton(lineID: answered.id, titleKey: "talk.action.retry_answer", palette: p)
+            let canShowCopy = !compact
+                && answered.phase != .running
+                && Self.hasCopyableAnswerText(in: answered.blocks)
+            let canShowRetry = (talk.retryTarget == answered.id)
+
+            if canShowRetry || canShowCopy {
+                HStack(spacing: 8) {
+                    if canShowRetry {
+                        inPlaceRetryButton(lineID: answered.id, titleKey: "talk.action.retry_answer", palette: p)
+                    }
+                    if canShowCopy {
+                        copyFullAnswerButton(answered: answered, palette: p)
+                    }
+                    Spacer(minLength: 0)
+                }
             }
         }
+    }
+
+    internal static func hasCopyableAnswerText(in blocks: [Block]) -> Bool {
+        blocks.contains { block in
+            guard case .text(let text) = block.kind else { return false }
+            return !text.allSatisfy(\.isWhitespace)
+        }
+    }
+
+    /// Concatenates non-whitespace `.text` blocks verbatim without stripping leading indentation or trailing newlines.
+    internal static func copyableAnswerText(in blocks: [Block]) -> String {
+        var result = ""
+        for block in blocks {
+            guard case .text(let text) = block.kind,
+                  !text.allSatisfy(\.isWhitespace) else {
+                continue
+            }
+            if !result.isEmpty {
+                if result.hasSuffix("\n\n") || text.hasPrefix("\n\n") {
+                    // Already separated by at least one blank line
+                } else if result.hasSuffix("\n") || text.hasPrefix("\n") {
+                    result.append("\n")
+                } else {
+                    result.append("\n\n")
+                }
+            }
+            result.append(text)
+        }
+        return result
+    }
+
+    private func copyFullAnswerButton(answered: Answered, palette p: RebornPalette) -> some View {
+        let answerID = answered.id
+        let labelText = didCopyAnswer ? tr("talk.action.copied_answer") : tr("talk.action.copy_answer")
+        let iconName = didCopyAnswer ? "checkmark" : "doc.on.doc"
+
+        return Button {
+            let text = Self.copyableAnswerText(in: answered.blocks)
+            guard !text.isEmpty else { return }
+            let wroteOK: Bool
+            #if os(macOS)
+            let board: NSPasteboard = if let customName = shionPasteboardName {
+                NSPasteboard(name: NSPasteboard.Name(customName))
+            } else {
+                .general
+            }
+            board.clearContents()
+            wroteOK = board.setString(text, forType: .string)
+            #else
+            wroteOK = false
+            #endif
+            guard wroteOK else { return }
+            didCopyAnswer = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1600))
+                didCopyAnswer = false
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: iconName)
+                    .font(.system(size: 10.5, weight: .medium))
+                Text(labelText)
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(didCopyAnswer ? p.accent : p.inkMuted)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4.5)
+            .background(p.codeBlock.opacity(0.75), in: Capsule())
+            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .shionDebugFrameProbe("shion.talk.copy.\(answerID)")
+        .help(tr("talk.action.copy_answer"))
+        .accessibilityLabel(labelText)
+        .accessibilityIdentifier("shion.talk.copy.\(answerID)")
     }
 
     private enum GroupedAnswerBlockItem: Identifiable {
@@ -821,12 +922,22 @@ public struct ConversationView: View {
                 isTailVisibleInViewport = newMetrics.isTailInViewport
             }
             guard hasPositionedNonEmptyLines, !isRestoringScroll else { return }
+            let contentGrew = newMetrics.contentHeight > oldMetrics.contentHeight
+            let viewportShrank = oldMetrics.visibleHeight > 0
+                && newMetrics.visibleHeight < oldMetrics.visibleHeight
             if !isLoadingOlder,
                isPinnedToBottom,
-               newMetrics.contentHeight > oldMetrics.contentHeight,
+               (contentGrew || viewportShrank),
                let lastId = talk.lines.last?.id {
                 showJumpToLatest = false
                 scrollPosition.scrollTo(id: lastId, anchor: .bottom)
+                if viewportShrank {
+                    Task { @MainActor in
+                        if isPinnedToBottom {
+                            scrollPosition.scrollTo(id: lastId, anchor: .bottom)
+                        }
+                    }
+                }
             } else {
                 isPinnedToBottom = newMetrics.distanceFromBottom <= 60
                 let shouldShowJump = newMetrics.distanceFromBottom > 120 && !talk.lines.isEmpty
@@ -852,6 +963,24 @@ public struct ConversationView: View {
                 .padding(.bottom, 6)
                 .frame(maxWidth: .infinity)
             }
+        }
+        .overlay(alignment: .top) {
+            let topPaper = (deskStyle == .cardedWarmGradient && !reduceTransparency)
+                ? p.paperGradientTop
+                : p.paper
+            LinearGradient(
+                colors: [
+                    topPaper,
+                    topPaper.opacity(0.95),
+                    topPaper.opacity(0.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 56)
+            .frame(maxWidth: .infinity)
+            .ignoresSafeArea(.container, edges: .top)
+            .allowsHitTesting(false)
         }
         .overlay(alignment: .bottom) {
             if showJumpToLatest {

@@ -2186,6 +2186,29 @@
         }
       }
     },
+    "problem.fallback.file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the selected file"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択したファイル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选文件"
+          }
+        }
+      }
+    },
     "problem.fallback.model": {
       "extractionState": "manual",
       "localizations": {
@@ -2876,6 +2899,29 @@
         }
       }
     },
+    "problem.storage_full": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server’s disk is full. Free up some space, then send again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーのディスクがいっぱいです。空きを作ってから、もう一度送信してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务端的磁盘满了，腾出空间后再发。"
+          }
+        }
+      }
+    },
     "problem.talk_removed": {
       "extractionState": "manual",
       "localizations": {
@@ -3428,6 +3474,52 @@
         }
       }
     },
+    "talk.action.copied_answer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピー済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制"
+          }
+        }
+      }
+    },
+    "talk.action.copy_answer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制"
+          }
+        }
+      }
+    },
     "talk.action.retry": {
       "extractionState": "manual",
       "localizations": {
@@ -3871,19 +3963,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Thinking…"
+            "value": "Answering…"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "整理中…"
+            "value": "回答中…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在梳理…"
+            "value": "正在回答…"
           }
         }
       }

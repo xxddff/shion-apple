@@ -146,6 +146,7 @@ struct ShionMacApp: App {
         .defaultSize(width: 1080, height: 735)
         .windowStyle(.hiddenTitleBar)
         .commands {
+            SidebarCommands()
             CommandGroup(replacing: .newItem) {
                 Button(tr("mac.cmd.new_discussion")) {
                     openWindow(id: "workspace")

@@ -1477,7 +1477,27 @@ final class NativeWindowTests: XCTestCase {
         )
         XCTAssertEqual(scrollTalk.head?.unread, true)
 
-        // Click "回到最新" (shion.talk.jumpToLatest) to scroll to the tail -> now seen() fires for tScrollDone!
+        // Sequence D1: Shrinking window height while the user has scrolled up MUST preserve their reading position
+        // (never yanking down to the bottom or clearing unread).
+        window.setContentSize(NSSize(width: 780, height: 600))
+        try await WindowPicture.settle(0.45)
+        host.layoutSubtreeIfNeeded()
+        let scrolledUpShrinkAX = collectAccessibilitySummary(window: window, rootView: window.contentView?.superview ?? host)
+        XCTAssertNotNil(
+            scrolledUpShrinkAX.screenFrame(for: "shion.talk.jumpToLatest"),
+            "Shrinking window while scrolled up must preserve scrolled-up state and keep Jump-to-Latest visible"
+        )
+        let receiptsAfterScrolledUpShrink = await server.readReceipts.filter { $0.session == "s-scroll" }
+        XCTAssertTrue(
+            receiptsAfterScrolledUpShrink.isEmpty,
+            "Shrinking window while scrolled up must NOT yank to bottom or mark unread lines seen"
+        )
+        XCTAssertEqual(scrollTalk.head?.unread, true)
+
+        // Restore 1080x735 and click "回到最新" (shion.talk.jumpToLatest) to scroll to the tail -> now seen() fires for tScrollDone!
+        window.setContentSize(NSSize(width: 1080, height: 735))
+        try await WindowPicture.settle(0.35)
+        host.layoutSubtreeIfNeeded()
         let clickedJumpToLatest = try await clickRealControl(
             identifiedBy: "shion.talk.jumpToLatest",
             in: window
@@ -1491,6 +1511,61 @@ final class NativeWindowTests: XCTestCase {
         try await waitUntil(description: "Scrolling to bottom via Jump-to-Latest marks s-scroll seen") {
             let receipts = await server.readReceipts.filter { $0.session == "s-scroll" }
             return receipts.contains(where: { $0.seenThrough == tScrollDone })
+                && scrollTalk.head?.unread == false
+        }
+
+        // Sequence D2: Shrinking window from 1080x735 down to 780x540 while pinned to bottom MUST keep the conversation
+        // pinned to the latest answer (directly verifying the 30th answer's bottom copy button stays visible above the composer
+        // BEFORE any subsequent message arrives)!
+        window.setContentSize(NSSize(width: 780, height: 540))
+        try await WindowPicture.settle(0.45)
+        host.layoutSubtreeIfNeeded()
+
+        let afterShrinkAX = collectAccessibilitySummary(window: window, rootView: window.contentView?.superview ?? host)
+        XCTAssertNil(
+            afterShrinkAX.screenFrame(for: "shion.talk.jumpToLatest"),
+            "Shrinking window height while pinned to bottom must keep viewport at bottom without showing Jump-to-Latest"
+        )
+        let lastAnswerCopyRect = try XCTUnwrap(
+            afterShrinkAX.windowFrame(for: "shion.talk.copy.a-scroll-new", in: window),
+            "Bottom of latest answer row ('shion.talk.copy.a-scroll-new') must remain materialized in viewport right after shrinking to 780x540"
+        )
+        let composerEditor = try XCTUnwrap(
+            firstEditor(in: window.contentView?.superview ?? host),
+            "Expected composer MacMessageInput.Editor in shrunk 780x540 window"
+        )
+        let composerEditorRect = composerEditor.convert(composerEditor.bounds, to: nil)
+        XCTAssertGreaterThan(
+            lastAnswerCopyRect.minY,
+            composerEditorRect.maxY,
+            "Latest answer footer (\(lastAnswerCopyRect)) must remain visible above the composer editor (\(composerEditorRect)) right after shrinking to 780x540"
+        )
+        XCTAssertLessThan(
+            lastAnswerCopyRect.maxY,
+            window.frame.height,
+            "Latest answer footer (\(lastAnswerCopyRect)) must be within the shrunk 780x540 window height"
+        )
+        let tAfterShrink = baseTime.addingTimeInterval(150)
+        await server.startStreamingTurn(
+            session: "s-scroll",
+            inputId: "q-after-shrink",
+            questionText: "窗口缩小至 780x540 后继续跟到底部验证",
+            answerId: "a-after-shrink",
+            runId: "r-after-shrink",
+            partialText: "缩小后流式...",
+            at: baseTime.addingTimeInterval(140)
+        )
+        await server.finishStreamingTurn(
+            session: "s-scroll",
+            inputId: "q-after-shrink",
+            answerId: "a-after-shrink",
+            runId: "r-after-shrink",
+            finalText: "窗口缩小后底部依然紧贴最新回答，自动上报已读。",
+            finishedAt: tAfterShrink
+        )
+        try await waitUntil(description: "Shrunk 780x540 window stays pinned at bottom and marks new turn seen") {
+            let receipts = await server.readReceipts.filter { $0.session == "s-scroll" }
+            return receipts.contains(where: { $0.seenThrough == tAfterShrink })
                 && scrollTalk.head?.unread == false
         }
     }
@@ -1703,20 +1778,45 @@ final class NativeWindowTests: XCTestCase {
             )
         }
 
-        // Also verify 3 consecutive completed (.done) searches fold into one expandable summary pill
+        // Unit-verify pure-search returns empty string/false and exact leading indentation & trailing newline preservation after a search block
+        let pureSearchBlocks: [ShionKit.Block] = [
+            ShionKit.Block(id: "s-pure", kind: .search(Search(query: "仅搜索", tool: "demo_search", state: .done)))
+        ]
+        XCTAssertFalse(ConversationLineRow.hasCopyableAnswerText(in: pureSearchBlocks))
+        XCTAssertEqual(ConversationLineRow.copyableAnswerText(in: pureSearchBlocks), "")
+
+        let searchThenIndentedBlocks: [ShionKit.Block] = [
+            ShionKit.Block(id: "s-only", kind: .search(Search(query: "缩进规范", tool: "demo_search", state: .done))),
+            ShionKit.Block(id: "t-indent", kind: .text("    print(1)\n    print(2)\n"))
+        ]
+        XCTAssertTrue(ConversationLineRow.hasCopyableAnswerText(in: searchThenIndentedBlocks))
+        XCTAssertEqual(
+            ConversationLineRow.copyableAnswerText(in: searchThenIndentedBlocks),
+            "    print(1)\n    print(2)\n",
+            "Leading indentation and trailing newline must never be stripped when copying an answer"
+        )
+
+        // Also verify 3 consecutive completed (.done) searches fold into one expandable summary pill,
+        // and prose on BOTH sides of the search group (including CJK + 4-space indented code) copies verbatim
+        // into an isolated NSPasteboard without touching NSPasteboard.general.
         let threeSearchJSONL = """
         {"step":"send","frame":{"type":"subscribe","sub":"s3","scope":"session","sessionId":"S-fold"}}
-        {"step":"receive","frame":{"type":"snapshot","sub":"s3","n":0,"value":{"type":"session","summary":{"type":"summary","sessionId":"S-fold","activeBranchId":"B1","origin":"user","modelId":"anthropic/claude-sonnet-4-6","state":"idle","unread":false,"needsAction":false,"updatedAt":"2026-12-24T09:00:00Z","title":"三次连查"},"hasOlder":false,"lines":[{"type":"input","inputId":"QF1","phase":"done","at":"2026-12-24T09:00:00Z","text":"连查三处记录"},{"type":"answer","answerId":"AF1","runId":"RF1","inputIds":["QF1"],"modelId":"anthropic/claude-sonnet-4-6","blocks":[{"type":"search","id":"F1","fallbackText":"第一处","data":{"tool":"demo_search","query":"春季日程表","state":"done"}},{"type":"search","id":"F2","fallbackText":"第二处","data":{"tool":"demo_search","query":"教室借用单","state":"done"}},{"type":"search","id":"F3","fallbackText":"第三处","data":{"tool":"demo_search","query":"评委回执","state":"done"}},{"type":"text","id":"TF1","text":"三处都核对完毕。"}],"phase":"done","at":"2026-12-24T09:00:05Z"}]}}}
+        {"step":"receive","frame":{"type":"snapshot","sub":"s3","n":0,"value":{"type":"session","summary":{"type":"summary","sessionId":"S-fold","activeBranchId":"B1","origin":"user","modelId":"anthropic/claude-sonnet-4-6","state":"idle","unread":false,"needsAction":false,"updatedAt":"2026-12-24T09:00:00Z","title":"三次连查"},"hasOlder":false,"lines":[{"type":"input","inputId":"QF1","phase":"done","at":"2026-12-24T09:00:00Z","text":"连查三处记录"},{"type":"answer","answerId":"AF1","runId":"RF1","inputIds":["QF1"],"modelId":"anthropic/claude-sonnet-4-6","blocks":[{"type":"text","id":"TF0","text":"先查三处中文记录，再给出缩进代码："},{"type":"search","id":"F1","fallbackText":"第一处","data":{"tool":"demo_search","query":"春季日程表","state":"done"}},{"type":"search","id":"F2","fallbackText":"第二处","data":{"tool":"demo_search","query":"教室借用单","state":"done"}},{"type":"search","id":"F3","fallbackText":"第三处","data":{"tool":"demo_search","query":"评委回执","state":"done"}},{"type":"text","id":"TF1","text":"    print(1)\\n    print(\\"三处都核对完毕。\\")\\n"}],"phase":"done","at":"2026-12-24T09:00:05Z"}]}}}
         """
         let foldedShion = try Shion.replay(threeSearchJSONL, address: M2SampleFixtures.serverURL)
         defer { foldedShion.stop() }
+
+        let isolatedBoard = NSPasteboard.withUniqueName()
+        let isolatedBoardName = isolatedBoard.name.rawValue
+        defer { isolatedBoard.releaseGlobally() }
 
         let (foldWin, foldHost) = try await makeMountedWindow(
             rootView: ShionRootWorkspaceView(shion: foldedShion, deskStyle: .flatEditorialPaper)
                 .environment(\.shionLanguage, .zhHans)
                 .environment(\.shionLanguageOverride, .zhHans)
                 .environment(\.locale, ShionLanguage.zhHans.locale)
-                .environment(\.colorScheme, .light),
+                .environment(\.colorScheme, .light)
+                .environment(\.shionPasteboardName, isolatedBoardName),
             size: NSSize(width: 1080, height: 735),
             scheme: .light
         )
@@ -1739,6 +1839,18 @@ final class NativeWindowTests: XCTestCase {
                 && afterAX.screenFrame(for: "shion.talk.search.F2") != nil
                 && afterAX.screenFrame(for: "shion.talk.search.F3") != nil
         }
+
+        // Verify clicking the full-answer copy button writes prose on both sides of the tool search verbatim
+        // (preserving 4-space indentation and trailing newline) into the isolated test pasteboard.
+        try await WindowPicture.settle(0.15)
+        foldHost.layoutSubtreeIfNeeded()
+        let copied = try await clickRealControl(identifiedBy: "shion.talk.copy.AF1", in: foldWin)
+        XCTAssertTrue(copied, "Expected 'shion.talk.copy.AF1' copy button on completed answer row")
+        XCTAssertEqual(
+            isolatedBoard.string(forType: .string),
+            "先查三处中文记录，再给出缩进代码：\n\n    print(1)\n    print(\"三处都核对完毕。\")\n",
+            "Copy Full Answer must preserve CJK prose on both sides of tool blocks plus leading indentation and trailing newlines"
+        )
     }
 }
 #endif
