@@ -694,31 +694,132 @@ import Testing
         #expect(shion.newTalk(in: .main).draft.text == "又写了一句", "没带过去的还在")
     }
 
-    /// 带过去时那边写不进磁盘：原稿留着，不能两头都没有。
-    @Test func looseWordsStayWhenTheOtherSideCannotBeWritten() async throws {
+    /// 占住一个地方，让它写不进去：该是文件夹的放个文件，该是文件的放个文件夹。
+    func block(_ place: URL) throws {
+        let isFile = place.pathExtension == "json"
+        try FileManager.default.createDirectory(at: isFile ? place : place.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !isFile { try Data().write(to: place) }
+    }
+    func there(_ address: String) -> URL { folder.appending(path: Shion.folder(for: URL(string: address)!)) }
+
+    /// 带过去时那边写不进磁盘：原稿留着，不能两头都没有。后来写成了才删，不然解除配对以后旧稿又冒出来。
+    @Test(arguments: ["", "/notes", "/new-main.json"])
+    func looseWordsStayUntilTheOtherSideIsWritten(_ name: String) async throws {
         let server = FakeServer(), keys = MemoryKeys(nil), address = "https://a.example"
         func open() -> Shion { let shion = make([address: server], keys: keys); shion.start(); return shion }
-        let shion = open()
+        let shion = open(), blocked = URL(filePath: there(address).path + name)
         for place in Shion.Place.allCases { shion.newTalk(in: place).draft.text = "没配对时写的" }
         shion.flush()
-        let there = folder.appending(path: Shion.folder(for: URL(string: address)!))
-        try FileManager.default.createDirectory(at: there, withIntermediateDirectories: true)
-        try Data().write(to: there.appending(path: "notes"))        // 该是文件夹的地方是个文件
+        try block(blocked)
         await pair(shion, address)
+        #expect(shion.trouble?.code == "disk")
         #expect(shion.shown(in: .main)?.draft.text == "没配对时写的")
-        for place in Shion.Place.allCases { #expect(Shelf(folder: folder).at("unpaired").read("notes/" + (Shelf(folder: folder).at("unpaired").read("new-" + place.rawValue, as: String.self) ?? ""), as: Talk.Note.self)?.draft.text == "没配对时写的") }
+        let loose = Shelf(folder: folder).at("unpaired")
+        #expect(loose.read("notes/" + (loose.read("new-main") ?? ""), as: Talk.Note.self)?.draft.text == "没配对时写的")
 
-        // 又改了几个字，还是写不进去；别的写成了也不能把提示抹掉。能写了以后，退出前补上最新的那份
+        // 又改了几个字；别的写成了也不能把提示抹掉。能写了以后，退出前补上最新的那份
         for place in Shion.Place.allCases { shion.newTalk(in: place).draft.text += "，又改了" }
-        await until("说写不进去") { shion.trouble?.code == "disk" }
         try? await Task.sleep(for: .milliseconds(30))
         shion.chose(model: "m1", effort: nil)
         #expect(shion.trouble?.code == "disk")
-        try FileManager.default.removeItem(at: there.appending(path: "notes"))
+        try FileManager.default.removeItem(at: blocked)
         shion.flush()
         #expect(shion.trouble == nil)
         let again = open()
         for place in Shion.Place.allCases { #expect(again.newTalk(in: place).draft.text == "没配对时写的，又改了") }
+        again.unpair()
+        for place in Shion.Place.allCases { #expect(again.newTalk(in: place).draft.isEmpty) }
+    }
+
+    /// 那边写不进，就解除配对接着写：原稿又是正在写的那份，那边后来写成了也不能删它。
+    /// 换一台带过去了，照样不留旧稿，不管头一台写没写成。
+    @Test(arguments: [false, true]) func looseWordsWrittenOnAfterUnpairing(_ moves: Bool) async throws {
+        let a = FakeServer(), b = FakeServer(), keys = MemoryKeys(nil), first = "https://a.example", other = "https://b.example"
+        let shion = make([first: a, other: b], keys: keys)
+        for place in Shion.Place.allCases { shion.newTalk(in: place).draft.text = "没配对时写的" }
+        try block(there(first))
+        await pair(shion, first)
+        shion.unpair()
+        for place in Shion.Place.allCases { shion.newTalk(in: place).draft.text += "，接着写" }
+        if moves {
+            await pair(shion, other)
+            for place in Shion.Place.allCases { #expect(shion.newTalk(in: place).draft.text == "没配对时写的，接着写") }
+            #expect(shion.trouble?.code == "disk", "头一台的还没写成")
+            shion.unpair()
+        } else {
+            try FileManager.default.removeItem(at: there(first))
+        }
+        shion.flush()
+        let again = make([first: a, other: b], keys: keys)
+        for place in Shion.Place.allCases { #expect(again.newTalk(in: place).draft.text == (moves ? "" : "没配对时写的，接着写")) }
+    }
+
+    /// 带过去就发，没送到，也写不进磁盘：退出再开，字还在。
+    @Test func looseWordsSentButNeitherDeliveredNorWritten() async throws {
+        let server = FakeServer(), address = "https://a.example", keys = MemoryKeys(nil), shion = make([address: server], keys: keys)
+        shion.newTalk(in: .main).draft.text = "没配对时写的"
+        try block(there(address))
+        await server.set { $0.dropsAsks = true }
+        await pair(shion, address)
+        shion.chose(model: "m1", effort: nil); shion.shown(in: .main)?.send()
+        #expect(shion.shown(in: .main)?.lines.count == 1)
+        shion.flush()
+        let again = make([address: server], keys: keys)
+        again.start()
+        #expect(again.shown(in: .main)?.draft.text == "没配对时写的")
+    }
+
+    /// 带过去了，原稿一时删不掉：解除配对也不再摆出来，新写的字不受过后那次删除牵连。管理员什么都删得掉，测不出来。
+    @Test(.enabled(if: geteuid() != 0)) func looseWordsThatCannotBeDeletedYet() async throws {
+        let server = FakeServer(), address = "https://a.example", keys = MemoryKeys(nil), shion = make([address: server], keys: keys)
+        shion.newTalk(in: .main).draft.text = "没配对时写的"
+        shion.flush()
+        func allow(_ mode: Int) throws {
+            for path in ["unpaired", "unpaired/notes"] { try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.appending(path: path).path) }
+        }
+        try allow(0o500)
+        await pair(shion, address)
+        #expect(shion.trouble?.code == "disk")
+        shion.unpair()
+        #expect(shion.newTalk(in: .main).draft.isEmpty)
+        shion.newTalk(in: .main).draft.text = "又写了一句"
+        try allow(0o700)
+        shion.flush()
+        #expect(shion.trouble == nil)
+        let again = make([address: server], keys: keys)
+        #expect(again.newTalk(in: .main).draft.text == "又写了一句")
+        #expect(Shelf(folder: folder).at("unpaired").names(in: "notes").count == 1)
+    }
+
+    /// 磁盘写不进，字也不能从眼前没了：切走再切回、收起再呼出、解除配对再配回来，都还在；没送到的接着送。
+    @Test func wordsStayInSightWhileTheDiskFails() async throws {
+        let server = FakeServer(), address = "https://a.example", shion = make([address: server], keys: MemoryKeys(nil))
+        await server.seed("s", turns: 1); await server.seed("t", turns: 1)
+        try block(there(address))
+        await pair(shion, address)
+        shion.show(shion.talk("s"), in: .main); shion.talk("s").draft.text = "写了一半"
+        shion.show(shion.talk("t"), in: .main)
+        #expect(shion.talk("s").draft.text == "写了一半")
+        let quick = shion.quickTalk()
+        shion.show(quick, in: .quick); quick.draft.text = "随手写的"
+        shion.show(nil, in: .quick)
+        #expect(shion.quickTalk().draft.text == "随手写的")
+
+        await server.set { $0.dropsAsks = true }
+        shion.talk("t").draft.text = "没送到的"; shion.talk("t").send()
+        await until("发过，没送到") { await server.bodies.count >= 1 }
+        shion.show(shion.talk("s"), in: .main)
+        shion.unpair()
+        await server.set { $0.dropsAsks = false }
+        await pair(shion, address)
+        await until("接着送到了") { await server.lines["t"]?.contains { if case .input(let input) = $0 { input.text == "没送到的" } else { false } } == true }
+        #expect(shion.talk("s").draft.text == "写了一半" && shion.quickTalk().draft.text == "随手写的")
+        #expect(shion.trouble?.code == "disk")
+
+        // 能写了，不用谁叫，过几秒自己补上
+        try FileManager.default.removeItem(at: there(address))
+        await until("补上了") { shion.trouble == nil }
+        #expect(Shelf(folder: there(address)).read("notes/s", as: Talk.Note.self)?.draft.text == "写了一半")
     }
 
     /// 写给 A 的话没有回音，换到 B 之后绝不能发给 B；配回 A 接着送。地址只差一点点也一样。

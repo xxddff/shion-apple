@@ -75,7 +75,8 @@ public struct Tools: Sendable {
     private var showing: [Place: Talk] = [:]
     @ObservationIgnored private var lastQuick: (id: String, at: Date)?
     @ObservationIgnored private var unsaved: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var unwritten: [String: () throws -> Void] = [:]
+    /// 没配对时写下、带进了这台的：在哪里写的，那时的编号，现在的编号。原件还没删。
+    @ObservationIgnored private var carried: [(place: Place, from: String, to: String)] = []
     @ObservationIgnored private var rewriting: Task<Void, Never>?
     @ObservationIgnored private var unsent = Set<String>()                   // 有草稿、或者有话没送到的讨论
     private(set) var choice = Choice()
@@ -119,7 +120,7 @@ public struct Tools: Sendable {
     }
 
     /// 退出 App 之前叫一次，把还没落盘的写完。
-    public func flush() { for id in unsaved.keys { save(id) }; rewrite() }
+    public func flush() { for id in unsaved.keys { save(id) }; shelf.retry(); settle() }
 
     var connected: Bool { connection != nil && link == .online }
 
@@ -207,7 +208,8 @@ public struct Tools: Sendable {
         open.values.forEach { $0.close() }
         subscribed = [:]; open = [:]; showing = [:]; unsent = []; lastQuick = nil; index = IndexFeed(); server = nil; unreadable = 0
         talks = []; models = []; pendingActionCount = 0; serverAddress = nil; choice = Choice()
-        shelf = root.at(Self.loose)
+        // 原件还没删的，从这里起又是用户正在写的那份，不能再删
+        shelf = root.at(Self.loose); carried = []
     }
 
     private func forget(_ problem: Problem?) {
@@ -227,13 +229,8 @@ public struct Tools: Sendable {
         let talk = newTalk(in: place)
         guard talk.draft.isEmpty else { return nil }
         talk.draft = note.draft
-        do {
-            try shelf.write(talk.note, to: "notes/" + talk.id)
-            try shelf.write(talk.id, to: "new-" + place.rawValue)
-            // 那边找得回来了，才删这边的
-            try loose.write(Talk.Note?.none, to: "notes/" + id)
-            try loose.write(String?.none, to: "new-" + place.rawValue)
-        } catch { trouble = Problem(.disk) }
+        carried.append((place, id, talk.id))
+        save(talk.id)
         return talk
     }
 
@@ -546,21 +543,24 @@ public struct Tools: Sendable {
     }
 
     private func keep(_ value: (some Encodable)?, as name: String) {
-        let shelf = shelf
-        write(shelf.path(name)) { try shelf.write(value, to: name) }
+        try? shelf.write(value, to: name)
+        settle()
     }
-    /// 没写成的，记着最新的那份，隔几秒和退出前再写；都写成了，提示才消失。写进哪个文件夹是当时定的，不会跑到下一台那里。
-    private func write(_ place: String, _ work: @escaping () throws -> Void) {
-        do { try work(); unwritten[place] = nil } catch { unwritten[place] = work }
-        guard unwritten.isEmpty else { trouble = Problem(.disk); rewriteLater(); return }
-        if trouble == Problem(.disk) { trouble = nil }
-    }
-    private func rewrite() { for (place, work) in unwritten { write(place, work) } }
-    private func rewriteLater() {
+    /// 没写成的，隔几秒和退出前再写；都写成了，提示才消失。
+    private func settle() {
+        // 带过来的在这边写成了，找得回来了，才删没配对时的原件
+        carried.removeAll { place, from, to in
+            guard ["notes/" + to, "outbox/" + to, "new-" + place.rawValue].allSatisfy(shelf.isWritten) else { return false }
+            for name in ["notes/" + from, "new-" + place.rawValue] { try? root.at(Self.loose).write(String?.none, to: name) }
+            return true
+        }
+        guard !shelf.isAllWritten else { if trouble == Problem(.disk) { trouble = nil }; return }
+        trouble = Problem(.disk)
         guard rewriting == nil else { return }
         rewriting = Task { [weak self, tools] in
             await tools.sleep(.seconds(5))
-            self?.rewriting = nil; self?.rewrite()
+            guard let self else { return }
+            rewriting = nil; shelf.retry(); settle()
         }
     }
 }
