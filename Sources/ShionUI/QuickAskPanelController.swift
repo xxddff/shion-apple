@@ -2,7 +2,9 @@
 import AppKit
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 import ShionKit
+import ShionMacSystem
 
 // MARK: - Quick Ask State & Floating Bar View
 
@@ -25,6 +27,7 @@ public final class QuickAskState {
 
     public var focusTrigger: Int = 0
     public var colorSchemeOverride: ColorScheme?
+    fileprivate var externalAttachmentProblem: Problem?
 
     public init(promptText: String = "") {
         self.initialSeedText = promptText
@@ -48,13 +51,16 @@ public struct QuickAskFloatingBarView: View {
     private let onClosePanel: (@MainActor () -> Void)?
     private let onHeightChange: (@MainActor (CGFloat) -> Void)?
     private let onActiveTalkChanged: (@MainActor (Talk) -> Void)?
+    private let onCaptureWindow: (@MainActor () async throws(TakeError) -> Taken?)?
 
     @Environment(\.shionLanguageOverride) private var languageOverride
+    @Environment(\.shionOpenAttachmentAction) private var openAttachmentAction
     @Environment(\.colorScheme) private var environmentColorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     @State private var fallbackTalk: Talk
     @State private var showSendNotice: Bool = false
+    @State private var attachmentProblem: Problem? = nil
     @State private var linesContentHeight: CGFloat = 64
     @State private var isHostWindowKey: Bool = false
     @State private var isTailVisibleInViewport: Bool = false
@@ -74,7 +80,8 @@ public struct QuickAskFloatingBarView: View {
         onRequestPairing: (@MainActor () -> Void)? = nil,
         onClosePanel: (@MainActor () -> Void)? = nil,
         onHeightChange: (@MainActor (CGFloat) -> Void)? = nil,
-        onActiveTalkChanged: (@MainActor (Talk) -> Void)? = nil
+        onActiveTalkChanged: (@MainActor (Talk) -> Void)? = nil,
+        onCaptureWindow: (@MainActor () async throws(TakeError) -> Taken?)? = nil
     ) {
         self.shion = shion
         self.state = state
@@ -84,6 +91,7 @@ public struct QuickAskFloatingBarView: View {
         self.onClosePanel = onClosePanel
         self.onHeightChange = onHeightChange
         self.onActiveTalkChanged = onActiveTalkChanged
+        self.onCaptureWindow = onCaptureWindow
 
         let initialTalk: Talk
         if let shown = shion.shown(in: .quick) {
@@ -132,10 +140,11 @@ public struct QuickAskFloatingBarView: View {
             isHostWindowFrontmostKey: isHostWindowKey && !state.isPanelHidden,
             isTailVisibleInViewport: !talk.lines.isEmpty && isTailVisibleInViewport
         )
-        let hasText = !talk.draft.isEmpty
+        let canSend = !talk.draft.isEmpty && talk.attaching == 0
         let isUnpaired: Bool = if case .unpaired = shion.link { true } else { false }
         let activeSendProblem = talk.sendProblem
         let shouldShowNotice = showSendNotice && (isUnpaired || activeSendProblem != nil)
+        let activeAttachmentProblem = attachmentProblem ?? state.externalAttachmentProblem
 
         VStack(alignment: .leading, spacing: 0) {
             // P210: Zero status/context chrome above the ⌥Space input row.
@@ -148,10 +157,14 @@ public struct QuickAskFloatingBarView: View {
                     compact: true,
                     enabled: !talk.removed,
                     focus: state.focusTrigger,
-                    submit: { handleSend(talk: talk) }
+                    submit: { handleSend(talk: talk) },
+                    onAttachURLs: { urls in attachURLs(urls, to: talk) },
+                    onAttachImageData: { pngData in attachImageData(pngData, to: talk) }
                 )
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("shion.quick.input")
+
+                quickAttachMenuButton(talk: talk, palette: p)
 
                 if !talk.lines.isEmpty {
                     Button {
@@ -183,7 +196,7 @@ public struct QuickAskFloatingBarView: View {
                 .accessibilityLabel(tr("quickask.open_desk"))
                 .accessibilityIdentifier("shion.quick.openDesk")
 
-                if let stopId = talk.stopTarget, talk.draft.isEmpty {
+                if let stopId = talk.stopTarget, talk.draft.isEmpty, talk.attaching == 0 {
                     Button {
                         talk.stop(stopId)
                     } label: {
@@ -204,11 +217,12 @@ public struct QuickAskFloatingBarView: View {
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(p.onAccent.opacity(hasText ? 1.0 : 0.94))
+                            .foregroundStyle(p.onAccent.opacity(canSend ? 1.0 : 0.94))
                             .frame(width: 31, height: 31)
-                            .background(p.accent.opacity(hasText ? 1.0 : 0.84), in: Circle())
+                            .background(p.accent.opacity(canSend ? 1.0 : 0.84), in: Circle())
                     }
                     .buttonStyle(.plain)
+                    .disabled(talk.removed || talk.attaching > 0)
                     .help(tr(isSteering ? "desk.composer.steer_help" : "desk.composer.send"))
                     .accessibilityLabel(tr(isSteering ? "desk.composer.steer" : "desk.composer.send"))
                     .accessibilityIdentifier("shion.quick.send")
@@ -230,6 +244,51 @@ public struct QuickAskFloatingBarView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 15)
+
+            if !talk.draft.files.isEmpty || talk.attaching > 0 {
+                Rectangle()
+                    .fill(p.hairline)
+                    .frame(height: 1)
+
+                quickDraftAttachmentStrip(talk: talk, palette: p)
+            }
+
+            if let attachProblem = activeAttachmentProblem {
+                Rectangle()
+                    .fill(p.hairline)
+                    .frame(height: 1)
+
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(p.accent)
+
+                    Text(attachProblem.localizedDescription(in: activeLanguage, models: shion.models))
+                        .font(.system(size: 12))
+                        .foregroundStyle(p.inkSecondary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 6)
+
+                    Button {
+                        attachmentProblem = nil
+                        state.externalAttachmentProblem = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(p.inkMuted)
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(tr("desk.dismiss"))
+                    .accessibilityLabel(tr("desk.dismiss"))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .shionDebugFrameProbe("shion.quick.attachProblem")
+                .accessibilityIdentifier("shion.quick.attachProblem")
+            }
 
             if shouldShowNotice {
                 Rectangle()
@@ -339,6 +398,12 @@ public struct QuickAskFloatingBarView: View {
         .tint(p.accent)
         .environment(\.colorScheme, effectiveColorScheme)
         .fixedSize(horizontal: false, vertical: true)
+        .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
+            guard !talk.removed else { return false }
+            return AttachmentSupport.extractDroppedFileURLs(from: providers) { urls in
+                attachURLs(urls, to: talk)
+            }
+        }
         .onAppear {
             syncActiveTalk()
             if seenGate.shouldMarkSeen {
@@ -353,6 +418,8 @@ public struct QuickAskFloatingBarView: View {
         .onChange(of: talk.id) { _, _ in
             isTailVisibleInViewport = false
             isQuickPinnedToBottom = true
+            attachmentProblem = nil
+            state.externalAttachmentProblem = nil
         }
         .onChange(of: talk.lines.isEmpty) { _, empty in
             if empty {
@@ -412,6 +479,244 @@ public struct QuickAskFloatingBarView: View {
         onActiveTalkChanged?(fresh)
     }
 
+    private func quickAttachMenuButton(talk: Talk, palette p: RebornPalette) -> some View {
+        let lang = activeLanguage
+        let pageLabel = ThisMac.browser.map {
+            ShionL10n.format("desk.capture.page_in", $0, language: lang)
+        } ?? tr("desk.capture.page")
+        let clipKind = ThisMac.clipboard
+        let clipLabel: String = switch clipKind {
+        case .files: tr("desk.capture.clipboard_files")
+        case .image: tr("desk.capture.clipboard_image")
+        case .text: tr("desk.capture.clipboard_text")
+        case nil: tr("desk.capture.clipboard")
+        }
+
+        return Menu {
+            Button {
+                presentAttachFilesPanel(for: talk)
+            } label: {
+                Label(tr("desk.composer.attach_files"), systemImage: "doc.badge.plus")
+            }
+
+            Divider()
+
+            Button {
+                captureFromMac(.window, for: talk)
+            } label: {
+                Label(tr("desk.capture.window"), systemImage: "macwindow")
+            }
+
+            Button {
+                captureFromMac(.page, for: talk)
+            } label: {
+                Label(pageLabel, systemImage: "globe")
+            }
+
+            Button {
+                captureFromMac(.clipboard, for: talk)
+            } label: {
+                Label(clipLabel, systemImage: "doc.on.clipboard")
+            }
+            .disabled(clipKind == nil)
+
+            Divider()
+
+            Text(tr("desk.capture.region_hint"))
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(p.inkSecondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .disabled(talk.removed)
+        .frame(width: 28, height: 28)
+        .background(p.userBubble, in: Circle())
+        .shionDebugFrameProbe("shion.quick.attach")
+        .help(tr("desk.composer.attach"))
+        .accessibilityLabel(tr("desk.composer.attach"))
+        .accessibilityIdentifier("shion.quick.attach")
+    }
+
+    private func quickDraftAttachmentStrip(talk: Talk, palette p: RebornPalette) -> some View {
+        let lang = activeLanguage
+        let chipShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let thumbShape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Array(talk.draft.files.enumerated()), id: \.offset) { offset, file in
+                    let openHelp = ShionL10n.format("talk.file.open_help", file.name, language: lang)
+                    let removeHelp = ShionL10n.format("desk.composer.remove_attachment", file.name, language: lang)
+                    let byteText = AttachmentSupport.formatByteCount(file.size)
+
+                    HStack(spacing: 4) {
+                        Button {
+                            Task { @MainActor in
+                                do throws(ServerError) {
+                                    _ = try await AttachmentSupport.openAttachment(
+                                        file,
+                                        using: shion,
+                                        customHandler: openAttachmentAction
+                                    )
+                                } catch {
+                                    attachmentProblem = error.problem
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 7) {
+                                if let thumb = AttachmentSupport.localThumbnail(for: file, in: shion) {
+                                    Image(nsImage: thumb)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 24, height: 24)
+                                        .clipShape(thumbShape)
+                                } else {
+                                    Image(systemName: AttachmentSupport.symbolName(for: file.mediaType, fileName: file.name))
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(p.inkSecondary)
+                                        .frame(width: 24, height: 24)
+                                        .background(p.codeBlock, in: thumbShape)
+                                }
+
+                                VStack(alignment: .leading, spacing: 0.5) {
+                                    Text(verbatim: file.name)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(p.inkPrimary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .frame(maxWidth: 160, alignment: .leading)
+
+                                    if !byteText.isEmpty {
+                                        Text(verbatim: byteText)
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(p.inkMuted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .shionDebugFrameProbe("shion.quick.attachment.\(offset)")
+                        .help(openHelp)
+                        .accessibilityLabel(openHelp)
+                        .accessibilityIdentifier("shion.quick.attachment.\(offset)")
+
+                        Button {
+                            if talk.draft.files.indices.contains(offset) {
+                                talk.draft.files.remove(at: offset)
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(p.inkMuted)
+                                .frame(width: 18, height: 18)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(talk.removed)
+                        .shionDebugFrameProbe("shion.quick.removeAttachment.\(offset)")
+                        .help(removeHelp)
+                        .accessibilityLabel(removeHelp)
+                        .accessibilityIdentifier("shion.quick.removeAttachment.\(offset)")
+                    }
+                    .padding(.leading, 5)
+                    .padding(.trailing, 4)
+                    .padding(.vertical, 4)
+                    .background(p.userBubble, in: chipShape)
+                    .overlay(chipShape.strokeBorder(p.hairline, lineWidth: 1))
+                }
+
+                if talk.attaching > 0 {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(tr("desk.composer.attaching"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(p.inkMuted)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(p.userBubble, in: Capsule())
+                    .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
+                    .accessibilityIdentifier("shion.quick.attaching")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .shionDebugFrameProbe("shion.quick.attachments")
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shion.quick.attachments")
+    }
+
+    private func presentAttachFilesPanel(for talk: Talk) {
+        guard !talk.removed else { return }
+        AttachmentSupport.presentFilePicker { urls in
+            attachURLs(urls, to: talk)
+        }
+    }
+
+    private func captureFromMac(_ source: ThisMac.Source, for talk: Talk) {
+        guard !talk.removed else { return }
+        attachmentProblem = nil
+        state.externalAttachmentProblem = nil
+        let lang = activeLanguage
+        let windowCapturer = onCaptureWindow
+        Task { @MainActor in
+            do throws(TakeError) {
+                let taken: Taken?
+                if source == .window, let windowCapturer {
+                    taken = try await windowCapturer()
+                } else {
+                    taken = try await ThisMac.take(source)
+                }
+                guard let taken else { return }
+                if let problem = await AttachmentSupport.attachTaken(taken, to: talk, language: lang) {
+                    attachmentProblem = problem
+                }
+            } catch {
+                attachmentProblem = error.problem
+            }
+            state.focusTrigger &+= 1
+        }
+    }
+
+    private func attachURLs(_ urls: [URL], to talk: Talk) {
+        guard !talk.removed, !urls.isEmpty else { return }
+        attachmentProblem = nil
+        state.externalAttachmentProblem = nil
+        Task { @MainActor in
+            var firstProblem: Problem?
+            for url in urls {
+                if let problem = await talk.attach(url), firstProblem == nil {
+                    firstProblem = problem
+                }
+            }
+            if let firstProblem {
+                attachmentProblem = firstProblem
+            }
+            state.focusTrigger &+= 1
+        }
+    }
+
+    private func attachImageData(_ pngData: Data, to talk: Talk) {
+        guard !talk.removed, !pngData.isEmpty else { return }
+        attachmentProblem = nil
+        state.externalAttachmentProblem = nil
+        let name = "\(tr("desk.capture.name.screenshot")).png"
+        Task { @MainActor in
+            if let problem = await talk.attach(pngData, name: name, mediaType: "image/png") {
+                attachmentProblem = problem
+            }
+            state.focusTrigger &+= 1
+        }
+    }
+
     private func startFreshQuickTalk() {
         let fresh = shion.newTalk(in: .quick)
         shion.show(fresh, in: .quick)
@@ -419,13 +724,14 @@ public struct QuickAskFloatingBarView: View {
         fallbackTalk = fresh
         onActiveTalkChanged?(fresh)
         showSendNotice = false
+        attachmentProblem = nil
+        state.externalAttachmentProblem = nil
         linesContentHeight = 44
         state.focusTrigger &+= 1
     }
 
     private func handleSend(talk: Talk) {
-        let trimmed = talk.draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        guard !talk.removed, !talk.draft.isEmpty, talk.attaching == 0 else {
             state.focusTrigger &+= 1
             return
         }
@@ -438,6 +744,8 @@ public struct QuickAskFloatingBarView: View {
             return
         }
         showSendNotice = false
+        attachmentProblem = nil
+        state.externalAttachmentProblem = nil
         talk.send(steering: talk.stopTarget != nil)
         onSubmit?()
     }
@@ -597,6 +905,48 @@ public final class QuickAskPanelController {
         state.focusTrigger &+= 1
     }
 
+    public func withSuspendedPanelForWindowCapture<T>(
+        _ operation: @MainActor () async throws -> T
+    ) async rethrows -> T {
+        let wasVisible = (panel?.isVisible == true)
+        if wasVisible {
+            isVisible = false
+            panel?.orderOut(nil)
+            try? await Task.sleep(for: .milliseconds(60))
+        }
+        let restoreIfNeeded = { @MainActor [weak self] in
+            guard let self, wasVisible else { return }
+            self.panel?.makeKeyAndOrderFront(nil)
+            self.isVisible = true
+            self.state.focusTrigger &+= 1
+        }
+        do {
+            let result = try await operation()
+            restoreIfNeeded()
+            return result
+        } catch {
+            restoreIfNeeded()
+            throw error
+        }
+    }
+
+    public func receiveExternalCapture(_ taken: Taken) {
+        showPanel()
+        guard let talk = shion.shown(in: .quick) ?? activeTalk else { return }
+        state.externalAttachmentProblem = nil
+        Task { @MainActor [weak self] in
+            let problem = await AttachmentSupport.attachTaken(
+                taken,
+                to: talk,
+                language: ShionLocaleManager.shared.resolvedLanguage
+            )
+            if let problem {
+                self?.state.externalAttachmentProblem = problem
+            }
+            self?.state.focusTrigger &+= 1
+        }
+    }
+
     private func fitContent(_ height: CGFloat) {
         guard height.isFinite, height > 0 else { return }
         preferredHeight = ceil(height)
@@ -696,6 +1046,17 @@ public final class QuickAskPanelController {
             },
             onActiveTalkChanged: { [weak self] talk in
                 self?.activeTalk = talk
+            },
+            onCaptureWindow: { [weak self] () async throws(TakeError) -> Taken? in
+                guard let self else { return try await ThisMac.take(.window) }
+                let outcome: Result<Taken?, TakeError> = await self.withSuspendedPanelForWindowCapture {
+                    do throws(TakeError) {
+                        return .success(try await ThisMac.take(.window))
+                    } catch {
+                        return .failure(error)
+                    }
+                }
+                return try outcome.get()
             }
         )
         .shionLocaleScope()

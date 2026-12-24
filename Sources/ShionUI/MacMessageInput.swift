@@ -11,6 +11,8 @@ struct MacMessageInput: NSViewRepresentable {
     let enabled: Bool
     let focus: Int
     let submit: () -> Void
+    var onAttachURLs: (([URL]) -> Void)? = nil
+    var onAttachImageData: ((Data) -> Void)? = nil
 
     static let minimumHeight: CGFloat = 33
     static let maximumHeight: CGFloat = 154
@@ -132,6 +134,8 @@ struct MacMessageInput: NSViewRepresentable {
                                     withAttributes: [.font: font, .foregroundColor: NSColor.placeholderTextColor])
         }
         var submit: (() -> Void)?
+        var onAttachURLs: (([URL]) -> Void)?
+        var onAttachImageData: ((Data) -> Void)?
         var pendingFocus = false
         var isFloating = false
         override func viewDidMoveToWindow() {
@@ -147,6 +151,100 @@ struct MacMessageInput: NSViewRepresentable {
                 window.makeFirstResponder(self)
             }
         }
+
+        private func extractFileURLs(from board: NSPasteboard) -> [URL] {
+            guard board.types?.contains(.fileURL) == true else { return [] }
+            return (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [NSURL])?
+                .compactMap(\.filePathURL) ?? []
+        }
+
+        private func extractImagePNGData(from board: NSPasteboard) -> Data? {
+            guard board.types?.contains(.string) != true else { return nil }
+            if let png = board.data(forType: .png), !png.isEmpty {
+                return png
+            }
+            guard let tiff = NSImage(pasteboard: board)?.tiffRepresentation,
+                  let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]),
+                  !png.isEmpty else {
+                return nil
+            }
+            return png
+        }
+
+        private func canAcceptAttachmentDrop(from board: NSPasteboard) -> Bool {
+            guard isEditable else { return false }
+            if onAttachURLs != nil && !extractFileURLs(from: board).isEmpty {
+                return true
+            }
+            if onAttachImageData != nil && board.types?.contains(.string) != true {
+                if board.types?.contains(.png) == true
+                    || board.canReadObject(forClasses: [NSImage.self], options: nil) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        override func paste(_ sender: Any?) {
+            guard isEditable else {
+                super.paste(sender)
+                return
+            }
+            let board = NSPasteboard.general
+            if let onAttachURLs {
+                let urls = extractFileURLs(from: board)
+                if !urls.isEmpty {
+                    onAttachURLs(urls)
+                    return
+                }
+            }
+            if let onAttachImageData, let pngData = extractImagePNGData(from: board) {
+                onAttachImageData(pngData)
+                return
+            }
+            super.paste(sender)
+        }
+
+        override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+            if canAcceptAttachmentDrop(from: sender.draggingPasteboard) {
+                return .copy
+            }
+            return super.draggingEntered(sender)
+        }
+
+        override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+            if canAcceptAttachmentDrop(from: sender.draggingPasteboard) {
+                return .copy
+            }
+            return super.draggingUpdated(sender)
+        }
+
+        override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+            if canAcceptAttachmentDrop(from: sender.draggingPasteboard) {
+                return true
+            }
+            return super.prepareForDragOperation(sender)
+        }
+
+        override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+            if isEditable {
+                let board = sender.draggingPasteboard
+                if let onAttachURLs {
+                    let urls = extractFileURLs(from: board)
+                    if !urls.isEmpty {
+                        onAttachURLs(urls)
+                        return true
+                    }
+                }
+                if let onAttachImageData, let pngData = extractImagePNGData(from: board) {
+                    onAttachImageData(pngData)
+                    return true
+                }
+            }
+            return super.performDragOperation(sender)
+        }
+
         override func keyDown(with event: NSEvent) {
             if hasMarkedText() {
                 super.keyDown(with: event)
@@ -221,6 +319,11 @@ struct MacMessageInput: NSViewRepresentable {
         editor.textColor = .labelColor
         editor.font = .systemFont(ofSize: compact ? 17 : 15)
         editor.delegate = context.coordinator
+        editor.registerForDraggedTypes(
+            Array(Set(editor.registeredDraggedTypes + [.fileURL, .png, .tiff, .string]))
+        )
+        editor.onAttachURLs = onAttachURLs
+        editor.onAttachImageData = onAttachImageData
         scroll.documentView = editor
         scroll.arrangeEditor()
         return scroll
@@ -233,6 +336,8 @@ struct MacMessageInput: NSViewRepresentable {
         editor.setAccessibilityLabel(placeholder)
         editor.isFloating = compact
         editor.submit = submit
+        editor.onAttachURLs = onAttachURLs
+        editor.onAttachImageData = onAttachImageData
         editor.isEditable = enabled
         if editor.string != text && !editor.hasMarkedText() {
             scroll.restore(text, in: editor)
