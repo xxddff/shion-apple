@@ -174,6 +174,10 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(self.tasks(st_plan), {"swift"})
         self.assertRegex(f"{st_mod}.{st_suite}/{st_fn}()", st_plan["swift_filter"])
 
+        whole = manual(swift_filter="ShionMacSystemTests")["swift_filter"]
+        self.assertRegex("ShionMacSystemTests.ThisMacTests/hasAName()", whole)
+        self.assertNotRegex("ShionUITests.NativeWindowTests/testWorkspace", whole)
+
     def test_screenshots_manual_and_automatic_selection(self):
         windows = manual(capture_screenshots=True)
         self.assertEqual(self.tasks(windows), {"swift", "screenshots"})

@@ -348,7 +348,7 @@ def swift_match(name):
 
     suites, tests = discover_swift_tests(ROOT)
 
-    suite_patterns = {}
+    suite_patterns = {module: r"^" + re.escape(module) + r"\." for _, module, _ in suites}  # a whole test target
     for _, module, suite_path in suites:
         for selector, pattern in _suite_selectors(module, suite_path).items():
             suite_patterns.setdefault(selector, pattern)
