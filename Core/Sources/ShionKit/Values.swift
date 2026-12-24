@@ -18,7 +18,6 @@ public typealias TranscriptStatus = ShionProtocol.TranscriptStatus
 public typealias TranscriptState = ShionProtocol.TranscriptState
 /// 她打开过的一个网页，和是几时读到的。
 public typealias OpenedPage = ShionProtocol.OpenedPage
-public typealias TranscriptSegment = ShionProtocol.TranscriptSegment
 
 /// 一句提问或一段回答走到哪一步。
 public enum Phase: Equatable, Sendable {
