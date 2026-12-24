@@ -693,7 +693,7 @@ public struct InertExtensionBlockView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(p.codeBlock, in: shape)
         .overlay(shape.strokeBorder(p.hairline, lineWidth: borderWidth))
-        .shionTestAnchor("shion.talk.inertBlock", text: fallback)
+        .shionDebugFrameProbe("shion.talk.inertBlock")
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("shion.talk.inertBlock")
     }

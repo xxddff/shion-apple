@@ -95,15 +95,22 @@ enum WindowPicture {
         app.activate(ignoringOtherApps: true)
     }
 
-    /// Pumps the main `NSApplication` event queue because `xctest` does not call `NSApp.run()`.
+    /// Pumps the main `NSApplication` event queue and `RunLoop.main` timers/CoreAnimation observers
+    /// because `xctest` does not call `NSApp.run()`.
     static func settle(_ seconds: Double = 0.65) async throws {
         activateApp()
         let deadline = Date(timeIntervalSinceNow: seconds)
         while Date() < deadline {
-            while let event = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) {
+            while let event = NSApp.nextEvent(
+                matching: .any,
+                until: Date(timeIntervalSinceNow: 0.006),
+                inMode: .default,
+                dequeue: true
+            ) {
                 NSApp.sendEvent(event)
             }
-            try await Task.sleep(for: .milliseconds(20))
+            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.004))
+            try await Task.sleep(for: .milliseconds(12))
         }
     }
 
@@ -436,6 +443,91 @@ enum WindowPicture {
             sidebarLuminanceStdDev: sidebarStd,
             sidebarToPaperRGBDistance: rgbDistance
         )
+    }
+
+    /// Counts rendered glyph/ink pixels inside `rectInWindow` (AppKit bottom-left window points) whose
+    /// sRGB luminance differs from the cropped region's dominant background luminance by at least `minLuminanceDelta`.
+    /// Used by `NativeWindowTests` to falsifiably verify that real `Text` glyphs rendered through WindowServer
+    /// without storing any backdoor fallback strings on debug geometry probes.
+    static func countContrastingInkPixels(
+        in image: CGImage,
+        window: NSWindow,
+        rectInWindow: NSRect,
+        insetLeading: CGFloat = 0,
+        insetTrailing: CGFloat = 4,
+        insetVertical: CGFloat = 2,
+        minLuminanceDelta: Double = 0.15
+    ) throws -> Int {
+        let pxW = image.width
+        let pxH = image.height
+        let winW = max(1.0, window.frame.width)
+        let winH = max(1.0, window.frame.height)
+        let scaleX = CGFloat(pxW) / winW
+        let scaleY = CGFloat(pxH) / winH
+
+        let croppedMinX = rectInWindow.minX + insetLeading
+        let croppedMaxX = rectInWindow.maxX - insetTrailing
+        let croppedMinY = rectInWindow.minY + insetVertical
+        let croppedMaxY = rectInWindow.maxY - insetVertical
+        guard croppedMaxX > croppedMinX + 2, croppedMaxY > croppedMinY + 2 else {
+            return 0
+        }
+
+        let x0 = max(0, min(pxW - 1, Int((croppedMinX * scaleX).rounded())))
+        let x1 = max(x0 + 1, min(pxW, Int((croppedMaxX * scaleX).rounded())))
+        let y0 = max(0, min(pxH - 1, Int(((winH - croppedMaxY) * scaleY).rounded())))
+        let y1 = max(y0 + 1, min(pxH, Int(((winH - croppedMinY) * scaleY).rounded())))
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let ctx = try XCTUnwrap(
+            CGContext(
+                data: nil,
+                width: pxW,
+                height: pxH,
+                bitsPerComponent: 8,
+                bytesPerRow: pxW * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: pxW, height: pxH))
+        let rawBuffer = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+
+        // Estimate the dominant pill/row background luminance via a 32-bin histogram mode.
+        var bins = [Int](repeating: 0, count: 32)
+        var binSums = [Double](repeating: 0.0, count: 32)
+        for y in y0..<y1 {
+            for x in x0..<x1 {
+                let offset = (y * pxW + x) * 4
+                let r = Double(rawBuffer[offset]) / 255.0
+                let g = Double(rawBuffer[offset + 1]) / 255.0
+                let b = Double(rawBuffer[offset + 2]) / 255.0
+                let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                let idx = max(0, min(31, Int(lum * 32.0)))
+                bins[idx] += 1
+                binSums[idx] += lum
+            }
+        }
+        guard let dominantBin = bins.indices.max(by: { bins[$0] < bins[$1] }),
+              bins[dominantBin] > 0 else {
+            return 0
+        }
+        let backgroundLum = binSums[dominantBin] / Double(bins[dominantBin])
+
+        var contrastingCount = 0
+        for y in y0..<y1 {
+            for x in x0..<x1 {
+                let offset = (y * pxW + x) * 4
+                let r = Double(rawBuffer[offset]) / 255.0
+                let g = Double(rawBuffer[offset + 1]) / 255.0
+                let b = Double(rawBuffer[offset + 2]) / 255.0
+                let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                if abs(lum - backgroundLum) >= minLuminanceDelta {
+                    contrastingCount += 1
+                }
+            }
+        }
+        return contrastingCount
     }
 }
 #endif

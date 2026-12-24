@@ -9,28 +9,16 @@ import ShionKit
 @MainActor
 @Observable
 public final class QuickAskState {
-    static func makeDetachedScratchTalk() -> Talk {
-        (try! Shion.replay()).newTalk(in: .quick)
-    }
-
-    fileprivate var boundTalk: Talk?
-    fileprivate var boundServerAddress: URL?
+    fileprivate weak var activeTalk: Talk?
     fileprivate var isPanelHidden: Bool = false
-    fileprivate var hasEverPaired: Bool = false
-    fileprivate var unpairedScratchTalk: Talk
-    fileprivate var pendingFirstPairCarryText: String = ""
-    private var fallbackPromptText: String = ""
+    private var initialSeedText: String
 
     public var promptText: String {
-        get { boundTalk?.draft.text ?? unpairedScratchTalk.draft.text }
+        get { activeTalk?.draft.text ?? initialSeedText }
         set {
-            fallbackPromptText = newValue
-            if let boundTalk {
-                if boundTalk.draft.text != newValue {
-                    boundTalk.draft.text = newValue
-                }
-            } else if unpairedScratchTalk.draft.text != newValue {
-                unpairedScratchTalk.draft.text = newValue
+            initialSeedText = newValue
+            if let activeTalk, activeTalk.draft.text != newValue {
+                activeTalk.draft.text = newValue
             }
         }
     }
@@ -39,31 +27,15 @@ public final class QuickAskState {
     public var colorSchemeOverride: ColorScheme?
 
     public init(promptText: String = "") {
-        let scratch = Self.makeDetachedScratchTalk()
-        if !promptText.isEmpty {
-            scratch.draft.text = promptText
-        }
-        self.unpairedScratchTalk = scratch
-        self.fallbackPromptText = promptText
+        self.initialSeedText = promptText
     }
 
-    fileprivate func bind(_ talk: Talk, serverAddress: URL? = nil) {
-        if !hasEverPaired, boundTalk == nil, !fallbackPromptText.isEmpty, talk.lines.isEmpty, talk.draft.isEmpty {
-            talk.draft.text = fallbackPromptText
+    fileprivate func applyInitialSeedIfNeeded(to talk: Talk) {
+        guard !initialSeedText.isEmpty else { return }
+        if talk.lines.isEmpty && talk.draft.isEmpty {
+            talk.draft.text = initialSeedText
         }
-        boundTalk = talk
-        boundServerAddress = serverAddress
-        fallbackPromptText = talk.draft.text
-    }
-
-    fileprivate func evictPairedTalk(discardUnpairedDraft: Bool) {
-        boundTalk = nil
-        boundServerAddress = nil
-        if discardUnpairedDraft {
-            unpairedScratchTalk = Self.makeDetachedScratchTalk()
-            pendingFirstPairCarryText = ""
-            fallbackPromptText = ""
-        }
+        initialSeedText = ""
     }
 }
 
@@ -113,30 +85,18 @@ public struct QuickAskFloatingBarView: View {
         self.onHeightChange = onHeightChange
         self.onActiveTalkChanged = onActiveTalkChanged
 
-        let isUnpaired: Bool = {
-            if case .unpaired = shion.link { return true }
-            return false
-        }()
-        let isCleanNeverPaired: Bool = {
-            if case .unpaired(nil) = shion.link { return true }
-            return false
-        }()
-        if !isCleanNeverPaired || shion.serverAddress != nil {
-            state.hasEverPaired = true
-        }
-        if isUnpaired {
-            if state.boundTalk != nil || state.boundServerAddress != nil {
-                state.hasEverPaired = true
-                state.evictPairedTalk(discardUnpairedDraft: true)
-            }
-            self._fallbackTalk = State(initialValue: state.unpairedScratchTalk)
+        let initialTalk: Talk
+        if let shown = shion.shown(in: .quick) {
+            initialTalk = shown
         } else {
-            let matchingBoundTalk: Talk? = (state.boundServerAddress == nil || state.boundServerAddress == shion.serverAddress)
-                ? state.boundTalk
-                : nil
-            let initialTalk = shion.shown(in: .quick) ?? matchingBoundTalk ?? shion.quickTalk()
-            self._fallbackTalk = State(initialValue: initialTalk)
+            initialTalk = shion.quickTalk()
+            if !state.isPanelHidden {
+                shion.show(initialTalk, in: .quick)
+            }
         }
+        state.applyInitialSeedIfNeeded(to: initialTalk)
+        state.activeTalk = initialTalk
+        self._fallbackTalk = State(initialValue: initialTalk)
     }
 
     private var effectiveColorScheme: ColorScheme {
@@ -156,22 +116,7 @@ public struct QuickAskFloatingBarView: View {
     }
 
     internal var currentTalk: Talk {
-        if case .unpaired = shion.link {
-            return state.unpairedScratchTalk
-        }
-        if let shown = shion.shown(in: .quick) {
-            return shown
-        }
-        if state.isPanelHidden {
-            if let bound = state.boundTalk, state.boundServerAddress == shion.serverAddress {
-                return bound
-            }
-            return state.unpairedScratchTalk
-        }
-        if let boundAddr = state.boundServerAddress, boundAddr != shion.serverAddress {
-            return state.unpairedScratchTalk
-        }
-        return fallbackTalk
+        shion.shown(in: .quick) ?? fallbackTalk
     }
 
     public var body: some View {
@@ -297,9 +242,7 @@ public struct QuickAskFloatingBarView: View {
                         .foregroundStyle(p.accent)
 
                     Text(
-                        isUnpaired
-                            ? tr("desk.unpaired_banner")
-                            : (activeSendProblem?.localizedDescription(in: activeLanguage, models: shion.models) ?? "")
+                        (activeSendProblem ?? Problem(.notPaired)).localizedDescription(in: activeLanguage, models: shion.models)
                     )
                     .font(.system(size: 12))
                     .foregroundStyle(p.inkSecondary)
@@ -439,116 +382,41 @@ public struct QuickAskFloatingBarView: View {
     }
 
     internal func syncActiveTalk() {
-        let isUnpaired: Bool = {
-            if case .unpaired = shion.link { return true }
-            return false
-        }()
-        let hasProblemUnpair: Bool = {
-            if case .unpaired(let p) = shion.link { return p != nil }
-            return false
-        }()
-
-        if isUnpaired {
-            let hadPairedBinding = (state.boundTalk != nil || state.boundServerAddress != nil)
-            let cameFromPaired = (hadPairedBinding || hasProblemUnpair || state.hasEverPaired)
-            if hadPairedBinding || fallbackTalk !== state.unpairedScratchTalk {
-                let shouldDiscard = hadPairedBinding || (!state.hasEverPaired && hasProblemUnpair)
-                if cameFromPaired {
-                    state.hasEverPaired = true
-                }
-                state.evictPairedTalk(discardUnpairedDraft: shouldDiscard)
-                fallbackTalk = state.unpairedScratchTalk
-                linesContentHeight = 44
-                showSendNotice = false
-                onActiveTalkChanged?(state.unpairedScratchTalk)
-                onHeightChange?(QuickAskPanelController.minimumBarHeight)
-            } else if cameFromPaired && !state.hasEverPaired {
-                state.hasEverPaired = true
-            }
-            return
-        }
-
-        let carryText: String
-        if !state.hasEverPaired && !state.unpairedScratchTalk.draft.isEmpty {
-            carryText = state.unpairedScratchTalk.draft.text
-        } else if !state.pendingFirstPairCarryText.isEmpty && state.boundServerAddress == shion.serverAddress {
-            carryText = state.pendingFirstPairCarryText
-        } else {
-            carryText = ""
-        }
-
         if let shown = shion.shown(in: .quick) {
-            if !carryText.isEmpty,
-               shown.lines.isEmpty,
-               shown.draft.isEmpty,
-               !shion.talks.contains(where: { $0.id == shown.id }) {
-                shown.draft.text = carryText
-            }
-            state.hasEverPaired = true
-            state.pendingFirstPairCarryText = ""
-            if !state.unpairedScratchTalk.draft.isEmpty {
-                state.unpairedScratchTalk = QuickAskState.makeDetachedScratchTalk()
-            }
-            state.bind(shown, serverAddress: shion.serverAddress)
+            state.activeTalk = shown
             if fallbackTalk !== shown {
                 fallbackTalk = shown
             }
             if shown.lines.isEmpty {
                 linesContentHeight = 44
-            }
-            onActiveTalkChanged?(shown)
-        } else if state.isPanelHidden {
-            if !state.hasEverPaired && !state.unpairedScratchTalk.draft.isEmpty {
-                state.pendingFirstPairCarryText = state.unpairedScratchTalk.draft.text
-                state.unpairedScratchTalk = QuickAskState.makeDetachedScratchTalk()
-                state.boundServerAddress = shion.serverAddress
-            } else if (state.boundTalk != nil || state.boundServerAddress != nil),
-                      state.boundServerAddress != shion.serverAddress {
-                state.evictPairedTalk(discardUnpairedDraft: true)
-                fallbackTalk = state.unpairedScratchTalk
-                linesContentHeight = 44
-                showSendNotice = false
-                onActiveTalkChanged?(state.unpairedScratchTalk)
-            }
-            state.hasEverPaired = true
-        } else {
-            let fresh = shion.quickTalk()
-            shion.show(fresh, in: .quick)
-            if !carryText.isEmpty,
-               fresh.lines.isEmpty,
-               fresh.draft.isEmpty,
-               !shion.talks.contains(where: { $0.id == fresh.id }) {
-                fresh.draft.text = carryText
-            }
-            state.hasEverPaired = true
-            state.pendingFirstPairCarryText = ""
-            state.unpairedScratchTalk = QuickAskState.makeDetachedScratchTalk()
-            state.bind(fresh, serverAddress: shion.serverAddress)
-            fallbackTalk = fresh
-            if fresh.lines.isEmpty {
-                linesContentHeight = 44
-                if fresh.draft.isEmpty {
+                if shown.draft.isEmpty {
                     onHeightChange?(QuickAskPanelController.minimumBarHeight)
                 }
             }
-            onActiveTalkChanged?(fresh)
+            onActiveTalkChanged?(shown)
+            return
         }
+
+        guard !state.isPanelHidden else { return }
+        let fresh = shion.quickTalk()
+        shion.show(fresh, in: .quick)
+        state.activeTalk = fresh
+        fallbackTalk = fresh
+        if fresh.lines.isEmpty {
+            linesContentHeight = 44
+            showSendNotice = false
+            if fresh.draft.isEmpty {
+                onHeightChange?(QuickAskPanelController.minimumBarHeight)
+            }
+        }
+        onActiveTalkChanged?(fresh)
     }
 
     private func startFreshQuickTalk() {
-        if case .unpaired = shion.link {
-            state.unpairedScratchTalk = QuickAskState.makeDetachedScratchTalk()
-            fallbackTalk = state.unpairedScratchTalk
-            onActiveTalkChanged?(state.unpairedScratchTalk)
-            showSendNotice = false
-            linesContentHeight = 44
-            state.focusTrigger &+= 1
-            return
-        }
         let fresh = shion.newTalk(in: .quick)
         shion.show(fresh, in: .quick)
+        state.activeTalk = fresh
         fallbackTalk = fresh
-        state.bind(fresh, serverAddress: shion.serverAddress)
         onActiveTalkChanged?(fresh)
         showSendNotice = false
         linesContentHeight = 44
@@ -650,6 +518,7 @@ public final class QuickAskPanelController {
         self.openWorkspaceHandler = onOpenWorkspace
         self.requestPairingHandler = onRequestPairing
         self.submitHandler = onSubmit
+        self.state.isPanelHidden = true
     }
 
     public func setOpenWorkspaceHandler(_ handler: @escaping @MainActor () -> Void) {
@@ -697,25 +566,11 @@ public final class QuickAskPanelController {
 
     public func showPanel() {
         state.isPanelHidden = false
-        let talk: Talk
-        if case .unpaired = shion.link {
-            let hasProblemUnpair: Bool = {
-                if case .unpaired(let p) = shion.link { return p != nil }
-                return false
-            }()
-            if state.boundTalk != nil || state.boundServerAddress != nil || hasProblemUnpair {
-                state.hasEverPaired = true
-                state.evictPairedTalk(discardUnpairedDraft: true)
-            }
-            talk = state.unpairedScratchTalk
-            activeTalk = talk
-        } else {
-            talk = resolveTalkForShow()
-            shion.show(talk, in: .quick)
-            activeTalk = talk
-            state.hasEverPaired = true
-            state.bind(talk, serverAddress: shion.serverAddress)
-        }
+        let talk = shion.shown(in: .quick) ?? shion.quickTalk()
+        state.applyInitialSeedIfNeeded(to: talk)
+        shion.show(talk, in: .quick)
+        state.activeTalk = talk
+        activeTalk = talk
 
         let p = ensurePanel()
         if talk.draft.isEmpty && talk.lines.isEmpty {
@@ -740,40 +595,6 @@ public final class QuickAskPanelController {
         p.makeKeyAndOrderFront(nil)
         isVisible = true
         state.focusTrigger &+= 1
-    }
-
-    private func resolveTalkForShow() -> Talk {
-        if let shown = shion.shown(in: .quick) {
-            return shown
-        }
-        if let prev = state.boundTalk ?? activeTalk,
-           state.boundServerAddress == shion.serverAddress,
-           prev.lines.isEmpty,
-           !prev.draft.isEmpty,
-           !prev.removed {
-            shion.show(prev, in: .quick)
-            if let accepted = shion.shown(in: .quick), accepted === prev {
-                return accepted
-            }
-        }
-        let fresh = shion.quickTalk()
-        let carryText: String
-        if !state.hasEverPaired && !state.unpairedScratchTalk.draft.isEmpty {
-            carryText = state.unpairedScratchTalk.draft.text
-        } else if !state.pendingFirstPairCarryText.isEmpty && state.boundServerAddress == shion.serverAddress {
-            carryText = state.pendingFirstPairCarryText
-        } else {
-            carryText = ""
-        }
-        if !carryText.isEmpty,
-           fresh.lines.isEmpty,
-           fresh.draft.isEmpty,
-           !shion.talks.contains(where: { $0.id == fresh.id }) {
-            fresh.draft.text = carryText
-            state.unpairedScratchTalk = QuickAskState.makeDetachedScratchTalk()
-            state.pendingFirstPairCarryText = ""
-        }
-        return fresh
     }
 
     private func fitContent(_ height: CGFloat) {

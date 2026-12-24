@@ -245,16 +245,16 @@ final class QuickAskPanelTests: XCTestCase {
 
         // 2) Device revocation on Server A immediately evicts the 4-line talk and collapses panel back to compact bar
         await serverA.revoke()
-        try await waitUntil(description: "Server A revocation clears .quick and transitions to .unpaired") {
+        try await waitUntil(description: "Server A revocation evicts 4-line talk and transitions to .unpaired") {
             if case .unpaired(let problem) = shion.link {
-                return problem?.code == "revoked" && shion.shown(in: .quick) == nil
+                return problem?.code == "revoked" && shion.shown(in: .quick) !== talk4
             }
             return false
         }
         try await WindowPicture.settle(0.35)
         panelRootView.layoutSubtreeIfNeeded()
 
-        XCTAssertNil(shion.shown(in: .quick))
+        XCTAssertTrue(shion.shown(in: .quick) !== talk4)
         XCTAssertTrue(controller.activeTalk !== talk4, "Revoked Server A talk must be evicted immediately")
         XCTAssertEqual(controller.activeTalk?.lines.count, 0, "Revoked 4 lines must disappear immediately")
         XCTAssertLessThanOrEqual(panel.frame.height, 128, "Panel height must shrink back to single-line compact bar")
@@ -318,7 +318,7 @@ final class QuickAskPanelTests: XCTestCase {
         XCTAssertEqual(shion.shown(in: .quick)?.draft.text, serverBDraft)
         XCTAssertEqual(try XCTUnwrap(findEditor(in: panelRootView)).string, serverBDraft)
 
-        // Calling shion.unpair() while hidden and re-opening Quick Ask shows an empty detached scratch draft
+        // Calling shion.unpair() while hidden and re-opening Quick Ask binds Core's isolated unpaired newTalk(in: .quick)
         controller.hidePanel()
         shion.unpair()
         if case .unpaired = shion.link {} else {
@@ -329,7 +329,9 @@ final class QuickAskPanelTests: XCTestCase {
         controller.showPanel()
         try await WindowPicture.settle(0.25)
         panelRootView.layoutSubtreeIfNeeded()
-        XCTAssertNil(shion.shown(in: .quick))
+        XCTAssertNotNil(shion.shown(in: .quick))
+        XCTAssertTrue(controller.activeTalk === shion.shown(in: .quick))
+        XCTAssertEqual(controller.activeTalk?.sendProblem, Problem(.notPaired))
         XCTAssertEqual(controller.activeTalk?.draft.text, "")
         XCTAssertEqual(try XCTUnwrap(findEditor(in: panelRootView)).string, "")
 

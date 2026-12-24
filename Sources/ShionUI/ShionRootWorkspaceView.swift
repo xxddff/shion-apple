@@ -22,17 +22,8 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
     @State private var showPairingSheet: Bool
     @State private var showFoldedQuickAsks: Bool = false
     @State private var composerFocusCounter: Int = 1
-    @State private var unpairedScratchTalk: Talk
     @State private var fallbackTalk: Talk
-    @State private var hasEverPaired: Bool
-    @State private var prePairingDraft: Draft
-    @State private var wasUnpaired: Bool
     @State private var graceClock: Date = .now
-
-    @MainActor
-    private static func makeDetachedScratchTalk() -> Talk {
-        (try! Shion.replay()).newTalk(in: .main)
-    }
 
     @MainActor
     public init(
@@ -54,27 +45,11 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         self._columnVisibility = State(initialValue: initialSidebarOpen ? .all : .detailOnly)
         self._showPairingSheet = State(initialValue: initialShowPairingSheet)
 
-        let unpaired: Bool = {
-            if case .unpaired = shion.link { return true }
-            return false
-        }()
-        let cleanNeverPairedLink: Bool = {
-            if case .unpaired(nil) = shion.link { return true }
-            return false
-        }()
-        let everPaired = (shion.serverAddress != nil) || !cleanNeverPairedLink
-        let scratch = Self.makeDetachedScratchTalk()
-        let initialFallback: Talk
-        if unpaired {
-            initialFallback = scratch
-        } else {
-            initialFallback = shion.shown(in: .main) ?? shion.newTalk(in: .main)
+        let initialTalk = shion.shown(in: .main) ?? shion.newTalk(in: .main)
+        if shion.shown(in: .main) == nil {
+            shion.show(initialTalk, in: .main)
         }
-        self._unpairedScratchTalk = State(initialValue: scratch)
-        self._fallbackTalk = State(initialValue: initialFallback)
-        self._hasEverPaired = State(initialValue: everPaired)
-        self._prePairingDraft = State(initialValue: Draft())
-        self._wasUnpaired = State(initialValue: unpaired)
+        self._fallbackTalk = State(initialValue: initialTalk)
     }
 
     @MainActor
@@ -113,10 +88,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
     }
 
     internal var currentTalk: Talk {
-        if case .unpaired = shion.link {
-            return unpairedScratchTalk
-        }
-        return shion.shown(in: .main) ?? fallbackTalk
+        shion.shown(in: .main) ?? fallbackTalk
     }
 
     private var displayedLink: LinkState {
@@ -156,11 +128,6 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             }
             .onChange(of: shion.shown(in: .main)?.id) { _, _ in
                 reconcileMainTalk()
-            }
-            .onChange(of: unpairedScratchTalk.draft) { _, newDraft in
-                if !hasEverPaired, case .unpaired = shion.link {
-                    prePairingDraft = newDraft
-                }
             }
             .task(id: shion.link) {
                 graceClock = .now
@@ -220,9 +187,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .shionTestAnchor("shion.sidebar.newDiscussion") {
-                        startNewDiscussion()
-                    }
+                    .shionDebugFrameProbe("shion.sidebar.newDiscussion")
                     .accessibilityIdentifier("shion.sidebar.newDiscussion")
                 }
 
@@ -404,9 +369,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
         }
         .buttonStyle(.plain)
-        .shionTestAnchor("shion.sidebar.pairingStatus") {
-            showPairingSheet = true
-        }
+        .shionDebugFrameProbe("shion.sidebar.pairingStatus")
         .accessibilityLabel(tr("sidebar.pairing_hint"))
         .accessibilityIdentifier("shion.sidebar.pairingStatus")
     }
@@ -479,7 +442,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 16)
-                .shionTestAnchor("shion.desk.emptyWelcome")
+                .shionDebugFrameProbe("shion.desk.emptyWelcome")
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("shion.desk.emptyWelcome")
 
@@ -714,16 +677,6 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
     }
 
     internal func startNewDiscussion() {
-        if case .unpaired = shion.link {
-            let freshScratch = Self.makeDetachedScratchTalk()
-            unpairedScratchTalk = freshScratch
-            fallbackTalk = freshScratch
-            if !hasEverPaired {
-                prePairingDraft = Draft()
-            }
-            composerFocusCounter &+= 1
-            return
-        }
         let talk = shion.newTalk(in: .main)
         shion.show(talk, in: .main)
         fallbackTalk = talk
@@ -731,49 +684,6 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
     }
 
     internal func reconcileMainTalk() {
-        let currentlyUnpaired: Bool = {
-            if case .unpaired = shion.link { return true }
-            return false
-        }()
-        let involuntaryUnpair: Bool = {
-            if case .unpaired(let problem) = shion.link { return problem != nil }
-            return false
-        }()
-
-        if currentlyUnpaired {
-            if !wasUnpaired {
-                hasEverPaired = true
-                prePairingDraft = Draft()
-                let freshScratch = Self.makeDetachedScratchTalk()
-                unpairedScratchTalk = freshScratch
-                fallbackTalk = freshScratch
-            } else if involuntaryUnpair {
-                hasEverPaired = true
-                prePairingDraft = Draft()
-                if unpairedScratchTalk.draft != Draft() {
-                    unpairedScratchTalk = Self.makeDetachedScratchTalk()
-                }
-                fallbackTalk = unpairedScratchTalk
-            } else {
-                if shion.serverAddress != nil {
-                    hasEverPaired = true
-                    prePairingDraft = Draft()
-                } else if !hasEverPaired {
-                    prePairingDraft = unpairedScratchTalk.draft
-                }
-                fallbackTalk = unpairedScratchTalk
-            }
-            wasUnpaired = true
-            return
-        }
-
-        let carry: Draft
-        if !hasEverPaired && wasUnpaired {
-            carry = !unpairedScratchTalk.draft.isEmpty ? unpairedScratchTalk.draft : prePairingDraft
-        } else {
-            carry = Draft()
-        }
-
         let active: Talk
         if let shown = shion.shown(in: .main) {
             active = shown
@@ -783,26 +693,12 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             active = fresh
         }
 
-        if !carry.isEmpty,
-           active.lines.isEmpty,
-           active.draft.isEmpty,
-           !shion.talks.contains(where: { $0.id == active.id }) {
-            var merged = active.draft
-            merged.text = carry.text
-            merged.withoutMemory = carry.withoutMemory
-            active.draft = merged
+        if fallbackTalk !== active {
+            fallbackTalk = active
         }
-
-        hasEverPaired = true
-        prePairingDraft = Draft()
-        if unpairedScratchTalk.draft != Draft() {
-            unpairedScratchTalk = Self.makeDetachedScratchTalk()
-        }
-        fallbackTalk = active
         if shion.talks.first(where: { $0.id == active.id })?.folded == true {
             showFoldedQuickAsks = true
         }
-        wasUnpaired = false
     }
 
     private func linkIndicatorColor(for link: LinkState, palette p: RebornPalette) -> Color {
@@ -1030,8 +926,11 @@ public struct PairingSettingsView<ExtraSection: View>: View {
             .toolbar {
                 if let onDismiss {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(tr("pairing.done_button")) {
+                        Button {
                             onDismiss()
+                        } label: {
+                            Text(tr("pairing.done_button"))
+                                .shionDebugFrameProbe("shion.pairing.done")
                         }
                         .accessibilityIdentifier("shion.pairing.done")
                     }
@@ -1058,7 +957,6 @@ public struct PairingSettingsView<ExtraSection: View>: View {
             }
         }
         .tint(p.accent)
-        .shionTestAnchor("shion.pairing.done", action: onDismiss)
         .environment(\.shionLanguage, lang)
         .environment(\.locale, lang.locale)
     }

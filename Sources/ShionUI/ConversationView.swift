@@ -18,6 +18,9 @@ public struct ConversationLineRow: View {
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var expandedSearchGroupIDs: Set<String> = []
 
     public init(
         shion: Shion,
@@ -311,16 +314,23 @@ public struct ConversationLineRow: View {
             if answered.blocks.isEmpty && answered.phase == .running {
                 runningProsePlaceholder(palette: p, language: lang)
             } else {
-                ForEach(answered.blocks) { block in
-                    switch block.kind {
-                    case .text(let text):
-                        if !text.isEmpty {
-                            EditorialMarkdownView(text, compact: compact)
-                        } else if answered.phase == .running {
-                            runningProsePlaceholder(palette: p, language: lang)
+                ForEach(groupAnswerBlocks(answered.blocks)) { item in
+                    switch item {
+                    case .single(let block):
+                        switch block.kind {
+                        case .text(let text):
+                            if !text.isEmpty {
+                                EditorialMarkdownView(text, compact: compact)
+                            } else if answered.phase == .running {
+                                runningProsePlaceholder(palette: p, language: lang)
+                            }
+                        case .search(let search):
+                            searchBlockRow(id: block.id, search: search, palette: p, language: lang)
+                        case .unknown(let type, let fallback):
+                            InertExtensionBlockView(type: type, fallback: fallback, compact: compact)
                         }
-                    case .unknown(let type, let fallback):
-                        InertExtensionBlockView(type: type, fallback: fallback, compact: compact)
+                    case .foldedDoneSearches(let groupID, let searches):
+                        foldedSearchesView(groupID: groupID, searches: searches, palette: p, language: lang)
                     }
                 }
             }
@@ -340,6 +350,209 @@ public struct ConversationLineRow: View {
             if talk.retryTarget == answered.id {
                 inPlaceRetryButton(lineID: answered.id, titleKey: "talk.action.retry_answer", palette: p)
             }
+        }
+    }
+
+    private enum GroupedAnswerBlockItem: Identifiable {
+        case single(Block)
+        case foldedDoneSearches(groupID: String, items: [(id: String, search: Search)])
+
+        var id: String {
+            switch self {
+            case .single(let block):
+                return block.id
+            case .foldedDoneSearches(let groupID, _):
+                return groupID
+            }
+        }
+    }
+
+    /// Keeps 1–2 consecutive completed searches and any active/failed/stopped search directly legible inline,
+    /// while folding runs of 3+ consecutive `.done` searches into an expandable summary pill.
+    private func groupAnswerBlocks(_ blocks: [Block]) -> [GroupedAnswerBlockItem] {
+        var result: [GroupedAnswerBlockItem] = []
+        var index = 0
+        while index < blocks.count {
+            if case .search(let firstSearch) = blocks[index].kind, firstSearch.state == .done {
+                var run: [(id: String, search: Search)] = [(blocks[index].id, firstSearch)]
+                var cursor = index + 1
+                while cursor < blocks.count,
+                      case .search(let nextSearch) = blocks[cursor].kind,
+                      nextSearch.state == .done {
+                    run.append((blocks[cursor].id, nextSearch))
+                    cursor += 1
+                }
+                if run.count >= 3 {
+                    result.append(.foldedDoneSearches(groupID: "search-group-\(run[0].id)", items: run))
+                } else {
+                    for offset in index..<cursor {
+                        result.append(.single(blocks[offset]))
+                    }
+                }
+                index = cursor
+            } else {
+                result.append(.single(blocks[index]))
+                index += 1
+            }
+        }
+        return result
+    }
+
+    @ViewBuilder
+    private func foldedSearchesView(
+        groupID: String,
+        searches: [(id: String, search: Search)],
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        let isExpanded = expandedSearchGroupIDs.contains(groupID)
+        let firstQuery = searches.first?.search.query.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let summaryText = firstQuery.isEmpty
+            ? "\(tr("talk.search.done_empty")) (\(searches.count))"
+            : ShionL10n.format("talk.search.folded_summary", searches.count, firstQuery, language: lang)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                if isExpanded {
+                    expandedSearchGroupIDs.remove(groupID)
+                } else {
+                    expandedSearchGroupIDs.insert(groupID)
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: compact ? 11 : 11.5, weight: .medium))
+                        .foregroundStyle(p.inkMuted)
+                        .accessibilityHidden(true)
+
+                    Text(verbatim: summaryText)
+                        .font(.system(size: compact ? 12 : 12.5, weight: .regular))
+                        .foregroundStyle(p.inkSecondary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(p.inkMuted)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, compact ? 10 : 12)
+                .padding(.vertical, compact ? 6.5 : 7.5)
+                .background(p.codeBlock, in: shape)
+                .overlay(shape.strokeBorder(p.hairline, lineWidth: borderWidth))
+                .contentShape(shape)
+            }
+            .buttonStyle(.plain)
+            .shionDebugFrameProbe("shion.talk.searchGroup.\(groupID)")
+            .accessibilityIdentifier("shion.talk.searchGroup.\(groupID)")
+
+            if isExpanded {
+                ForEach(searches, id: \.id) { entry in
+                    searchBlockRow(id: entry.id, search: entry.search, palette: p, language: lang)
+                        .padding(.leading, 10)
+                }
+            }
+        }
+    }
+
+    private func searchBlockRow(
+        id: String,
+        search: Search,
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        let trimmedQuery = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let labelText = localizedSearchText(state: search.state, query: trimmedQuery, language: lang)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let strokeColor: Color = switch search.state {
+        case .running: p.accent.opacity(0.32)
+        case .failed: p.accent.opacity(0.28)
+        case .done, .stopped, .unknown: p.hairline
+        }
+        let textColor: Color = switch search.state {
+        case .running: p.inkPrimary
+        case .done, .failed, .unknown: p.inkSecondary
+        case .stopped: p.inkMuted
+        }
+
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            searchLeadingIndicator(for: search.state, palette: p)
+
+            Text(verbatim: labelText)
+                .font(.system(size: compact ? 12 : 12.5, weight: search.state == .running ? .medium : .regular))
+                .lineSpacing(3)
+                .foregroundStyle(textColor)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, compact ? 10 : 12)
+        .padding(.vertical, compact ? 6.5 : 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(p.codeBlock, in: shape)
+        .overlay(shape.strokeBorder(strokeColor, lineWidth: borderWidth))
+        .shionDebugFrameProbe("shion.talk.search.\(id)")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(labelText)
+        .accessibilityIdentifier("shion.talk.search.\(id)")
+    }
+
+    @ViewBuilder
+    private func searchLeadingIndicator(for state: Search.State, palette p: RebornPalette) -> some View {
+        switch state {
+        case .running:
+            if reduceMotion {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: compact ? 11 : 11.5, weight: .semibold))
+                    .foregroundStyle(p.accent)
+                    .accessibilityHidden(true)
+            } else {
+                ProgressView()
+                    .controlSize(.mini)
+                    .frame(width: 13, height: 13)
+                    .accessibilityHidden(true)
+            }
+        case .done, .unknown:
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: compact ? 11 : 11.5, weight: .medium))
+                .foregroundStyle(p.inkMuted)
+                .accessibilityHidden(true)
+        case .failed:
+            Image(systemName: "exclamationmark.magnifyingglass")
+                .font(.system(size: compact ? 11 : 11.5, weight: .medium))
+                .foregroundStyle(p.accent)
+                .accessibilityHidden(true)
+        case .stopped:
+            Image(systemName: "stop.circle")
+                .font(.system(size: compact ? 11 : 11.5, weight: .medium))
+                .foregroundStyle(p.inkMuted)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func localizedSearchText(state: Search.State, query: String, language lang: ShionLanguage) -> String {
+        switch (state, query.isEmpty) {
+        case (.running, false):
+            return ShionL10n.format("talk.search.running", query, language: lang)
+        case (.running, true):
+            return ShionL10n.string("talk.search.running_empty", language: lang)
+        case (.done, false):
+            return ShionL10n.format("talk.search.done", query, language: lang)
+        case (.done, true):
+            return ShionL10n.string("talk.search.done_empty", language: lang)
+        case (.failed, false):
+            return ShionL10n.format("talk.search.failed", query, language: lang)
+        case (.failed, true):
+            return ShionL10n.string("talk.search.failed_empty", language: lang)
+        case (.stopped, false):
+            return ShionL10n.format("talk.search.stopped", query, language: lang)
+        case (.stopped, true):
+            return ShionL10n.string("talk.search.stopped_empty", language: lang)
+        case (.unknown, false):
+            return ShionL10n.format("talk.search.unknown", query, language: lang)
+        case (.unknown, true):
+            return ShionL10n.string("talk.search.unknown_empty", language: lang)
         }
     }
 
@@ -409,6 +622,9 @@ public struct ConversationView: View {
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var expandedSearchGroupIDs: Set<String> = []
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -785,7 +1001,7 @@ public struct ConversationView: View {
         .padding(.vertical, 56)
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity)
-        .shionTestAnchor("shion.talk.pendingExisting")
+        .shionDebugFrameProbe("shion.talk.pendingExisting")
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("shion.talk.pendingExisting")
     }
@@ -897,9 +1113,7 @@ public struct ConversationView: View {
             .shionFloatingGlassPill()
         }
         .buttonStyle(.plain)
-        .shionTestAnchor("shion.talk.jumpToLatest") {
-            performJumpToLatest()
-        }
+        .shionDebugFrameProbe("shion.talk.jumpToLatest")
         .accessibilityLabel(tr("talk.scroll.jump_to_latest"))
         .accessibilityIdentifier("shion.talk.jumpToLatest")
     }

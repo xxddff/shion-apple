@@ -570,66 +570,50 @@ public struct RebornQuietButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - Lightweight AppKit Geometry & Action Anchor for Zero-TCC In-Process Window Verification
+// MARK: - Debug-Only Geometry Frame Probe for Zero-TCC In-Process Window Verification
 
-#if os(macOS)
+#if DEBUG && os(macOS)
+/// Geometry-only AppKit `NSView` probe compiled strictly in `DEBUG` builds so `NativeWindowTests`
+/// can inspect real laid-out control coordinates without TCC Accessibility permissions.
+/// Carries zero business actions, zero fallback strings, and registers zero `NSAccessibility` identifiers.
 @MainActor
-final class ShionTestAnchorNSView: NSView {
-    var anchorText: String?
-    var anchorAction: (@MainActor () -> Void)?
+final class ShionDebugFrameProbeNSView: NSView {
+    var probeID: String = ""
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         nil
     }
-
-    override func accessibilityPerformPress() -> Bool {
-        guard window != nil,
-              !isHiddenOrHasHiddenAncestor,
-              let anchorAction else {
-            return false
-        }
-        anchorAction()
-        return true
-    }
 }
 
-private struct ShionTestAnchorRepresentable: NSViewRepresentable {
+private struct ShionDebugFrameProbeRepresentable: NSViewRepresentable {
     let id: String
-    let text: String?
-    let action: (@MainActor () -> Void)?
 
-    func makeNSView(context: Context) -> ShionTestAnchorNSView {
-        let view = ShionTestAnchorNSView(frame: .zero)
+    func makeNSView(context: Context) -> ShionDebugFrameProbeNSView {
+        let view = ShionDebugFrameProbeNSView(frame: .zero)
         configure(view)
         return view
     }
 
-    func updateNSView(_ nsView: ShionTestAnchorNSView, context: Context) {
+    func updateNSView(_ nsView: ShionDebugFrameProbeNSView, context: Context) {
         configure(nsView)
     }
 
-    private func configure(_ view: ShionTestAnchorNSView) {
-        let itemID = NSUserInterfaceItemIdentifier(id)
+    private func configure(_ view: ShionDebugFrameProbeNSView) {
+        view.probeID = id
+        let itemID = NSUserInterfaceItemIdentifier("debug.probe.\(id)")
         if view.identifier != itemID {
             view.identifier = itemID
         }
-        view.setAccessibilityIdentifier(id)
-        view.anchorText = text
-        view.anchorAction = action
     }
 }
 #endif
 
 extension View {
     @ViewBuilder
-    func shionTestAnchor(
-        _ id: String,
-        text: String? = nil,
-        action: (@MainActor () -> Void)? = nil
-    ) -> some View {
-        #if os(macOS)
+    func shionDebugFrameProbe(_ id: String) -> some View {
+        #if DEBUG && os(macOS)
         self.background(
-            ShionTestAnchorRepresentable(id: id, text: text, action: action)
+            ShionDebugFrameProbeRepresentable(id: id)
                 .allowsHitTesting(false)
         )
         #else

@@ -64,8 +64,10 @@ public struct ComposerView: View {
 
     private var inlineSendProblem: Problem? {
         guard !talk.removed, let problem = talk.sendProblem else { return nil }
+        let quietWhenEmpty = problem.code == LocalProblem.modelMissing.rawValue
+            || problem.code == LocalProblem.notPaired.rawValue
         if !talk.draft.isEmpty
-            || problem.code != LocalProblem.modelMissing.rawValue
+            || !quietWhenEmpty
             || showSendProblemHint {
             return problem
         }

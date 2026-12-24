@@ -47,9 +47,30 @@ final class NativeWindowTests: XCTestCase {
 
     private struct AXSummary {
         var framesByIdentifier: [String: NSRect] = [:]
+        var debugProbeScreenFrames: [String: NSRect] = [:]
+        var debugProbeWindowFrames: [String: NSRect] = [:]
         var allTexts: [String] = []
         var buttonDescriptions: [String] = []
+
+        func screenFrame(for id: String) -> NSRect? {
+            debugProbeScreenFrames[id]
+                ?? framesByIdentifier[id]
+                ?? framesByIdentifier.first(where: { $0.key.hasSuffix(id) })?.value
+        }
+
+        func windowFrame(for id: String, in window: NSWindow) -> NSRect? {
+            if let rect = debugProbeWindowFrames[id] {
+                return rect
+            }
+            if let screenRect = framesByIdentifier[id]
+                ?? framesByIdentifier.first(where: { $0.key.hasSuffix(id) })?.value {
+                return window.convertFromScreen(screenRect)
+            }
+            return nil
+        }
     }
+
+    private static var syntheticMouseEventCounter: Int = 100
 
     /// Walks both the AppKit `NSView` hierarchy and in-process `NSAccessibility` children
     /// (zero TCC required because all calls stay inside our own `NSWindow` process).
@@ -58,8 +79,18 @@ final class NativeWindowTests: XCTestCase {
         var visited = Set<ObjectIdentifier>()
 
         func recordView(_ view: NSView) {
-            let screenRect = window.convertToScreen(view.convert(view.bounds, to: nil))
-            if let rawID = view.identifier?.rawValue, !rawID.isEmpty, !screenRect.isEmpty {
+            let winRect = view.convert(view.bounds, to: nil)
+            let screenRect = window.convertToScreen(winRect)
+            if let probe = view as? ShionDebugFrameProbeNSView,
+               !probe.probeID.isEmpty,
+               !view.isHiddenOrHasHiddenAncestor,
+               !screenRect.isEmpty {
+                summary.debugProbeScreenFrames[probe.probeID] = screenRect
+                summary.debugProbeWindowFrames[probe.probeID] = winRect
+            } else if let rawID = view.identifier?.rawValue,
+                      !rawID.isEmpty,
+                      !rawID.hasPrefix("debug.probe."),
+                      !screenRect.isEmpty {
                 summary.framesByIdentifier[rawID] = screenRect
             }
             let axIDOpt: String? = view.accessibilityIdentifier()
@@ -70,11 +101,6 @@ final class NativeWindowTests: XCTestCase {
             if let textField = view as? NSTextField {
                 let s = textField.stringValue
                 if !s.isEmpty { summary.allTexts.append(s) }
-            }
-            if let anchor = view as? ShionTestAnchorNSView,
-               let anchorText = anchor.anchorText,
-               !anchorText.isEmpty {
-                summary.allTexts.append(anchorText)
             }
             if let button = view as? NSButton {
                 let bIdentOpt: String? = button.accessibilityIdentifier()
@@ -255,24 +281,47 @@ final class NativeWindowTests: XCTestCase {
         return false
     }
 
-    /// Locates a button or accessibility element matching `targetID` in `window` (views, toolbar items, or in-process AX tree)
-    /// and invokes `NSButton.performClick(nil)` or `NSAccessibilityProtocol.accessibilityPerformPress()`.
-    private func pressControl(identifiedBy targetID: String, in window: NSWindow) -> Bool {
+    /// Clicks a real UI control in `window` via genuine AppKit `NSButton`, `NSToolbarItem`, in-process `NSAccessibility`,
+    /// or real in-window coordinate hit-testing (`NSEvent.mouseEvent` `.leftMouseDown` + `.leftMouseUp`).
+    /// Contains zero closure backdoors: if the underlying real control is deleted, this method returns `false` or hits inert background.
+    private func clickRealControl(
+        identifiedBy targetID: String,
+        localizedTitle: String? = nil,
+        in window: NSWindow
+    ) async throws -> Bool {
         let searchRoot = window.contentView?.superview ?? window.contentView
 
+        func ensureWindowKey() async throws {
+            if !window.isKeyWindow {
+                window.makeKey()
+                try await WindowPicture.settle(0.08)
+            }
+        }
+
         if let searchRoot {
-            for button in allButtons(in: searchRoot) where button.isEnabled {
+            for button in allButtons(in: searchRoot) where button.isEnabled && !button.isHiddenOrHasHiddenAncestor {
+                let titleMatch = if let localizedTitle, !localizedTitle.isEmpty {
+                    button.title == localizedTitle
+                        || button.attributedTitle.string == localizedTitle
+                        || button.accessibilityLabel() == localizedTitle
+                } else {
+                    false
+                }
                 if matchesAccessibilityIdentifier(button.identifier?.rawValue, targetID: targetID)
-                    || matchesAccessibilityIdentifier(button.accessibilityIdentifier(), targetID: targetID) {
+                    || matchesAccessibilityIdentifier(button.accessibilityIdentifier(), targetID: targetID)
+                    || titleMatch {
+                    try await ensureWindowKey()
                     button.performClick(nil)
+                    try await WindowPicture.settle(0.15)
                     return true
                 }
             }
 
             func findIdentifiedWrapperButton(in view: NSView) -> NSButton? {
-                if matchesAccessibilityIdentifier(view.identifier?.rawValue, targetID: targetID)
-                    || matchesAccessibilityIdentifier(view.accessibilityIdentifier(), targetID: targetID),
-                   let inner = allButtons(in: view).first(where: \.isEnabled) {
+                if !(view is ShionDebugFrameProbeNSView),
+                   (matchesAccessibilityIdentifier(view.identifier?.rawValue, targetID: targetID)
+                    || matchesAccessibilityIdentifier(view.accessibilityIdentifier(), targetID: targetID)),
+                   let inner = allButtons(in: view).first(where: { $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor }) {
                     return inner
                 }
                 for sub in view.subviews {
@@ -284,42 +333,39 @@ final class NativeWindowTests: XCTestCase {
             }
 
             if let wrappedButton = findIdentifiedWrapperButton(in: searchRoot) {
+                try await ensureWindowKey()
                 wrappedButton.performClick(nil)
-                return true
-            }
-
-            func findTestAnchor(in view: NSView) -> ShionTestAnchorNSView? {
-                if let anchor = view as? ShionTestAnchorNSView,
-                   matchesAccessibilityIdentifier(anchor.identifier?.rawValue, targetID: targetID)
-                    || matchesAccessibilityIdentifier(anchor.accessibilityIdentifier(), targetID: targetID),
-                   anchor.anchorAction != nil {
-                    return anchor
-                }
-                for sub in view.subviews {
-                    if let hit = findTestAnchor(in: sub) {
-                        return hit
-                    }
-                }
-                return nil
-            }
-
-            if let anchor = findTestAnchor(in: searchRoot), anchor.accessibilityPerformPress() {
+                try await WindowPicture.settle(0.15)
                 return true
             }
         }
 
         for item in window.toolbar?.items ?? [] {
-            if matchesAccessibilityIdentifier(item.itemIdentifier.rawValue, targetID: targetID) {
+            let labelMatch = if let localizedTitle, !localizedTitle.isEmpty {
+                item.label == localizedTitle || item.paletteLabel == localizedTitle
+            } else {
+                false
+            }
+            if matchesAccessibilityIdentifier(item.itemIdentifier.rawValue, targetID: targetID) || labelMatch {
                 if let button = item.view as? NSButton, button.isEnabled {
+                    try await ensureWindowKey()
                     button.performClick(nil)
+                    try await WindowPicture.settle(0.15)
                     return true
                 }
-                if let view = item.view, let button = allButtons(in: view).first(where: \.isEnabled) {
+                if let view = item.view,
+                   let button = allButtons(in: view).first(where: { $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor }) {
+                    try await ensureWindowKey()
                     button.performClick(nil)
+                    try await WindowPicture.settle(0.15)
                     return true
                 }
-                if let action = item.action, NSApp.sendAction(action, to: item.target, from: item) {
-                    return true
+                if let action = item.action {
+                    try await ensureWindowKey()
+                    if NSApp.sendAction(action, to: item.target, from: item) {
+                        try await WindowPicture.settle(0.15)
+                        return true
+                    }
                 }
             }
         }
@@ -377,12 +423,88 @@ final class NativeWindowTests: XCTestCase {
             return false
         }
 
-        if searchAX(window) {
+        if searchAX(window) || (searchRoot.map(searchAX) == true) {
+            try await WindowPicture.settle(0.15)
             return true
         }
-        if let searchRoot, searchAX(searchRoot) {
+
+        // Finally, locate a DEBUG geometry probe attached directly to the real SwiftUI button label and
+        // dispatch a real hit-tested mouse click through NSApplication -> NSWindow -> NSHostingView.
+        func findDebugProbe(in view: NSView) -> ShionDebugFrameProbeNSView? {
+            if let probe = view as? ShionDebugFrameProbeNSView,
+               probe.probeID == targetID,
+               probe.window === window,
+               !probe.isHiddenOrHasHiddenAncestor,
+               probe.bounds.width > 2,
+               probe.bounds.height > 2 {
+                return probe
+            }
+            for sub in view.subviews {
+                if let hit = findDebugProbe(in: sub) {
+                    return hit
+                }
+            }
+            return nil
+        }
+
+        if let searchRoot, let probe = findDebugProbe(in: searchRoot) {
+            try await ensureWindowKey()
+
+            // If the SwiftUI view was wrapped inside a native AppKit NSButton (e.g. NSToolbarButton), click that NSButton.
+            var ancestor = probe.superview
+            while let current = ancestor {
+                if let enclosingButton = current as? NSButton,
+                   enclosingButton.isEnabled,
+                   !enclosingButton.isHiddenOrHasHiddenAncestor {
+                    enclosingButton.performClick(nil)
+                    try await WindowPicture.settle(0.15)
+                    return true
+                }
+                ancestor = current.superview
+            }
+
+            let windowPoint = probe.convert(NSPoint(x: probe.bounds.midX, y: probe.bounds.midY), to: nil)
+            let hitCheckPoint = searchRoot.superview == nil
+                ? windowPoint
+                : searchRoot.convert(windowPoint, from: nil)
+            guard searchRoot.hitTest(hitCheckPoint) != nil else {
+                return false
+            }
+
+            Self.syntheticMouseEventCounter &+= 1
+            let eventNum = Self.syntheticMouseEventCounter
+            let now = ProcessInfo.processInfo.systemUptime
+            guard let down = NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: windowPoint,
+                modifierFlags: [],
+                timestamp: now,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: eventNum,
+                clickCount: 1,
+                pressure: 1.0
+            ),
+            let up = NSEvent.mouseEvent(
+                with: .leftMouseUp,
+                location: windowPoint,
+                modifierFlags: [],
+                timestamp: now + 0.025,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: eventNum,
+                clickCount: 1,
+                pressure: 0.0
+            ) else {
+                return false
+            }
+
+            NSApp.postEvent(down, atStart: false)
+            NSApp.postEvent(up, atStart: false)
+            try await WindowPicture.settle(0.25)
             return true
         }
+
         return false
     }
 
@@ -390,17 +512,49 @@ final class NativeWindowTests: XCTestCase {
         if let controller = splitView.delegate as? NSSplitViewController {
             return controller
         }
-        var candidates: [NSResponder?] = [splitView] + splitView.subviews.map { $0 as NSResponder? }
-        while !candidates.isEmpty {
-            var current = candidates.removeFirst()
-            while let responder = current {
-                if let controller = responder as? NSSplitViewController {
-                    return controller
+
+        var viewQueue: [NSView] = [splitView]
+        if let sup = splitView.superview {
+            viewQueue.append(sup)
+        }
+        var index = 0
+        while index < viewQueue.count {
+            let view = viewQueue[index]
+            index += 1
+            for sub in view.subviews {
+                viewQueue.append(sub)
+            }
+            var responder: NSResponder? = view
+            while let current = responder {
+                if let splitController = current as? NSSplitViewController {
+                    return splitController
                 }
-                current = responder.nextResponder
+                if let vc = current as? NSViewController {
+                    var parentVC = vc.parent
+                    while let p = parentVC {
+                        if let splitController = p as? NSSplitViewController {
+                            return splitController
+                        }
+                        parentVC = p.parent
+                    }
+                }
+                responder = current.nextResponder
             }
         }
         return nil
+    }
+
+    private func isSidebarCollapsed(splitView: NSSplitView, sidebarColumn: NSView) -> Bool {
+        if splitView.isSubviewCollapsed(sidebarColumn) || sidebarColumn.isHiddenOrHasHiddenAncestor {
+            return true
+        }
+        if let controller = findSplitViewController(for: splitView),
+           let firstItem = controller.splitViewItems.first,
+           firstItem.isCollapsed {
+            return true
+        }
+        let visibleInSplit = splitView.bounds.intersection(sidebarColumn.frame)
+        return visibleInSplit.isNull || visibleInSplit.width <= 2.0
     }
 
     /// Triggers the window toolbar / split-view sidebar toggle control (`toggleSidebar:`).
@@ -408,24 +562,34 @@ final class NativeWindowTests: XCTestCase {
         let toggleSel = #selector(NSSplitViewController.toggleSidebar(_:))
         let searchRoot = window.contentView?.superview ?? window.contentView
 
-        if window.firstResponder == nil || window.firstResponder === window {
-            if let searchRoot, let editor = firstEditor(in: searchRoot) {
+        // Ensure firstResponder lies inside splitView so nil-targeted toggleSidebar: reaches NSSplitViewController
+        // even right after a modal sheet closes (which leaves firstResponder in the titlebar/window frame).
+        let currentResponderView = window.firstResponder as? NSView
+        if currentResponderView == nil
+            || !(currentResponderView === splitView || currentResponderView?.isDescendant(of: splitView) == true) {
+            if let editor = firstEditor(in: splitView) {
                 window.makeFirstResponder(editor)
+            } else if let detailSubview = splitView.subviews.last {
+                window.makeFirstResponder(detailSubview)
             } else {
                 window.makeFirstResponder(splitView)
             }
         }
 
         if let searchRoot {
-            for button in allButtons(in: searchRoot) where button.isEnabled {
+            for button in allButtons(in: searchRoot) where button.isEnabled && !button.isHiddenOrHasHiddenAncestor {
                 let rawID = button.identifier?.rawValue ?? ""
                 let axIDOpt: String? = button.accessibilityIdentifier()
                 let axID = axIDOpt ?? ""
                 if button.action == toggleSel
                     || rawID.localizedCaseInsensitiveContains("toggleSidebar")
                     || axID.localizedCaseInsensitiveContains("toggleSidebar") {
-                    button.performClick(nil)
-                    return true
+                    let effectiveAction = button.action ?? toggleSel
+                    if button.target != nil
+                        || NSApp.target(forAction: effectiveAction, to: nil, from: button) != nil {
+                        button.performClick(nil)
+                        return true
+                    }
                 }
             }
         }
@@ -435,11 +599,15 @@ final class NativeWindowTests: XCTestCase {
             if item.action == toggleSel
                 || itemID.localizedCaseInsensitiveContains("toggleSidebar")
                 || itemID.localizedCaseInsensitiveContains("sidebar") {
-                if let button = item.view as? NSButton, button.isEnabled {
+                if let button = item.view as? NSButton,
+                   button.isEnabled,
+                   (button.target != nil || NSApp.target(forAction: button.action ?? toggleSel, to: nil, from: button) != nil) {
                     button.performClick(nil)
                     return true
                 }
-                if let view = item.view, let button = allButtons(in: view).first(where: \.isEnabled) {
+                if let view = item.view,
+                   let button = allButtons(in: view).first(where: \.isEnabled),
+                   (button.target != nil || NSApp.target(forAction: button.action ?? toggleSel, to: nil, from: button) != nil) {
                     button.performClick(nil)
                     return true
                 }
@@ -449,7 +617,7 @@ final class NativeWindowTests: XCTestCase {
             }
         }
 
-        if pressControl(identifiedBy: "toggleSidebar", in: window) {
+        if NSApp.sendAction(toggleSel, to: nil, from: window) {
             return true
         }
 
@@ -458,7 +626,7 @@ final class NativeWindowTests: XCTestCase {
             return true
         }
 
-        return NSApp.sendAction(toggleSel, to: nil, from: window)
+        return false
     }
 
     // MARK: - 1. Cold-Start Sidebar & Split-View Height Acceptance Test (Issue #2 Regression Guard)
@@ -526,9 +694,8 @@ final class NativeWindowTests: XCTestCase {
 
             for requiredID in ["shion.sidebar.newDiscussion", "shion.sidebar.pairingStatus"] {
                 let buttonFrame = try XCTUnwrap(
-                    ax.framesByIdentifier[requiredID]
-                        ?? ax.framesByIdentifier.first(where: { $0.key.hasSuffix(requiredID) })?.value,
-                    "\(scenario.label): Sidebar control '\(requiredID)' missing from window accessibility hierarchy (found keys: \(ax.framesByIdentifier.keys.sorted()))"
+                    ax.screenFrame(for: requiredID),
+                    "\(scenario.label): Sidebar control '\(requiredID)' missing from window hierarchy"
                 )
                 XCTAssertGreaterThan(buttonFrame.width, 20, "\(scenario.label): '\(requiredID)' has zero/tiny width")
                 XCTAssertGreaterThan(buttonFrame.height, 12, "\(scenario.label): '\(requiredID)' has zero/tiny height")
@@ -547,9 +714,13 @@ final class NativeWindowTests: XCTestCase {
         ShionLocaleManager.shared.selectedLanguage = .zhHans
         defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
 
-        // Part A: Unpaired desk CJK IME marked composition -> commit into detached scratch Talk while shion.shown(in: .main) stays nil
-        let unpaired = try Shion.replay()
-        defer { unpaired.stop() }
+        // Part A: Unpaired desk CJK IME marked composition -> commit into Core's unpaired Shelf talk (surviving ⌘N and quit/reopen)
+        let unpairedFolder = FileManager.default.temporaryDirectory
+            .appending(path: "shion-ui-unpaired-ime-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: unpairedFolder) }
+
+        let unpaired = M2SampleFixtures.makeMultiServerShion(servers: [:], shelfFolder: unpairedFolder)
+        unpaired.start()
         let unpairedView = ShionRootWorkspaceView(shion: unpaired, deskStyle: .flatEditorialPaper)
             .environment(\.shionLanguage, .zhHans)
             .environment(\.shionLanguageOverride, .zhHans)
@@ -573,7 +744,8 @@ final class NativeWindowTests: XCTestCase {
         XCTAssertGreaterThan(scroll.frame.width, 300)
         XCTAssertLessThanOrEqual(scroll.frame.height, MacMessageInput.maximumHeight + 12)
         XCTAssertTrue(editor.showsHint, "Empty composer must display placeholder hint before typing")
-        XCTAssertNil(unpaired.shown(in: .main), "Unpaired workspace must keep shion.shown(in: .main) nil")
+        let initialUnpairedTalk = try XCTUnwrap(unpaired.shown(in: .main))
+        XCTAssertEqual(initialUnpairedTalk.sendProblem, Problem(.notPaired))
 
         window.makeFirstResponder(editor)
         editor.setMarkedText(
@@ -584,7 +756,6 @@ final class NativeWindowTests: XCTestCase {
         try await WindowPicture.settle(0.15)
         XCTAssertTrue(editor.hasMarkedText(), "Expected active CJK marked text composition")
         XCTAssertFalse(editor.showsHint, "Placeholder hint must hide while IME marked text is active")
-        XCTAssertNil(unpaired.shown(in: .main), "Marked IME text while unpaired must not register a main talk")
 
         let committedDraft = "帮我整理这封回信的开篇语气"
         editor.insertText(committedDraft, replacementRange: editor.markedRange())
@@ -594,7 +765,25 @@ final class NativeWindowTests: XCTestCase {
         XCTAssertFalse(editor.hasMarkedText())
         XCTAssertFalse(editor.showsHint)
         XCTAssertEqual(editor.string, committedDraft)
-        XCTAssertNil(unpaired.shown(in: .main))
+        XCTAssertEqual(unpaired.shown(in: .main)?.draft.text, committedDraft)
+
+        // Pressing ⌘N (newTalk(in: .main)) while unpaired keeps the unsent unpaired draft intact
+        let afterCmdN = unpaired.newTalk(in: .main)
+        unpaired.show(afterCmdN, in: .main)
+        try await WindowPicture.settle(0.15)
+        XCTAssertEqual(afterCmdN.draft.text, committedDraft, "Unpaired draft must survive ⌘N newTalk(in: .main)")
+        XCTAssertEqual(editor.string, committedDraft)
+
+        // Quitting (stop()) and reopening on the same Shelf folder while unpaired restores the draft from disk
+        unpaired.stop()
+        let reopenedUnpaired = M2SampleFixtures.makeMultiServerShion(servers: [:], shelfFolder: unpairedFolder)
+        defer { reopenedUnpaired.stop() }
+        reopenedUnpaired.start()
+        XCTAssertEqual(
+            reopenedUnpaired.newTalk(in: .main).draft.text,
+            committedDraft,
+            "Unpaired draft must survive app quit and reopen via Core's unpaired/ Shelf"
+        )
 
         // Part B: Online conversation draft survival & refused-ask Move-to-Draft recovery
         let onlineWithRefused = try Shion.replay(
@@ -730,14 +919,25 @@ final class NativeWindowTests: XCTestCase {
         let searchRoot = window.contentView?.superview ?? host
         let ax = collectAccessibilitySummary(window: window, rootView: searchRoot)
 
-        XCTAssertNotNil(
-            ax.framesByIdentifier["shion.talk.inertBlock"]
-                ?? ax.framesByIdentifier.first(where: { $0.key.hasSuffix("shion.talk.inertBlock") })?.value,
-            "Expected inert extension block accessibility element 'shion.talk.inertBlock' in conversation window"
+        let inertWinRect = try XCTUnwrap(
+            ax.windowFrame(for: "shion.talk.inertBlock", in: window),
+            "Expected inert extension block frame 'shion.talk.inertBlock' in conversation window"
         )
-        XCTAssertTrue(
-            ax.allTexts.contains(where: { $0.contains(expectedFallback) }),
-            "Expected inert fallback text '\(expectedFallback)' to render inside conversation window"
+        XCTAssertGreaterThan(inertWinRect.width, 160)
+        XCTAssertGreaterThan(inertWinRect.height, 20)
+
+        // Falsifiable WindowServer glyph check: exclude the leading 34pt info.circle icon and assert rendered text ink pixels
+        let captured = try await WindowPicture.capture(window: window)
+        let fallbackInkPixels = try WindowPicture.countContrastingInkPixels(
+            in: captured,
+            window: window,
+            rectInWindow: inertWinRect,
+            insetLeading: 34
+        )
+        XCTAssertGreaterThan(
+            fallbackInkPixels,
+            80,
+            "Inert extension block trailing text region must render real visible fallback glyph pixels (got \(fallbackInkPixels))"
         )
 
         for button in allButtons(in: searchRoot) {
@@ -804,61 +1004,99 @@ final class NativeWindowTests: XCTestCase {
         }
 
         let searchRoot = window.contentView?.superview ?? host
+        let doneButtonTitle = ShionL10n.string("pairing.done_button", language: .zhHans)
         XCTAssertNil(window.attachedSheet, "Pairing Settings sheet must not be attached before clicking pairing status")
 
-        // 1. Actually press shion.sidebar.pairingStatus -> verify window.attachedSheet opens -> press shion.pairing.done -> verify dismissal
-        XCTAssertTrue(
-            pressControl(identifiedBy: "shion.sidebar.pairingStatus", in: window),
-            "Failed to locate and press 'shion.sidebar.pairingStatus' in workspace window"
+        // 0. Negative self-check: when PairingSettingsView omits the real Done ToolbarItem (onDismiss == nil),
+        // clickRealControl("shion.pairing.done") MUST return false (zero backdoor closures).
+        let (headlessSheetWin, _) = try await makeMountedWindow(
+            rootView: PairingSettingsView(shion: shion, onDismiss: nil)
+                .environment(\.shionLanguage, .zhHans)
+                .environment(\.shionLanguageOverride, .zhHans)
+                .environment(\.locale, ShionLanguage.zhHans.locale)
+                .environment(\.colorScheme, .light),
+            size: NSSize(width: 540, height: 520),
+            scheme: .light
         )
-        try await WindowPicture.settle(0.45)
-        if window.attachedSheet == nil {
-            try await waitUntil(timeout: 1.5, description: "Pairing Settings sheet presentation") {
-                window.attachedSheet != nil
-            }
+        let absentDoneClick = try await clickRealControl(
+            identifiedBy: "shion.pairing.done",
+            localizedTitle: doneButtonTitle,
+            in: headlessSheetWin
+        )
+        headlessSheetWin.orderOut(nil)
+        headlessSheetWin.close()
+        window.makeKeyAndOrderFront(nil)
+        try await WindowPicture.settle(0.15)
+        XCTAssertFalse(
+            absentDoneClick,
+            "Negative self-check: clicking 'shion.pairing.done' MUST fail when the real Done ToolbarItem is absent"
+        )
+
+        // 1. Actually click shion.sidebar.pairingStatus -> verify window.attachedSheet opens -> click real Done ToolbarItem -> verify dismissal
+        let clickedPairingStatus = try await clickRealControl(
+            identifiedBy: "shion.sidebar.pairingStatus",
+            in: window
+        )
+        XCTAssertTrue(
+            clickedPairingStatus,
+            "Failed to locate and click 'shion.sidebar.pairingStatus' in workspace window"
+        )
+        try await waitUntil(timeout: 2.0, description: "Pairing Settings sheet presentation") {
+            window.attachedSheet != nil
         }
         let attachedSheet = try XCTUnwrap(
             window.attachedSheet,
-            "Pressing 'shion.sidebar.pairingStatus' must open the Pairing Settings sheet"
+            "Clicking 'shion.sidebar.pairingStatus' must open the Pairing Settings sheet"
         )
+        try await WindowPicture.settle(0.25)
 
-        XCTAssertTrue(
-            pressControl(identifiedBy: "shion.pairing.done", in: attachedSheet),
-            "Failed to locate and press 'shion.pairing.done' inside Pairing Settings sheet"
+        let clickedPairingDone = try await clickRealControl(
+            identifiedBy: "shion.pairing.done",
+            localizedTitle: doneButtonTitle,
+            in: attachedSheet
         )
-        try await WindowPicture.settle(0.4)
-        if window.attachedSheet != nil {
-            try await waitUntil(timeout: 1.5, description: "Pairing Settings sheet dismissal") {
-                window.attachedSheet == nil
-            }
+        XCTAssertTrue(
+            clickedPairingDone,
+            "Failed to locate and click real 'shion.pairing.done' ToolbarItem inside Pairing Settings sheet"
+        )
+        try await waitUntil(timeout: 2.0, description: "Pairing Settings sheet dismissal") {
+            window.attachedSheet == nil
         }
-        XCTAssertNil(window.attachedSheet, "Pressing 'shion.pairing.done' must dismiss the Pairing Settings sheet")
+        XCTAssertNil(window.attachedSheet, "Clicking 'shion.pairing.done' must dismiss the Pairing Settings sheet")
 
         // 2. Collapse and re-expand the real NavigationSplitView sidebar column
+        window.makeKeyAndOrderFront(nil)
+        try await WindowPicture.settle(0.2)
         let splitView = try XCTUnwrap(firstSplitView(in: searchRoot), "Missing NSSplitView in workspace window")
         let sidebarColumn = try XCTUnwrap(splitView.subviews.first, "Missing sidebar column subview in NSSplitView")
-        XCTAssertFalse(splitView.isSubviewCollapsed(sidebarColumn))
+        XCTAssertFalse(isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn))
 
         XCTAssertTrue(
             triggerSidebarToggle(window: window, splitView: splitView),
             "Failed to trigger sidebar collapse toggle"
         )
-        try await waitUntil(timeout: 2.0, description: "NSSplitView sidebar column collapse") {
-            splitView.isSubviewCollapsed(sidebarColumn)
+        try await waitUntil(timeout: 2.5, description: "NSSplitView sidebar column collapse") {
+            self.isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn)
         }
         try await WindowPicture.settle(0.2)
-        XCTAssertTrue(splitView.isSubviewCollapsed(sidebarColumn), "Sidebar column must collapse after toggleSidebar:")
+        XCTAssertTrue(
+            isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn),
+            "Sidebar column must collapse after toggleSidebar:"
+        )
 
         XCTAssertTrue(
             triggerSidebarToggle(window: window, splitView: splitView),
             "Failed to trigger sidebar expand toggle"
         )
-        try await waitUntil(timeout: 2.0, description: "NSSplitView sidebar column expand") {
-            !splitView.isSubviewCollapsed(sidebarColumn)
+        try await waitUntil(timeout: 2.5, description: "NSSplitView sidebar column expand") {
+            !self.isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn)
         }
         try await WindowPicture.settle(0.2)
-        XCTAssertFalse(splitView.isSubviewCollapsed(sidebarColumn), "Sidebar column must expand back after second toggleSidebar:")
-        XCTAssertGreaterThanOrEqual(sidebarColumn.frame.width, 200.0)
+        XCTAssertFalse(
+            isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn),
+            "Sidebar column must expand back after second toggleSidebar:"
+        )
+        XCTAssertGreaterThanOrEqual(splitView.bounds.intersection(sidebarColumn.frame).width, 200.0)
     }
 
     // MARK: - 6. Real-Window Multi-Server Draft Isolation, Device Revocation & First-Pairing Carry-Over
@@ -902,13 +1140,14 @@ final class NativeWindowTests: XCTestCase {
 
         let searchRoot = window.contentView?.superview ?? host
 
-        // 1) Cold never-paired start: type draft into real MacMessageInput.Editor -> pair to Server A -> carries over!
+        // 1) Cold never-paired start: type draft into real MacMessageInput.Editor -> Core stores in unpaired/ -> pair to Server A -> carries over!
         let coldStartDraft = "初次未配对写下的草稿"
-        XCTAssertNil(shion.shown(in: .main))
+        XCTAssertNotNil(shion.shown(in: .main))
+        XCTAssertEqual(shion.shown(in: .main)?.sendProblem, Problem(.notPaired))
         try replaceEditorText(coldStartDraft, in: window, rootView: searchRoot)
         try await WindowPicture.settle(0.2)
         host.layoutSubtreeIfNeeded()
-        XCTAssertNil(shion.shown(in: .main), "Cold unpaired typing must stay on detached scratch Talk")
+        XCTAssertEqual(shion.shown(in: .main)?.draft.text, coldStartDraft)
         XCTAssertEqual(try XCTUnwrap(firstEditor(in: searchRoot)).string, coldStartDraft)
 
         try await shion.pair(
@@ -953,7 +1192,8 @@ final class NativeWindowTests: XCTestCase {
         shion.unpair()
         try await WindowPicture.settle(0.35)
         host.layoutSubtreeIfNeeded()
-        XCTAssertNil(shion.shown(in: .main))
+        XCTAssertEqual(shion.shown(in: .main)?.sendProblem, Problem(.notPaired))
+        XCTAssertEqual(shion.shown(in: .main)?.draft.text, "")
         XCTAssertEqual(try XCTUnwrap(firstEditor(in: searchRoot)).string, "")
 
         try await shion.pair(
@@ -998,13 +1238,14 @@ final class NativeWindowTests: XCTestCase {
         await serverA.revoke()
         try await waitUntil(description: "Server A device revocation transitions shion.link to .unpaired(revoked)") {
             if case .unpaired(let problem) = shion.link {
-                return problem?.code == "revoked" && shion.shown(in: .main) == nil
+                return problem?.code == "revoked"
             }
             return false
         }
         try await WindowPicture.settle(0.35)
         host.layoutSubtreeIfNeeded()
-        XCTAssertNil(shion.shown(in: .main))
+        XCTAssertEqual(shion.shown(in: .main)?.sendProblem, Problem(.notPaired))
+        XCTAssertEqual(shion.shown(in: .main)?.draft.text, "")
         XCTAssertEqual(try XCTUnwrap(firstEditor(in: searchRoot)).string, "")
 
         try await shion.pair(
@@ -1222,8 +1463,12 @@ final class NativeWindowTests: XCTestCase {
         XCTAssertEqual(scrollTalk.head?.unread, true)
 
         // Click "回到最新" (shion.talk.jumpToLatest) to scroll to the tail -> now seen() fires for tScrollDone!
+        let clickedJumpToLatest = try await clickRealControl(
+            identifiedBy: "shion.talk.jumpToLatest",
+            in: window
+        )
         XCTAssertTrue(
-            pressControl(identifiedBy: "shion.talk.jumpToLatest", in: window),
+            clickedJumpToLatest,
             "Expected floating 'shion.talk.jumpToLatest' button while scrolled to top of 30-line conversation"
         )
         try await WindowPicture.settle(0.55)
@@ -1348,13 +1593,11 @@ final class NativeWindowTests: XCTestCase {
         let searchRoot = window.contentView?.superview ?? host
         let offlineAX = collectAccessibilitySummary(window: window, rootView: searchRoot)
         XCTAssertNotNil(
-            offlineAX.framesByIdentifier["shion.talk.pendingExisting"]
-                ?? offlineAX.framesByIdentifier.first(where: { $0.key.hasSuffix("shion.talk.pendingExisting") })?.value,
+            offlineAX.screenFrame(for: "shion.talk.pendingExisting"),
             "Unfetched existing talk (!isNew && lines.isEmpty) must display 'shion.talk.pendingExisting'"
         )
         XCTAssertNil(
-            offlineAX.framesByIdentifier["shion.desk.emptyWelcome"]
-                ?? offlineAX.framesByIdentifier.first(where: { $0.key.hasSuffix("shion.desk.emptyWelcome") })?.value,
+            offlineAX.screenFrame(for: "shion.desk.emptyWelcome"),
             "Unfetched existing talk (!isNew) must NEVER display '今天想一起梳理什么？' empty-desk welcome"
         )
 
@@ -1383,6 +1626,104 @@ final class NativeWindowTests: XCTestCase {
             "Restoring readingPart = 0.3 on a multi-screen answer must keep viewport mid-answer (not jump to bottom and clear unread)"
         )
         XCTAssertEqual(longTalk.reading, "a-long-1")
+    }
+
+    // MARK: - 9. PR #12 SearchBlock Rendering, WindowServer Glyph Verification & 3+ Search Folding
+
+    func testSearchBlocksRenderFixture07AndFoldConsecutiveSearchesInRealWindow() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let fixture07URL = repoRoot.appendingPathComponent("protocol/fixtures/07-search-handoff.jsonl")
+        let rawFixture = try String(contentsOf: fixture07URL, encoding: .utf8)
+        let replayLines = rawFixture
+            .split(separator: "\n")
+            .filter { !$0.contains(#""step":"expect""#) }
+            .joined(separator: "\n")
+
+        let shion = try Shion.replay(replayLines, address: M2SampleFixtures.serverURL)
+        defer { shion.stop() }
+        let talk = try XCTUnwrap(shion.shown(in: .main))
+        XCTAssertEqual(talk.lines.count, 4, "Fixture 07 final state must contain Q1, A1, Q2, A2")
+
+        let (window, host) = try await makeMountedWindow(
+            rootView: ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
+                .environment(\.shionLanguage, .zhHans)
+                .environment(\.shionLanguageOverride, .zhHans)
+                .environment(\.locale, ShionLanguage.zhHans.locale)
+                .environment(\.colorScheme, .light),
+            size: NSSize(width: 1080, height: 735),
+            scheme: .light
+        )
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+
+        let searchRoot = window.contentView?.superview ?? host
+        let ax = collectAccessibilitySummary(window: window, rootView: searchRoot)
+        let shot = try await WindowPicture.capture(window: window)
+
+        for searchID in ["S1", "S2", "S3"] {
+            let probeKey = "shion.talk.search.\(searchID)"
+            let rect = try XCTUnwrap(
+                ax.windowFrame(for: probeKey, in: window),
+                "Expected rendered search row '\(probeKey)' from fixture 07 in conversation window"
+            )
+            let inkPixels = try WindowPicture.countContrastingInkPixels(
+                in: shot,
+                window: window,
+                rectInWindow: rect,
+                insetLeading: 30
+            )
+            XCTAssertGreaterThan(
+                inkPixels,
+                50,
+                "Search block '\(searchID)' must render visible localized query text glyphs (got \(inkPixels) pixels)"
+            )
+        }
+
+        // Also verify 3 consecutive completed (.done) searches fold into one expandable summary pill
+        let threeSearchJSONL = """
+        {"step":"send","frame":{"type":"subscribe","sub":"s3","scope":"session","sessionId":"S-fold"}}
+        {"step":"receive","frame":{"type":"snapshot","sub":"s3","n":0,"value":{"type":"session","summary":{"type":"summary","sessionId":"S-fold","activeBranchId":"B1","origin":"user","modelId":"anthropic/claude-sonnet-4-6","state":"idle","unread":false,"needsAction":false,"updatedAt":"2026-12-24T09:00:00Z","title":"三次连查"},"hasOlder":false,"lines":[{"type":"input","inputId":"QF1","phase":"done","at":"2026-12-24T09:00:00Z","text":"连查三处记录"},{"type":"answer","answerId":"AF1","runId":"RF1","inputIds":["QF1"],"modelId":"anthropic/claude-sonnet-4-6","blocks":[{"type":"search","id":"F1","fallbackText":"第一处","data":{"tool":"demo_search","query":"春季日程表","state":"done"}},{"type":"search","id":"F2","fallbackText":"第二处","data":{"tool":"demo_search","query":"教室借用单","state":"done"}},{"type":"search","id":"F3","fallbackText":"第三处","data":{"tool":"demo_search","query":"评委回执","state":"done"}},{"type":"text","id":"TF1","text":"三处都核对完毕。"}],"phase":"done","at":"2026-12-24T09:00:05Z"}]}}}
+        """
+        let foldedShion = try Shion.replay(threeSearchJSONL, address: M2SampleFixtures.serverURL)
+        defer { foldedShion.stop() }
+
+        let (foldWin, foldHost) = try await makeMountedWindow(
+            rootView: ShionRootWorkspaceView(shion: foldedShion, deskStyle: .flatEditorialPaper)
+                .environment(\.shionLanguage, .zhHans)
+                .environment(\.shionLanguageOverride, .zhHans)
+                .environment(\.locale, ShionLanguage.zhHans.locale)
+                .environment(\.colorScheme, .light),
+            size: NSSize(width: 1080, height: 735),
+            scheme: .light
+        )
+        defer {
+            foldWin.orderOut(nil)
+            foldWin.close()
+        }
+
+        let foldRoot = foldWin.contentView?.superview ?? foldHost
+        let beforeExpandAX = collectAccessibilitySummary(window: foldWin, rootView: foldRoot)
+        let groupKey = "shion.talk.searchGroup.search-group-F1"
+        XCTAssertNotNil(beforeExpandAX.screenFrame(for: groupKey), "3 consecutive done searches must fold into '\(groupKey)'")
+        XCTAssertNil(beforeExpandAX.screenFrame(for: "shion.talk.search.F2"), "Folded search F2 must stay hidden before expansion")
+
+        let expanded = try await clickRealControl(identifiedBy: groupKey, in: foldWin)
+        XCTAssertTrue(expanded, "Clicking folded search group summary pill must succeed")
+        try await waitUntil(timeout: 1.5, description: "Folded search group expands to reveal F1, F2, F3") {
+            let afterAX = self.collectAccessibilitySummary(window: foldWin, rootView: foldRoot)
+            return afterAX.screenFrame(for: "shion.talk.search.F1") != nil
+                && afterAX.screenFrame(for: "shion.talk.search.F2") != nil
+                && afterAX.screenFrame(for: "shion.talk.search.F3") != nil
+        }
     }
 }
 #endif
