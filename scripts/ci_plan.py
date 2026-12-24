@@ -8,6 +8,11 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 FULL = {"protocol", "core", "swift", "mac", "xcode"}
+# A pull request that stays inside these folders skips the installer, which every push to main/reborn still
+# builds, launches and checks. The Swift tests compile the app's own files as well (see Package.swift).
+LIBRARIES = ("protocol/", "Core/", "Prose/", "Sources/")
+# Nothing Core or Prose is made of lives here, so their tests have nothing new to say on the Mac.
+ABOVE_CORE = ("Sources/", "Tests/", "Apps/", "docs/")
 WINDOWS = r"\.(NativeWindowTests|QuickAskPanelTests|ShionUISnapshotRendererTests)/"
 
 _MODIFIERS = {
@@ -33,7 +38,9 @@ def for_path(path):
         return {"protocol"}
     if path.startswith("protocol/"):
         return {"protocol", "core", "swift", "mac"}
-    if path.startswith(("Core/Tests/", "Prose/Tests/")):
+    if path.startswith("Core/Tests/"):
+        return {"core", "swift"}  # some of these tests only exist on the Mac
+    if path.startswith("Prose/Tests/"):
         return {"core"}
     if path.startswith(("Core/", "Prose/")):
         return {"core", "swift", "mac"}
@@ -62,6 +69,16 @@ def changed_files(base):
     except subprocess.CalledProcessError:
         return []
     return [os.fsdecode(p) for p in data.split(b"\0") if p]
+
+
+def last_green(branch):
+    """The commit of the newest push whose checks all passed. While pushes come in quickly, the ones in between
+    are skipped, so the next run has to cover everything since then."""
+    query = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/ci.yml/runs?branch={branch}&event=push&status=success&per_page=1"
+    try:
+        return subprocess.check_output(["gh", "api", query, "--jq", ".workflow_runs[0].head_sha"], text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
 
 
 def _strip_swift_comments_and_strings(source):
@@ -363,6 +380,7 @@ def select(event, ref, inputs, paths=()):
     flags = {k for k, v in inputs.items() if v is True or v == "true"}
     shots = False
     swift_filter = ""
+    packages = "Core Prose ."
     if event == "workflow_dispatch":
         if not ref.startswith("refs/heads/"):
             raise ValueError("Choose a branch for a manual build.")
@@ -384,8 +402,15 @@ def select(event, ref, inputs, paths=()):
         tasks = {"protocol", "core", "swift", "mac"}
         shots = True
     else:
-        tasks = set().union(*(for_path(path) for path in paths)) if paths else FULL
-        shots = event in ("push", "pull_request") and "swift" in tasks
+        tasks = set().union(*(for_path(path) for path in paths)) if paths else set(FULL)
+        relevant = [path for path in paths if for_path(path)]
+        if event == "pull_request" and relevant and all(path.startswith(LIBRARIES) for path in relevant if "mac" in for_path(path)):
+            tasks.discard("mac")
+        if relevant and all(path.startswith(ABOVE_CORE) for path in relevant):
+            packages = "."
+        elif relevant and all(path.startswith("Core/Tests/") for path in relevant):
+            packages = "Core"
+        shots = event in ("push", "pull_request") and "swift" in tasks and packages != "Core"
 
     return {
         "protocol": "protocol" in tasks,
@@ -395,6 +420,7 @@ def select(event, ref, inputs, paths=()):
         "xcode": "xcode" in tasks,
         "screenshots": shots,
         "swift_filter": swift_filter,
+        "swift_packages": packages,
     }
 
 
@@ -405,7 +431,7 @@ def main():
     if event == "pull_request":
         paths = changed_files(data["pull_request"]["base"]["sha"])
     elif event == "push" and not ref.startswith("refs/tags/"):
-        paths = changed_files(data.get("before"))
+        paths = changed_files(last_green(ref.removeprefix("refs/heads/")))
     try:
         plan = select(event, ref, data.get("inputs", {}), paths)
     except ValueError as exc:

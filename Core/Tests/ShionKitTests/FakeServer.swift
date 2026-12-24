@@ -14,6 +14,7 @@ actor FakeServer: Server {
     private var cancelled = Set<String>(), live: FakeConnection?, watching: (sub: String, session: String, n: Int)?, index: (sub: String, n: Int)?
     private(set) var stuck = 0, held = 0                 // 卡在半路的连接、扣着没回的发问
     var dropsAsks = false                               // 发问没送到，那边也不知道
+    var offers = [("m1", true), ("m2", true)]            // 有哪些模型，能不能用
     var windowLimit = Int.max, tooLarge = Set<String>()  // 一份最多几行，超了就关连接；怎么取都超的是哪几段
     var up = true, hangs = false, holds = false, slowReplies = false, deaf = false, losesReplies = false, answersAtOnce = true, version = 1, garbles = 0, refuses: Problem?, pageLimit = 50, revoked = false
 
@@ -22,6 +23,7 @@ actor FakeServer: Server {
     // MARK: Server
 
     func pair(code: String, deviceName: String) async throws(ServerError) -> PairResponse {
+        if hangs { throw .unreachable(Problem(.connectionLost)) }
         guard code == "对的码" else { throw .refused(status: 403, Problem(code: "pairing_code_invalid", params: [:])) }
         return PairResponse(deviceId: "d1", deviceToken: "t1")
     }
@@ -214,8 +216,9 @@ actor FakeServer: Server {
         switch frame {
         case .subscribeIndex(let ask):
             index = (ask.sub, 0)
-            let models = ["m1": ["low", "high"], "m2": ["low"]].sorted { $0.key < $1.key }.map { id, efforts in
-                Model(id: id, name: id, provider: "Demo", account: "授课", billing: "api", supportsImages: false, efforts: efforts, available: true)
+            let models = offers.map { id, available in
+                Model(id: id, name: id, provider: "Demo", account: "授课", billing: "api", supportsImages: false, efforts: id == "m1" ? ["low", "high"] : ["low"], available: available,
+                      problem: available ? nil : Problem(code: "account_unavailable", params: ["account": "授课"]))
             }
             var value = Bootstrap(serverVersion: "0", models: models, sessions: Array(heads.values), pendingActionCount: 2)
             if version != 1, let other = try? Wire.decode(Bootstrap.self, from: Data(String(decoding: Wire.encode(value), as: UTF8.self).replacing(#""protocolVersion":1"#, with: #""protocolVersion":\#(version)"#).utf8)) { value = other }
@@ -264,9 +267,13 @@ final class FakeConnection: Connection {
 
 final class MemoryKeys: Keys, @unchecked Sendable {
     private let lock = NSLock(); private var access: Access?
+    /// 存不进去，像用户在系统的询问里点了拒绝。
+    var broken = false
+    /// 放了它，读就卡在那里，直到测试放行：系统的询问还在屏幕上。
+    var gate: DispatchSemaphore?
     init(_ access: Access?) { self.access = access }
-    func load() throws -> Access? { lock.withLock { access } }
-    func save(_ access: Access?) throws { lock.withLock { self.access = access } }
+    func load() throws -> Access? { gate?.wait(); if broken { throw CocoaError(.fileReadNoPermission) }; return lock.withLock { access } }
+    func save(_ access: Access?) throws { if broken { throw CocoaError(.fileWriteNoPermission) }; lock.withLock { self.access = access } }
 }
 
 extension Date {

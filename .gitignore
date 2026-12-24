@@ -25,3 +25,4 @@ Secrets.xcconfig
 
 # OS clutter
 .DS_Store
+__pycache__/

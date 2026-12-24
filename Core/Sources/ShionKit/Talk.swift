@@ -74,8 +74,8 @@ import ShionProtocol
 
     // MARK: 用户做的事
 
-    /// 这句话会用哪个模型：这次选的，没选就沿用这段讨论的，新讨论沿用上次选的。
-    public var model: String? { draft.model ?? head?.model ?? shion?.choice.model }
+    /// 这句话会用哪个模型：这次选的，没选就沿用这段讨论的，新讨论沿用上次选的，从没选过就用服务端列的第一个。
+    public var model: String? { draft.model ?? head?.model ?? shion?.choice.model ?? shion?.firstModel }
 
     /// 思考强度，空的就是模型的默认。没选过时，新讨论沿用上次选的；选了默认，就不再沿用。
     /// 换了模型、新的那个没有这一档，也是默认。
@@ -93,6 +93,8 @@ import ShionProtocol
     public var sendProblem: Problem? {
         if removed { return Problem(.talkRemoved) }
         if case .unpaired? = shion?.link { return Problem(.notPaired) }
+        // 连着、目录却是空的，是服务端一个也没配，以前选过也没用
+        if shion?.link == .online, shion?.models.isEmpty == true { return Problem(.noModels) }
         guard let model else { return Problem(.modelMissing) }
         // 目录还没取到时先不拦，发到服务端再说
         guard let models = shion?.models, !models.isEmpty else { return nil }

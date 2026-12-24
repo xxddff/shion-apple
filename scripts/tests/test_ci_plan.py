@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import scripts.ci_plan as ci_plan
-from scripts.ci_plan import FULL, ROOT, WINDOWS, changed_files, discover_swift_tests, for_path, select
+from scripts.ci_plan import FULL, ROOT, WINDOWS, changed_files, discover_swift_tests, for_path, last_green, select
 
 
 def manual(**kwargs):
@@ -16,7 +16,7 @@ def manual(**kwargs):
 
 
 class SelectionTests(unittest.TestCase):
-    EXPECTED_KEYS = {"protocol", "core", "swift", "mac", "xcode", "screenshots", "swift_filter"}
+    EXPECTED_KEYS = {"protocol", "core", "swift", "mac", "xcode", "screenshots", "swift_filter", "swift_packages"}
 
     def tasks(self, plan):
         self.assertEqual(set(plan.keys()), self.EXPECTED_KEYS)
@@ -210,12 +210,12 @@ class SelectionTests(unittest.TestCase):
 
         self.assertEqual(pr_files("README.md", "docs/demo.png", ".gitignore", "LICENSE", "scripts/tests/test_ci_plan.py"), set())
         self.assertEqual(pr_files("scripts/codegen_swift.py"), {"protocol"})
-        self.assertEqual(pr_files("protocol/v3/messages.json"), {"protocol", "core", "swift", "mac", "screenshots"})
-        self.assertEqual(pr_files("Core/Tests/ShionProtocolTests/CoreBootstrapTests.swift"), {"core"})
-        self.assertEqual(pr_files("Core/Sources/ShionKit/Shion.swift"), {"core", "swift", "mac", "screenshots"})
-        self.assertEqual(pr_files("Core/Package.swift"), {"core", "swift", "mac", "screenshots"})
+        self.assertEqual(pr_files("protocol/v3/messages.json"), {"protocol", "core", "swift", "screenshots"})
+        self.assertEqual(pr_files("Core/Tests/ShionProtocolTests/CoreBootstrapTests.swift"), {"core", "swift"})
+        self.assertEqual(pr_files("Core/Sources/ShionKit/Shion.swift"), {"core", "swift", "screenshots"})
+        self.assertEqual(pr_files("Core/Package.swift"), {"core", "swift", "screenshots"})
         self.assertEqual(pr_files("Prose/Tests/ProseTests/ProseTests.swift"), {"core"})
-        self.assertEqual(pr_files("Prose/Sources/Prose/Prose.swift", "Prose/Package.resolved"), {"core", "swift", "mac", "screenshots"})
+        self.assertEqual(pr_files("Prose/Sources/Prose/Prose.swift", "Prose/Package.resolved"), {"core", "swift", "screenshots"})
         self.assertEqual(pr_files("Apps/ShionMac/ShionMacApp.swift", "README.md"), {"mac"})
         self.assertEqual(pr_files("scripts/mac_archs.sh"), {"mac"})
         self.assertEqual(pr_files("Apps/Entitlements/ShionMac.entitlements"), {"mac"})
@@ -224,17 +224,69 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(pr_files("scripts/test_swift.sh"), {"swift", "screenshots"})
         self.assertEqual(pr_files("scripts/vdisplay.m"), {"swift", "screenshots"})
         self.assertEqual(pr_files("scripts/stage_mac_display.sh"), {"swift", "screenshots"})
-        self.assertEqual(pr_files("Sources/ShionUI/MacMessageInput.swift"), {"swift", "mac", "screenshots"})
-        self.assertEqual(pr_files("Sources/ShionMacSystem/Keychain.swift"), {"swift", "mac", "screenshots"})
+        self.assertEqual(pr_files("Sources/ShionUI/MacMessageInput.swift"), {"swift", "screenshots"})
+        self.assertEqual(pr_files("Sources/ShionMacSystem/Keychain.swift"), {"swift", "screenshots"})
         self.assertEqual(pr_files("scripts/package_xcode.sh"), {"xcode"})
 
         self.assertEqual(push_files("Sources/ShionUI/WorkspaceView.swift"), {"swift", "mac", "screenshots"})
-        self.assertEqual(push_files("Core/Tests/ShionProtocolTests/WireTests.swift"), {"core"})
+        self.assertEqual(push_files("Core/Tests/ShionProtocolTests/WireTests.swift"), {"core", "swift"})
 
         full_with_shots = FULL | {"screenshots"}
         for fallback in ((), ("Package.swift",), ("Package.resolved",), ("project.yml",), (".github/workflows/ci.yml",), ("docs.config",)):
             with self.subTest(fallback=fallback):
                 self.assertEqual(pr_files(*fallback), full_with_shots)
+
+    def test_installer_and_core_tests_run_where_they_can_say_something_new(self):
+        def plan(event, *names):
+            ref = "refs/heads/reborn" if event == "push" else "refs/pull/1/merge"
+            chosen = select(event, ref, {}, names)
+            return chosen["mac"], chosen["swift_packages"]
+
+        everything = "Core Prose ."
+        # The app itself changed: a pull request builds and launches the installer, whatever else it touches.
+        self.assertEqual(plan("pull_request", "Core/Sources/ShionKit/Shion.swift", "Apps/ShionMac/ShionMacApp.swift"), (True, everything))
+        self.assertEqual(plan("pull_request", "Sources/ShionUI/ComposerView.swift", "Apps/ShionMac/ShionMacApp.swift", "README.md"), (True, "."))
+        self.assertEqual(plan("pull_request", "Sources/ShionUI/ComposerView.swift", "project.yml"), (True, everything))
+        # Only libraries: the installer waits for the push.
+        self.assertEqual(plan("pull_request", "Core/Sources/ShionKit/Shion.swift", "Tests/ShionUITests/NativeWindowTests.swift", "README.md"), (False, everything))
+        self.assertEqual(plan("push", "Core/Sources/ShionKit/Shion.swift"), (True, everything))
+        self.assertEqual(plan("push", "Sources/ShionUI/ComposerView.swift", "docs/demo.png"), (True, "."))
+        # Some Core tests only exist on the Mac: run them there, without the window tests.
+        self.assertEqual(plan("pull_request", "Core/Tests/ShionKitTests/PictureTests.swift", "README.md"), (False, "Core"))
+        self.assertEqual(plan("pull_request", "Core/Tests/ShionKitTests/PictureTests.swift", "Tests/ShionUITests/NativeWindowTests.swift"), (False, everything))
+        # The scripts that run the tests are checked with all of them.
+        self.assertEqual(plan("pull_request", "scripts/test_swift.sh"), (False, everything))
+        self.assertEqual(plan("pull_request"), (True, everything))
+        self.assertEqual(manual(swift=True)["swift_packages"], everything)
+
+    def test_a_push_covers_everything_since_the_last_green_one(self):
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}):
+            with patch("scripts.ci_plan.subprocess.check_output", return_value="a" * 40 + "\n") as ask:
+                self.assertEqual(last_green("reborn"), "a" * 40)
+                self.assertIn("branch=reborn&event=push&status=success", ask.call_args.args[0][2])
+            for failure in (FileNotFoundError(), subprocess.CalledProcessError(1, "gh")):
+                with patch("scripts.ci_plan.subprocess.check_output", side_effect=failure):
+                    self.assertEqual(last_green("reborn"), "")
+        # No green push yet, or GitHub did not say: everything runs.
+        self.assertEqual(changed_files("null"), [])
+        self.assertEqual(self.tasks(select("push", "refs/heads/reborn", {}, [])), FULL | {"screenshots"})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in (("event.json", json.dumps({"before": "b" * 40})), ("summary.md", ""), ("output.txt", "")):
+                (Path(tmp) / name).write_text(text)
+            env = {
+                "GITHUB_EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/reborn",
+                "GITHUB_EVENT_PATH": f"{tmp}/event.json",
+                "GITHUB_STEP_SUMMARY": f"{tmp}/summary.md",
+                "GITHUB_OUTPUT": f"{tmp}/output.txt",
+            }
+            with patch.dict(os.environ, env), patch("scripts.ci_plan.last_green", return_value="a" * 40) as green, \
+                    patch("scripts.ci_plan.changed_files", return_value=["Core/Tests/ShionKitTests/ShionTests.swift"]) as changed:
+                ci_plan.main()
+            green.assert_called_once_with("reborn")
+            changed.assert_called_once_with("a" * 40)
+            self.assertIn("core=true\nswift=true\nmac=false", (Path(tmp) / "output.txt").read_text())
 
     def test_release_tag_runs_protocol_core_swift_and_mac(self):
         self.assertEqual(
