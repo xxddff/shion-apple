@@ -35,6 +35,7 @@ public struct ConversationLineRow: View {
 
     @State private var expandedSearchGroupIDs: Set<String> = []
     @State private var didCopyAnswer = false
+    @State private var selectedCitationNumber: Int? = nil
 
     public init(
         shion: Shion,
@@ -279,6 +280,7 @@ public struct ConversationLineRow: View {
         language lang: ShionLanguage
     ) -> some View {
         let resolvedModelName = shion.models.first(where: { $0.id == answered.model })?.name ?? answered.model
+        let citationPlan = AnswerCitationPlan(answered: answered)
 
         return VStack(alignment: .leading, spacing: compact ? 10 : 14) {
             HStack(spacing: 8) {
@@ -334,7 +336,16 @@ public struct ConversationLineRow: View {
                         switch block.kind {
                         case .text(let text):
                             if !text.isEmpty {
-                                EditorialMarkdownView(text, finished: !isGrowingTail, compact: compact)
+                                EditorialMarkdownView(
+                                    text,
+                                    finished: !isGrowingTail,
+                                    compact: compact,
+                                    cites: Set(block.cites.map(\.mark)),
+                                    citationBadges: citationPlan.badges(for: block),
+                                    onSelectCitation: { number in
+                                        selectedCitationNumber = (selectedCitationNumber == number) ? nil : number
+                                    }
+                                )
                             } else if isGrowingTail {
                                 runningProsePlaceholder(palette: p, language: lang)
                             }
@@ -347,6 +358,20 @@ public struct ConversationLineRow: View {
                         foldedSearchesView(groupID: groupID, searches: searches, palette: p, language: lang)
                     }
                 }
+            }
+
+            if !citationPlan.displayedSources.isEmpty {
+                AnswerCitationsStripView(
+                    answerID: answered.id,
+                    sources: citationPlan.displayedSources,
+                    selectedNumber: $selectedCitationNumber,
+                    shion: shion,
+                    talk: talk,
+                    compact: compact,
+                    language: lang,
+                    palette: p,
+                    contrast: colorSchemeContrast
+                )
             }
 
             if let problem = answered.problem {
@@ -382,7 +407,7 @@ public struct ConversationLineRow: View {
 
     /// Only the trailing block of a `.running` answer can still be growing text; any block followed by a tool call
     /// or subsequent block is already complete and must render with `finished: true` (and no empty placeholder).
-    internal static func isGrowingTextBlock(at index: Int, in blocks: [Block], phase: Phase) -> Bool {
+    nonisolated internal static func isGrowingTextBlock(at index: Int, in blocks: [Block], phase: Phase) -> Bool {
         guard phase == .running,
               index == blocks.indices.last,
               case .text = blocks[index].kind else {
@@ -391,7 +416,7 @@ public struct ConversationLineRow: View {
         return true
     }
 
-    internal static func hasCopyableAnswerText(in blocks: [Block]) -> Bool {
+    nonisolated internal static func hasCopyableAnswerText(in blocks: [Block]) -> Bool {
         blocks.contains { block in
             guard case .text(let text) = block.kind else { return false }
             return !text.allSatisfy(\.isWhitespace)
@@ -399,47 +424,162 @@ public struct ConversationLineRow: View {
     }
 
     /// Concatenates non-whitespace `.text` blocks verbatim without stripping leading indentation or trailing newlines.
-    internal static func copyableAnswerText(in blocks: [Block]) -> String {
+    /// When citations are shown in rendered prose, relabels active inline markers to `[1]`, `[2?]`, ... and appends
+    /// the localized plain-text footnote section.
+    nonisolated internal static func copyableAnswerText(
+        in blocks: [Block],
+        language: ShionLanguage = .zhHans
+    ) -> String {
+        let plan = AnswerCitationPlan(blocks: blocks, phase: .done, forceFinished: true)
         var result = ""
         for block in blocks {
             guard case .text(let text) = block.kind,
                   !text.allSatisfy(\.isWhitespace) else {
                 continue
             }
+            let renderedText: String
+            if plan.displayedSources.isEmpty {
+                renderedText = text
+            } else {
+                let blockLabels = plan.labels(for: block)
+                renderedText = blockLabels.isEmpty ? text : Prose.relabel(text, blockLabels)
+            }
             if !result.isEmpty {
-                if result.hasSuffix("\n\n") || text.hasPrefix("\n\n") {
+                if result.hasSuffix("\n\n") || renderedText.hasPrefix("\n\n") {
                     // Already separated by at least one blank line
-                } else if result.hasSuffix("\n") || text.hasPrefix("\n") {
+                } else if result.hasSuffix("\n") || renderedText.hasPrefix("\n") {
                     result.append("\n")
                 } else {
                     result.append("\n\n")
                 }
             }
-            result.append(text)
+            result.append(renderedText)
         }
-        return result
+        guard !plan.displayedSources.isEmpty, !result.isEmpty else {
+            return result
+        }
+        let footnotes = CitationSupport.plainFootnoteSection(
+            for: plan.displayedSources,
+            language: language
+        )
+        guard !footnotes.isEmpty else {
+            return result
+        }
+        if result.hasSuffix("\n\n") {
+            return result + footnotes
+        } else if result.hasSuffix("\n") {
+            return result + "\n" + footnotes
+        } else {
+            return result + "\n\n" + footnotes
+        }
     }
 
     /// Parses each non-whitespace `.text` block independently as a finished `Prose` document and concatenates
     /// the resulting block trees before calling `Prose.html` once, matching on-screen per-block boundaries.
-    internal static func copyableAnswerHTML(in blocks: [Block]) -> String {
-        var parsedBlocks: [Prose.Block] = []
-        for block in blocks {
+    /// When citations are shown in rendered prose, namespaces per-block citation marks to `[1]`, `[2?]`, ...
+    /// and appends the HTML footnote section.
+    nonisolated internal static func copyableAnswerHTML(
+        in blocks: [Block],
+        language: ShionLanguage = .zhHans
+    ) -> String {
+        let plan = AnswerCitationPlan(blocks: blocks, phase: .done, forceFinished: true)
+        if plan.displayedSources.isEmpty {
+            var parsedBlocks: [Prose.Block] = []
+            for block in blocks {
+                guard case .text(let text) = block.kind,
+                      !text.allSatisfy(\.isWhitespace) else {
+                    continue
+                }
+                parsedBlocks.append(contentsOf: Prose.parse(text, finished: true))
+            }
+            return Prose.html(parsedBlocks)
+        }
+
+        var namespacedBlocks: [Prose.Block] = []
+        var namespacedLabels: [String: String] = [:]
+
+        for (blockIdx, block) in blocks.enumerated() {
             guard case .text(let text) = block.kind,
                   !text.allSatisfy(\.isWhitespace) else {
                 continue
             }
-            parsedBlocks.append(contentsOf: Prose.parse(text, finished: true))
+            let declaredMarks = Set(block.cites.map(\.mark))
+            let tree = Prose.parse(text, finished: true, cites: declaredMarks)
+            let prefix = "\(blockIdx):"
+            let blockLabels = plan.labels(for: block)
+            for (mark, label) in blockLabels {
+                namespacedLabels[prefix + mark] = label
+            }
+            namespacedBlocks.append(contentsOf: namespaceCiteMarks(in: tree, prefix: prefix))
         }
-        return Prose.html(parsedBlocks)
+
+        return Prose.html(namespacedBlocks, labels: namespacedLabels)
+            + CitationSupport.htmlFootnoteSection(for: plan.displayedSources, language: language)
+    }
+
+    nonisolated private static func namespaceCiteMarks(
+        in blocks: [Prose.Block],
+        prefix: String
+    ) -> [Prose.Block] {
+        blocks.map { block in
+            switch block {
+            case .heading(let level, let inlines):
+                return .heading(level: level, namespaceCiteMarks(in: inlines, prefix: prefix))
+            case .paragraph(let inlines):
+                return .paragraph(namespaceCiteMarks(in: inlines, prefix: prefix))
+            case .quote(let inner):
+                return .quote(namespaceCiteMarks(in: inner, prefix: prefix))
+            case .list(let start, let items):
+                let mappedItems = items.map { item -> Prose.Item in
+                    var copy = item
+                    copy.blocks = namespaceCiteMarks(in: item.blocks, prefix: prefix)
+                    return copy
+                }
+                return .list(start: start, mappedItems)
+            case .table(let table):
+                var copy = table
+                copy.header = table.header.map { namespaceCiteMarks(in: $0, prefix: prefix) }
+                copy.rows = table.rows.map { row in
+                    row.map { namespaceCiteMarks(in: $0, prefix: prefix) }
+                }
+                return .table(copy)
+            case .code, .math, .rule:
+                return block
+            }
+        }
+    }
+
+    nonisolated private static func namespaceCiteMarks(
+        in inlines: [Prose.Inline],
+        prefix: String
+    ) -> [Prose.Inline] {
+        inlines.map { inline in
+            switch inline {
+            case .cite(let mark):
+                return .cite(prefix + mark)
+            case .strong(let inner):
+                return .strong(namespaceCiteMarks(in: inner, prefix: prefix))
+            case .emphasis(let inner):
+                return .emphasis(namespaceCiteMarks(in: inner, prefix: prefix))
+            case .strikethrough(let inner):
+                return .strikethrough(namespaceCiteMarks(in: inner, prefix: prefix))
+            case .link(let inner, let url, let title):
+                return .link(namespaceCiteMarks(in: inner, prefix: prefix), url: url, title: title)
+            case .image(let inner, let url, let title):
+                return .image(namespaceCiteMarks(in: inner, prefix: prefix), url: url, title: title)
+            case .text, .code, .math, .lineBreak:
+                return inline
+            }
+        }
     }
 
     @discardableResult
     internal static func writeAnswerToPasteboard(
         blocks: [Block],
+        language: ShionLanguage = .zhHans,
         pasteboardName: String? = nil
     ) -> Bool {
-        let text = copyableAnswerText(in: blocks)
+        let text = copyableAnswerText(in: blocks, language: language)
         guard !text.isEmpty else { return false }
         #if os(macOS)
         let board: NSPasteboard = if let customName = pasteboardName {
@@ -447,7 +587,7 @@ public struct ConversationLineRow: View {
         } else {
             .general
         }
-        let html = copyableAnswerHTML(in: blocks)
+        let html = copyableAnswerHTML(in: blocks, language: language)
         board.clearContents()
         let htmlOK = board.setString(html, forType: .html)
         let textOK = board.setString(text, forType: .string)
@@ -464,7 +604,11 @@ public struct ConversationLineRow: View {
         let iconName = didCopyAnswer ? "checkmark" : "doc.on.doc"
 
         return Button {
-            guard Self.writeAnswerToPasteboard(blocks: answered.blocks, pasteboardName: shionPasteboardName) else { return }
+            guard Self.writeAnswerToPasteboard(
+                blocks: answered.blocks,
+                language: activeLanguage,
+                pasteboardName: shionPasteboardName
+            ) else { return }
             didCopyAnswer = true
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(1600))

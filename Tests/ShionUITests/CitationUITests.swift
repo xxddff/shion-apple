@@ -1,0 +1,1504 @@
+#if os(macOS)
+import AppKit
+import Darwin
+import Foundation
+import Prose
+import ShionProtocol
+import SwiftUI
+import XCTest
+@testable import ShionKit
+@testable import ShionUI
+
+@MainActor
+private final class CapturedCitationOpens {
+    var items: [(attached: Attached, url: URL)] = []
+}
+
+private struct PairedCitationKeys: Keys {
+    let address: URL
+    func load() throws -> Access? {
+        Access(address: address, token: "citation-s09-paired-token")
+    }
+    func save(_ access: Access?) throws {}
+}
+
+private actor Citation09TestServer: Server {
+    private let sessionID = "S09"
+    private let fileHash: String
+    private let files: [String: Data]
+    private var fileAvailable: Bool
+    private var summary: SessionSummary
+    private let sessionLines: [ShionProtocol.Line]
+    private var live: Citation09TestConnection?
+    private var indexSub: (sub: String, n: Int)?
+    private var sessionWatchers: [String: Int] = [:]
+    private(set) var fetchCount = 0
+
+    init(fileHash: String, fileBytes: Data, initiallyFileAvailable: Bool = true) {
+        self.fileHash = fileHash
+        self.files = [fileHash: fileBytes]
+        self.fileAvailable = initiallyFileAvailable
+
+        let t0 = Date(timeIntervalSince1970: 1_798_111_200)
+        let t1 = Date(timeIntervalSince1970: 1_798_111_205)
+        self.summary = SessionSummary(
+            sessionId: "S09",
+            title: "要招几人，何时截止？",
+            activeBranchId: "B",
+            origin: .user,
+            modelId: "local",
+            state: .idle,
+            unread: true,
+            needsAction: false,
+            updatedAt: t1
+        )
+        self.sessionLines = [
+            .input(
+                Input(
+                    inputId: "Q",
+                    text: "要招几人，何时截止？",
+                    files: [
+                        InputFile(id: fileHash, name: "计划.txt", mediaType: "text/plain", size: fileBytes.count, unread: false),
+                        InputFile(id: fileHash, name: "抄件.txt", mediaType: "text/plain", size: fileBytes.count, unread: false)
+                    ],
+                    phase: .done,
+                    at: t0
+                )
+            ),
+            .answer(
+                Answer(
+                    answerId: "A",
+                    runId: "R",
+                    inputIds: ["Q"],
+                    modelId: "local",
+                    blocks: [
+                        .text(
+                            TextBlock(
+                                id: "T1",
+                                text: "招 48 人。[^a] 再查一下。",
+                                cites: [
+                                    Cite(mark: "a", fileId: fileHash, name: "计划.txt", quote: "计划招募 ４８ 人。", found: true)
+                                ]
+                            )
+                        ),
+                        .search(
+                            SearchBlock(
+                                id: "S",
+                                fallbackText: "报名时间",
+                                data: SearchData(tool: "demo_search", query: "报名时间", state: .done)
+                            )
+                        ),
+                        .text(
+                            TextBlock(
+                                id: "T2",
+                                text: "周四截止？[^b] 原文写的是周三。[^c]",
+                                cites: [
+                                    Cite(mark: "b", fileId: fileHash, name: "抄件.txt", quote: "报名周四截止。", found: false),
+                                    Cite(mark: "c", fileId: fileHash, name: "抄件.txt", quote: "报名周三截止。", found: true)
+                                ]
+                            )
+                        )
+                    ],
+                    phase: .done,
+                    at: t0
+                )
+            )
+        ]
+    }
+
+    func setFileAvailable(_ available: Bool) {
+        fileAvailable = available
+    }
+
+    func pair(code: String, deviceName: String) async throws(ServerError) -> PairResponse {
+        PairResponse(deviceId: "dev-s09", deviceToken: "citation-s09-paired-token")
+    }
+
+    func ask(_ body: Data, session: String) async throws(ServerError) -> Accepted {
+        throw .refused(status: 409, Problem(code: "model_busy", params: [:]))
+    }
+
+    func stop(_ stop: Stop, session: String) async throws(ServerError) -> StopResult {
+        StopResult(requestId: stop.requestId, target: stop.target, stopApplied: false, outcome: .alreadyFinished)
+    }
+
+    func retry(_ body: Data, session: String) async throws(ServerError) -> Accepted {
+        throw .refused(status: 409, Problem(code: "retry_unavailable", params: [:]))
+    }
+
+    func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary {
+        guard session == sessionID else {
+            throw .refused(status: 404, Problem(code: "unavailable", params: [:]))
+        }
+        if summary.unread && read.seenThrough >= summary.updatedAt {
+            summary.unread = false
+            if var idx = indexSub {
+                idx.n += 1
+                indexSub = idx
+                sendFrame(.put(Put(sub: idx.sub, n: idx.n, item: .summary(summary))))
+            }
+            for (sub, n) in sessionWatchers {
+                let nextN = n + 1
+                sessionWatchers[sub] = nextN
+                sendFrame(.put(Put(sub: sub, n: nextN, item: .summary(summary))))
+            }
+        }
+        return summary
+    }
+
+    func send(_ part: Data, of file: String, from: Int, size: Int) async throws(ServerError) -> UploadState {
+        UploadState(received: size, complete: true)
+    }
+
+    func fetch(_ file: String, to place: URL) async throws(ServerError) {
+        fetchCount += 1
+        guard fileAvailable, let data = files[file] else {
+            throw .refused(status: 404, Problem(code: "file_missing", params: [:]))
+        }
+        do {
+            try FileManager.default.createDirectory(
+                at: place.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try data.write(to: place, options: .atomic)
+        } catch {
+            throw .unreachable(Problem(.disk))
+        }
+    }
+
+    func connect() async throws(ServerError) -> any Connection {
+        let conn = Citation09TestConnection(server: self)
+        live = conn
+        indexSub = nil
+        sessionWatchers = [:]
+        return conn
+    }
+
+    fileprivate func heard(_ data: Data) {
+        guard let frame = try? Wire.decode(ClientFrame.self, from: data) else { return }
+        switch frame {
+        case .subscribeIndex(let ask):
+            indexSub = (ask.sub, 0)
+            let models = [
+                Model(
+                    id: "local",
+                    name: "Local Demo",
+                    provider: "Shion",
+                    account: "本机",
+                    billing: "local",
+                    supportsImages: false,
+                    efforts: [],
+                    available: true
+                )
+            ]
+            let bootstrap = Bootstrap(
+                serverVersion: "0.2.0",
+                models: models,
+                sessions: [summary],
+                pendingActionCount: 0
+            )
+            sendFrame(.snapshot(Snapshot(sub: ask.sub, n: 0, value: .index(bootstrap))))
+
+        case .subscribeSession(let ask):
+            guard ask.sessionId == sessionID else {
+                sendFrame(.gone(Gone(sub: ask.sub, n: 0, reason: .unavailable)))
+                return
+            }
+            sessionWatchers[ask.sub] = 0
+            sendFrame(
+                .snapshot(
+                    Snapshot(
+                        sub: ask.sub,
+                        n: 0,
+                        value: .session(SessionView(summary: summary, lines: sessionLines, hasOlder: false))
+                    )
+                )
+            )
+
+        case .unsubscribe(let ask):
+            sessionWatchers.removeValue(forKey: ask.sub)
+
+        case .unknown:
+            break
+        }
+    }
+
+    private func sendFrame(_ frame: ServerFrame) {
+        if let encoded = try? Wire.encode(frame) {
+            live?.deliver(encoded)
+        }
+    }
+}
+
+private final class Citation09TestConnection: Connection {
+    private let server: Citation09TestServer
+    private let stream: AsyncStream<Data>
+    private let input: AsyncStream<Data>.Continuation
+    private let reader: Reader
+
+    actor Reader {
+        var next: AsyncStream<Data>.Iterator
+        init(_ s: AsyncStream<Data>) { next = s.makeAsyncIterator() }
+        func read() async -> Data? {
+            var i = next
+            let d = await i.next(isolation: self)
+            next = i
+            return d
+        }
+    }
+
+    init(server: Citation09TestServer) {
+        self.server = server
+        (stream, input) = AsyncStream.makeStream()
+        reader = Reader(stream)
+    }
+
+    func deliver(_ data: Data) { input.yield(data) }
+    func send(_ message: Data) async throws(ServerError) { await server.heard(message) }
+    func receive() async throws(ServerError) -> Data {
+        guard let data = await reader.read() else {
+            throw .unreachable(Problem(.connectionLost))
+        }
+        return data
+    }
+    func ping() async throws(ServerError) {}
+    func close() { input.finish() }
+}
+
+@MainActor
+final class CitationUITests: XCTestCase {
+    private static var syntheticMouseEventCounter: Int = 900
+    private static let fixture09FileHash = "3620794429d20430e0fb8e0061f2385a55dc404ebb93a8e2f83267d61012a5aa"
+    private static let fixture09FileText = "计划招募 ４８ 人。报名周三截止。\n"
+
+    // MARK: - Window, Popover & Real Control Inspection / Click Helpers
+
+    private struct AXSummary {
+        var framesByIdentifier: [String: NSRect] = [:]
+        var debugProbeScreenFrames: [String: NSRect] = [:]
+        var debugProbeRootWindowFrames: [String: NSRect] = [:]
+
+        func screenFrame(for id: String) -> NSRect? {
+            debugProbeScreenFrames[id]
+                ?? framesByIdentifier[id]
+                ?? framesByIdentifier.first(where: { $0.key.hasSuffix(id) })?.value
+        }
+
+        @MainActor
+        func windowFrame(for id: String, in rootWindow: NSWindow) -> NSRect? {
+            if let rect = debugProbeRootWindowFrames[id] {
+                return rect
+            }
+            if let screenRect = screenFrame(for: id) {
+                return rootWindow.convertFromScreen(screenRect)
+            }
+            return nil
+        }
+
+        func matchingIdentifiers(prefix: String) -> Set<String> {
+            let probeMatches = debugProbeScreenFrames.keys.filter { $0.hasPrefix(prefix) }
+            let axMatches = framesByIdentifier.keys.compactMap { key -> String? in
+                if key.hasPrefix(prefix) { return key }
+                if let range = key.range(of: prefix) {
+                    return String(key[range.lowerBound...])
+                }
+                return nil
+            }
+            return Set(probeMatches).union(axMatches)
+        }
+    }
+
+    private func associatedWindows(for rootWindow: NSWindow, popoversFirst: Bool = false) -> [NSWindow] {
+        var descendants: [NSWindow] = []
+        var seen = Set<ObjectIdentifier>([ObjectIdentifier(rootWindow)])
+
+        func collectChildren(of parent: NSWindow) {
+            if let sheet = parent.attachedSheet, seen.insert(ObjectIdentifier(sheet)).inserted {
+                descendants.append(sheet)
+                collectChildren(of: sheet)
+            }
+            for child in parent.childWindows ?? [] where seen.insert(ObjectIdentifier(child)).inserted {
+                descendants.append(child)
+                collectChildren(of: child)
+            }
+        }
+
+        collectChildren(of: rootWindow)
+
+        for appWin in NSApp.windows where appWin.isVisible && appWin !== rootWindow {
+            var ancestor = appWin.parent
+            var attachedToRoot = false
+            while let current = ancestor {
+                if current === rootWindow {
+                    attachedToRoot = true
+                    break
+                }
+                ancestor = current.parent
+            }
+            let isPopoverWindow = NSStringFromClass(type(of: appWin)).localizedCaseInsensitiveContains("Popover")
+            if (attachedToRoot || isPopoverWindow), seen.insert(ObjectIdentifier(appWin)).inserted {
+                descendants.append(appWin)
+                collectChildren(of: appWin)
+            }
+        }
+
+        return popoversFirst ? (descendants + [rootWindow]) : ([rootWindow] + descendants)
+    }
+
+    private func collectAccessibilitySummary(rootWindow: NSWindow) -> AXSummary {
+        var summary = AXSummary()
+        var visited = Set<ObjectIdentifier>()
+
+        for candidateWindow in associatedWindows(for: rootWindow, popoversFirst: false) {
+            guard let candidateRoot = candidateWindow.contentView?.superview ?? candidateWindow.contentView else {
+                continue
+            }
+
+            func recordView(_ view: NSView) {
+                let winRect = view.convert(view.bounds, to: nil)
+                let screenRect = candidateWindow.convertToScreen(winRect)
+                #if DEBUG
+                if let probe = view as? ShionDebugFrameProbeNSView,
+                   !probe.probeID.isEmpty,
+                   !view.isHiddenOrHasHiddenAncestor,
+                   screenRect.width > 1,
+                   screenRect.height > 1 {
+                    summary.debugProbeScreenFrames[probe.probeID] = screenRect
+                    if candidateWindow === rootWindow {
+                        summary.debugProbeRootWindowFrames[probe.probeID] = winRect
+                    }
+                } else if let rawID = view.identifier?.rawValue,
+                          !rawID.isEmpty,
+                          !rawID.hasPrefix("debug.probe."),
+                          !screenRect.isEmpty {
+                    summary.framesByIdentifier[rawID] = screenRect
+                }
+                #else
+                if let rawID = view.identifier?.rawValue,
+                   !rawID.isEmpty,
+                   !screenRect.isEmpty {
+                    summary.framesByIdentifier[rawID] = screenRect
+                }
+                #endif
+                let axIDOpt: String? = view.accessibilityIdentifier()
+                let axID = axIDOpt ?? ""
+                if !axID.isEmpty, !screenRect.isEmpty {
+                    summary.framesByIdentifier[axID] = screenRect
+                }
+                for sub in view.subviews {
+                    recordView(sub)
+                }
+            }
+
+            func walkAX(_ node: AnyObject) {
+                let oid = ObjectIdentifier(node)
+                guard visited.insert(oid).inserted else { return }
+
+                if let proto = node as? any NSAccessibilityProtocol {
+                    let identOpt: String? = proto.accessibilityIdentifier()
+                    let ident = identOpt ?? ""
+                    let frame = proto.accessibilityFrame()
+                    if !ident.isEmpty, frame.width > 0, frame.height > 0 {
+                        summary.framesByIdentifier[ident] = frame
+                    }
+                    for childList in [
+                        proto.accessibilityChildren(),
+                        proto.accessibilityVisibleChildren(),
+                        proto.accessibilityRows()
+                    ] {
+                        if let children = childList {
+                            for child in children {
+                                walkAX(child as AnyObject)
+                            }
+                        }
+                    }
+                }
+
+                if let obj = node as? NSObject, let legacy = WindowPicture.legacyAXSnapshot(of: obj) {
+                    if !legacy.identifier.isEmpty,
+                       legacy.frame.width > 0,
+                       legacy.frame.height > 0,
+                       summary.framesByIdentifier[legacy.identifier] == nil {
+                        summary.framesByIdentifier[legacy.identifier] = legacy.frame
+                    }
+                    for child in legacy.children {
+                        walkAX(child)
+                    }
+                }
+
+                if let view = node as? NSView {
+                    for sub in view.subviews {
+                        walkAX(sub)
+                    }
+                }
+            }
+
+            recordView(candidateRoot)
+            walkAX(candidateWindow)
+            walkAX(candidateRoot)
+        }
+
+        return summary
+    }
+
+    private func makeMountedWindow<Content: View>(
+        rootView: Content,
+        size: NSSize,
+        scheme: ColorScheme = .light
+    ) async throws -> (window: NSWindow, host: NSHostingView<Content>) {
+        WindowPicture.activateApp()
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+
+        let host = NSHostingView(rootView: rootView)
+        host.sizingOptions = []
+        host.sceneBridgingOptions = [.all]
+        window.contentView = host
+        window.setContentSize(size)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+
+        try await WindowPicture.settle(0.6)
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        return (window, host)
+    }
+
+    private func waitUntil(
+        timeout: TimeInterval = 4.5,
+        description: String,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        condition: @MainActor () async -> Bool
+    ) async throws {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while Date() < deadline {
+            if await condition() { return }
+            try await WindowPicture.settle(0.035)
+        }
+        let satisfied = await condition()
+        XCTAssertTrue(satisfied, "Timed out waiting for: \(description)", file: file, line: line)
+    }
+
+    private func allButtons(in root: NSView) -> [NSButton] {
+        var found: [NSButton] = []
+        if let button = root as? NSButton {
+            found.append(button)
+        }
+        for child in root.subviews {
+            found.append(contentsOf: allButtons(in: child))
+        }
+        return found
+    }
+
+    private func matchesAccessibilityIdentifier(_ candidate: String?, targetID: String) -> Bool {
+        guard let candidate, !candidate.isEmpty else { return false }
+        return candidate == targetID || candidate.hasSuffix(targetID)
+    }
+
+    private func performAXPress(on node: AnyObject) -> Bool {
+        if let button = node as? NSButton, button.isEnabled {
+            button.performClick(nil)
+            return true
+        }
+        if let view = node as? NSView, let button = allButtons(in: view).first(where: \.isEnabled) {
+            button.performClick(nil)
+            return true
+        }
+        if let proto = node as? any NSAccessibilityProtocol, proto.accessibilityPerformPress() {
+            return true
+        }
+        if let obj = node as? NSObject {
+            let performSel = NSSelectorFromString("accessibilityPerformAction:")
+            let actionsSel = NSSelectorFromString("accessibilityActionNames")
+            if obj.responds(to: performSel) {
+                if !obj.responds(to: actionsSel)
+                    || ((obj.perform(actionsSel)?.takeUnretainedValue() as? [String])?
+                        .contains(NSAccessibility.Action.press.rawValue) == true) {
+                    _ = obj.perform(performSel, with: NSAccessibility.Action.press.rawValue)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func clickRealControl(
+        identifiedBy targetID: String,
+        in rootWindow: NSWindow
+    ) async throws -> Bool {
+        let windows = associatedWindows(for: rootWindow, popoversFirst: true)
+
+        func prepareKeyWindowIfAppropriate(for targetWindow: NSWindow) async throws {
+            let hasOpenChildPopover = windows.contains { $0 !== rootWindow && $0.isVisible }
+            if targetWindow === rootWindow, !hasOpenChildPopover, !rootWindow.isKeyWindow {
+                rootWindow.makeKey()
+                try await WindowPicture.settle(0.08)
+            }
+        }
+
+        for candidateWindow in windows {
+            guard let searchRoot = candidateWindow.contentView?.superview ?? candidateWindow.contentView else {
+                continue
+            }
+
+            for button in allButtons(in: searchRoot) where button.isEnabled && !button.isHiddenOrHasHiddenAncestor {
+                if matchesAccessibilityIdentifier(button.identifier?.rawValue, targetID: targetID)
+                    || matchesAccessibilityIdentifier(button.accessibilityIdentifier(), targetID: targetID) {
+                    try await prepareKeyWindowIfAppropriate(for: candidateWindow)
+                    button.performClick(nil)
+                    try await WindowPicture.settle(0.18)
+                    return true
+                }
+            }
+
+            func findIdentifiedWrapperButton(in view: NSView) -> NSButton? {
+                #if DEBUG
+                let isDebugProbe = (view is ShionDebugFrameProbeNSView)
+                #else
+                let isDebugProbe = false
+                #endif
+                if !isDebugProbe,
+                   (matchesAccessibilityIdentifier(view.identifier?.rawValue, targetID: targetID)
+                    || matchesAccessibilityIdentifier(view.accessibilityIdentifier(), targetID: targetID)),
+                   let inner = allButtons(in: view).first(where: { $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor }) {
+                    return inner
+                }
+                for sub in view.subviews {
+                    if let found = findIdentifiedWrapperButton(in: sub) {
+                        return found
+                    }
+                }
+                return nil
+            }
+
+            if let wrappedButton = findIdentifiedWrapperButton(in: searchRoot) {
+                try await prepareKeyWindowIfAppropriate(for: candidateWindow)
+                wrappedButton.performClick(nil)
+                try await WindowPicture.settle(0.18)
+                return true
+            }
+        }
+
+        var visited = Set<ObjectIdentifier>()
+
+        func searchAX(_ node: AnyObject) -> Bool {
+            let oid = ObjectIdentifier(node)
+            guard visited.insert(oid).inserted else { return false }
+
+            if let proto = node as? any NSAccessibilityProtocol {
+                if matchesAccessibilityIdentifier(proto.accessibilityIdentifier(), targetID: targetID) {
+                    if performAXPress(on: node) {
+                        return true
+                    }
+                    for child in (proto.accessibilityChildren() ?? []) {
+                        if performAXPress(on: child as AnyObject) {
+                            return true
+                        }
+                    }
+                }
+                for childList in [
+                    proto.accessibilityChildren(),
+                    proto.accessibilityVisibleChildren(),
+                    proto.accessibilityRows()
+                ] {
+                    if let children = childList {
+                        for child in children where searchAX(child as AnyObject) {
+                            return true
+                        }
+                    }
+                }
+            }
+
+            if let obj = node as? NSObject, let legacy = WindowPicture.legacyAXSnapshot(of: obj) {
+                if matchesAccessibilityIdentifier(legacy.identifier, targetID: targetID) {
+                    if performAXPress(on: obj) {
+                        return true
+                    }
+                    for child in legacy.children where performAXPress(on: child) {
+                        return true
+                    }
+                }
+                for child in legacy.children where searchAX(child) {
+                    return true
+                }
+            }
+
+            if let view = node as? NSView {
+                for sub in view.subviews where searchAX(sub) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        for candidateWindow in windows {
+            let searchRoot = candidateWindow.contentView?.superview ?? candidateWindow.contentView
+            if searchAX(candidateWindow) || (searchRoot.map(searchAX) == true) {
+                try await WindowPicture.settle(0.18)
+                return true
+            }
+        }
+
+        #if DEBUG
+        for candidateWindow in windows {
+            guard let searchRoot = candidateWindow.contentView?.superview ?? candidateWindow.contentView else {
+                continue
+            }
+
+            func findDebugProbe(in view: NSView) -> ShionDebugFrameProbeNSView? {
+                if let probe = view as? ShionDebugFrameProbeNSView,
+                   probe.probeID == targetID,
+                   probe.window === candidateWindow,
+                   !probe.isHiddenOrHasHiddenAncestor,
+                   probe.bounds.width > 2,
+                   probe.bounds.height > 2 {
+                    return probe
+                }
+                for sub in view.subviews {
+                    if let hit = findDebugProbe(in: sub) {
+                        return hit
+                    }
+                }
+                return nil
+            }
+
+            if let probe = findDebugProbe(in: searchRoot) {
+                try await prepareKeyWindowIfAppropriate(for: candidateWindow)
+
+                var ancestor = probe.superview
+                while let current = ancestor {
+                    if let enclosingButton = current as? NSButton,
+                       enclosingButton.isEnabled,
+                       !enclosingButton.isHiddenOrHasHiddenAncestor {
+                        enclosingButton.performClick(nil)
+                        try await WindowPicture.settle(0.18)
+                        return true
+                    }
+                    ancestor = current.superview
+                }
+
+                let windowPoint = probe.convert(NSPoint(x: probe.bounds.midX, y: probe.bounds.midY), to: nil)
+                let hitCheckPoint = searchRoot.superview == nil
+                    ? windowPoint
+                    : searchRoot.convert(windowPoint, from: nil)
+                guard searchRoot.hitTest(hitCheckPoint) != nil else {
+                    continue
+                }
+
+                Self.syntheticMouseEventCounter &+= 1
+                let eventNum = Self.syntheticMouseEventCounter
+                let now = ProcessInfo.processInfo.systemUptime
+                guard let down = NSEvent.mouseEvent(
+                    with: .leftMouseDown,
+                    location: windowPoint,
+                    modifierFlags: [],
+                    timestamp: now,
+                    windowNumber: candidateWindow.windowNumber,
+                    context: nil,
+                    eventNumber: eventNum,
+                    clickCount: 1,
+                    pressure: 1.0
+                ),
+                let up = NSEvent.mouseEvent(
+                    with: .leftMouseUp,
+                    location: windowPoint,
+                    modifierFlags: [],
+                    timestamp: now + 0.025,
+                    windowNumber: candidateWindow.windowNumber,
+                    context: nil,
+                    eventNumber: eventNum,
+                    clickCount: 1,
+                    pressure: 0.0
+                ) else {
+                    continue
+                }
+
+                NSApp.postEvent(down, atStart: false)
+                NSApp.postEvent(up, atStart: false)
+                try await WindowPicture.settle(0.25)
+                return true
+            }
+        }
+        #endif
+
+        return false
+    }
+
+    private func dismissOpenPopoversIfNeeded(in rootWindow: NSWindow) async throws {
+        func openDetailIDs() -> Set<String> {
+            collectAccessibilitySummary(rootWindow: rootWindow)
+                .matchingIdentifiers(prefix: "shion.talk.sourceDetail.")
+        }
+
+        let initialOpen = openDetailIDs()
+        guard !initialOpen.isEmpty else { return }
+
+        let targetWindow = NSApp.keyWindow ?? rootWindow
+        let now = ProcessInfo.processInfo.systemUptime
+        if let escDown = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: now,
+            windowNumber: targetWindow.windowNumber,
+            context: nil,
+            characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false,
+            keyCode: 53
+        ),
+        let escUp = NSEvent.keyEvent(
+            with: .keyUp,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: now + 0.02,
+            windowNumber: targetWindow.windowNumber,
+            context: nil,
+            characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false,
+            keyCode: 53
+        ) {
+            NSApp.postEvent(escDown, atStart: false)
+            NSApp.postEvent(escUp, atStart: false)
+            try await WindowPicture.settle(0.22)
+        }
+
+        let remaining = openDetailIDs()
+        if let detailID = remaining.sorted().first {
+            // Toggle the corresponding source chip (`shion.talk.sourceDetail.<A>.<N>` -> `shion.talk.source.<A>.<N>`)
+            let chipID = detailID.replacingOccurrences(of: "shion.talk.sourceDetail.", with: "shion.talk.source.")
+            _ = try await clickRealControl(identifiedBy: chipID, in: rootWindow)
+            try await WindowPicture.settle(0.22)
+        }
+    }
+
+    private func loadFixture09CitationsJSONL() throws -> String {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let fixtureURL = repoRoot.appendingPathComponent("protocol/fixtures/09-citations.jsonl")
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: fixtureURL.path),
+            "Missing protocol/fixtures/09-citations.jsonl at \(fixtureURL.path)"
+        )
+        return try String(contentsOf: fixtureURL, encoding: .utf8)
+    }
+
+    // MARK: - Test 1: Reading Order, Deduplication, Code-Only Exclusion, Media/Page Locations & 3-Locale Copy Formats
+
+    func testCitationPlanReadingOrderDeduplicationCodeExclusionAndCopyFormats() throws {
+        // 1. Inline citation URL round-trip & non-citation URL rejection
+        let inlineURL1 = CitationSupport.inlineCitationURL(number: 1)
+        XCTAssertEqual(inlineURL1.absoluteString, "shion-cite://cite/1")
+        XCTAssertEqual(CitationSupport.parseInlineCitationNumber(from: inlineURL1), 1)
+
+        let inlineURL14 = CitationSupport.inlineCitationURL(number: 14)
+        XCTAssertEqual(CitationSupport.parseInlineCitationNumber(from: inlineURL14), 14)
+
+        let externalURL = try XCTUnwrap(URL(string: "https://example.com/cite/1"))
+        XCTAssertNil(CitationSupport.parseInlineCitationNumber(from: externalURL))
+
+        // 2. Media timestamps & 3-locale page/timestamp/range location formatting
+        XCTAssertEqual(CitationSupport.formatMediaTimestamp(754_000), "12:34")
+        XCTAssertEqual(CitationSupport.formatMediaTimestamp(761_000), "12:41")
+        XCTAssertEqual(CitationSupport.formatMediaTimestamp(4_354_000), "1:12:34")
+
+        let pageCite = Cite(
+            mark: "p3",
+            fileId: Self.fixture09FileHash,
+            name: "讲义.pdf",
+            quote: "样本量 48 例。",
+            found: true,
+            page: 3
+        )
+        XCTAssertEqual(CitationSupport.formatLocation(for: pageCite, language: .zhHans), "第 3 页")
+        XCTAssertEqual(CitationSupport.formatLocation(for: pageCite, language: .en), "Page 3")
+        XCTAssertEqual(CitationSupport.formatLocation(for: pageCite, language: .ja), "3 ページ")
+
+        let singleTimeCite = Cite(
+            mark: "t1",
+            fileId: Self.fixture09FileHash,
+            name: "研讨录音.m4a",
+            quote: "周三截止。",
+            found: true,
+            startMs: 4_354_000
+        )
+        XCTAssertEqual(CitationSupport.formatLocation(for: singleTimeCite, language: .zhHans), "1:12:34")
+        XCTAssertEqual(CitationSupport.formatLocation(for: singleTimeCite, language: .en), "1:12:34")
+        XCTAssertEqual(CitationSupport.formatLocation(for: singleTimeCite, language: .ja), "1:12:34")
+
+        let rangeTimeCite = Cite(
+            mark: "t2",
+            fileId: Self.fixture09FileHash,
+            name: "研讨录音.m4a",
+            quote: "确认招募人数。",
+            found: true,
+            startMs: 754_000,
+            endMs: 761_000
+        )
+        XCTAssertEqual(CitationSupport.formatLocation(for: rangeTimeCite, language: .zhHans), "12:34–12:41")
+        XCTAssertEqual(CitationSupport.formatLocation(for: rangeTimeCite, language: .en), "12:34–12:41")
+        XCTAssertEqual(CitationSupport.formatLocation(for: rangeTimeCite, language: .ja), "12:34–12:41")
+
+        let plainNoLocationCite = Cite(
+            mark: "plain",
+            fileId: Self.fixture09FileHash,
+            name: "计划.txt",
+            quote: "计划招募 ４８ 人。",
+            found: true
+        )
+        XCTAssertNil(CitationSupport.formatLocation(for: plainNoLocationCite, language: .zhHans))
+
+        // 3. Multi-block cross-search AnswerCitationPlan with 20-char server marks:
+        //    - code-only mark (`c_code_only_89ab12cd`) excluded from displayedSources so prose starts at [1]
+        //    - reading-order numbering (independent of `cites` array order)
+        //    - repeated citation to same (fileId, name, quote, page) sharing [1] across search boundary
+        //    - same fileId under different name (`计划.txt` vs `抄件.txt`) getting separate number [3]
+        //    - unverified citation (`found: false`) getting `[2?]`
+        //    - unbound footnote `[^注]` staying literal `[^注]`
+        let markCodeOnly = "c_code_only_89ab12cd"
+        let mark1a = "c3f9a1b2c4d5e6f70411"
+        let mark2Unverified = "c3f9a1b2c4d5e6f71c22"
+        let mark1b = "c3f9a1b2c4d5e6f79933"
+        let mark3AltName = "c3f9a1b2c4d5e6f7aa44"
+
+        XCTAssertEqual(markCodeOnly.count, 20)
+        XCTAssertEqual(mark1a.count, 20)
+        XCTAssertEqual(mark2Unverified.count, 20)
+        XCTAssertEqual(mark1b.count, 20)
+        XCTAssertEqual(mark3AltName.count, 20)
+
+        let block1Text = "源码标记如 `[^\(markCodeOnly)]` 保持原样。首段确认招募规模[^\(mark1a)]，传闻周四截止[^\(mark2Unverified)][^注]。"
+        let block1 = ShionKit.Block(
+            id: "T-plan-1",
+            kind: .text(block1Text),
+            // Intentionally ordered [codeOnly, unverified, first] to prove reading-order numbering over array order
+            cites: [
+                Cite(
+                    mark: markCodeOnly,
+                    fileId: Self.fixture09FileHash,
+                    name: "代码注释.txt",
+                    quote: "不应出现在出处架。",
+                    found: true,
+                    page: 9
+                ),
+                Cite(
+                    mark: mark2Unverified,
+                    fileId: Self.fixture09FileHash,
+                    name: "抄件.txt",
+                    quote: "报名周四截止。",
+                    found: false
+                ),
+                Cite(
+                    mark: mark1a,
+                    fileId: Self.fixture09FileHash,
+                    name: "计划.txt",
+                    quote: "计划招募 ４８ 人。",
+                    found: true,
+                    page: 3
+                )
+            ]
+        )
+
+        let searchBlock = ShionKit.Block(
+            id: "S-plan-mid",
+            kind: .search(Search(query: "核对原件与抄件页码", tool: "demo_search", state: .done))
+        )
+
+        let block2Text = """
+        复核原件同页结论[^\(mark1b)]，另附[抄件归档[^\(mark3AltName)]](https://example.com/archive_[^\(mark1a)].html)。
+
+        ```swift
+        let literalMark = "[^\(mark1a)]"
+        ```
+        """
+        let block2 = ShionKit.Block(
+            id: "T-plan-2",
+            kind: .text(block2Text),
+            cites: [
+                Cite(
+                    mark: mark3AltName,
+                    fileId: Self.fixture09FileHash,
+                    name: "抄件.txt",
+                    quote: "计划招募 ４８ 人。",
+                    found: true,
+                    page: 3
+                ),
+                Cite(
+                    mark: mark1b,
+                    fileId: Self.fixture09FileHash,
+                    name: "计划.txt",
+                    quote: "计划招募 ４８ 人。",
+                    found: true,
+                    page: 3
+                )
+            ]
+        )
+
+        let blocks: [ShionKit.Block] = [block1, searchBlock, block2]
+        let plan = AnswerCitationPlan(blocks: blocks, phase: .done)
+        let forcedPlan = AnswerCitationPlan(blocks: blocks, phase: .running, forceFinished: true)
+        XCTAssertEqual(forcedPlan.displayedSources.map(\.badgeText), ["[1]", "[2?]", "[3]"])
+
+        XCTAssertEqual(
+            plan.displayedSources.count,
+            3,
+            "Code-only mark must be excluded from displayedSources so prose numbering starts at [1]"
+        )
+        XCTAssertEqual(plan.displayedSources.map(\.number), [1, 2, 3])
+        XCTAssertEqual(plan.displayedSources.map(\.badgeText), ["[1]", "[2?]", "[3]"])
+        XCTAssertEqual(plan.displayedSources.map(\.compactLabel), ["1", "2?", "3"])
+
+        // [1] shares both mark1a (block 1) and mark1b (block 2 across search)
+        XCTAssertEqual(plan.displayedSources[0].source.cite.name, "计划.txt")
+        XCTAssertEqual(plan.displayedSources[0].source.cite.page, 3)
+        XCTAssertTrue(plan.displayedSources[0].source.cite.found)
+        XCTAssertEqual(plan.displayedSources[0].source.marks, [mark1a, mark1b])
+
+        // [2?] is unverified (`found: false`)
+        XCTAssertEqual(plan.displayedSources[1].source.cite.name, "抄件.txt")
+        XCTAssertEqual(plan.displayedSources[1].source.cite.quote, "报名周四截止。")
+        XCTAssertFalse(plan.displayedSources[1].source.cite.found)
+        XCTAssertEqual(plan.displayedSources[1].source.marks, [mark2Unverified])
+
+        // [3] has identical fileId + quote + page as [1], but under name `抄件.txt`, so it gets its own number
+        XCTAssertEqual(plan.displayedSources[2].source.cite.name, "抄件.txt")
+        XCTAssertEqual(plan.displayedSources[2].source.cite.quote, "计划招募 ４８ 人。")
+        XCTAssertEqual(plan.displayedSources[2].source.cite.page, 3)
+        XCTAssertTrue(plan.displayedSources[2].source.cite.found)
+        XCTAssertEqual(plan.displayedSources[2].source.marks, [mark3AltName])
+
+        let badges1 = plan.badges(for: block1)
+        XCTAssertEqual(badges1[mark1a]?.badgeText, "[1]")
+        XCTAssertEqual(badges1[mark2Unverified]?.badgeText, "[2?]")
+        XCTAssertNil(badges1[markCodeOnly])
+
+        let labels1 = plan.labels(for: block1)
+        XCTAssertEqual(labels1[mark1a], "[1]")
+        XCTAssertEqual(labels1[mark2Unverified], "[2?]")
+        XCTAssertNil(labels1[markCodeOnly])
+
+        let badges2 = plan.badges(for: block2)
+        XCTAssertEqual(badges2[mark1b]?.badgeText, "[1]")
+        XCTAssertEqual(badges2[mark3AltName]?.badgeText, "[3]")
+
+        let labels2 = plan.labels(for: block2)
+        XCTAssertEqual(labels2[mark1b], "[1]")
+        XCTAssertEqual(labels2[mark3AltName], "[3]")
+
+        // 4. Plain Markdown & Rich HTML copy formats across zh-Hans, en, and ja
+        let localeExpectations: [(lang: ShionLanguage, page: String, unverified: String)] = [
+            (.zhHans, "第 3 页", "原文未核对到"),
+            (.en, "Page 3", "Not verified in original"),
+            (.ja, "3 ページ", "原文未確認")
+        ]
+
+        for spec in localeExpectations {
+            let plainFootnotes = CitationSupport.plainFootnoteSection(for: plan.displayedSources, language: spec.lang)
+            let htmlFootnotes = CitationSupport.htmlFootnoteSection(for: plan.displayedSources, language: spec.lang)
+            XCTAssertTrue(plainFootnotes.contains("[1]") && plainFootnotes.contains("[2?]") && plainFootnotes.contains("[3]"))
+            XCTAssertTrue(plainFootnotes.contains(spec.page), "Missing '\(spec.page)' in plainFootnoteSection (\(spec.lang))")
+            XCTAssertTrue(plainFootnotes.contains(spec.unverified), "Missing '\(spec.unverified)' in plainFootnoteSection (\(spec.lang))")
+            XCTAssertFalse(plainFootnotes.contains("代码注释.txt"), "Code-only citation must not leak into plain footnotes")
+
+            XCTAssertTrue(htmlFootnotes.contains("[1]") && htmlFootnotes.contains("[2?]") && htmlFootnotes.contains("[3]"))
+            XCTAssertTrue(htmlFootnotes.contains(spec.page), "Missing '\(spec.page)' in htmlFootnoteSection (\(spec.lang))")
+            XCTAssertTrue(htmlFootnotes.contains(spec.unverified), "Missing '\(spec.unverified)' in htmlFootnoteSection (\(spec.lang))")
+            XCTAssertFalse(htmlFootnotes.contains("代码注释.txt"), "Code-only citation must not leak into HTML footnotes")
+
+            let copiedText = ConversationLineRow.copyableAnswerText(in: blocks, language: spec.lang)
+            XCTAssertTrue(
+                copiedText.contains("`[^\(markCodeOnly)]`"),
+                "Inline code citation syntax must stay untouched in copied Markdown"
+            )
+            XCTAssertTrue(
+                copiedText.contains("首段确认招募规模[1]，传闻周四截止[2?][^注]。"),
+                "Rendered prose marks must relabel to [1] and [2?] while unbound [^注] stays literal: \(copiedText)"
+            )
+            XCTAssertTrue(
+                copiedText.contains("复核原件同页结论[1]，另附[抄件归档[3]](https://example.com/archive_[^\(mark1a)].html)。"),
+                "Prose.relabel must relabel link text while keeping URL destination untouched: \(copiedText)"
+            )
+            XCTAssertTrue(
+                copiedText.contains("let literalMark = \"[^\(mark1a)]\""),
+                "Fenced code block must keep literal [^\(mark1a)] untouched: \(copiedText)"
+            )
+            XCTAssertFalse(copiedText.contains("[^\(mark1b)]"))
+            XCTAssertFalse(copiedText.contains("[^\(mark2Unverified)]"))
+            XCTAssertFalse(copiedText.contains("[^\(mark3AltName)]"))
+            XCTAssertTrue(copiedText.contains("计划招募 ４８ 人。"))
+            XCTAssertTrue(copiedText.contains("报名周四截止。"))
+            XCTAssertTrue(copiedText.contains(spec.page))
+            XCTAssertTrue(copiedText.contains(spec.unverified))
+
+            let copiedHTML = ConversationLineRow.copyableAnswerHTML(in: blocks, language: spec.lang)
+            XCTAssertTrue(copiedHTML.hasPrefix("<meta charset=\"utf-8\">"))
+            XCTAssertTrue(copiedHTML.contains("<code>[^\(markCodeOnly)]</code>"))
+            XCTAssertTrue(copiedHTML.contains("<sup>[1]</sup>"))
+            XCTAssertTrue(copiedHTML.contains("<sup>[2?]</sup>"))
+            XCTAssertTrue(copiedHTML.contains("<sup>[3]</sup>"))
+            XCTAssertTrue(copiedHTML.contains("[^注]"))
+            XCTAssertTrue(
+                copiedHTML.contains("let literalMark = &quot;[^\(mark1a)]&quot;"),
+                "Fenced code block inside HTML export must preserve literal [^\(mark1a)]"
+            )
+            XCTAssertTrue(copiedHTML.contains(spec.page))
+            XCTAssertTrue(copiedHTML.contains(spec.unverified))
+            XCTAssertFalse(copiedHTML.contains("[^\(mark1b)]"))
+            XCTAssertFalse(copiedHTML.contains("[^\(mark2Unverified)]"))
+            XCTAssertFalse(copiedHTML.contains("[^\(mark3AltName)]"))
+
+            let unitBoardName = "org.shion.tests.citations-plan.\(spec.lang.rawValue).\(UUID().uuidString)"
+            let unitBoard = NSPasteboard(name: NSPasteboard.Name(unitBoardName))
+            unitBoard.clearContents()
+            defer {
+                unitBoard.clearContents()
+                unitBoard.releaseGlobally()
+            }
+            XCTAssertTrue(
+                ConversationLineRow.writeAnswerToPasteboard(
+                    blocks: blocks,
+                    language: spec.lang,
+                    pasteboardName: unitBoardName
+                )
+            )
+            XCTAssertEqual(unitBoard.string(forType: .string), copiedText)
+            let unitRawHTML = unitBoard.string(forType: .html)
+                ?? unitBoard.data(forType: .html).flatMap { String(data: $0, encoding: .utf8) }
+            XCTAssertEqual(unitRawHTML, copiedHTML)
+        }
+    }
+
+    // MARK: - Test 2: 09-citations.jsonl Step-by-Step @2x Real Window, Popover Open Original & Isolated Pasteboard Copy
+
+    func testReplay09CitationsRealWindowPopoverOpenOriginalAndPasteboardCopy() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let jsonl = try loadFixture09CitationsJSONL()
+        let windowSize = NSSize(width: 1080, height: 760)
+
+        func makeReplayWorkspace(shion: Shion, tag: String, scheme: ColorScheme) -> AnyView {
+            AnyView(
+                ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
+                    .id(tag)
+                    .environment(\.shionLanguage, .zhHans)
+                    .environment(\.shionLanguageOverride, .zhHans)
+                    .environment(\.locale, ShionLanguage.zhHans.locale)
+                    .environment(\.colorScheme, scheme)
+            )
+        }
+
+        // --- Part A: Step-by-step replay progression in a real Light @2x NSWindow ---
+        let shionStep0 = try Shion.replay(jsonl, steps: 2, address: M2SampleFixtures.serverURL)
+        defer { shionStep0.stop() }
+
+        let (lightWindow, lightHost) = try await makeMountedWindow(
+            rootView: makeReplayWorkspace(shion: shionStep0, tag: "s09-n0", scheme: .light),
+            size: windowSize,
+            scheme: .light
+        )
+        var lightWindowClosed = false
+        defer {
+            if !lightWindowClosed {
+                lightWindow.orderOut(nil)
+                lightWindow.close()
+            }
+        }
+
+        // Step n=0 (initial running text `"招 48 人。"` without cites): zero `shion.talk.source.A.*` chips
+        let axStep0 = collectAccessibilitySummary(rootWindow: lightWindow)
+        XCTAssertTrue(
+            axStep0.matchingIdentifiers(prefix: "shion.talk.source.A.").isEmpty,
+            "Initial running answer without citations must mount zero source chips"
+        )
+
+        // Step n=1 (`steps: 4`, `[^a]` `计划.txt` `"计划招募 ４８ 人。"` `found: true`): `shion.talk.source.A.1` appears
+        let shionStep1 = try Shion.replay(jsonl, steps: 4, address: M2SampleFixtures.serverURL)
+        defer { shionStep1.stop() }
+        lightHost.rootView = makeReplayWorkspace(shion: shionStep1, tag: "s09-n1", scheme: .light)
+        try await WindowPicture.settle(0.3)
+        lightHost.layoutSubtreeIfNeeded()
+        lightWindow.displayIfNeeded()
+
+        try await waitUntil(description: "shion.talk.source.A.1 mounts after n=1") {
+            self.collectAccessibilitySummary(rootWindow: lightWindow).screenFrame(for: "shion.talk.source.A.1") != nil
+        }
+        let axStep1 = collectAccessibilitySummary(rootWindow: lightWindow)
+        XCTAssertNotNil(axStep1.screenFrame(for: "shion.talk.source.A.1"))
+        XCTAssertNil(axStep1.screenFrame(for: "shion.talk.source.A.2"))
+        XCTAssertNil(axStep1.screenFrame(for: "shion.talk.source.A.3"))
+
+        // Step n=3 (`steps: 7`, `S` search + `[^b]` `抄件.txt` `"报名周四截止。"` `found: false`): `.1` and `.2` appear
+        let shionStep3 = try Shion.replay(jsonl, steps: 7, address: M2SampleFixtures.serverURL)
+        defer { shionStep3.stop() }
+        lightHost.rootView = makeReplayWorkspace(shion: shionStep3, tag: "s09-n3", scheme: .light)
+        try await WindowPicture.settle(0.3)
+        lightHost.layoutSubtreeIfNeeded()
+        lightWindow.displayIfNeeded()
+
+        try await waitUntil(description: "shion.talk.source.A.1 and A.2 mount after n=3") {
+            let ax = self.collectAccessibilitySummary(rootWindow: lightWindow)
+            return ax.screenFrame(for: "shion.talk.source.A.1") != nil
+                && ax.screenFrame(for: "shion.talk.source.A.2") != nil
+        }
+        let axStep3 = collectAccessibilitySummary(rootWindow: lightWindow)
+        XCTAssertNotNil(axStep3.screenFrame(for: "shion.talk.source.A.1"))
+        XCTAssertNotNil(axStep3.screenFrame(for: "shion.talk.source.A.2"))
+        XCTAssertNil(axStep3.screenFrame(for: "shion.talk.source.A.3"))
+
+        // Step n=7 (`steps: 13`, `phase == .done`) and final reconnect (`steps: .max`): `.1`, `.2`, `.3` all appear
+        let shionStep7 = try Shion.replay(jsonl, steps: 13, address: M2SampleFixtures.serverURL)
+        defer { shionStep7.stop() }
+        if case .answered(let ans7)? = shionStep7.talk("S09").lines.last?.content {
+            XCTAssertEqual(ans7.phase, .done)
+        } else {
+            XCTFail("Expected answered line A at n=7")
+        }
+
+        let shionFinal = try Shion.replay(jsonl, address: M2SampleFixtures.serverURL)
+        defer { shionFinal.stop() }
+        if case .answered(let ansFinal)? = shionFinal.talk("S09").lines.last?.content {
+            XCTAssertEqual(ansFinal.phase, .done)
+        } else {
+            XCTFail("Expected answered line A after final reconnect snapshot")
+        }
+
+        lightHost.rootView = makeReplayWorkspace(shion: shionFinal, tag: "s09-final-light", scheme: .light)
+        try await WindowPicture.settle(0.4)
+        lightHost.layoutSubtreeIfNeeded()
+        lightWindow.displayIfNeeded()
+
+        try await waitUntil(description: "All three citation chips A.1, A.2, A.3 mount in Light window") {
+            let ax = self.collectAccessibilitySummary(rootWindow: lightWindow)
+            return (1...3).allSatisfy { ax.screenFrame(for: "shion.talk.source.A.\($0)") != nil }
+        }
+
+        // Verify positive frames + @2x WindowServer contrasting glyph ink pixels in Light mode
+        let axFinalLight = collectAccessibilitySummary(rootWindow: lightWindow)
+        let lightShot = try await WindowPicture.capture(window: lightWindow)
+        let lightMetrics = try WindowPicture.analyze(
+            lightShot,
+            windowFrame: lightWindow.frame,
+            captureRegion: lightWindow.frame,
+            hasSidebar: true
+        )
+        XCTAssertGreaterThan(lightMetrics.meanLuminance, 0.48, "Expected Light window mean luminance > 0.48")
+        XCTAssertGreaterThan(lightMetrics.luminanceStdDev, 0.02)
+        try WindowPicture.savePNG(
+            lightShot,
+            named: "12-m3-citations-09-light.png",
+            expectedPointSize: lightWindow.frame.size,
+            backingScaleFactor: lightWindow.backingScaleFactor
+        )
+
+        for number in 1...3 {
+            let chipID = "shion.talk.source.A.\(number)"
+            let rect = try XCTUnwrap(
+                axFinalLight.windowFrame(for: chipID, in: lightWindow),
+                "Missing Light window frame for '\(chipID)'"
+            )
+            XCTAssertGreaterThan(rect.width, 32, "'\(chipID)' width too small in Light window: \(rect)")
+            XCTAssertGreaterThan(rect.height, 16, "'\(chipID)' height too small in Light window: \(rect)")
+            let inkPixels = try WindowPicture.countContrastingInkPixels(
+                in: lightShot,
+                window: lightWindow,
+                rectInWindow: rect,
+                insetLeading: 2,
+                insetTrailing: 2,
+                insetVertical: 2
+            )
+            XCTAssertGreaterThan(
+                inkPixels,
+                20,
+                "Source chip '\(chipID)' must render visible contrasting glyph ink pixels in Light @2x window (got \(inkPixels))"
+            )
+        }
+
+        lightWindow.orderOut(nil)
+        lightWindow.close()
+        lightWindowClosed = true
+
+        // Verify positive frames + @2x WindowServer contrasting glyph ink pixels in Dark mode
+        let shionDark = try Shion.replay(jsonl, address: M2SampleFixtures.serverURL)
+        defer { shionDark.stop() }
+        let (darkWindow, darkHost) = try await makeMountedWindow(
+            rootView: makeReplayWorkspace(shion: shionDark, tag: "s09-final-dark", scheme: .dark),
+            size: windowSize,
+            scheme: .dark
+        )
+        var darkWindowClosed = false
+        defer {
+            if !darkWindowClosed {
+                darkWindow.orderOut(nil)
+                darkWindow.close()
+            }
+        }
+        darkHost.layoutSubtreeIfNeeded()
+        darkWindow.displayIfNeeded()
+
+        try await waitUntil(description: "All three citation chips A.1, A.2, A.3 mount in Dark window") {
+            let ax = self.collectAccessibilitySummary(rootWindow: darkWindow)
+            return (1...3).allSatisfy { ax.screenFrame(for: "shion.talk.source.A.\($0)") != nil }
+        }
+
+        let axFinalDark = collectAccessibilitySummary(rootWindow: darkWindow)
+        let darkShot = try await WindowPicture.capture(window: darkWindow)
+        let darkMetrics = try WindowPicture.analyze(
+            darkShot,
+            windowFrame: darkWindow.frame,
+            captureRegion: darkWindow.frame,
+            hasSidebar: true
+        )
+        XCTAssertLessThan(darkMetrics.meanLuminance, 0.48, "Expected Dark window mean luminance < 0.48")
+        XCTAssertGreaterThan(darkMetrics.luminanceStdDev, 0.02)
+        try WindowPicture.savePNG(
+            darkShot,
+            named: "13-m3-citations-09-dark.png",
+            expectedPointSize: darkWindow.frame.size,
+            backingScaleFactor: darkWindow.backingScaleFactor
+        )
+
+        for number in 1...3 {
+            let chipID = "shion.talk.source.A.\(number)"
+            let rect = try XCTUnwrap(
+                axFinalDark.windowFrame(for: chipID, in: darkWindow),
+                "Missing Dark window frame for '\(chipID)'"
+            )
+            XCTAssertGreaterThan(rect.width, 32)
+            XCTAssertGreaterThan(rect.height, 16)
+            let inkPixels = try WindowPicture.countContrastingInkPixels(
+                in: darkShot,
+                window: darkWindow,
+                rectInWindow: rect,
+                insetLeading: 2,
+                insetTrailing: 2,
+                insetVertical: 2
+            )
+            XCTAssertGreaterThan(
+                inkPixels,
+                20,
+                "Source chip '\(chipID)' must render visible contrasting glyph ink pixels in Dark @2x window (got \(inkPixels))"
+            )
+        }
+
+        darkWindow.orderOut(nil)
+        darkWindow.close()
+        darkWindowClosed = true
+
+        // --- Part B: Live Shion + Server double: Popover detail, Open Original (error -> retry success), Unverified popover & Isolated Pasteboard Copy ---
+        let shelfFolder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shion-citation-ui-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: shelfFolder, withIntermediateDirectories: true)
+        let namedCacheFolder = FileManager.default.temporaryDirectory
+            .appending(path: "shion-files-\(getuid())/\(Self.fixture09FileHash)")
+        try? FileManager.default.removeItem(at: namedCacheFolder)
+        defer {
+            try? FileManager.default.removeItem(at: shelfFolder)
+            try? FileManager.default.removeItem(at: namedCacheFolder)
+        }
+
+        let boardName = "org.shion.tests.citations-09-copy.\(UUID().uuidString)"
+        let board = NSPasteboard(name: NSPasteboard.Name(boardName))
+        board.clearContents()
+        defer {
+            board.clearContents()
+            board.releaseGlobally()
+        }
+        let generalChangeCountBefore = NSPasteboard.general.changeCount
+
+        let testServer = Citation09TestServer(
+            fileHash: Self.fixture09FileHash,
+            fileBytes: Data(Self.fixture09FileText.utf8),
+            initiallyFileAvailable: false
+        )
+        let fastTools = Tools(
+            sleep: { wait in
+                if wait == .seconds(20) {
+                    try? await Task.sleep(for: .seconds(3600))
+                } else {
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+        )
+        let liveShion = Shion(
+            keys: PairedCitationKeys(address: M2SampleFixtures.serverURL),
+            shelf: Shelf(folder: shelfFolder),
+            tools: fastTools
+        ) { _ in
+            testServer
+        }
+        defer { liveShion.stop() }
+
+        liveShion.start()
+        try await waitUntil(description: "Live Shion connects and loads S09 summary") {
+            liveShion.link == .online && liveShion.talks.contains(where: { $0.id == "S09" })
+        }
+
+        let s09Talk = liveShion.talk("S09")
+        liveShion.show(s09Talk, in: .main)
+        try await waitUntil(description: "Session S09 snapshot loads Q and A lines") {
+            s09Talk.lines.count == 2
+        }
+
+        let openRecords = CapturedCitationOpens()
+        let liveView = ShionRootWorkspaceView(shion: liveShion, deskStyle: .flatEditorialPaper)
+            .environment(\.shionOpenCitationFileAction, { attached, url in
+                openRecords.items.append((attached: attached, url: url))
+            })
+            .environment(\.shionPasteboardName, boardName)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let (liveWindow, liveHost) = try await makeMountedWindow(
+            rootView: liveView,
+            size: windowSize,
+            scheme: .light
+        )
+        defer {
+            liveWindow.orderOut(nil)
+            liveWindow.close()
+        }
+        liveHost.layoutSubtreeIfNeeded()
+        liveWindow.displayIfNeeded()
+
+        try await waitUntil(description: "Live S09 mounts source chips A.1, A.2, A.3 and copy button") {
+            let ax = self.collectAccessibilitySummary(rootWindow: liveWindow)
+            return (1...3).allSatisfy { ax.screenFrame(for: "shion.talk.source.A.\($0)") != nil }
+                && ax.screenFrame(for: "shion.talk.copy.A") != nil
+        }
+
+        // 1. Click source chip `shion.talk.source.A.1` -> popover `shion.talk.sourceDetail.A.1` opens
+        let clickedChip1 = try await clickRealControl(identifiedBy: "shion.talk.source.A.1", in: liveWindow)
+        XCTAssertTrue(clickedChip1, "Expected to click real source chip 'shion.talk.source.A.1'")
+
+        try await waitUntil(description: "Popover shion.talk.sourceDetail.A.1 mounts with quote and Open Original button") {
+            let ax = self.collectAccessibilitySummary(rootWindow: liveWindow)
+            return ax.screenFrame(for: "shion.talk.sourceDetail.A.1") != nil
+                && ax.screenFrame(for: "shion.talk.sourceQuote.A.1") != nil
+                && ax.screenFrame(for: "shion.talk.sourceOpen.A.1") != nil
+        }
+        let axPopover1Initial = collectAccessibilitySummary(rootWindow: liveWindow)
+        let detail1InitialFrame = try XCTUnwrap(axPopover1Initial.screenFrame(for: "shion.talk.sourceDetail.A.1"))
+        let quote1Frame = try XCTUnwrap(axPopover1Initial.screenFrame(for: "shion.talk.sourceQuote.A.1"))
+        XCTAssertGreaterThan(detail1InitialFrame.width, 120)
+        XCTAssertGreaterThan(detail1InitialFrame.height, 50)
+        XCTAssertGreaterThan(quote1Frame.width, 40)
+        XCTAssertGreaterThan(quote1Frame.height, 12)
+        XCTAssertNil(axPopover1Initial.screenFrame(for: "shion.talk.sourceError.A.1"))
+
+        // First click Open Original while fileAvailable == false -> verifies inline fetch-failure error inside popover
+        let clickedOpen1Fail = try await clickRealControl(identifiedBy: "shion.talk.sourceOpen.A.1", in: liveWindow)
+        XCTAssertTrue(clickedOpen1Fail, "Expected to click 'shion.talk.sourceOpen.A.1' inside popover")
+
+        try await waitUntil(description: "Fetch failure renders shion.talk.sourceError.A.1 inside popover") {
+            self.collectAccessibilitySummary(rootWindow: liveWindow).screenFrame(for: "shion.talk.sourceError.A.1") != nil
+        }
+        XCTAssertTrue(openRecords.items.isEmpty, "Failed fetch must not invoke shionOpenCitationFileAction")
+
+        // Now enable file bytes on server and click `shion.talk.sourceOpen.A.1` -> downloads & invokes shionOpenCitationFileAction
+        await testServer.setFileAvailable(true)
+        let clickedOpen1OK = try await clickRealControl(identifiedBy: "shion.talk.sourceOpen.A.1", in: liveWindow)
+        XCTAssertTrue(clickedOpen1OK, "Expected to retry 'shion.talk.sourceOpen.A.1' after file becomes available")
+
+        try await waitUntil(description: "shionOpenCitationFileAction receives downloaded local URL for 计划.txt") {
+            openRecords.items.count == 1
+        }
+
+        let opened = try XCTUnwrap(openRecords.items.first)
+        XCTAssertEqual(opened.attached.hash, Self.fixture09FileHash)
+        XCTAssertEqual(opened.attached.name, "计划.txt")
+        XCTAssertEqual(opened.url.lastPathComponent, "计划.txt")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: opened.url.path))
+        let downloadedContents = try String(contentsOf: opened.url, encoding: .utf8)
+        XCTAssertEqual(downloadedContents, Self.fixture09FileText)
+        let serverFetches = await testServer.fetchCount
+        XCTAssertEqual(serverFetches, 2)
+
+        try await dismissOpenPopoversIfNeeded(in: liveWindow)
+
+        // 2. Click unverified source chip `shion.talk.source.A.2` (`found: false`) -> verifies unverified detail mounts cleanly
+        let clickedChip2 = try await clickRealControl(identifiedBy: "shion.talk.source.A.2", in: liveWindow)
+        XCTAssertTrue(clickedChip2, "Expected to click unverified source chip 'shion.talk.source.A.2'")
+
+        try await waitUntil(description: "Unverified popover shion.talk.sourceDetail.A.2 mounts cleanly") {
+            let ax = self.collectAccessibilitySummary(rootWindow: liveWindow)
+            return ax.screenFrame(for: "shion.talk.sourceDetail.A.2") != nil
+                && ax.screenFrame(for: "shion.talk.sourceQuote.A.2") != nil
+                && ax.screenFrame(for: "shion.talk.sourceOpen.A.2") != nil
+        }
+        let axPopover2 = collectAccessibilitySummary(rootWindow: liveWindow)
+        let detail2Frame = try XCTUnwrap(axPopover2.screenFrame(for: "shion.talk.sourceDetail.A.2"))
+        let quote2Frame = try XCTUnwrap(axPopover2.screenFrame(for: "shion.talk.sourceQuote.A.2"))
+        let open2Frame = try XCTUnwrap(axPopover2.screenFrame(for: "shion.talk.sourceOpen.A.2"))
+        XCTAssertGreaterThan(detail2Frame.width, 120)
+        XCTAssertGreaterThan(
+            detail2Frame.height,
+            detail1InitialFrame.height + 10,
+            "Unverified popover A.2 (`found: false`) must mount the additional unverified explanation banner above the quote"
+        )
+        XCTAssertGreaterThan(quote2Frame.width, 40)
+        XCTAssertGreaterThan(quote2Frame.height, 12)
+        XCTAssertGreaterThan(open2Frame.width, 30)
+        XCTAssertGreaterThan(open2Frame.height, 12)
+
+        try await dismissOpenPopoversIfNeeded(in: liveWindow)
+
+        // 3. Click real Copy Full Answer button `shion.talk.copy.A` -> inspect isolated NSPasteboard (.html & .string)
+        let clickedCopy = try await clickRealControl(identifiedBy: "shion.talk.copy.A", in: liveWindow)
+        XCTAssertTrue(clickedCopy, "Expected to click real Copy Full Answer button 'shion.talk.copy.A'")
+
+        try await waitUntil(description: "Isolated NSPasteboard receives copied S09 answer") {
+            board.string(forType: .string) != nil
+        }
+        XCTAssertEqual(
+            NSPasteboard.general.changeCount,
+            generalChangeCountBefore,
+            "Custom shionPasteboardName must not touch NSPasteboard.general"
+        )
+
+        let copiedPlain = try XCTUnwrap(board.string(forType: .string), "Expected .string payload on pasteboard")
+        let rawHTML = board.string(forType: .html)
+            ?? board.data(forType: .html).flatMap { String(data: $0, encoding: .utf8) }
+        let copiedHTML = try XCTUnwrap(rawHTML, "Expected .html payload on pasteboard")
+
+        for payload in [copiedPlain, copiedHTML] {
+            XCTAssertTrue(payload.contains("[1]"), "Missing [1] in copied payload: \(payload)")
+            XCTAssertTrue(payload.contains("[2?]"), "Missing [2?] in copied payload: \(payload)")
+            XCTAssertTrue(payload.contains("[3]"), "Missing [3] in copied payload: \(payload)")
+            XCTAssertTrue(payload.contains("计划.txt"), "Missing 计划.txt in copied payload: \(payload)")
+            XCTAssertTrue(payload.contains("抄件.txt"), "Missing 抄件.txt in copied payload: \(payload)")
+            XCTAssertTrue(payload.contains("计划招募 ４８ 人。"), "Missing quote 1 in copied payload: \(payload)")
+            XCTAssertTrue(payload.contains("原文未核对到"), "Missing localized unverified note in copied payload: \(payload)")
+            XCTAssertTrue(payload.contains("报名周四截止。"), "Missing unverified quote 2 in copied payload: \(payload)")
+            XCTAssertTrue(payload.contains("报名周三截止。"), "Missing quote 3 in copied payload: \(payload)")
+            XCTAssertFalse(payload.contains("[^a]"), "Raw mark [^a] leaked into copied payload: \(payload)")
+            XCTAssertFalse(payload.contains("[^b]"), "Raw mark [^b] leaked into copied payload: \(payload)")
+            XCTAssertFalse(payload.contains("[^c]"), "Raw mark [^c] leaked into copied payload: \(payload)")
+        }
+
+        XCTAssertTrue(copiedPlain.contains("招 48 人。[1] 再查一下。"))
+        XCTAssertTrue(copiedPlain.contains("周四截止？[2?] 原文写的是周三。[3]"))
+        XCTAssertFalse(copiedPlain.contains("报名时间"), "Intervening search block query must not leak into copied answer")
+
+        XCTAssertTrue(copiedHTML.hasPrefix("<meta charset=\"utf-8\">"))
+        XCTAssertTrue(copiedHTML.contains("<sup>[1]</sup>"))
+        XCTAssertTrue(copiedHTML.contains("<sup>[2?]</sup>"))
+        XCTAssertTrue(copiedHTML.contains("<sup>[3]</sup>"))
+    }
+}
+#endif
