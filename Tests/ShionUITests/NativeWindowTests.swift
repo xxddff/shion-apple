@@ -111,8 +111,7 @@ final class NativeWindowTests: XCTestCase {
                 for childList in [
                     proto.accessibilityChildren(),
                     proto.accessibilityVisibleChildren(),
-                    proto.accessibilityRows(),
-                    proto.accessibilityChildrenInNavigationOrder()
+                    proto.accessibilityRows()
                 ] {
                     if let children = childList {
                         for child in children {
@@ -322,8 +321,7 @@ final class NativeWindowTests: XCTestCase {
                 for childList in [
                     proto.accessibilityChildren(),
                     proto.accessibilityVisibleChildren(),
-                    proto.accessibilityRows(),
-                    proto.accessibilityChildrenInNavigationOrder()
+                    proto.accessibilityRows()
                 ] {
                     if let children = childList {
                         for child in children where searchAX(child as AnyObject) {

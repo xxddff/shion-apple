@@ -78,8 +78,7 @@ enum WindowPicture {
         for key in [
             NSAccessibility.Attribute.children,
             .visibleChildren,
-            .rows,
-            NSAccessibility.Attribute(rawValue: "AXChildrenInNavigationOrder")
+            .rows
         ] {
             if let items = attr(key) as? [AnyObject] {
                 snapshot.children.append(contentsOf: items)
