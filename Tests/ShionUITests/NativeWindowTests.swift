@@ -1530,14 +1530,15 @@ final class NativeWindowTests: XCTestCase {
             afterShrinkAX.windowFrame(for: "shion.talk.copy.a-scroll-new", in: window),
             "Bottom of latest answer row ('shion.talk.copy.a-scroll-new') must remain materialized in viewport right after shrinking to 780x540"
         )
-        let composerSendRect = try XCTUnwrap(
-            afterShrinkAX.windowFrame(for: "shion.composer.send", in: window),
-            "Expected 'shion.composer.send' in shrunk 780x540 window"
+        let composerEditor = try XCTUnwrap(
+            firstEditor(in: window.contentView?.superview ?? host),
+            "Expected composer MacMessageInput.Editor in shrunk 780x540 window"
         )
+        let composerEditorRect = composerEditor.convert(composerEditor.bounds, to: nil)
         XCTAssertGreaterThan(
             lastAnswerCopyRect.minY,
-            composerSendRect.maxY,
-            "Latest answer footer (\(lastAnswerCopyRect)) must remain visible above the composer (\(composerSendRect)) right after shrinking to 780x540"
+            composerEditorRect.maxY,
+            "Latest answer footer (\(lastAnswerCopyRect)) must remain visible above the composer editor (\(composerEditorRect)) right after shrinking to 780x540"
         )
         XCTAssertLessThan(
             lastAnswerCopyRect.maxY,
@@ -1777,12 +1778,12 @@ final class NativeWindowTests: XCTestCase {
             )
         }
 
-        // Unit-verify pure-search returns nil/false and exact leading indentation & trailing newline preservation after a search block
+        // Unit-verify pure-search returns empty string/false and exact leading indentation & trailing newline preservation after a search block
         let pureSearchBlocks: [ShionKit.Block] = [
             ShionKit.Block(id: "s-pure", kind: .search(Search(query: "仅搜索", tool: "demo_search", state: .done)))
         ]
         XCTAssertFalse(ConversationLineRow.hasCopyableAnswerText(in: pureSearchBlocks))
-        XCTAssertNil(ConversationLineRow.copyableAnswerText(in: pureSearchBlocks))
+        XCTAssertEqual(ConversationLineRow.copyableAnswerText(in: pureSearchBlocks), "")
 
         let searchThenIndentedBlocks: [ShionKit.Block] = [
             ShionKit.Block(id: "s-only", kind: .search(Search(query: "缩进规范", tool: "demo_search", state: .done))),
