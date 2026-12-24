@@ -643,10 +643,11 @@ actor UITestFakeServer: Server {
     private(set) var lines: [String: [ShionProtocol.Line]] = [:]
     private(set) var heads: [String: SessionSummary] = [:]
     private(set) var bodies: [Data] = []
+    private(set) var readReceipts: [(session: String, seenThrough: Date)] = []
     private(set) var connects = 0
     private var cancelled = Set<String>()
     private var live: UITestFakeConnection?
-    private var watching: (sub: String, session: String, n: Int)?
+    private var watchings: [String: (session: String, n: Int)] = [:]
     private var index: (sub: String, n: Int)?
     private var pairCount = 0
 
@@ -787,10 +788,12 @@ actor UITestFakeServer: Server {
         guard var head = heads[session] else {
             throw .refused(status: 404, Problem(code: "unavailable", params: [:]))
         }
-        if head.unread {
+        readReceipts.append((session: session, seenThrough: read.seenThrough))
+        if head.unread && read.seenThrough >= head.updatedAt {
             head.unread = false
             heads[session] = head
             pushIndex(.summary(head))
+            pushSummaryToWatcher(session, head)
         }
         return head
     }
@@ -801,12 +804,19 @@ actor UITestFakeServer: Server {
         guard up else { throw .unreachable(Problem(.serverNotFound)) }
         let connection = UITestFakeConnection(server: self)
         live = connection
-        watching = nil
+        watchings = [:]
         index = nil
         return connection
     }
 
-    func seed(_ session: String, turns: Int, title: String = "历史讨论") {
+    func seed(
+        _ session: String,
+        turns: Int,
+        title: String = "历史讨论",
+        unread: Bool = false,
+        longAnswers: Bool = false,
+        updatedAt: Date = .now
+    ) {
         heads[session] = SessionSummary(
             sessionId: session,
             title: title,
@@ -814,32 +824,127 @@ actor UITestFakeServer: Server {
             origin: .user,
             modelId: Self.defaultModelID,
             state: .idle,
-            unread: false,
+            unread: unread,
             needsAction: false,
-            updatedAt: .now
+            updatedAt: updatedAt
         )
+        let extraProse = longAnswers
+            ? "\n\n" + Array(repeating: "这是一段用于验证长对话滚动视口与末尾可见性判定的扩展研究正文段落，确保内容总高度显著超过窗口可视区。", count: 5).joined(separator: "\n\n")
+            : ""
         lines[session] = (0..<turns).flatMap { i -> [ShionProtocol.Line] in
             [
-                .input(Input(inputId: "\(session)-q\(i)", text: "第\(i + 1)问", phase: .done, at: .now)),
+                .input(Input(inputId: "\(session)-q\(i)", text: "第\(i + 1)问", phase: .done, at: updatedAt)),
                 .answer(
                     Answer(
                         answerId: "\(session)-a\(i)",
                         runId: "r-\(session)-\(i)",
                         inputIds: ["\(session)-q\(i)"],
                         modelId: Self.defaultModelID,
-                        blocks: [.text(TextBlock(id: "b-\(i)", text: "第\(i + 1)答"))],
+                        blocks: [.text(TextBlock(id: "b-\(i)", text: "第\(i + 1)答\(extraProse)"))],
                         phase: .done,
-                        at: .now
+                        at: updatedAt
                     )
                 )
             ]
         }
     }
 
+    /// Starts or appends a streaming turn (`Q done` + `A running`, `summary.unread = false`) so `lines.count` is already final while running.
+    func startStreamingTurn(
+        session: String,
+        inputId: String,
+        questionText: String,
+        answerId: String,
+        runId: String,
+        partialText: String,
+        at timestamp: Date
+    ) {
+        let head = SessionSummary(
+            sessionId: session,
+            title: heads[session]?.title ?? String(questionText.prefix(24)),
+            activeBranchId: heads[session]?.activeBranchId ?? "b-\(session)",
+            origin: heads[session]?.origin ?? .user,
+            modelId: Self.defaultModelID,
+            state: .running,
+            activeRunId: runId,
+            unread: false,
+            needsAction: false,
+            updatedAt: timestamp
+        )
+        heads[session] = head
+        let qLine: ShionProtocol.Line = .input(Input(inputId: inputId, text: questionText, phase: .done, at: timestamp))
+        let aLine: ShionProtocol.Line = .answer(
+            Answer(
+                answerId: answerId,
+                runId: runId,
+                inputIds: [inputId],
+                modelId: Self.defaultModelID,
+                blocks: [.text(TextBlock(id: "blk-\(answerId)", text: partialText))],
+                phase: .running,
+                at: timestamp
+            )
+        )
+        lines[session, default: []].append(qLine)
+        lines[session, default: []].append(aLine)
+        pushIndex(.summary(head))
+        push(session, qLine)
+        push(session, aLine)
+        pushSummaryToWatcher(session, head)
+    }
+
+    /// Completes an in-progress streaming `Answer` row in place (`running -> done`, keeping `lines.count` unchanged)
+    /// and sets `summary.unread = true` with `updatedAt = finishedAt`.
+    func finishStreamingTurn(
+        session: String,
+        inputId: String,
+        answerId: String,
+        runId: String,
+        finalText: String,
+        finishedAt: Date
+    ) {
+        guard var sessionLines = lines[session], var head = heads[session] else { return }
+        let completedAnswer = Answer(
+            answerId: answerId,
+            runId: runId,
+            inputIds: [inputId],
+            modelId: Self.defaultModelID,
+            blocks: [.text(TextBlock(id: "blk-\(answerId)", text: finalText))],
+            phase: .done,
+            at: finishedAt
+        )
+        if let idx = sessionLines.firstIndex(where: {
+            if case .answer(let existing) = $0 { return existing.answerId == answerId }
+            return false
+        }) {
+            sessionLines[idx] = .answer(completedAnswer)
+        } else {
+            sessionLines.append(.answer(completedAnswer))
+        }
+        lines[session] = sessionLines
+
+        head.state = .idle
+        head.activeRunId = nil
+        head.unread = true
+        head.updatedAt = finishedAt
+        heads[session] = head
+
+        push(session, .answer(completedAnswer))
+        pushIndex(.summary(head))
+        pushSummaryToWatcher(session, head)
+    }
+
+    private func pushSummaryToWatcher(_ session: String, _ summary: SessionSummary) {
+        for (sub, entry) in watchings where entry.session == session {
+            let nextN = entry.n + 1
+            watchings[sub] = (session: session, n: nextN)
+            send(.put(Put(sub: sub, n: nextN, item: .summary(summary))))
+        }
+    }
+
     func drop() {
         live?.close()
         live = nil
-        watching = nil
+        watchings = [:]
         index = nil
     }
 
@@ -906,7 +1011,7 @@ actor UITestFakeServer: Server {
             }) {
                 from = min(from, max(0, idx - (ask.older ?? 0)))
             }
-            watching = (ask.sub, ask.sessionId, 0)
+            watchings[ask.sub] = (session: ask.sessionId, n: 0)
             send(
                 .snapshot(
                     Snapshot(
@@ -918,9 +1023,7 @@ actor UITestFakeServer: Server {
             )
 
         case .unsubscribe(let ask):
-            if watching?.sub == ask.sub {
-                watching = nil
-            }
+            watchings.removeValue(forKey: ask.sub)
 
         case .unknown:
             break
@@ -928,15 +1031,16 @@ actor UITestFakeServer: Server {
     }
 
     private func push(_ session: String, _ line: ShionProtocol.Line) {
-        guard var now = watching, now.session == session else { return }
-        now.n += 1
-        watching = now
         let item: PutItem = switch line {
         case .input(let input): .input(input)
         case .answer(let answer): .answer(answer)
         case .unknown(let unknown): .unknown(unknown)
         }
-        send(.put(Put(sub: now.sub, n: now.n, item: item)))
+        for (sub, entry) in watchings where entry.session == session {
+            let nextN = entry.n + 1
+            watchings[sub] = (session: session, n: nextN)
+            send(.put(Put(sub: sub, n: nextN, item: item)))
+        }
     }
 
     private func pushIndex(_ item: PutItem) {

@@ -422,12 +422,15 @@ public struct ConversationView: View {
     @State private var scrollPosition = ScrollPosition(idType: String.self)
     @State private var isLoadingOlder = false
     @State private var isPinnedToBottom = true
+    @State private var isTailVisibleInViewport = false
+    @State private var isHostWindowKey = false
     @State private var showJumpToLatest = false
     @State private var hasPositionedNonEmptyLines = false
 
     private struct ScrollMetrics: Equatable {
         var contentHeight: CGFloat
         var distanceFromBottom: CGFloat
+        var isTailInViewport: Bool
     }
 
     public init(
@@ -543,6 +546,12 @@ public struct ConversationView: View {
 
     private func activeConversationCanvas(palette p: RebornPalette, language lang: ShionLanguage) -> some View {
         let lineIDs = talk.lines.map(\.id)
+        let seenGate = TalkSeenGate.make(
+            shion: shion,
+            talk: talk,
+            isHostWindowFrontmostKey: isHostWindowKey,
+            isTailVisibleInViewport: !talk.lines.isEmpty && isTailVisibleInViewport
+        )
 
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 24) {
@@ -568,13 +577,19 @@ public struct ConversationView: View {
         }
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
-            let maxScrollY = geometry.contentSize.height + geometry.contentInsets.bottom
-            let distance = max(0, maxScrollY - geometry.visibleRect.maxY)
+            let distance = max(0, geometry.contentSize.height - geometry.visibleRect.maxY)
+            let tailVisible = geometry.contentSize.height > 0
+                && geometry.visibleRect.height > 0
+                && distance <= 4.0
             return ScrollMetrics(
                 contentHeight: round(geometry.contentSize.height),
-                distanceFromBottom: round(distance)
+                distanceFromBottom: round(distance),
+                isTailInViewport: tailVisible
             )
         } action: { oldMetrics, newMetrics in
+            if isTailVisibleInViewport != newMetrics.isTailInViewport {
+                isTailVisibleInViewport = newMetrics.isTailInViewport
+            }
             if !isLoadingOlder,
                isPinnedToBottom,
                newMetrics.contentHeight > oldMetrics.contentHeight,
@@ -644,61 +659,57 @@ public struct ConversationView: View {
                 .allowsHitTesting(false)
             )
         }
+        .background(
+            hostWindowObserverView
+        )
         .onAppear {
             if !talk.lines.isEmpty {
                 restoreInitialScrollPosition()
-                reportSeenIfFrontmostAtBottom()
+            }
+            if seenGate.shouldMarkSeen {
+                talk.seen()
+            }
+        }
+        .onChange(of: seenGate) { _, newGate in
+            if newGate.shouldMarkSeen {
+                talk.seen()
             }
         }
         .onChange(of: talk.id) { _, _ in
             isLoadingOlder = false
             showJumpToLatest = false
+            isTailVisibleInViewport = false
             hasPositionedNonEmptyLines = false
             if !talk.lines.isEmpty {
                 restoreInitialScrollPosition()
-                reportSeenIfFrontmostAtBottom()
             } else {
                 isPinnedToBottom = true
             }
         }
-        .onChange(of: isPinnedToBottom) { _, pinned in
-            if pinned {
-                reportSeenIfFrontmostAtBottom()
-            }
-        }
-        .onChange(of: talk.head?.unread) { _, unread in
-            if unread == true {
-                reportSeenIfFrontmostAtBottom()
-            }
-        }
-        #if os(macOS)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            reportSeenIfFrontmostAtBottom()
-        }
-        #endif
         .onChange(of: lineIDs) { oldIDs, newIDs in
             guard !newIDs.isEmpty else {
                 showJumpToLatest = false
+                isTailVisibleInViewport = false
                 isPinnedToBottom = true
                 return
             }
             if !hasPositionedNonEmptyLines {
                 restoreInitialScrollPosition()
-                reportSeenIfFrontmostAtBottom()
                 return
             }
             guard !isLoadingOlder else { return }
             if newIDs.last != oldIDs.last, let lastId = newIDs.last {
-                let userJustAsked: Bool = {
+                let localUserJustAsked: Bool = {
                     guard let lastLine = talk.lines.last else { return false }
-                    if case .asked = lastLine.content { return true }
+                    if case .asked(let asked) = lastLine.content {
+                        return asked.phase == .sending
+                    }
                     return false
                 }()
-                if isPinnedToBottom || userJustAsked {
+                if isPinnedToBottom || localUserJustAsked {
                     isPinnedToBottom = true
                     showJumpToLatest = false
                     scrollPosition.scrollTo(id: lastId, anchor: .bottom)
-                    reportSeenIfFrontmostAtBottom()
                 }
             }
         }
@@ -840,11 +851,168 @@ public struct ConversationView: View {
         }
     }
 
-    private func reportSeenIfFrontmostAtBottom() {
-        guard isPinnedToBottom, !talk.lines.isEmpty else { return }
+    @ViewBuilder
+    private var hostWindowObserverView: some View {
         #if os(macOS)
-        guard NSApp.isActive else { return }
+        HostWindowKeyProbe(isFrontmostKeyWindow: $isHostWindowKey)
+            .frame(width: 0, height: 0)
+        #else
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onAppear { isHostWindowKey = true }
         #endif
-        talk.seen()
     }
 }
+
+// MARK: - Unified Read-Receipt Gate & Host NSWindow Key-State Probe
+
+struct TalkSeenGate: Equatable {
+    let talkID: String
+    let lastLineID: String?
+    let lastLinePhase: Phase?
+    let unread: Bool?
+    let updated: Date?
+    let isOnline: Bool
+    let isHostWindowFrontmostKey: Bool
+    let isTailVisibleInViewport: Bool
+
+    var shouldMarkSeen: Bool {
+        isOnline
+            && isHostWindowFrontmostKey
+            && isTailVisibleInViewport
+            && unread == true
+            && lastLineID != nil
+    }
+
+    @MainActor
+    static func make(
+        shion: Shion,
+        talk: Talk,
+        isHostWindowFrontmostKey: Bool,
+        isTailVisibleInViewport: Bool
+    ) -> TalkSeenGate {
+        let lastPhase: Phase? = switch talk.lines.last?.content {
+        case .asked(let asked): asked.phase
+        case .answered(let answered): answered.phase
+        case nil: nil
+        }
+        return TalkSeenGate(
+            talkID: talk.id,
+            lastLineID: talk.lines.last?.id,
+            lastLinePhase: lastPhase,
+            unread: talk.head?.unread,
+            updated: talk.head?.updated,
+            isOnline: shion.link == .online,
+            isHostWindowFrontmostKey: isHostWindowFrontmostKey,
+            isTailVisibleInViewport: isTailVisibleInViewport
+        )
+    }
+}
+
+#if os(macOS)
+struct HostWindowKeyProbe: NSViewRepresentable {
+    @Binding var isFrontmostKeyWindow: Bool
+
+    func makeNSView(context: Context) -> ProbeNSView {
+        let view = ProbeNSView()
+        view.onStateChange = { isFrontmost in
+            if isFrontmostKeyWindow != isFrontmost {
+                isFrontmostKeyWindow = isFrontmost
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: ProbeNSView, context: Context) {
+        nsView.onStateChange = { isFrontmost in
+            if isFrontmostKeyWindow != isFrontmost {
+                isFrontmostKeyWindow = isFrontmost
+            }
+        }
+        nsView.scheduleRefresh()
+    }
+
+    @MainActor
+    final class ProbeNSView: NSView {
+        var onStateChange: ((Bool) -> Void)?
+        private weak var observedWindow: NSWindow?
+        private var lastDelivered: Bool?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            rebuildObservers()
+            scheduleRefresh()
+        }
+
+        override func removeFromSuperview() {
+            NotificationCenter.default.removeObserver(self)
+            observedWindow = nil
+            super.removeFromSuperview()
+        }
+
+        private func rebuildObservers() {
+            guard observedWindow !== window else { return }
+            NotificationCenter.default.removeObserver(self)
+            observedWindow = window
+            guard let win = window else { return }
+
+            let center = NotificationCenter.default
+            let windowNotifications: [Notification.Name] = [
+                NSWindow.didBecomeKeyNotification,
+                NSWindow.didResignKeyNotification,
+                NSWindow.didChangeOcclusionStateNotification,
+                NSWindow.willBeginSheetNotification,
+                NSWindow.didEndSheetNotification,
+                NSWindow.willCloseNotification
+            ]
+            for name in windowNotifications {
+                center.addObserver(
+                    self,
+                    selector: #selector(handleWindowOrAppNotification(_:)),
+                    name: name,
+                    object: win
+                )
+            }
+            let appNotifications: [Notification.Name] = [
+                NSApplication.didBecomeActiveNotification,
+                NSApplication.didResignActiveNotification
+            ]
+            for name in appNotifications {
+                center.addObserver(
+                    self,
+                    selector: #selector(handleWindowOrAppNotification(_:)),
+                    name: name,
+                    object: nil
+                )
+            }
+        }
+
+        @objc private func handleWindowOrAppNotification(_ notification: Notification) {
+            deliverNow()
+        }
+
+        func scheduleRefresh() {
+            let computed = computeIsFrontmostKey()
+            guard lastDelivered != computed else { return }
+            Task { @MainActor [weak self] in
+                self?.deliverNow()
+            }
+        }
+
+        private func computeIsFrontmostKey() -> Bool {
+            guard let win = window else { return false }
+            return NSApp.isActive
+                && win.isVisible
+                && win.isKeyWindow
+                && win.attachedSheet == nil
+        }
+
+        private func deliverNow() {
+            let current = computeIsFrontmostKey()
+            guard lastDelivered != current else { return }
+            lastDelivered = current
+            onStateChange?(current)
+        }
+    }
+}
+#endif

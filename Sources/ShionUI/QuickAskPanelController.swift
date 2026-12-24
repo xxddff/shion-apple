@@ -84,6 +84,14 @@ public struct QuickAskFloatingBarView: View {
     @State private var fallbackTalk: Talk
     @State private var showSendNotice: Bool = false
     @State private var linesContentHeight: CGFloat = 64
+    @State private var isHostWindowKey: Bool = false
+    @State private var isTailVisibleInViewport: Bool = false
+    @State private var isQuickPinnedToBottom: Bool = true
+
+    private struct QuickScrollMetrics: Equatable {
+        let distanceFromBottom: CGFloat
+        let isTailInViewport: Bool
+    }
 
     @MainActor
     public init(
@@ -173,6 +181,12 @@ public struct QuickAskFloatingBarView: View {
         let placeholder = tr("quickask.placeholder")
         let outerShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         let borderWidth: CGFloat = colorSchemeContrast == .increased ? 1.5 : 1.0
+        let seenGate = TalkSeenGate.make(
+            shion: shion,
+            talk: talk,
+            isHostWindowFrontmostKey: isHostWindowKey && !state.isPanelHidden,
+            isTailVisibleInViewport: !talk.lines.isEmpty && isTailVisibleInViewport
+        )
         let hasText = !talk.draft.isEmpty
         let isUnpaired: Bool = if case .unpaired = shion.link { true } else { false }
         let activeSendProblem = talk.sendProblem
@@ -340,29 +354,42 @@ public struct QuickAskFloatingBarView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .onGeometryChange(for: CGFloat.self) { geo in
                             geo.size.height
-                        } action: { measured in
+                        } action: { oldHeight, measured in
                             linesContentHeight = measured
-                            if talk.stopTarget != nil {
+                            if isQuickPinnedToBottom && (talk.stopTarget != nil || measured > oldHeight) {
                                 proxy.scrollTo("shion.quick.streamBottom", anchor: .bottom)
                             }
                         }
                     }
-                    .frame(height: min(max(linesContentHeight, 44), 280))
-                    .accessibilityIdentifier("shion.quick.lines")
-                    .onAppear {
-                        if !state.isPanelHidden && NSApp.isActive {
-                            talk.seen()
+                    .onScrollGeometryChange(for: QuickScrollMetrics.self) { geometry in
+                        let distance = max(0, geometry.contentSize.height - geometry.visibleRect.maxY)
+                        let tailVisible = geometry.contentSize.height > 0
+                            && geometry.visibleRect.height > 0
+                            && distance <= 4.0
+                        return QuickScrollMetrics(
+                            distanceFromBottom: round(distance),
+                            isTailInViewport: tailVisible
+                        )
+                    } action: { _, metrics in
+                        isQuickPinnedToBottom = metrics.distanceFromBottom <= 40
+                        if isTailVisibleInViewport != metrics.isTailInViewport {
+                            isTailVisibleInViewport = metrics.isTailInViewport
                         }
                     }
-                    .onChange(of: talk.lines.count) { _, newCount in
-                        proxy.scrollTo("shion.quick.streamBottom", anchor: .bottom)
-                        if newCount > 0 && !state.isPanelHidden && NSApp.isActive {
-                            talk.seen()
+                    .frame(height: min(max(linesContentHeight, 44), 280))
+                    .accessibilityIdentifier("shion.quick.lines")
+                    .onChange(of: talk.lines.count) { oldCount, newCount in
+                        if newCount > oldCount && isQuickPinnedToBottom {
+                            proxy.scrollTo("shion.quick.streamBottom", anchor: .bottom)
                         }
                     }
                 }
             }
         }
+        .background(
+            HostWindowKeyProbe(isFrontmostKeyWindow: $isHostWindowKey)
+                .frame(width: 0, height: 0)
+        )
         .clipShape(outerShape)
         .background(p.composerCard, in: outerShape)
         .overlay(outerShape.strokeBorder(p.composerHairline, lineWidth: borderWidth))
@@ -371,6 +398,24 @@ public struct QuickAskFloatingBarView: View {
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             syncActiveTalk()
+            if seenGate.shouldMarkSeen {
+                talk.seen()
+            }
+        }
+        .onChange(of: seenGate) { _, newGate in
+            if newGate.shouldMarkSeen {
+                talk.seen()
+            }
+        }
+        .onChange(of: talk.id) { _, _ in
+            isTailVisibleInViewport = false
+            isQuickPinnedToBottom = true
+        }
+        .onChange(of: talk.lines.isEmpty) { _, empty in
+            if empty {
+                isTailVisibleInViewport = false
+                isQuickPinnedToBottom = true
+            }
         }
         .onChange(of: shion.shown(in: .quick)?.id) { _, _ in
             syncActiveTalk()

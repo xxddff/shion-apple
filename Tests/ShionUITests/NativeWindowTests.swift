@@ -992,5 +992,201 @@ final class NativeWindowTests: XCTestCase {
         XCTAssertEqual(shion.shown(in: .main)?.draft.text, exclusiveDraftA2)
         XCTAssertEqual(try XCTUnwrap(firstEditor(in: searchRoot)).string, exclusiveDraftA2)
     }
+
+    // MARK: - 7. Read Receipts (seen()) Gate: Host Key Window, Tail-in-Viewport & In-Place running -> done
+
+    func testSeenReceiptsRespectHostKeyWindowScrollPositionAndInPlaceTurnCompletion() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let tempFolder = FileManager.default.temporaryDirectory
+            .appending(path: "shion-ui-seen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempFolder) }
+
+        let baseTime = Date(timeIntervalSince1970: 1_800_100_000)
+        let server = UITestFakeServer(tokenPrefix: "tok-seen")
+        await server.seed("s-bg", turns: 1, title: "后台主窗讨论", unread: false, updatedAt: baseTime)
+        await server.seed("s-scroll", turns: 14, title: "长对话滚动验证", unread: false, longAnswers: true, updatedAt: baseTime)
+
+        let shion = M2SampleFixtures.makeMultiServerShion(
+            servers: [M2SampleFixtures.serverAURL: server],
+            shelfFolder: tempFolder
+        )
+        defer { shion.stop() }
+
+        try await shion.pair(
+            address: M2SampleFixtures.serverAURL,
+            code: UITestFakeServer.validPairingCode,
+            deviceName: "Seen Test Mac"
+        )
+        try await waitUntil(description: "Paired online for seen() tests") {
+            shion.link == .online
+        }
+
+        let mainTalk = shion.talk("s-bg")
+        shion.show(mainTalk, in: .main)
+        try await waitUntil(description: "s-bg loaded in main") {
+            mainTalk.lines.count == 2
+        }
+
+        let view = ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let (window, host) = try await makeMountedWindow(
+            rootView: view,
+            size: NSSize(width: 1080, height: 735),
+            scheme: .light
+        )
+        let quickController = QuickAskPanelController(shion: shion)
+        quickController.setAppearanceOverride(.light)
+        defer {
+            quickController.hidePanel()
+            window.orderOut(nil)
+            window.close()
+        }
+
+        // Sequence A: Open Quick Ask so QuickAskVibrancyPanel is keyWindow and main workspace window is behind (not key).
+        // Pushing a new unread result to s-bg MUST NOT clear s-bg's unread state while Quick Ask holds key focus!
+        quickController.showPanel()
+        try await WindowPicture.settle(0.35)
+        let quickPanel = try XCTUnwrap(quickController.panel)
+        XCTAssertTrue(quickPanel.isKeyWindow, "Quick Ask panel must become keyWindow")
+        XCTAssertFalse(window.isKeyWindow, "Main workspace window must resign keyWindow while Quick Ask is active")
+
+        let tBgDone = baseTime.addingTimeInterval(30)
+        await server.startStreamingTurn(
+            session: "s-bg",
+            inputId: "q-bg-2",
+            questionText: "后台新来的一问",
+            answerId: "a-bg-2",
+            runId: "r-bg-2",
+            partialText: "正在生成...",
+            at: baseTime.addingTimeInterval(20)
+        )
+        await server.finishStreamingTurn(
+            session: "s-bg",
+            inputId: "q-bg-2",
+            answerId: "a-bg-2",
+            runId: "r-bg-2",
+            finalText: "后台回答已完成，等待用户切回主窗阅读。",
+            finishedAt: tBgDone
+        )
+        try await waitUntil(description: "s-bg receives 4th line and unread=true while behind Quick Ask") {
+            mainTalk.lines.count == 4 && mainTalk.head?.unread == true
+        }
+        try await WindowPicture.settle(0.45)
+
+        let bgReceiptsWhileBehind = await server.readReceipts.filter { $0.session == "s-bg" }
+        XCTAssertTrue(
+            bgReceiptsWhileBehind.isEmpty,
+            "Background non-key main window must NEVER report seen() while Quick Ask is the keyWindow"
+        )
+        XCTAssertEqual(mainTalk.head?.unread, true)
+
+        // Sequence B (Quick Ask in-place running -> done without lines.count changing):
+        // Bind a 2-line streaming session "q-inplace" in Quick Ask (keyWindow): running -> done keeps lines.count == 2!
+        let tQuickStart = baseTime.addingTimeInterval(50)
+        let tQuickDone = baseTime.addingTimeInterval(60)
+        await server.startStreamingTurn(
+            session: "q-inplace",
+            inputId: "q-ip-1",
+            questionText: "速问原位完成测试",
+            answerId: "a-ip-1",
+            runId: "r-ip-1",
+            partialText: "前半句流式内容",
+            at: tQuickStart
+        )
+        let quickStreamTalk = shion.talk("q-inplace")
+        shion.show(quickStreamTalk, in: .quick)
+        try await waitUntil(description: "Quick Ask loads 2-line running session") {
+            quickStreamTalk.lines.count == 2
+        }
+        try await WindowPicture.settle(0.35)
+        let preFinishQuickReceipts = await server.readReceipts.filter { $0.session == "q-inplace" }
+        XCTAssertTrue(preFinishQuickReceipts.isEmpty, "Running turn with unread=false must not emit read receipts")
+
+        await server.finishStreamingTurn(
+            session: "q-inplace",
+            inputId: "q-ip-1",
+            answerId: "a-ip-1",
+            runId: "r-ip-1",
+            finalText: "前半句流式内容，现已原位完成（行数仍为 2 行）。",
+            finishedAt: tQuickDone
+        )
+        try await waitUntil(description: "Quick Ask reports seen() on running -> done with unchanged line count 2") {
+            let receipts = await server.readReceipts.filter { $0.session == "q-inplace" }
+            return quickStreamTalk.lines.count == 2
+                && receipts.contains(where: { $0.seenThrough == tQuickDone })
+                && quickStreamTalk.head?.unread == false
+        }
+
+        // Now close Quick Ask and bring Main Window back as keyWindow -> s-bg (at bottom) immediately clears unread!
+        quickController.hidePanel()
+        window.makeKeyAndOrderFront(nil)
+        try await WindowPicture.settle(0.35)
+        XCTAssertTrue(window.isKeyWindow)
+        try await waitUntil(description: "Focusing Main Window at bottom marks s-bg seen") {
+            let receipts = await server.readReceipts.filter { $0.session == "s-bg" }
+            return receipts.contains(where: { $0.seenThrough == tBgDone }) && mainTalk.head?.unread == false
+        }
+
+        // Sequence C: Scrolled up reading older lines in Main Window -> new unread result at bottom MUST NOT be marked seen
+        // until the user actually scrolls down to the tail!
+        let scrollTalk = shion.talk("s-scroll")
+        scrollTalk.reading = "s-scroll-q0"
+        shion.show(scrollTalk, in: .main)
+        try await waitUntil(description: "14-turn s-scroll loaded in Main Window") {
+            scrollTalk.lines.count == 28
+        }
+        try await WindowPicture.settle(0.55)
+        host.layoutSubtreeIfNeeded()
+
+        let tScrollDone = baseTime.addingTimeInterval(120)
+        await server.startStreamingTurn(
+            session: "s-scroll",
+            inputId: "q-scroll-new",
+            questionText: "用户翻看旧记录时新到的一问",
+            answerId: "a-scroll-new",
+            runId: "r-scroll-new",
+            partialText: "底部流式回答...",
+            at: baseTime.addingTimeInterval(110)
+        )
+        await server.finishStreamingTurn(
+            session: "s-scroll",
+            inputId: "q-scroll-new",
+            answerId: "a-scroll-new",
+            runId: "r-scroll-new",
+            finalText: "底部回答已完成，但此时用户视口仍在顶部第 1 问。",
+            finishedAt: tScrollDone
+        )
+        try await waitUntil(description: "s-scroll receives 30th line and unread=true while scrolled to top") {
+            scrollTalk.lines.count == 30 && scrollTalk.head?.unread == true
+        }
+        try await WindowPicture.settle(0.45)
+
+        let receiptsWhileScrolledUp = await server.readReceipts.filter { $0.session == "s-scroll" }
+        XCTAssertTrue(
+            receiptsWhileScrolledUp.isEmpty,
+            "Scrolled-up conversation must NOT clear unread when tail is outside viewport"
+        )
+        XCTAssertEqual(scrollTalk.head?.unread, true)
+
+        // Click "回到最新" (shion.talk.jumpToLatest) to scroll to the tail -> now seen() fires for tScrollDone!
+        XCTAssertTrue(
+            pressControl(identifiedBy: "shion.talk.jumpToLatest", in: window),
+            "Expected floating 'shion.talk.jumpToLatest' button while scrolled to top of 30-line conversation"
+        )
+        try await WindowPicture.settle(0.55)
+        host.layoutSubtreeIfNeeded()
+        try await waitUntil(description: "Scrolling to bottom via Jump-to-Latest marks s-scroll seen") {
+            let receipts = await server.readReceipts.filter { $0.session == "s-scroll" }
+            return receipts.contains(where: { $0.seenThrough == tScrollDone })
+                && scrollTalk.head?.unread == false
+        }
+    }
 }
 #endif

@@ -177,36 +177,7 @@ enum WindowPicture {
         config.ignoreShadowsSingleWindow = (sourceRect == nil)
         config.showsCursor = false
         config.colorSpaceName = CGColorSpace.sRGB
-
-        var lastError: (any Error)?
-        for attempt in 0..<2 {
-            do {
-                return try await withThrowingTaskGroup(of: CGImage.self) { group in
-                    group.addTask {
-                        try await SCScreenshotManager.captureImage(
-                            contentFilter: filter,
-                            configuration: config
-                        )
-                    }
-                    group.addTask {
-                        try await Task.sleep(for: .seconds(8))
-                        throw CocoaError(.coderReadCorrupt)
-                    }
-                    guard let first = try await group.next() else {
-                        throw CocoaError(.featureUnsupported)
-                    }
-                    group.cancelAll()
-                    return first
-                }
-            } catch {
-                lastError = error
-                log("captureImage attempt \(attempt + 1) timed out or failed (\(error)); retrying after settle...")
-                if attempt < 1 {
-                    try await settle(0.35)
-                }
-            }
-        }
-        throw lastError ?? CocoaError(.featureUnsupported)
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 
     /// Creates a warm editorial desktop wallpaper `NSWindow` ordered directly behind `anchorWindow`
