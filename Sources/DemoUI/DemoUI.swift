@@ -23,13 +23,9 @@ public struct DemoRoot: View {
     @Environment(\.colorScheme) private var scheme
     @State private var selection: String? = "reply"
     @State private var draft = "先谢谢山田，再说改了哪几处。"
-    @FocusState private var typing: Bool
-    private let focusComposer: Bool, bands: Bool
+    private let bands: Bool
 
-    public init(focusComposer: Bool = false, bands: Bool = true) {
-        self.focusComposer = focusComposer
-        self.bands = bands
-    }
+    public init(bands: Bool = true) { self.bands = bands }
 
     public var body: some View {
         NavigationSplitView {
@@ -55,7 +51,6 @@ public struct DemoRoot: View {
                 }
         }
         .tint(Paper.accent)
-        .task { if focusComposer { typing = true } }
     }
 
     private var letter: some View {
@@ -92,7 +87,7 @@ public struct DemoRoot: View {
     private var composer: some View {
         HStack(spacing: 12) {
             Image(systemName: "plus").foregroundStyle(.secondary)
-            TextField("写下想法…", text: $draft).textFieldStyle(.plain).focused($typing)
+            TextField("写下想法…", text: $draft).textFieldStyle(.plain)
             Image(systemName: "arrow.up.circle.fill").font(.system(size: 24)).foregroundStyle(Paper.accent)
         }
         .font(.system(size: 15))

@@ -11,12 +11,12 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 jobs:
   try:
-    name: 真窗口截图试验
+    name: 试验用的小应用
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 15
     env:
       OUT: ${{ github.workspace }}/out
-      WORK: ${{ github.workspace }}/.build/work
+      APP: ${{ github.workspace }}/.build/RealWindow.app
     steps:
       - uses: actions/checkout@v6
         with:
@@ -25,25 +25,25 @@ jobs:
         run: bash scripts/build.sh
       - name: 布景
         run: bash scripts/stage.sh
-      - name: 出图，纯色桌面，浅色深色各开两次
+      - name: 出图，系统默认壁纸
         run: |
           mkdir -p "$OUT"
           for round in 1 2; do
             for look in light dark; do
-              bash scripts/shoot.sh "$WORK/RealWindow.app" "$OUT/final-$look-$round" $look -AppleLanguages '(zh-Hans)' -panel YES
+              bash scripts/shoot.sh "$APP" "$OUT/stock-$look-$round" $look -AppleLanguages '(zh-Hans)' -panel YES -bands NO
             done
           done
-      - name: 出图，系统默认壁纸，不带色带
+      - name: 出图，纯色桌面，字里夹着色带
         run: |
-          osascript -e 'tell application "System Events" to tell every desktop to set picture to "/System/Library/CoreServices/DefaultBackground.jpg"'
-          sleep 2
-          for look in light dark; do
-            bash scripts/shoot.sh "$WORK/RealWindow.app" "$OUT/best-$look" $look -AppleLanguages '(zh-Hans)' -panel YES -bands NO
-          done
           osascript -e 'tell application "System Events" to tell every desktop to set picture to "/System/Library/Desktop Pictures/Solid Colors/Stone.png"'
-      - name: 其余试验
-        if: always()
-        run: bash scripts/probe.sh 2>&1 | tee "$OUT/log.txt"
+          sleep 2
+          for round in 1 2; do
+            for look in light dark; do
+              bash scripts/shoot.sh "$APP" "$OUT/plain-$look-$round" $look -AppleLanguages '(zh-Hans)' -panel YES
+            done
+          done
+      - name: 在测试进程里截
+        run: swift test --skip-build
       - uses: actions/upload-artifact@v6
         if: always()
         with:

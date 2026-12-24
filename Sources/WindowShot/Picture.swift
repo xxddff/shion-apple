@@ -1,5 +1,5 @@
 import AppKit
-@preconcurrency import ScreenCaptureKit
+import ScreenCaptureKit
 
 // 截本进程自己的窗口。经过窗口服务合成，所以系统材质、玻璃、工具栏都在；
 // 只问系统要自己的窗口，不要“屏幕录制”权限（macOS 14.4 起）。测试里直接用这两个函数就行。
