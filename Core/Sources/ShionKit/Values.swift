@@ -1,0 +1,136 @@
+import Foundation
+import ShionProtocol
+
+/// 哪里不对。界面按 `code` 翻成三种语言，`params` 填进句子里；不认识的 `code` 给一句通用的。
+public typealias Problem = ShionProtocol.Problem
+public typealias Model = ShionProtocol.Model
+
+/// 一句提问或一段回答走到哪一步。
+public enum Phase: Equatable, Sendable {
+    /// 只有本机才有：说了，还没确定送到。
+    case sending
+    case queued, running, done, stopped, failed
+    /// 服务端更新之后才有的状态，这一版不认识。照样显示内容，不下结论。
+    case unknown
+}
+
+/// 用户说的一句话。
+public struct Asked: Identifiable, Equatable, Sendable {
+    public let id: String
+    public var text: String, phase: Phase, at: Date
+    /// 没发成，或者没答成的原因。界面按 `code` 翻成三种语言。
+    public var problem: Problem?
+}
+
+/// 她的一段回答。中途插话之后，后半段是新的一行。
+public struct Answered: Identifiable, Equatable, Sendable {
+    public let id: String
+    public var questions: [String]
+    public var model: String, blocks: [Block], phase: Phase, at: Date
+    public var problem: Problem?
+}
+
+public struct Block: Identifiable, Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case text(String)
+        /// 这一版还不认识的东西：只显示它自带的那句话，不给按钮。
+        case unknown(type: String, fallback: String)
+    }
+    public let id: String
+    public var kind: Kind
+}
+
+/// 讨论列表里的一行。
+public struct TalkHead: Identifiable, Equatable, Sendable {
+    public let id: String
+    public var title: String?
+    public var openedByShion: Bool, unread: Bool, needsAction: Bool, busy: Bool
+    public var model: String, updated: Date
+}
+
+/// 还没发出去的一句话，和它要用的选择。
+public struct Draft: Codable, Equatable, Sendable {
+    public var text = ""
+    /// 空着就沿用这段讨论的；新讨论沿用上次选的。
+    public var model: String?, effort: String?
+    public var withoutMemory = false
+    public init() {}
+    public var isEmpty: Bool { text.allSatisfy(\.isWhitespace) }
+}
+
+/// 这台 Mac 自己起的原因，`rawValue` 就是 `Problem.code`。服务端起的另有一套，写在协议里。
+public enum LocalProblem: String, CaseIterable, Sendable {
+    // 连不上
+    case addressInvalid = "address_invalid"             // 地址不是 http:// 或 https:// 开头的
+    case networkOffline = "network_offline"             // 这台 Mac 没联网
+    case serverNotFound = "server_not_found"            // 地址不对，或者服务端没开着
+    case timedOut = "timed_out"
+    case signInRequired = "sign_in_required"            // 被转去了别处，多半是服务端前面的代理要先登录
+    case httpsRequired = "https_required"               // 系统不让走不加密的 http
+    case certificateUntrusted = "certificate_untrusted" // https 的证书过不了
+    case serverFault = "server_fault"                   // 服务端出错了，或者太忙，`status` 是状态码
+    case notShion = "not_shion"                         // 有回应，但看不懂，对方可能不是 Shion
+    case connectionLost = "connection_lost"             // 连上过，断了
+    // 凭据
+    case unpaired, revoked
+    // 本机
+    case keychain, disk
+    // 讨论
+    case unreadable                                     // 服务端给的东西这一版读不懂
+    case talkRemoved = "talk_removed"
+    case modelMissing = "model_missing"                 // 还没选过模型
+    case modelUnknown = "model_unknown"                 // 目录里没有这个模型，`modelId` 是它
+    case modelUnavailable = "model_unavailable"
+}
+extension Problem {
+    public init(_ local: LocalProblem, _ params: [String: String] = [:]) { self.init(code: local.rawValue, params: params) }
+}
+
+/// 和服务端的连接。
+public enum LinkState: Equatable, Sendable {
+    /// 没配对，或者凭据失效了，带着原因。
+    case unpaired(problem: Problem? = nil)
+    case connecting, online
+    /// 从什么时候断的，最近一次为什么没连上。一直在自己重试；睡醒、换网络时会断一下马上接上，
+    /// 所以头两秒别急着告诉用户。
+    case offline(since: Date, problem: Problem)
+    /// 服务端说的话这一版听不懂了。
+    case needsUpdate
+}
+
+// MARK: 从协议换成界面用的样子
+
+extension Asked {
+    init(_ input: Input) {
+        self.init(id: input.inputId, text: input.text, phase: Phase(input.phase), at: input.at, problem: input.problem)
+    }
+}
+extension Answered {
+    init(_ answer: Answer) {
+        self.init(id: answer.answerId, questions: answer.inputIds, model: answer.modelId, blocks: answer.blocks.map(Block.init),
+                  phase: Phase(answer.phase), at: answer.at, problem: answer.problem)
+    }
+}
+extension Block {
+    init(_ block: ShionProtocol.Block) {
+        switch block {
+        case .text(let text): self.init(id: text.id, kind: .text(text.text))
+        case .unknown(let other): self.init(id: other.id, kind: .unknown(type: other.type, fallback: other.fallbackText))
+        }
+    }
+}
+extension Phase {
+    init(_ phase: InputPhase) {
+        self = switch phase { case .queued: .queued; case .running: .running; case .unknown: .unknown; case .done: .done; case .stopped: .stopped; case .failed: .failed }
+    }
+    init(_ phase: AnswerPhase) {
+        self = switch phase { case .running: .running; case .unknown: .unknown; case .done: .done; case .stopped: .stopped; case .failed: .failed }
+    }
+    var active: Bool { self == .queued || self == .running }
+}
+extension TalkHead {
+    init(_ summary: SessionSummary) {
+        self.init(id: summary.sessionId, title: summary.title, openedByShion: summary.origin == .shion, unread: summary.unread,
+                  needsAction: summary.needsAction, busy: summary.state == .running, model: summary.modelId, updated: summary.updatedAt)
+    }
+}

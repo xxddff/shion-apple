@@ -158,18 +158,23 @@ final class RebornLocalizationTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: ShionLocaleManager.userDefaultsKey), "zh-Hans")
 
         let serverURL = try XCTUnwrap(URL(string: "https://shion.local:8443"))
-        let links: [Link] = [
+        let links: [LinkState] = [
             .unpaired(),
-            .unpaired(problem: Problem(code: "auth_failed")),
+            .unpaired(problem: Problem(.revoked)),
             .connecting,
             .online,
-            .offline(since: Date(), problem: Problem(code: "unreachable", values: ["host": "shion.local"])),
+            .offline(since: Date(), problem: Problem(.serverFault, ["status": "502"])),
             .needsUpdate
         ]
         for lang in ShionLanguage.concreteCases {
             for link in links {
                 XCTAssertFalse(link.shortTitle(in: lang).isEmpty)
                 XCTAssertFalse(link.detailDescription(serverAddress: serverURL, in: lang).isEmpty)
+            }
+            for local in LocalProblem.allCases {
+                let text = Problem(local, ["status": "502"]).localizedDescription(in: lang)
+                XCTAssertNotEqual(text, ShionL10n.format("problem.generic", local.rawValue, language: lang), "还没有 \(lang) 的说法")
+                XCTAssertFalse(text.contains("{"), "\(local.rawValue) 有没填上的空")
             }
             let sample = RebornPreviewTurn.editorialSample(in: lang)
             XCTAssertFalse(sample.title.isEmpty)
@@ -181,7 +186,7 @@ final class RebornLocalizationTests: XCTestCase {
     }
 
     private func extractPlaceholderTokens(in template: String) -> Set<String> {
-        guard let regex = try? NSRegularExpression(pattern: "\\{[0-9]+\\}") else { return [] }
+        guard let regex = try? NSRegularExpression(pattern: "\\{\\w+\\}") else { return [] }
         let range = NSRange(template.startIndex..<template.endIndex, in: template)
         return Set(regex.matches(in: template, range: range).compactMap {
             Range($0.range, in: template).map { String(template[$0]) }

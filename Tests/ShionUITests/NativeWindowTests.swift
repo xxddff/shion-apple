@@ -44,7 +44,7 @@ final class NativeWindowTests: XCTestCase {
         window.titlebarAppearsTransparent = true
         window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
 
-        let shion = Shion()
+        let shion = try Shion.replay()
         let rootView = ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
             .environment(\.shionLanguage, .zhHans)
             .environment(\.shionLanguageOverride, .zhHans)

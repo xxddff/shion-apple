@@ -237,19 +237,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Draft kept on the desk. Live streaming turns arrive in M1."
+            "value": "Discussions aren’t ready yet. Your draft stays here."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "下書きをデスクに保持しました。ストリーミング対話は M1 で接続されます。"
+            "value": "対話の画面はまだ準備中です。下書きはここに残ります。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "草稿已留在桌上，实时流式对话将在 M1 接入。"
+            "value": "讨论页还没做好，草稿先留在这里。"
           }
         }
       }
@@ -618,29 +618,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "服务端使用了更新的协议版本，请更新 Shion Reborn 客户端。"
-          }
-        }
-      }
-    },
-    "link.detail.offline": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connection interrupted. Your local draft stays safe on the desk."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "接続が中断されました。下書きはこのデバイスに安全に保持されています。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "连接暂时中断，桌上的草稿仍安全保留在本机。"
           }
         }
       }
@@ -1565,29 +1542,6 @@
         }
       }
     },
-    "pairing.transport_pending_note": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "PR #0 UI skeleton — live pairing and session sync land in M1."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "現在は PR #0 の UI 骨格です。ペアリングと同期は M1 で接続されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前为第 0 号界面骨架，配对与会话同步将在 M1 接入。"
-          }
-        }
-      }
-    },
     "pairing.unpair_button": {
       "extractionState": "manual",
       "localizations": {
@@ -1749,7 +1703,283 @@
         }
       }
     },
-    "problem.auth_failed": {
+    "problem.address_invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That address doesn’t look right. Try something like https://shion.example.com"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アドレスが正しくありません。https://shion.example.com のように入力してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个地址不对。照这样填：https://shion.example.com"
+          }
+        }
+      }
+    },
+    "problem.certificate_untrusted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This address has a certificate that macOS does not trust."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアドレスの証明書は信頼されていません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个地址的安全证书不受信任。"
+          }
+        }
+      }
+    },
+    "problem.connection_lost": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection dropped. Reconnecting."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続が切れました。再接続しています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接断了，正在重新连。"
+          }
+        }
+      }
+    },
+    "problem.disk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drafts could not be saved to disk. Check for free space."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下書きをディスクに保存できませんでした。空き容量を確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿没能存到磁盘，请看看空间够不够。"
+          }
+        }
+      }
+    },
+    "problem.generic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Something went wrong ({0})."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "問題が発生しました（{0}）。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "出了点问题（{0}）。"
+          }
+        }
+      }
+    },
+    "problem.https_required": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS does not allow plain http to this address. Use https instead."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS はこのアドレスへの http 接続を許可していません。https を使ってください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 不让用 http 连这个地址，请改用 https。"
+          }
+        }
+      }
+    },
+    "problem.keychain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The keychain could not be used. You may need to pair again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キーチェーンを利用できませんでした。もう一度ペアリングが必要になる場合があります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "钥匙串没能读写，可能要重新配对。"
+          }
+        }
+      }
+    },
+    "problem.model_missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a model first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先にモデルを選んでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先选一个模型。"
+          }
+        }
+      }
+    },
+    "problem.model_unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This model is unavailable right now. Choose another."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このモデルは現在利用できません。別のモデルを選んでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个模型现在用不了，请换一个。"
+          }
+        }
+      }
+    },
+    "problem.model_unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The chosen model is no longer listed. Choose another."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択したモデルは一覧にありません。別のモデルを選んでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原来选的模型已经不在了，请换一个。"
+          }
+        }
+      }
+    },
+    "problem.network_offline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac is not connected to the internet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Mac はネットワークに接続されていません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac 没有联网。"
+          }
+        }
+      }
+    },
+    "problem.not_shion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Something answered at this address, but it isn’t a Shion server."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "応答はありましたが、Shion サーバーではないようです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个地址有回应，但不是 Shion 服务端。"
+          }
+        }
+      }
+    },
+    "problem.pairing_code_invalid": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1772,117 +2002,186 @@
         }
       }
     },
-    "problem.empty_code": {
+    "problem.revoked": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter the pairing code shown by your Shion server."
+            "value": "This Mac’s pairing was removed. Pair again."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shion サーバーに表示されたペアリングコードを入力してください。"
+            "value": "この Mac のペアリングは解除されました。もう一度ペアリングしてください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请输入 Shion 服务端显示的配对码。"
+            "value": "这台 Mac 的配对已被取消，请重新配对。"
           }
         }
       }
     },
-    "problem.generic": {
+    "problem.server_fault": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Service notice ({0})"
+            "value": "The server had a problem ({status}). Shion will try again."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "接続の通知（{0}）"
+            "value": "サーバーでエラーが発生しました（{status}）。あとで再試行します。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "连接提示（{0}）"
+            "value": "服务端出错了（{status}），稍后会再试。"
           }
         }
       }
     },
-    "problem.invalid_address": {
+    "problem.server_not_found": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter a valid http:// or https:// server address."
+            "value": "Can’t find the server. Check the address, or whether the server is running."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "有効な http:// または https:// のサーバーアドレスを入力してください。"
+            "value": "サーバーが見つかりません。アドレスと、サーバーが起動しているかを確認してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请输入有效的 http:// 或 https:// 服务端地址。"
+            "value": "找不到服务端。请检查地址，或者看看服务端是不是开着。"
           }
         }
       }
     },
-    "problem.pairing_not_connected": {
+    "problem.sign_in_required": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Server pairing transport is not connected yet (lands in M1)."
+            "value": "This address asks for a sign-in first, so Shion can’t get through. Use one that doesn’t, or let Shion through your proxy."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "サーバーペアリング通信層はまだ接続されていません（M1 で接続予定）。"
+            "value": "このアドレスは先にログインが必要なため、Shion から接続できません。ログイン不要のアドレスを使うか、プロキシで Shion を許可してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "服务端配对传输层尚未接入（将在 M1 接入）。"
+            "value": "这个地址要先登录才能进，Shion 连不过去。请换一个不用登录的地址，或者让前面的代理放行 Shion。"
           }
         }
       }
     },
-    "problem.unreachable": {
+    "problem.talk_removed": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not reach {0}. Check the address and network."
+            "value": "This discussion is no longer available."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "{0} に到達できませんでした。アドレスとネットワークを確認してください。"
+            "value": "この対話は利用できなくなりました。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法连接到 {0}，请检查地址与网络状态。"
+            "value": "这段讨论已经不在了。"
+          }
+        }
+      }
+    },
+    "problem.timed_out": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server did not respond in time."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーから応答がありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务端一直没有回应。"
+          }
+        }
+      }
+    },
+    "problem.unpaired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac’s pairing is no longer valid. Pair again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリングが無効になりました。もう一度ペアリングしてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对已经失效，请重新配对。"
+          }
+        }
+      }
+    },
+    "problem.unreadable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This discussion contains something this version can’t read. Update Shion."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この対話には、このバージョンで読み取れない内容があります。Shion を更新してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这段讨论里有这一版看不懂的内容，请更新 Shion。"
           }
         }
       }

@@ -31,7 +31,7 @@ final class QuickAskPanelTests: XCTestCase {
         ShionLocaleManager.shared.selectedLanguage = .zhHans
         defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
 
-        let shion = Shion()
+        let shion = try Shion.replay()
         let controller = QuickAskPanelController(shion: shion)
         controller.setAppearanceOverride(.light)
         controller.showPanel()

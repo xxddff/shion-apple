@@ -59,7 +59,7 @@ pkg, log_path = sys.argv[1], sys.argv[2]
 text = Path(log_path).read_text()
 cases = (
     re.findall(r"\[\d+/\d+\] Testing (\w+\.\w+/\w+)", text)
-    + re.findall(r'✔ Test ("[^"]+"|[^\s(]+\(\)) passed', text)
+    + re.findall(r"✔ Test (?!run with )(.+?) (?:with \d+ test cases? )?passed", text)
 )
 if not cases:
     sys.exit(f"No test cases were executed in package '{pkg}'.")
@@ -73,7 +73,7 @@ import os, re, sys
 from pathlib import Path
 lines = Path(sys.argv[1]).read_text()
 xctest_cases = re.findall(r"\[\d+/\d+\] Testing (\w+\.\w+/\w+)", lines)
-swift_test_cases = re.findall(r'✔ Test ("[^"]+"|[^\s(]+\(\)) passed', lines)
+swift_test_cases = re.findall(r"✔ Test (?!run with )(.+?) (?:with \d+ test cases? )?passed", lines)
 cases = xctest_cases + swift_test_cases
 pattern = os.environ.get("SWIFT_FILTER", "")
 if not cases or (pattern and xctest_cases and not all(re.search(pattern, c) for c in xctest_cases)):
