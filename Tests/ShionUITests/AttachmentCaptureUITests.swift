@@ -1523,5 +1523,97 @@ final class AttachmentCaptureUITests: XCTestCase {
                 && self.windowFrame(for: "shion.desk.composer.attachProblem", in: window) != nil
         }
     }
+
+    // MARK: - 5. Weak Talk Identity & ObjectIdentifier ABA Reuse Safety After Shion.rest
+
+    func testAttachmentStageWeakTalkDeallocationAndABARecycledIdentifierSafety() async throws {
+        let fixtureURL = M2SampleFixtures.fixtureURL("03-multi-session.jsonl")
+        let shion = try Shion.replay(from: fixtureURL)
+        defer { shion.stop() }
+        try await shion.stepAll()
+
+        let sessionIDs = shion.talks.map(\.id)
+        XCTAssertGreaterThanOrEqual(sessionIDs.count, 2, "Expected at least 2 sessions in 03-multi-session.jsonl")
+        let firstID = sessionIDs[0]
+        let secondID = sessionIDs[1]
+
+        let stage = AttachmentStage()
+        let staleProblem = Problem(.browserSilent, ["app": "Safari", "error": "-1712"])
+        weak var weakReleasedTalk: Talk?
+
+        // Create and show firstID in a nested scope, record an error on it, then switch .main to secondID
+        // so Shion.rest releases the first Talk instance once the scope exits.
+        do {
+            let transientTalk = shion.talk(id: firstID)
+            shion.show(transientTalk, in: .main)
+            weakReleasedTalk = transientTalk
+            stage.setProblem(staleProblem, for: transientTalk)
+            XCTAssertEqual(stage.problem(for: transientTalk), staleProblem)
+            XCTAssertEqual(stage.rawEntryCountForTesting(), 1)
+
+            let replacementTalk = shion.talk(id: secondID)
+            shion.show(replacementTalk, in: .main)
+        }
+
+        XCTAssertNil(
+            weakReleasedTalk,
+            "AttachmentStage must hold Talk weakly so discussions released by Shion.rest deallocate immediately"
+        )
+
+        // Repeatedly materialize and rest idle Talk instances (exercising real heap address reuse across allocations)
+        // and verify no subsequent Talk ever inherits the deallocated discussion's Problem or preparing lock.
+        for round in 0..<24 {
+            let targetID = (round % 2 == 0) ? firstID : secondID
+            let otherID = (round % 2 == 0) ? secondID : firstID
+            let freshlyLoaded = shion.talk(id: targetID)
+            XCTAssertNil(
+                stage.problem(for: freshlyLoaded),
+                "Freshly materialized Talk (round \(round)) must never inherit a released Talk's attachment Problem"
+            )
+            XCTAssertFalse(
+                stage.isPreparing(freshlyLoaded),
+                "Freshly materialized Talk (round \(round)) must never inherit a released Talk's preparing lock"
+            )
+            shion.show(shion.talk(id: otherID), in: .main)
+        }
+
+        // Trigger a mutation/sweep on a live Talk and confirm dead entries were purged.
+        let activeTalk = shion.shown(in: .main) ?? shion.newTalk(in: .main)
+        stage.setProblem(nil, for: activeTalk)
+        XCTAssertEqual(
+            stage.rawEntryCountForTesting(),
+            0,
+            "Dead weak-Talk entries must be swept rather than accumulating in AttachmentStage"
+        )
+
+        // Deterministically simulate exact ObjectIdentifier ABA collision (a dead entry whose weak talk == nil
+        // sitting under the exact ObjectIdentifier of activeTalk) and prove every lookup evicts it cleanly.
+        stage.simulateStaleDeallocatedEntryForTesting(
+            matching: activeTalk,
+            problem: staleProblem,
+            preparingCount: 3
+        )
+        XCTAssertEqual(stage.rawEntryCountForTesting(), 1)
+        XCTAssertNil(
+            stage.problem(for: activeTalk),
+            "Recycled ObjectIdentifier collision must not return a dead Talk's Problem"
+        )
+        XCTAssertEqual(
+            stage.rawEntryCountForTesting(),
+            0,
+            "Detecting a stale ObjectIdentifier entry must immediately evict it"
+        )
+
+        stage.simulateStaleDeallocatedEntryForTesting(
+            matching: activeTalk,
+            problem: staleProblem,
+            preparingCount: 2
+        )
+        XCTAssertFalse(
+            stage.isPreparing(activeTalk),
+            "Recycled ObjectIdentifier collision must not report a dead Talk's preparingCount"
+        )
+        XCTAssertEqual(stage.rawEntryCountForTesting(), 0)
+    }
 }
 #endif

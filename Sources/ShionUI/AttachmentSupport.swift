@@ -28,46 +28,102 @@ extension EnvironmentValues {
 /// 1. Send, Return, and Steer/Queue controls are gated synchronously from the moment a drop or capture is accepted
 ///    until `Talk.attach` finishes (or the user cancels), closing the window where `talk.attaching` is still `0`.
 /// 2. Switching discussions never leaks late files, preparing spinners, or capture/attach errors onto another talk.
+/// 3. Entries hold only a `weak` reference to `Talk` and verify object identity (`entry.talk === talk`) on every read
+///    and write, so discussions released by `Shion.rest` are never strongly retained and recycled heap addresses
+///    (`ObjectIdentifier` ABA reuse) can never inherit stale errors or preparing counts.
 @MainActor
 @Observable
 public final class AttachmentStage {
     public static let shared = AttachmentStage()
 
-    private var preparingCounts: [ObjectIdentifier: Int] = [:]
-    private var problems: [ObjectIdentifier: Problem] = [:]
+    private struct Entry {
+        weak var talk: Talk?
+        var preparingCount: Int = 0
+        var problem: Problem?
+    }
+
+    private var entries: [ObjectIdentifier: Entry] = [:]
 
     public init() {}
 
-    public func beginPreparing(for talk: Talk) {
+    private func purgeDeadEntries() {
+        let deadKeys = entries.compactMap { key, entry in
+            entry.talk == nil ? key : nil
+        }
+        for key in deadKeys {
+            entries.removeValue(forKey: key)
+        }
+    }
+
+    private func validEntry(for talk: Talk) -> Entry? {
         let key = ObjectIdentifier(talk)
-        preparingCounts[key, default: 0] += 1
+        guard let existing = entries[key] else { return nil }
+        guard existing.talk === talk else {
+            entries.removeValue(forKey: key)
+            return nil
+        }
+        return existing
+    }
+
+    public func beginPreparing(for talk: Talk) {
+        purgeDeadEntries()
+        let key = ObjectIdentifier(talk)
+        var entry = validEntry(for: talk) ?? Entry(talk: talk)
+        entry.preparingCount += 1
+        entries[key] = entry
     }
 
     public func endPreparing(for talk: Talk) {
+        purgeDeadEntries()
         let key = ObjectIdentifier(talk)
-        let next = (preparingCounts[key] ?? 0) - 1
-        if next > 0 {
-            preparingCounts[key] = next
+        guard var entry = validEntry(for: talk) else { return }
+        entry.preparingCount = max(0, entry.preparingCount - 1)
+        if entry.preparingCount == 0 && entry.problem == nil {
+            entries.removeValue(forKey: key)
         } else {
-            preparingCounts.removeValue(forKey: key)
+            entries[key] = entry
         }
     }
 
     public func isPreparing(_ talk: Talk) -> Bool {
-        talk.attaching > 0 || (preparingCounts[ObjectIdentifier(talk)] ?? 0) > 0
+        talk.attaching > 0 || (validEntry(for: talk)?.preparingCount ?? 0) > 0
     }
 
     public func problem(for talk: Talk) -> Problem? {
-        problems[ObjectIdentifier(talk)]
+        validEntry(for: talk)?.problem
     }
 
     public func setProblem(_ problem: Problem?, for talk: Talk) {
+        purgeDeadEntries()
         let key = ObjectIdentifier(talk)
         if let problem {
-            problems[key] = problem
-        } else {
-            problems.removeValue(forKey: key)
+            var entry = validEntry(for: talk) ?? Entry(talk: talk)
+            entry.problem = problem
+            entries[key] = entry
+        } else if var entry = validEntry(for: talk) {
+            entry.problem = nil
+            if entry.preparingCount == 0 {
+                entries.removeValue(forKey: key)
+            } else {
+                entries[key] = entry
+            }
         }
+    }
+
+    func rawEntryCountForTesting() -> Int {
+        entries.count
+    }
+
+    func simulateStaleDeallocatedEntryForTesting(
+        matching talk: Talk,
+        problem: Problem?,
+        preparingCount: Int = 0
+    ) {
+        entries[ObjectIdentifier(talk)] = Entry(
+            talk: nil,
+            preparingCount: preparingCount,
+            problem: problem
+        )
     }
 
     public func attachURLs(
@@ -141,7 +197,7 @@ public final class AttachmentStage {
     public func capture(
         into talk: Talk,
         language: ShionLanguage,
-        take: @escaping @MainActor () async throws(TakeError) -> Taken?,
+        take: @escaping @MainActor () async throws -> Taken?,
         onSettled: (@MainActor () -> Void)? = nil
     ) {
         guard !talk.removed else { return }
@@ -152,15 +208,19 @@ public final class AttachmentStage {
                 self?.endPreparing(for: talk)
                 onSettled?()
             }
-            do throws(TakeError) {
+            do {
                 guard let taken = try await take() else { return }
                 guard !talk.removed else { return }
                 if let problem = await AttachmentSupport.attachTaken(taken, to: talk, language: language), !talk.removed {
                     self?.setProblem(problem, for: talk)
                 }
-            } catch {
+            } catch let error as TakeError {
                 if !talk.removed {
                     self?.setProblem(error.problem, for: talk)
+                }
+            } catch {
+                if !talk.removed {
+                    self?.setProblem(Problem(.captureFailed), for: talk)
                 }
             }
         }

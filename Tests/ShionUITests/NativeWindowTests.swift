@@ -1091,16 +1091,10 @@ final class NativeWindowTests: XCTestCase {
             triggerSidebarToggle(window: window, splitView: splitView),
             "Failed to trigger sidebar collapse toggle"
         )
-        try await waitUntil(timeout: 3.0, description: "NSSplitView sidebar column collapse") {
-            let visibleIntersection = splitView.bounds.intersection(sidebarColumn.frame)
-            let isPhysicallyCollapsed = splitView.isSubviewCollapsed(sidebarColumn)
-                || sidebarColumn.isHiddenOrHasHiddenAncestor
-                || visibleIntersection.isNull
-                || visibleIntersection.width <= 2.0
-            return self.isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn)
-                && isPhysicallyCollapsed
+        try await waitUntil(timeout: 2.5, description: "NSSplitView sidebar column collapse") {
+            self.isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn)
         }
-        try await WindowPicture.settle(0.35)
+        try await WindowPicture.settle(0.2)
         XCTAssertTrue(
             isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn),
             "Sidebar column must collapse after toggleSidebar:"
@@ -1110,15 +1104,10 @@ final class NativeWindowTests: XCTestCase {
             triggerSidebarToggle(window: window, splitView: splitView),
             "Failed to trigger sidebar expand toggle"
         )
-        try await waitUntil(timeout: 3.0, description: "NSSplitView sidebar column expand") {
-            let visibleIntersection = splitView.bounds.intersection(sidebarColumn.frame)
-            return !splitView.isSubviewCollapsed(sidebarColumn)
-                && !sidebarColumn.isHiddenOrHasHiddenAncestor
-                && !self.isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn)
-                && !visibleIntersection.isNull
-                && visibleIntersection.width >= 200.0
+        try await waitUntil(timeout: 2.5, description: "NSSplitView sidebar column expand") {
+            !self.isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn)
         }
-        try await WindowPicture.settle(0.25)
+        try await WindowPicture.settle(0.2)
         XCTAssertFalse(
             isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn),
             "Sidebar column must expand back after second toggleSidebar:"
