@@ -3,7 +3,7 @@
 //   native bg   <地址> <文件> <会话名> <留几秒>      后台会话；留几秒之后直接退出，不等
 //   native join <会话名> <最多等几秒>                另一个进程接回同一个后台会话
 //   native chunks <地址> <目录> <会话名> <几条连接>  后台会话：目录里切好的每一段各是一个任务，按名字排好，全交出去就退出
-//   native handover <http://…/files> <文件> <从哪儿起> <会话名> <放小段的目录>   自己那套方案：退出前把剩下的切成小段交给后台会话
+//   native handover <http://…/files> <文件> <从哪儿起> <会话名> <放小段的目录> <每段多大>   自己那套方案：退出前把剩下的交给后台会话
 //   环境变量 DIGEST：建立上传时带上的内容编号
 //   环境变量 TIMEOUT：多少秒没动静算超时
 //   native hold <地址> <文件> <续传数据> <几秒后暂停>  主动暂停，拿到续传数据就退出
@@ -102,7 +102,7 @@ case "handover":
     configuration.httpMaximumConnectionsPerHost = 1  // 一条连接，就是一段一段按顺序送
     let session = URLSession(configuration: configuration, delegate: watcher, delegateQueue: nil)
     let data = try Data(contentsOf: URL(fileURLWithPath: arguments[3]), options: .alwaysMapped), pieces = URL(fileURLWithPath: arguments[6])
-    let id = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), step = 2 << 20
+    let id = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), step = Int(arguments[7])!
     try FileManager.default.createDirectory(at: pieces, withIntermediateDirectories: true)
     for from in stride(from: Int(arguments[4])!, to: data.count, by: step) {
         let piece = pieces.appending(path: "\(from)")

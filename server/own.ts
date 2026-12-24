@@ -3,7 +3,7 @@
 //   -> 200 {received, complete}   422 收齐了但内容对不上编号，已删
 import { createHash } from 'node:crypto'
 import { constants, createReadStream, mkdirSync } from 'node:fs'
-import { open, rename, rm, stat } from 'node:fs/promises'
+import { open, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -29,8 +29,9 @@ export function files(dir: string, largest = 4 * 1024 ** 3) {
     const received = await length(part) ?? 0
     if (received < size) return c.json({ received, complete: false })
 
+    if (!size) await writeFile(part, '')   // 空文件没有正文，也就还没有 .part
     const hash = createHash('sha256')
-    if (received) await pipeline(createReadStream(part), hash)
+    await pipeline(createReadStream(part), hash)
     if (hash.digest('hex') !== id) { await rm(part, { force: true }); return c.json({ error: 'digest' }, 422) }
     await rename(part, done)
     // 回答 complete 之后 Mac 就会删掉它那一份，所以改名也要先落盘

@@ -11,28 +11,36 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 jobs:
   try:
-    name: ${{ matrix.name }}
+    name: 传文件的几种办法
     runs-on: xcode-27
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: own
-            run: bash tests/own.sh cut twice changed torn forty limit100 buffered answers && bash tests/own.sh kills stall
-          - name: native-more
-            run: bash tests/native-more.sh e4 e5 fair bg4
-          - name: tus
-            run: bash tests/tus.sh cut server app twice changed same forty lost bg
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: ${{ matrix.run }}
+      - name: 自己那套，弄坏它
+        timeout-minutes: 3
+        run: bash tests/own.sh cuts twice changed torn forty limit100 buffered answers damaged odd
+      - name: 自己那套，大文件和没动静
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: bash tests/own.sh kills stall lid half
+      - name: HTTPS、HTTP/2、真的反向代理
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: bash tests/https.sh
+      - name: 退出前交给后台会话
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: bash tests/native-more.sh rest
+      - name: TUSKit
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: bash tests/tus.sh cuts serverkill appkill twice changed samename forty lost behindapp
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: ${{ matrix.name }}
+          name: results
           path: |
             out/*.log
             out/*.txt

@@ -40,11 +40,14 @@ fair() { title "补齐了的那个 Hono 服务器（只留一个请求、核对�
   limit 30 $APP up http://127.0.0.1:8483/files build/fairh.bin build/fairh.resume | tail -1; }
 bg4() { title "BG4 自己那套方案：剩下的切成 2 MB 一段交给后台会话就退出，路上断三次、停一次服务器；服务器一行没改"
   start s8491 node server/own-main.ts 8491 out/own8491; wait_port 8491; start p8491 node tools/chaos.mjs 8492 8491 '{"rate":6000000,"cuts":[3000000,5000000,2500000]}'; wait_port 8492; name="bg4-$RANDOM$RANDOM"
-  limit 20 $APP handover http://127.0.0.1:8492/files build/24m.bin 0 "$name" build/handover; echo "还有没有应用的进程：$(pgrep -f "handover" | wc -l)"; sleep 2; kill -9 $PID_s8491; sleep 2; start s8491b node server/own-main.ts 8491 out/own8491; sleep 40
+  limit 20 $APP handover http://127.0.0.1:8492/files build/24m.bin 0 "$name" build/handover 2097152; echo "还有没有应用的进程：$(pgrep -f "handover" | wc -l)"; sleep 2; kill -9 $PID_s8491; sleep 2; start s8491b node server/own-main.ts 8491 out/own8491; sleep 40
   grep -h '"answer"' out/s8491.log out/s8491b.log | grep -oE '"from":"[0-9]+"|"received":[0-9]+|"complete":[a-z]+' | paste -d' ' - - - | sed 's/"//g'; grep -c '"cut"' out/p8491.log | sed 's/^/断了 /; s/$/ 次/'
   ls -l out/own8491; echo "原文件 $(shasum -a 256 build/24m.bin | cut -c1-64)"; limit 8 $APP join "$name" 4 | tail -3; }
+rest() { title "剩下的不切，整个一份交给后台会话就退出：路上断两次，应用一直不在"
+  start s8495 node server/own-main.ts 8495 out/own8495; wait_port 8495; start p8495 node tools/chaos.mjs 8496 8495 '{"rate":6000000,"cuts":[4000000,9000000]}'; wait_port 8496
+  id=$(digest build/24m.bin); head -c 5000000 build/24m.bin | curl -sS -X POST -H 'Expect:' --data-binary @- "http://127.0.0.1:8495/files/$id?from=0&size=24000000"; echo "  （前 5 MB 是应用在的时候送的）"
+  limit 20 $APP handover http://127.0.0.1:8496/files build/24m.bin 5000000 "rest-$RANDOM$RANDOM" build/rest 95000000; echo "还有没有应用的进程：$(pgrep -f "handover" | wc -l)"; sleep 30
+  grep -h '"answer"' out/s8495.log | grep -oE '"from":"[0-9]+"|"received":[0-9]+|"complete":[a-z]+' | paste -d' ' - - - | sed 's/"//g'; echo "断了 $(grep -c '"cut"' out/p8495.log) 次；$(ls out/own8495 | command cut -c1-16) 原文件 $(sha build/24m.bin)"; }
 random_file build/24m.bin 24000000
 [ -d node_modules ] || npm ci --no-audit --no-fund 2>&1 | tail -1
-for part in "$@"; do (trap stop_all EXIT; $part) > "out/result-$part.txt" 2>&1 & done
-for job in $(jobs -p); do wait "$job"; done
-for part in "$@"; do cat "out/result-$part.txt"; done | grep -v 'Killed: 9'
+together "$@"

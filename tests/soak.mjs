@@ -47,7 +47,7 @@ const until = Date.now() + seconds * 1000
 let stop = false
 const killer = (async () => { while (!stop) { await sleep(300 + Math.random() * 1500); if (stop) break; server.meant = true; server.kill('SIGKILL'); count.serverKills++; await sleep(Math.random() * 500); up() } })()
 async function round(n) {
-  const size = Math.random() < 0.5 ? Math.floor(Math.random() * 3_000_000) : 5_000_000 + Math.floor(Math.random() * 15_000_000)
+  const size = n === 0 ? 0 : Math.random() < 0.5 ? Math.floor(Math.random() * 3_000_000) : 5_000_000 + Math.floor(Math.random() * 15_000_000)
   const file = join(dir, `f${n}`); writeFileSync(file, randomBytes(size)); const id = sha(readFileSync(file))
   // 两个客户端送同一个文件；其中一个会被 kill -9 几次再开
   const client = async (base, kills) => { for (;;) { const child = run(self, 'send', file, base); const done = new Promise((resolve) => child.on('exit', (code) => resolve(code)));

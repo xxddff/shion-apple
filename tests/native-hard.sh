@@ -41,11 +41,9 @@ l() { title "L 代理不转 104，中途断一次"
   start s8097 node server/draft.mjs 8097 out/store8097; start e8097 node tools/edge.mjs 8098 8097 '{"info":false}'; wait_port 8097; wait_port 8098
   start p8097 node tools/chaos.mjs 8099 8098 "{$SLOW,\"cuts\":[20000000]}"; wait_port 8099
   limit 30 $APP up http://127.0.0.1:8099/files build/64m.bin build/l.resume; brief out/s8097.log out/p8097.log; }
-bg() { title "BG 后台会话：交出去 1 秒就退出，应用不在的时候断一次、再 kill -9 一次服务器"
+background() { title "BG 后台会话：交出去 1 秒就退出，应用不在的时候断一次、再 kill -9 一次服务器"
   half 8201 "{$SLOW,\"cuts\":[30000000]}"; limit 20 $APP bg http://127.0.0.1:8202/files build/64m.bin "try-$RANDOM$RANDOM" 1 | tee out/bg.txt
   echo "应用退出了，还有没有它的进程：$(pgrep -f 'native.app/Contents/MacOS/native' | wc -l)"
   for s in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; printf '%s秒:%s ' "$s" "$(du -k out/store8201 | cut -f1)K"; done; echo; brief out/s8201.log out/p8201.log; }
 
-for part in "$@"; do (trap stop_all EXIT; $part) > "out/result-$part.txt" 2>&1 & done
-for job in $(jobs -p); do wait "$job"; done
-for part in "$@"; do cat "out/result-$part.txt"; done | grep -v 'Killed: 9'
+together "$@"
