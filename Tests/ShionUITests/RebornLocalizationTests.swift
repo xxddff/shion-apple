@@ -39,6 +39,54 @@ final class RebornLocalizationTests: XCTestCase {
         "unsupported_effort"
     ]
 
+    private static let requiredDictationUIKeys: [String: (en: String, ja: String, zhHans: String)] = [
+        "desk.dictate.start": (
+            en: "Dictate",
+            ja: "音声入力",
+            zhHans: "听写"
+        ),
+        "desk.dictate.start_help": (
+            en: "Dictate into your draft on this Mac (audio stays on device)",
+            ja: "この Mac 上で音声を下書き文字に変換します（音声は送信されません）",
+            zhHans: "在本机将语音转为草稿文字（音频不出本机）"
+        ),
+        "desk.dictate.stop": (
+            en: "Stop Dictation",
+            ja: "音声入力を停止",
+            zhHans: "停止听写"
+        ),
+        "desk.dictate.stop_help": (
+            en: "Stop dictation and keep recognized words",
+            ja: "音声入力を停止し、認識した文字を残します",
+            zhHans: "停止听写并保留已识别的文字"
+        ),
+        "desk.dictate.listening_placeholder": (
+            en: "Listening — speak naturally…",
+            ja: "聞き取り中…そのまま話してください",
+            zhHans: "正在聆听，请直接说话…"
+        ),
+        "desk.dictate.preparing": (
+            en: "Preparing on-device dictation…",
+            ja: "この Mac の音声入力を準備しています…",
+            zhHans: "正在准备本机听写…"
+        ),
+        "desk.dictate.finishing": (
+            en: "Finishing final words…",
+            ja: "最後の言葉を確定しています…",
+            zhHans: "正在收尾最后几个字…"
+        ),
+        "desk.dictate.downloading": (
+            en: "Downloading dictation files (over 1 GB, first use only)…",
+            ja: "音声入力のファイルをダウンロード中（初回のみ、1 GB 以上）…",
+            zhHans: "正在下载听写文件，一个多 GB，只下这一次…"
+        ),
+        "desk.dictate.cancel_download": (
+            en: "Cancel",
+            ja: "キャンセル",
+            zhHans: "取消"
+        )
+    ]
+
     func testLocalizableStringCatalogValidJSONAnd100PercentParity() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -105,6 +153,18 @@ final class RebornLocalizationTests: XCTestCase {
         XCTAssertEqual(ShionL10n.string("desk.welcome.heading", language: .zhHans), "今天想一起梳理什么？")
         XCTAssertEqual(ShionL10n.string("desk.welcome.heading", language: .en), "What shall we work through today?")
         XCTAssertEqual(ShionL10n.string("desk.welcome.heading", language: .ja), "今日は何を一緒に整理しましょうか？")
+
+        // Verify all 9 desk.dictate.* keys exist in Localizable.xcstrings with exact parity across en, ja, and zh-Hans
+        XCTAssertEqual(Self.requiredDictationUIKeys.count, 9)
+        for (key, expected) in Self.requiredDictationUIKeys {
+            XCTAssertNotNil(
+                stringsDict[key],
+                "Missing required dictation UI key '\(key)' in Localizable.xcstrings"
+            )
+            XCTAssertEqual(ShionL10n.string(key, language: .en), expected.en, "Unexpected en value for '\(key)'")
+            XCTAssertEqual(ShionL10n.string(key, language: .ja), expected.ja, "Unexpected ja value for '\(key)'")
+            XCTAssertEqual(ShionL10n.string(key, language: .zhHans), expected.zhHans, "Unexpected zh-Hans value for '\(key)'")
+        }
 
         // Verify every literal localization key referenced in ShionUI and ShionMacApp exists in the catalog
         let catalogKeys = Set(stringsDict.keys)
@@ -243,8 +303,11 @@ final class RebornLocalizationTests: XCTestCase {
             "account": "研究组",
             "modelId": "anthropic/claude-sonnet-4-6",
             "app": "Safari",
-            "name": "讲义 第3回.pdf"
+            "name": "讲义 第3回.pdf",
+            "reason": "SFSpeechErrorDomain 7"
         ]
+
+        XCTAssertEqual(DictationProblem.allCases.count, 6, "Expected all 6 DictationProblem cases to be covered")
 
         for lang in ShionLanguage.concreteCases {
             for link in links {

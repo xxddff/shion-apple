@@ -30,7 +30,7 @@ import ShionKit
     @ObservationIgnored private var silence: Task<Void, Never>?
 
     public convenience init() { self.init(tools: Tools()) { SystemRecognizer(languages: $0) } }
-    init(tools: Tools, recognize: @escaping ([Locale]) -> any Recognizer) { self.tools = tools; self.recognize = recognize }
+    package init(tools: Tools, recognize: @escaping ([Locale]) -> any Recognizer) { self.tools = tools; self.recognize = recognize }
 
     /// 开始听。给几种语言就几种一起听，用户不用选，说到一半换也行。
     /// `hear` 每次收到一段定了的字：只给一次，以后不改，按次序接上就行。
@@ -107,7 +107,7 @@ private extension Problem {
 }
 
 /// 把声音变成字，一次听写一个。App 里是系统的识别，测试里是假的。
-@MainActor protocol Recognizer {
+@MainActor package protocol Recognizer {
     /// 听完了就结束，听不成就抛错。不要了就停止读它。
     var steps: AsyncThrowingStream<Hearing, any Error> { get }
     /// 不听了，剩下的定完，`steps` 就结束。
@@ -115,7 +115,7 @@ private extension Problem {
 }
 
 /// 听到哪一步了。
-enum Hearing: Equatable, Sendable {
+package enum Hearing: Equatable, Sendable {
     case downloading, listening
     /// 还会变的。
     case pending(String)

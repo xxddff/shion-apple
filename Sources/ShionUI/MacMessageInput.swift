@@ -13,6 +13,8 @@ struct MacMessageInput: NSViewRepresentable {
     let submit: () -> Void
     var onAttachURLs: (([URL]) -> Void)? = nil
     var onAttachImageData: ((Data) -> Void)? = nil
+    var pendingText: String = ""
+    var onEscapeIntercept: (() -> Bool)? = nil
 
     static let minimumHeight: CGFloat = 33
     static let maximumHeight: CGFloat = 154
@@ -54,12 +56,35 @@ struct MacMessageInput: NSViewRepresentable {
     final class InputScroll: NSScrollView {
         private var arranging = false
         private var restoredEnd: Int?
+        private var pendingTailReveal = false
+
+        func requestPendingTailReveal() {
+            pendingTailReveal = true
+            arrangeEditor()
+        }
 
         func restore(_ value: String, in editor: Editor) {
             let end = value.utf16.count
             editor.string = value
             editor.setSelectedRange(NSRange(location: end, length: 0))
             restoredEnd = end
+            arrangeEditor()
+            needsLayout = true
+        }
+
+        /// 听写接上来的一段，加在最后，能用 ⌘Z 撤掉。光标不在末尾就别动它：用户正在改前面的字。
+        func add(_ words: String, to editor: Editor, keepCaretAt pinnedCaret: NSRange? = nil) {
+            let end = NSRange(location: editor.string.utf16.count, length: 0), caret = pinnedCaret ?? editor.selectedRange()
+            editor.breakUndoCoalescing()
+            editor.insertText(words, replacementRange: end)
+            editor.breakUndoCoalescing()
+            if pinnedCaret == nil, caret == end {
+                restoredEnd = editor.string.utf16.count
+            } else {
+                let limit = editor.string.utf16.count
+                let loc = min(caret.location, limit)
+                editor.setSelectedRange(NSRange(location: loc, length: min(caret.length, limit - loc)))
+            }
             arrangeEditor()
             needsLayout = true
         }
@@ -79,7 +104,16 @@ struct MacMessageInput: NSViewRepresentable {
             // Scroll only after the editor has grown to its full multiline limit.
             let size = NSSize(width: viewport.width, height: CGFloat.greatestFiniteMagnitude)
             if container.containerSize != size { container.containerSize = size }
-            let glyphs = MacMessageInput.laidOutHeight(manager, container, font)
+            let glyphs: CGFloat
+            if editor.pendingText.isEmpty {
+                glyphs = MacMessageInput.laidOutHeight(manager, container, font)
+            } else {
+                editor.syncPhantomOverlay(containerSize: size, font: font)
+                glyphs = max(
+                    MacMessageInput.laidOutHeight(manager, container, font),
+                    MacMessageInput.laidOutHeight(editor.phantomManager, editor.phantomContainer, font)
+                )
+            }
             let required = glyphs + 2 * MacMessageInput.padding
             let overflow = required > MacMessageInput.maximumHeight && viewport.height >= MacMessageInput.maximumHeight - 1
             if hasVerticalScroller != overflow { hasVerticalScroller = overflow }
@@ -91,6 +125,25 @@ struct MacMessageInput: NSViewRepresentable {
             if !overflow, contentView.bounds.origin != .zero {
                 contentView.scroll(to: .zero)
                 reflectScrolledClipView(contentView)
+            }
+            if pendingTailReveal {
+                let end = (editor.string as NSString).length
+                if editor.pendingText.isEmpty
+                    || required <= MacMessageInput.maximumHeight
+                    || editor.hasMarkedText()
+                    || editor.selectedRange() != NSRange(location: end, length: 0) {
+                    pendingTailReveal = false
+                } else if overflow {
+                    if contentSize == viewport {
+                        pendingTailReveal = false
+                        let bottom = max(0, editor.frame.maxY - contentView.bounds.height)
+                        contentView.scroll(to: NSPoint(x: 0, y: bottom))
+                        reflectScrolledClipView(contentView)
+                    } else {
+                        needsLayout = true
+                        return
+                    }
+                }
             }
             // SwiftUI can replace a draft while this is still the old one-line
             // viewport. Reveal the insertion point once, after resizing and
@@ -111,31 +164,128 @@ struct MacMessageInput: NSViewRepresentable {
     }
 
     final class Editor: NSTextView {
+        let phantomStorage = NSTextStorage()
+        let phantomManager = NSLayoutManager()
+        let phantomContainer: NSTextContainer = {
+            let box = NSTextContainer(size: .zero)
+            box.widthTracksTextView = false
+            box.heightTracksTextView = false
+            box.lineFragmentPadding = 0
+            return box
+        }()
+        private var phantomWired = false
+        private var cachedPhantomBase: String?
+        private var cachedPhantomPending: String?
+        private var cachedPhantomFont: NSFont?
+
         var hint = "" { didSet { if hint != oldValue { needsDisplay = true } } }
 
-        var showsHint: Bool { string.isEmpty && !hasMarkedText() && !hint.isEmpty }
+        var pendingText = "" {
+            didSet {
+                guard pendingText != oldValue else { return }
+                needsDisplay = true
+                if let scroll = enclosingScrollView as? InputScroll {
+                    let end = (string as NSString).length
+                    if !pendingText.isEmpty,
+                       !hasMarkedText(),
+                       selectedRange() == NSRange(location: end, length: 0) {
+                        scroll.requestPendingTailReveal()
+                    } else {
+                        scroll.arrangeEditor()
+                    }
+                }
+            }
+        }
+
+        var displayedPreviewString: String { string + pendingText }
+
+        var showsHint: Bool { string.isEmpty && pendingText.isEmpty && !hasMarkedText() && !hint.isEmpty }
+
+        func syncPhantomOverlay(containerSize: NSSize, font: NSFont) {
+            if !phantomWired {
+                phantomWired = true
+                phantomContainer.lineFragmentPadding = 0
+                phantomManager.addTextContainer(phantomContainer)
+                phantomStorage.addLayoutManager(phantomManager)
+            }
+            if phantomContainer.containerSize != containerSize {
+                phantomContainer.containerSize = containerSize
+            }
+            let currentBase = string
+            if cachedPhantomBase != currentBase
+                || cachedPhantomPending != pendingText
+                || cachedPhantomFont != font {
+                cachedPhantomBase = currentBase
+                cachedPhantomPending = pendingText
+                cachedPhantomFont = font
+                let combined = NSMutableAttributedString(
+                    string: currentBase,
+                    attributes: [.font: font, .foregroundColor: NSColor.clear]
+                )
+                if !pendingText.isEmpty {
+                    combined.append(
+                        NSAttributedString(
+                            string: pendingText,
+                            attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
+                        )
+                    )
+                }
+                phantomStorage.setAttributedString(combined)
+            }
+            phantomManager.ensureLayout(for: phantomContainer)
+        }
+
+        fileprivate var isInsertingText = false
+
+        override func insertText(_ string: Any, replacementRange: NSRange) {
+            isInsertingText = true
+            super.insertText(string, replacementRange: replacementRange)
+            isInsertingText = false
+            if !hasMarkedText() {
+                (delegate as? Coordinator)?.finishEditing(self)
+            }
+        }
 
         override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
             super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
             needsDisplay = true
             (enclosingScrollView as? InputScroll)?.arrangeEditor()
+            if !isInsertingText, !hasMarkedText() {
+                (delegate as? Coordinator)?.finishEditing(self)
+            }
         }
 
         override func unmarkText() {
             super.unmarkText()
             needsDisplay = true
+            if !isInsertingText, !hasMarkedText() {
+                (delegate as? Coordinator)?.finishEditing(self)
+            }
         }
 
         override func draw(_ dirtyRect: NSRect) {
             super.draw(dirtyRect)
-            guard showsHint, let font else { return }
-            let point = textContainerOrigin
-            (hint as NSString).draw(in: NSRect(x: point.x, y: point.y, width: bounds.width, height: bounds.height - point.y),
-                                    withAttributes: [.font: font, .foregroundColor: NSColor.placeholderTextColor])
+            if showsHint, let font {
+                let point = textContainerOrigin
+                (hint as NSString).draw(
+                    in: NSRect(x: point.x, y: point.y, width: bounds.width, height: bounds.height - point.y),
+                    withAttributes: [.font: font, .foregroundColor: NSColor.placeholderTextColor]
+                )
+            } else if !pendingText.isEmpty, let font, let realContainer = textContainer {
+                syncPhantomOverlay(containerSize: realContainer.containerSize, font: font)
+                let baseUTF16 = (string as NSString).length
+                let pendingUTF16 = (pendingText as NSString).length
+                let charRange = NSRange(location: baseUTF16, length: pendingUTF16)
+                let glyphRange = phantomManager.glyphRange(forCharacterRange: charRange, actualCharacterRange: nil)
+                if glyphRange.length > 0 {
+                    phantomManager.drawGlyphs(forGlyphRange: glyphRange, at: textContainerOrigin)
+                }
+            }
         }
         var submit: (() -> Void)?
         var onAttachURLs: (([URL]) -> Void)?
         var onAttachImageData: ((Data) -> Void)?
+        var onEscapeIntercept: (() -> Bool)?
         var pendingFocus = false
         var isFloating = false
         override func viewDidMoveToWindow() {
@@ -256,6 +406,9 @@ struct MacMessageInput: NSViewRepresentable {
                 super.keyDown(with: event)
                 return
             }
+            if event.keyCode == 53, let onEscapeIntercept, onEscapeIntercept() {
+                return
+            }
             if isFloating && event.keyCode == 53 {
                 window?.performClose(nil)
                 return
@@ -275,12 +428,40 @@ struct MacMessageInput: NSViewRepresentable {
         var value: Binding<String>
         var storage: NSTextStorage?
         var focus: Int?
-        init(_ value: Binding<String>) { self.value = value }
+        /// 输入框和草稿上一次对得上时的字。
+        var agreed: String
+        var adding = false
+        init(_ value: Binding<String>) { self.value = value; agreed = value.wrappedValue }
+
+        func finishEditing(_ editor: Editor) {
+            guard !adding, !editor.hasMarkedText() else { return }
+            // 拼字的时候听写又定了几句，先记在草稿里了。选好字（或取消拼音）以后接在末尾，光标留在输入法落字处
+            let draft = value.wrappedValue
+            var late = draft.hasPrefix(agreed) ? String(draft.dropFirst(agreed.count)) : ""
+            if late.first == " ",
+               DictationSupport.needsInterWordSpace(after: agreed, before: String(late.dropFirst())) {
+                late.removeFirst()
+            }
+            let suffix = late.isEmpty ? "" : DictationSupport.pendingSuffix(for: late, after: editor.string)
+            if !suffix.isEmpty, let scroll = editor.enclosingScrollView as? InputScroll {
+                let imeCaret = editor.selectedRange()
+                adding = true
+                scroll.add(suffix, to: editor, keepCaretAt: imeCaret)
+                adding = false
+            }
+            agreed = editor.string
+            if value.wrappedValue != agreed {
+                value.wrappedValue = agreed
+            }
+        }
+
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? NSTextView else { return }
             (editor.enclosingScrollView as? InputScroll)?.arrangeEditor()
             editor.needsDisplay = true
-            if !editor.hasMarkedText() { value.wrappedValue = editor.string }
+            if !editor.hasMarkedText(), let ed = editor as? Editor {
+                finishEditing(ed)
+            }
         }
     }
 
@@ -330,6 +511,8 @@ struct MacMessageInput: NSViewRepresentable {
         )
         editor.onAttachURLs = onAttachURLs
         editor.onAttachImageData = onAttachImageData
+        editor.onEscapeIntercept = onEscapeIntercept
+        editor.pendingText = pendingText
         scroll.documentView = editor
         scroll.arrangeEditor()
         return scroll
@@ -344,11 +527,33 @@ struct MacMessageInput: NSViewRepresentable {
         editor.submit = submit
         editor.onAttachURLs = onAttachURLs
         editor.onAttachImageData = onAttachImageData
+        editor.onEscapeIntercept = onEscapeIntercept
         editor.isEditable = enabled
-        if editor.string != text && !editor.hasMarkedText() {
-            scroll.restore(text, in: editor)
+        if !editor.hasMarkedText() {
+            let shown = editor.string
+            context.coordinator.agreed = text
+            if !shown.isEmpty, shown != text, text.hasPrefix(shown) {
+                context.coordinator.adding = true
+                scroll.add(String(text.dropFirst(shown.count)), to: editor)
+                context.coordinator.adding = false
+            } else if shown != text {
+                context.coordinator.adding = true
+                scroll.restore(text, in: editor)
+                context.coordinator.adding = false
+                editor.needsDisplay = true
+                if text.isEmpty { editor.undoManager?.removeAllActions(withTarget: editor) }
+            }
+        } else if text.isEmpty && !context.coordinator.agreed.isEmpty {
+            context.coordinator.adding = true
+            editor.unmarkText()
+            scroll.restore("", in: editor)
+            context.coordinator.adding = false
+            context.coordinator.agreed = ""
             editor.needsDisplay = true
-            if text.isEmpty { editor.undoManager?.removeAllActions(withTarget: editor) }
+            editor.undoManager?.removeAllActions(withTarget: editor)
+        }
+        if editor.pendingText != pendingText {
+            editor.pendingText = pendingText
         }
         scroll.needsLayout = true
         if context.coordinator.focus != focus && enabled {
@@ -363,7 +568,7 @@ struct MacMessageInput: NSViewRepresentable {
         let font = NSFont.systemFont(ofSize: compact ? 17 : 15)
         let editor = nsView.documentView as? Editor
         let liveText = editor?.hasMarkedText() == true ? editor?.string ?? text : text
-        let height = context.coordinator.measurements.height(of: liveText, font: font, width: max(1, width))
+        let height = context.coordinator.measurements.height(of: liveText + pendingText, font: font, width: max(1, width))
         return CGSize(width: width, height: min(Self.maximumHeight, max(Self.minimumHeight, height + Self.padding * 2)))
     }
 }
