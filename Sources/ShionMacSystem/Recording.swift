@@ -44,18 +44,22 @@ public struct Recording: Codable, Identifiable, Equatable, Sendable {
         return info
     }
 
-    /// 只有个文件头，一点声音也没写进去：最外层的盒子里没有装声音的 `mdat`。拿不准的都不算。
+    /// 放得出来的声音一点也没有：最外层的盒子里没有装声音的 `mdat`。拿不准的都不算。
+    ///
+    /// 头两三秒的声音先攒在一个没写完的 `mdat` 里，目录还没有，谁也放不出来，也算没有。真机上看过，三秒半以后就有目录了。
     static func isBare(_ file: URL) -> Bool {
         guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return false }
         func number(_ at: Int, _ count: Int) -> Int { data[at..<min(at + count, data.count)].reduce(0) { $0 << 8 | Int($1) } }
-        var at = 0
+        var at = 0, listed = false
         while at + 8 <= data.count {
-            // 大小写 1 的，真的大小在后面 8 个字节里；写 0 的，一直到文件末尾
+            // 大小写 1 的，真的大小在后面 8 个字节里；写 0 的是还没写完，一直到文件末尾
             var size = number(at, 4), head = 8
-            if size == 1, at + 16 <= data.count, data[at + 8] == 0 { size = number(at + 8, 8); head = 16 } else if size == 0 { size = data.count - at }
-            let name = String(decoding: data[at + 4..<at + 8], as: UTF8.self)
+            let name = String(decoding: data[at + 4..<at + 8], as: UTF8.self), open = size == 0
+            if size == 1, at + 16 <= data.count, data[at + 8] == 0 { size = number(at + 8, 8); head = 16 } else if open { size = data.count - at }
+            // 一秒 8 KB，四秒装得下
+            if name == "mdat", open, !listed { return size <= 32 << 10 }
             guard size >= head, size <= data.count - at, ["ftyp", "free", "wide", "skip", "moov"].contains(name) || name == "mdat" && size == head else { return false }
-            at += size
+            listed = listed || name == "moov"; at += size
         }
         return at == data.count
     }
