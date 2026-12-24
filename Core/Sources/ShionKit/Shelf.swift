@@ -38,4 +38,5 @@ public struct Shelf: Sendable {
     }
 
     private func file(_ name: String) -> URL? { folder?.appending(path: name + ".json") }
+    func path(_ name: String) -> String { file(name)?.path ?? name }
 }

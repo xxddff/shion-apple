@@ -706,9 +706,19 @@ import Testing
         try Data().write(to: there.appending(path: "notes"))        // 该是文件夹的地方是个文件
         await pair(shion, address)
         #expect(shion.shown(in: .main)?.draft.text == "没配对时写的")
-        shion.unpair()
+        for place in Shion.Place.allCases { #expect(Shelf(folder: folder).at("unpaired").read("notes/" + (Shelf(folder: folder).at("unpaired").read("new-" + place.rawValue, as: String.self) ?? ""), as: Talk.Note.self)?.draft.text == "没配对时写的") }
+
+        // 又改了几个字，还是写不进去；别的写成了也不能把提示抹掉。能写了以后，退出前补上最新的那份
+        for place in Shion.Place.allCases { shion.newTalk(in: place).draft.text += "，又改了" }
+        await until("说写不进去") { shion.trouble?.code == "disk" }
+        try? await Task.sleep(for: .milliseconds(30))
+        shion.chose(model: "m1", effort: nil)
+        #expect(shion.trouble?.code == "disk")
+        try FileManager.default.removeItem(at: there.appending(path: "notes"))
+        shion.flush()
+        #expect(shion.trouble == nil)
         let again = open()
-        for place in Shion.Place.allCases { #expect(again.newTalk(in: place).draft.text == "没配对时写的") }
+        for place in Shion.Place.allCases { #expect(again.newTalk(in: place).draft.text == "没配对时写的，又改了") }
     }
 
     /// 写给 A 的话没有回音，换到 B 之后绝不能发给 B；配回 A 接着送。地址只差一点点也一样。

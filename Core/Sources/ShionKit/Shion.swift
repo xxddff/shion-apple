@@ -75,6 +75,8 @@ public struct Tools: Sendable {
     private var showing: [Place: Talk] = [:]
     @ObservationIgnored private var lastQuick: (id: String, at: Date)?
     @ObservationIgnored private var unsaved: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var unwritten: [String: () throws -> Void] = [:]
+    @ObservationIgnored private var rewriting: Task<Void, Never>?
     @ObservationIgnored private var unsent = Set<String>()                   // 有草稿、或者有话没送到的讨论
     private(set) var choice = Choice()
 
@@ -117,7 +119,7 @@ public struct Tools: Sendable {
     }
 
     /// 退出 App 之前叫一次，把还没落盘的写完。
-    public func flush() { for id in unsaved.keys { save(id) } }
+    public func flush() { for id in unsaved.keys { save(id) }; rewrite() }
 
     var connected: Bool { connection != nil && link == .online }
 
@@ -452,7 +454,7 @@ public struct Tools: Sendable {
             rest(talk)
         }
         let id = tools.newID()
-        keep { try shelf.write(id, to: "new-" + place.rawValue) }
+        keep(id, as: "new-" + place.rawValue)
         return make(TalkState(session: id, branch: tools.newID(), isNew: true, isQuick: place == .quick), Talk.Note())
     }
 
@@ -474,7 +476,7 @@ public struct Tools: Sendable {
         if let talk { open[talk.id] = talk }
         guard before !== talk else { return }
         showing[place] = talk
-        if place == .main { keep { try shelf.write(talk?.id, to: "last") } }
+        if place == .main { keep(talk?.id, as: "last") }
         if let talk, subscribed[talk.id] == nil { subscribe(talk) }
         if let before, !watched(before) { leave(before) }
     }
@@ -503,7 +505,7 @@ public struct Tools: Sendable {
         guard isCurrent(talk) else { return }
         if showing[.quick] === talk { lastQuick = (talk.id, tools.now()) }
         for place in Place.allCases where shelf.read("new-" + place.rawValue, as: String.self) == talk.id {
-            keep { try shelf.write(String?.none, to: "new-" + place.rawValue) }
+            keep(String?.none, as: "new-" + place.rawValue)
         }
     }
 
@@ -516,7 +518,7 @@ public struct Tools: Sendable {
         let state = talk.state
         let empty = state.outbox.isEmpty && state.stops.isEmpty
         noteUnsent(talk)
-        keep { try shelf.write(empty ? nil : Waiting(branch: state.branch, isNew: state.isNew, isQuick: state.isQuick, outbox: state.outbox, stops: state.stops), to: "outbox/" + talk.id) }
+        keep(empty ? nil : Waiting(branch: state.branch, isNew: state.isNew, isQuick: state.isQuick, outbox: state.outbox, stops: state.stops), as: "outbox/" + talk.id)
     }
 
     /// 打字时不必每个字都写，停一小会儿再写。
@@ -533,18 +535,33 @@ public struct Tools: Sendable {
         unsaved.removeValue(forKey: id)?.cancel()
         guard let talk = open[id] else { return }
         noteUnsent(talk)
-        keep { try shelf.write(talk.note, to: "notes/" + id) }
+        keep(talk.note, as: "notes/" + id)
     }
 
     func chose(model: String, effort: String?) {
         let now = Choice(model: model, effort: effort)
         guard now != choice else { return }
         choice = now
-        keep { try shelf.write(now, to: "choice") }
+        keep(now, as: "choice")
     }
 
-    private func keep(_ write: () throws -> Void) {
-        do { try write(); if trouble == Problem(.disk) { trouble = nil } } catch { trouble = Problem(.disk) }
+    private func keep(_ value: (some Encodable)?, as name: String) {
+        let shelf = shelf
+        write(shelf.path(name)) { try shelf.write(value, to: name) }
+    }
+    /// 没写成的，记着最新的那份，隔几秒和退出前再写；都写成了，提示才消失。写进哪个文件夹是当时定的，不会跑到下一台那里。
+    private func write(_ place: String, _ work: @escaping () throws -> Void) {
+        do { try work(); unwritten[place] = nil } catch { unwritten[place] = work }
+        guard unwritten.isEmpty else { trouble = Problem(.disk); rewriteLater(); return }
+        if trouble == Problem(.disk) { trouble = nil }
+    }
+    private func rewrite() { for (place, work) in unwritten { write(place, work) } }
+    private func rewriteLater() {
+        guard rewriting == nil else { return }
+        rewriting = Task { [weak self, tools] in
+            await tools.sleep(.seconds(5))
+            self?.rewriting = nil; self?.rewrite()
+        }
     }
 }
 
