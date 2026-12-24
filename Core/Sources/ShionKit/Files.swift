@@ -90,6 +90,14 @@ struct Depot: Sendable {
         touch(id)
         return (id, size ?? 0)
     }
+    /// 模型读不了的，另转一份。转不了就没有，照样能发，只是她读不到。
+    @concurrent func readable(_ id: String, _ mediaType: String, _ convert: @Sendable (URL, String, URL) -> ReadableImageMediaType?) async -> ReadableImage? {
+        guard let folder, let original = place(of: id) else { return nil }
+        let new = folder.appending(path: "new-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: new) }
+        guard let type = convert(original, mediaType, new), let copy = try? await take({ try FileManager.default.moveItem(at: new, to: $0) }) else { return nil }
+        return ReadableImage(id: copy.id, mediaType: type)
+    }
     /// 选的是个链接，就拷它指着的那份。文件夹不收。
     static func copy(_ file: URL, to place: URL) throws {
         let file = file.resolvingSymlinksInPath()

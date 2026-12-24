@@ -109,11 +109,13 @@ import ShionProtocol
         await attach(name, mediaType) { try data.write(to: $0) }
     }
     private func attach(_ name: String, _ mediaType: String?, _ put: @escaping @Sendable (URL) throws -> Void) async -> Problem? {
-        guard let depot = shion?.depot else { return nil }
+        guard let shion else { return nil }
+        let depot = shion.depot
         attaching += 1
-        defer { attaching -= 1; shion?.rest(self) }
+        defer { attaching -= 1; shion.rest(self) }
         do {
-            let (hash, size) = try await depot.take(put), file = Attached(hash: hash, name: Depot.clean(name), mediaType: mediaType.map(Depot.clean(mediaType:)) ?? Depot.mediaType(of: name), size: size)
+            let (hash, size) = try await depot.take(put), mediaType = mediaType.map(Depot.clean(mediaType:)) ?? Depot.mediaType(of: name)
+            let file = Attached(hash: hash, name: Depot.clean(name), mediaType: mediaType, size: size, readable: await depot.readable(hash, mediaType, shion.tools.convert))
             if !draft.files.contains(where: { $0.id == file.id }) { draft.files.append(file) }
             return nil
         } catch { return Problem((error as? CocoaError)?.code == .fileWriteOutOfSpace ? .disk : .fileUnreadable, ["name": name]) }
@@ -131,7 +133,7 @@ import ShionProtocol
     private func ask(_ text: String, _ files: [Attached], model: String, effort: String?, withoutMemory: Bool, steering: Bool) {
         guard let shion else { return }
         let ask = Ask(branchId: state.branch, inputId: shion.tools.newID(), text: text,
-                      files: files.isEmpty ? nil : files.map { AskFile(id: $0.hash, name: $0.name, mediaType: $0.mediaType) }, modelId: model,
+                      files: files.isEmpty ? nil : files.map { AskFile(id: $0.hash, name: $0.name, mediaType: $0.mediaType, readable: $0.readable) }, modelId: model,
                       effort: effort, withoutMemory: withoutMemory ? true : nil, whenBusy: steering ? .steer : nil)
         guard let body = try? Wire.encode(ask) else { return }
         perform(state.ask(Outgoing(id: ask.inputId, text: text, files: files.isEmpty ? nil : files, body: body, at: shion.tools.now(), after: lines.last?.id ?? (state.isNew ? "" : nil))))

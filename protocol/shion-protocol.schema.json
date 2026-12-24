@@ -138,6 +138,16 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$",
       "description": "Declared source type without parameters. Use application/octet-stream if unknown."
     },
+    "ReadableImage": {
+      "description": "A separately uploaded image for this reference only. The original remains the downloadable file.",
+      "type": "object",
+      "required": ["id", "mediaType"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/FileId" },
+        "mediaType": { "enum": ["image/jpeg", "image/png"] }
+      }
+    },
     "AskFile": {
       "type": "object",
       "required": ["id", "name", "mediaType"],
@@ -145,7 +155,8 @@
       "properties": {
         "id": { "$ref": "#/$defs/FileId" },
         "name": { "$ref": "#/$defs/FileName" },
-        "mediaType": { "$ref": "#/$defs/MediaType" }
+        "mediaType": { "$ref": "#/$defs/MediaType" },
+        "readable": { "$ref": "#/$defs/ReadableImage" }
       }
     },
     "InputFile": {
