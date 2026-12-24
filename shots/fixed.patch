@@ -1,0 +1,273 @@
+diff --git a/Apps/ShionMac/Info.plist b/Apps/ShionMac/Info.plist
+index 77806d6..c66f295 100644
+--- a/Apps/ShionMac/Info.plist
++++ b/Apps/ShionMac/Info.plist
+@@ -55,6 +55,8 @@
+ 			<string>askShion</string>
+ 			<key>NSPortName</key>
+ 			<string>Shion Reborn</string>
++			<key>NSRequiredContext</key>
++			<dict/>
+ 			<key>NSSendTypes</key>
+ 			<array>
+ 				<string>NSStringPboardType</string>
+diff --git a/Apps/ShionMac/en.lproj/ServicesMenu.strings b/Apps/ShionMac/en.lproj/ServicesMenu.strings
+new file mode 100644
+index 0000000..7b34392
+--- /dev/null
++++ b/Apps/ShionMac/en.lproj/ServicesMenu.strings
+@@ -0,0 +1 @@
++"Ask Shion" = "Ask Shion";
+diff --git a/Apps/ShionMac/ja.lproj/ServicesMenu.strings b/Apps/ShionMac/ja.lproj/ServicesMenu.strings
+new file mode 100644
+index 0000000..6ff8c3e
+--- /dev/null
++++ b/Apps/ShionMac/ja.lproj/ServicesMenu.strings
+@@ -0,0 +1 @@
++"Ask Shion" = "Shion に聞く";
+diff --git a/Apps/ShionMac/zh-Hans.lproj/ServicesMenu.strings b/Apps/ShionMac/zh-Hans.lproj/ServicesMenu.strings
+new file mode 100644
+index 0000000..2487a2e
+--- /dev/null
++++ b/Apps/ShionMac/zh-Hans.lproj/ServicesMenu.strings
+@@ -0,0 +1 @@
++"Ask Shion" = "问 Shion";
+diff --git a/Sources/ShionUI/AttachmentSupport.swift b/Sources/ShionUI/AttachmentSupport.swift
+index 9ab56ff..7777e0e 100644
+--- a/Sources/ShionUI/AttachmentSupport.swift
++++ b/Sources/ShionUI/AttachmentSupport.swift
+@@ -1,4 +1,6 @@
++import Combine
+ import Foundation
++import ImageIO
+ import Observation
+ import SwiftUI
+ import UniformTypeIdentifiers
+@@ -410,12 +412,23 @@ public enum AttachmentSupport {
+     #if os(macOS)
+     @MainActor
+     public static func localThumbnail(for file: Attached, in shion: Shion) -> NSImage? {
+-        guard isImageMediaType(file.mediaType), let url = shion.local(file) else {
+-            return nil
+-        }
+-        return NSImage(contentsOf: url)
++        guard isImageMediaType(file.mediaType), let url = shion.local(file) else { return nil }
++        if let made = thumbnails.object(forKey: file.hash as NSString) { return made }
++        // 画多小就解多小：原图可能有几千万像素
++        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
++              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
++                  kCGImageSourceCreateThumbnailFromImageAlways: true,
++                  kCGImageSourceCreateThumbnailWithTransform: true,
++                  kCGImageSourceThumbnailMaxPixelSize: 256
++              ] as CFDictionary) else { return nil }
++        let made = NSImage(cgImage: image, size: .zero)
++        thumbnails.setObject(made, forKey: file.hash as NSString)
++        return made
+     }
+ 
++    /// 按内容的编号存着。同一份只读一遍，不然每打一个字都要重读、重解一遍原图。
++    @MainActor private static let thumbnails = NSCache<NSString, NSImage>()
++
+     @MainActor
+     static func presentFilePicker(
+         on window: NSWindow? = NSApp.keyWindow,
+@@ -486,3 +499,52 @@ public enum AttachmentSupport {
+         return await awaitOrderedDroppedFileURLs(count: count, from: stream)
+     }
+ }
++
++#if os(macOS)
++/// 主窗和速问共用的加号菜单。
++///
++/// 最前面的浏览器、剪贴板里是哪一种，要问系统才知道，变了也没有通知。指针移上来、窗口到前面、菜单打开时各看一次。
++/// 不能在 body 里问：打开菜单时 body 不会重算，看到的是旧的；打字时反而每个字都要数一遍屏幕上的窗口。
++struct AttachMenu<Title: View>: View {
++    let language: ShionLanguage
++    let choose: @MainActor () -> Void
++    let capture: @MainActor (ThisMac.Source) -> Void
++    @ViewBuilder let title: () -> Title
++
++    @State private var browser: String?
++    @State private var clip: ThisMac.Clip?
++
++    var body: some View {
++        Menu {
++            Button(action: choose) { Label(tr("desk.composer.attach_files"), systemImage: "doc.badge.plus") }
++            Divider()
++            Button { capture(.window) } label: { Label(tr("desk.capture.window"), systemImage: "macwindow") }
++            Button { capture(.page) } label: { Label(pageLabel, systemImage: "globe") }
++            Button { capture(.clipboard) } label: { Label(clipLabel, systemImage: "doc.on.clipboard") }
++                .disabled(clip == nil)
++            Divider()
++            Text(tr("desk.capture.region_hint"))
++        } label: {
++            title()
++        }
++        .onAppear(perform: look)
++        .onHover { if $0 { look() } }
++        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in look() }
++        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in look() }
++    }
++
++    private func look() { browser = ThisMac.browser; clip = ThisMac.clipboard }
++    private func tr(_ key: String) -> String { ShionL10n.string(key, language: language) }
++    private var pageLabel: String {
++        browser.map { ShionL10n.format("desk.capture.page_in", $0, language: language) } ?? tr("desk.capture.page")
++    }
++    private var clipLabel: String {
++        switch clip {
++        case .files: tr("desk.capture.clipboard_files")
++        case .image: tr("desk.capture.clipboard_image")
++        case .text: tr("desk.capture.clipboard_text")
++        case nil: tr("desk.capture.clipboard")
++        }
++    }
++}
++#endif
+diff --git a/Sources/ShionUI/ComposerView.swift b/Sources/ShionUI/ComposerView.swift
+index 99b7020..ca2dbfb 100644
+--- a/Sources/ShionUI/ComposerView.swift
++++ b/Sources/ShionUI/ComposerView.swift
+@@ -513,49 +513,7 @@ public struct ComposerView: View {
+         language lang: ShionLanguage
+     ) -> some View {
+         #if os(macOS)
+-        let pageLabel = ThisMac.browser.map {
+-            ShionL10n.format("desk.capture.page_in", $0, language: lang)
+-        } ?? tr("desk.capture.page")
+-        let clipKind = ThisMac.clipboard
+-        let clipLabel: String = switch clipKind {
+-        case .files: tr("desk.capture.clipboard_files")
+-        case .image: tr("desk.capture.clipboard_image")
+-        case .text: tr("desk.capture.clipboard_text")
+-        case nil: tr("desk.capture.clipboard")
+-        }
+-
+-        Menu {
+-            Button {
+-                presentAttachFilesPanel()
+-            } label: {
+-                Label(tr("desk.composer.attach_files"), systemImage: "doc.badge.plus")
+-            }
+-
+-            Divider()
+-
+-            Button {
+-                captureFromMac(.window)
+-            } label: {
+-                Label(tr("desk.capture.window"), systemImage: "macwindow")
+-            }
+-
+-            Button {
+-                captureFromMac(.page)
+-            } label: {
+-                Label(pageLabel, systemImage: "globe")
+-            }
+-
+-            Button {
+-                captureFromMac(.clipboard)
+-            } label: {
+-                Label(clipLabel, systemImage: "doc.on.clipboard")
+-            }
+-            .disabled(clipKind == nil)
+-
+-            Divider()
+-
+-            Text(tr("desk.capture.region_hint"))
+-        } label: {
++        AttachMenu(language: lang, choose: presentAttachFilesPanel, capture: captureFromMac) {
+             Image(systemName: "plus")
+                 .font(.system(size: 12, weight: .semibold))
+                 .foregroundStyle(p.inkSecondary)
+diff --git a/Sources/ShionUI/ConversationView.swift b/Sources/ShionUI/ConversationView.swift
+index f69968f..d62ddac 100644
+--- a/Sources/ShionUI/ConversationView.swift
++++ b/Sources/ShionUI/ConversationView.swift
+@@ -278,9 +278,7 @@ public struct ConversationLineRow: View {
+         palette p: RebornPalette
+     ) -> some View {
+         #if os(macOS)
+-        if AttachmentSupport.isImageMediaType(file.mediaType),
+-           let localURL = shion.local(file),
+-           let nsImage = NSImage(contentsOf: localURL) {
++        if let nsImage = AttachmentSupport.localThumbnail(for: file, in: shion) {
+             let thumbSize: CGFloat = compact ? 34 : 42
+             let thumbShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+             Image(nsImage: nsImage)
+diff --git a/Sources/ShionUI/MacMessageInput.swift b/Sources/ShionUI/MacMessageInput.swift
+index 3e25465..3fbd75d 100644
+--- a/Sources/ShionUI/MacMessageInput.swift
++++ b/Sources/ShionUI/MacMessageInput.swift
+@@ -186,6 +186,12 @@ struct MacMessageInput: NSViewRepresentable {
+             return false
+         }
+ 
++        /// 剪贴板里只有图的时候，纯文字的输入框会把“粘贴”变灰，⌘V 也就没反应。
++        override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
++            if item.action == #selector(paste(_:)), canAcceptAttachmentDrop(from: .general) { return true }
++            return super.validateUserInterfaceItem(item)
++        }
++
+         override func paste(_ sender: Any?) {
+             guard isEditable else {
+                 super.paste(sender)
+diff --git a/Sources/ShionUI/QuickAskPanelController.swift b/Sources/ShionUI/QuickAskPanelController.swift
+index d62ad24..62d3c3a 100644
+--- a/Sources/ShionUI/QuickAskPanelController.swift
++++ b/Sources/ShionUI/QuickAskPanelController.swift
+@@ -479,50 +479,11 @@ public struct QuickAskFloatingBarView: View {
+     }
+ 
+     private func quickAttachMenuButton(talk: Talk, palette p: RebornPalette) -> some View {
+-        let lang = activeLanguage
+-        let pageLabel = ThisMac.browser.map {
+-            ShionL10n.format("desk.capture.page_in", $0, language: lang)
+-        } ?? tr("desk.capture.page")
+-        let clipKind = ThisMac.clipboard
+-        let clipLabel: String = switch clipKind {
+-        case .files: tr("desk.capture.clipboard_files")
+-        case .image: tr("desk.capture.clipboard_image")
+-        case .text: tr("desk.capture.clipboard_text")
+-        case nil: tr("desk.capture.clipboard")
+-        }
+-
+-        return Menu {
+-            Button {
+-                presentAttachFilesPanel(for: talk)
+-            } label: {
+-                Label(tr("desk.composer.attach_files"), systemImage: "doc.badge.plus")
+-            }
+-
+-            Divider()
+-
+-            Button {
+-                captureFromMac(.window, for: talk)
+-            } label: {
+-                Label(tr("desk.capture.window"), systemImage: "macwindow")
+-            }
+-
+-            Button {
+-                captureFromMac(.page, for: talk)
+-            } label: {
+-                Label(pageLabel, systemImage: "globe")
+-            }
+-
+-            Button {
+-                captureFromMac(.clipboard, for: talk)
+-            } label: {
+-                Label(clipLabel, systemImage: "doc.on.clipboard")
+-            }
+-            .disabled(clipKind == nil)
+-
+-            Divider()
+-
+-            Text(tr("desk.capture.region_hint"))
+-        } label: {
++        AttachMenu(
++            language: activeLanguage,
++            choose: { presentAttachFilesPanel(for: talk) },
++            capture: { captureFromMac($0, for: talk) }
++        ) {
+             Image(systemName: "plus")
+                 .font(.system(size: 12.5, weight: .semibold))
+                 .foregroundStyle(p.inkSecondary)
