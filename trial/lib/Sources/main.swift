@@ -16,7 +16,7 @@ let began = Date.now
     case .page(let text): "整页正文「\(text.prefix(80))」共 \(text.count) 字"
     case .address: "只有网址"
     case .text(let text): "剪贴板文字「\(text.prefix(80))」"
-    case .files(let files): "文件 \(files.map(\.path))"
+    case .files(let files): "文件 \(files.map { $0.lastPathComponent + " ← " + $0.path })"
     }
     if case .image(let data) = got.content { try? data.write(to: URL(filePath: out + ".png")) }
     return "\(what)，App \(got.app ?? "—")，标题 \(got.title ?? "—")，网址 \(got.address?.absoluteString ?? "—")"
@@ -48,6 +48,7 @@ let began = Date.now
             for take in takes.split(separator: ",") {
                 let source: ThisMac.Source = switch take { case "window": .window; case "page": .page; default: .clipboard }
                 try? await Task.sleep(for: .seconds(1))
+                if source == .clipboard { note("剪贴板里依次有 \((NSPasteboard.general.types ?? []).map(\.rawValue))") }
                 note("按钮上写：浏览器 \(ThisMac.browser ?? "没有")，剪贴板 \(ThisMac.clipboard.map { "\($0)" } ?? "空的")")
                 if option("--hide") != nil { panel.orderOut(nil) }
                 do throws(TakeError) {
