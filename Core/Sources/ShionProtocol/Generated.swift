@@ -298,18 +298,20 @@ public struct Ask: Codable, Equatable, Sendable {
     public var origin: AskOrigin?
     public var text: String
     public var files: [AskFile]?
+    public var timeZone: String?
     public var modelId: String
     public var effort: String?
     public var withoutMemory: Bool?
     public var whenBusy: AskWhenBusy?
 
-    public init(branchId: String, inputId: String, create: Bool? = nil, origin: AskOrigin? = nil, text: String, files: [AskFile]? = nil, modelId: String, effort: String? = nil, withoutMemory: Bool? = nil, whenBusy: AskWhenBusy? = nil) {
+    public init(branchId: String, inputId: String, create: Bool? = nil, origin: AskOrigin? = nil, text: String, files: [AskFile]? = nil, timeZone: String? = nil, modelId: String, effort: String? = nil, withoutMemory: Bool? = nil, whenBusy: AskWhenBusy? = nil) {
         self.branchId = branchId
         self.inputId = inputId
         self.create = create
         self.origin = origin
         self.text = text
         self.files = files
+        self.timeZone = timeZone
         self.modelId = modelId
         self.effort = effort
         self.withoutMemory = withoutMemory
