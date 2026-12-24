@@ -203,17 +203,140 @@ public struct ReadableImage: Codable, Equatable, Sendable {
     }
 }
 
+public enum RecordingSource: Codable, Hashable, Sendable {
+    case microphone, computer, unknown(String)
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = switch raw {
+        case "microphone": .microphone
+        case "computer": .computer
+        default: .unknown(raw)
+        }
+    }
+
+    public var raw: String {
+        switch self {
+        case .microphone: "microphone"
+        case .computer: "computer"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
+    }
+}
+
+/// A clock gap of ms at media offset atMs. The gap adds no playable samples.
+public struct RecordingSleep: Codable, Equatable, Sendable {
+    public var atMs: Int
+    public var ms: Int
+
+    public init(atMs: Int, ms: Int) {
+        self.atMs = atMs
+        self.ms = ms
+    }
+}
+
+/// One Shion recording reference. Channel 0 is microphone and channel 1 is computer, even if only one was enabled.
+public struct RecordingInfo: Codable, Equatable, Sendable {
+    public var startedAt: Date
+    public var sources: [RecordingSource]
+    public var sleeps: [RecordingSleep]?
+
+    public init(startedAt: Date, sources: [RecordingSource], sleeps: [RecordingSleep]? = nil) {
+        self.startedAt = startedAt
+        self.sources = sources
+        self.sleeps = sleeps
+    }
+}
+
+public enum TranscriptState: Codable, Hashable, Sendable {
+    case queued, running, done, failed, unknown(String)
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = switch raw {
+        case "queued": .queued
+        case "running": .running
+        case "done": .done
+        case "failed": .failed
+        default: .unknown(raw)
+        }
+    }
+
+    public var raw: String {
+        switch self {
+        case .queued: "queued"
+        case .running: "running"
+        case .done: "done"
+        case .failed: "failed"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
+    }
+}
+
+public struct TranscriptStatus: Codable, Equatable, Sendable {
+    public var state: TranscriptState
+    public var untilMs: Int?
+    public var problem: Problem?
+
+    public init(state: TranscriptState, untilMs: Int? = nil, problem: Problem? = nil) {
+        self.state = state
+        self.untilMs = untilMs
+        self.problem = problem
+    }
+}
+
+/// Media time. A mixed audio transcript has no side.
+public struct TranscriptSegment: Codable, Equatable, Sendable {
+    public var startMs: Int
+    public var endMs: Int
+    public var side: RecordingSource?
+    public var text: String
+
+    public init(startMs: Int, endMs: Int, side: RecordingSource? = nil, text: String) {
+        self.startMs = startMs
+        self.endMs = endMs
+        self.side = side
+        self.text = text
+    }
+}
+
+public struct Transcript: Codable, Equatable, Sendable {
+    public var fileId: String
+    public var durationMs: Int?
+    public var transcript: TranscriptStatus
+    public var segments: [TranscriptSegment]
+
+    public init(fileId: String, durationMs: Int? = nil, transcript: TranscriptStatus, segments: [TranscriptSegment]) {
+        self.fileId = fileId
+        self.durationMs = durationMs
+        self.transcript = transcript
+        self.segments = segments
+    }
+}
+
 public struct AskFile: Codable, Equatable, Sendable {
     public var id: String
     public var name: String
     public var mediaType: String
     public var readable: ReadableImage?
+    public var recording: RecordingInfo?
 
-    public init(id: String, name: String, mediaType: String, readable: ReadableImage? = nil) {
+    public init(id: String, name: String, mediaType: String, readable: ReadableImage? = nil, recording: RecordingInfo? = nil) {
         self.id = id
         self.name = name
         self.mediaType = mediaType
         self.readable = readable
+        self.recording = recording
     }
 }
 
@@ -225,9 +348,12 @@ public struct InputFile: Codable, Equatable, Sendable {
     public var width: Int?
     public var height: Int?
     public var durationMs: Int?
+    public var recording: RecordingInfo?
+    public var transcript: TranscriptStatus?
+    public var readUntilMs: Int?
     public var unread: Bool?
 
-    public init(id: String, name: String, mediaType: String, size: Int, width: Int? = nil, height: Int? = nil, durationMs: Int? = nil, unread: Bool? = nil) {
+    public init(id: String, name: String, mediaType: String, size: Int, width: Int? = nil, height: Int? = nil, durationMs: Int? = nil, recording: RecordingInfo? = nil, transcript: TranscriptStatus? = nil, readUntilMs: Int? = nil, unread: Bool? = nil) {
         self.id = id
         self.name = name
         self.mediaType = mediaType
@@ -235,6 +361,9 @@ public struct InputFile: Codable, Equatable, Sendable {
         self.width = width
         self.height = height
         self.durationMs = durationMs
+        self.recording = recording
+        self.transcript = transcript
+        self.readUntilMs = readUntilMs
         self.unread = unread
     }
 }
