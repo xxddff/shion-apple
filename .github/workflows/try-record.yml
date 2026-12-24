@@ -4,69 +4,19 @@ on:
     branches: [claude/try-record]
 permissions:
   contents: read
-  actions: read
 concurrency:
   group: try-record
   cancel-in-progress: true
 env:
   NO_COLOR: 1
 jobs:
-  ab:
-    name: 27 上新旧两版轮流录
-    runs-on: xcode-27
-    timeout-minutes: 30
+  size:
+    name: 没收尾的文件有多大
+    runs-on: ${{ matrix.on }}
+    strategy:
+      matrix: { on: [xcode-27, macos-26] }
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
-      - uses: actions/download-artifact@v7
-        with: { name: apps, path: old, run-id: 51549570798, github-token: '${{ github.token }}' }
-      - uses: actions/download-artifact@v7
-        with: { name: apps, path: new, run-id: 51563462238, github-token: '${{ github.token }}' }
-      - run: |
-          for v in old new; do ditto -x -k $v/apps.zip $v; ls $v; done
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install -q blackhole-2ch blackhole-16ch switchaudio-osx > /dev/null 2>&1
-          sudo launchctl kickstart -kp system/com.apple.audio.coreaudiod; sleep 4
-      - name: 轮流录
-        run: |
-          for i in 1 2 3 4; do for v in old new; do
-            find $PWD/$v -maxdepth 3 -name RecordTry.app | head -1
-            APP=$(find $PWD/$v -maxdepth 3 -name RecordTry.app | head -1) PLAYER=$(find $PWD/$v -maxdepth 3 -name Player -type f | head -1) OUT=$PWD/out/$v-$i bash try/e2e.sh steady 2>&1 | grep -v Terminated
-          done; done
-      - uses: actions/upload-artifact@v6
-        if: ${{ !cancelled() }}
-        with:
-          name: ab
-          path: |
-            out
-            !out/**/*.wav
-          retention-days: 7
-  mac-26:
-    name: 在 macOS 26 上真录
-    runs-on: macos-26
-    timeout-minutes: 40
-    env:
-      OUT: ${{ github.workspace }}/out
-      APP: ${{ github.workspace }}/apps/RecordTry.app
-      PLAYER: ${{ github.workspace }}/apps/Player
-      PROBE: ${{ github.workspace }}/apps/Probe.app
-    steps:
-      - uses: actions/checkout@v6
-        with: { persist-credentials: false }
-      - uses: actions/download-artifact@v7
-        with: { name: apps, run-id: 51563462238, github-token: '${{ github.token }}' }
-      - run: |
-          mkdir -p out; ditto -x -k apps.zip apps
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install -q blackhole-2ch blackhole-16ch switchaudio-osx > /dev/null 2>&1
-          sudo launchctl kickstart -kp system/com.apple.audio.coreaudiod; sleep 4
-      - name: 磁盘满了，系统自己什么脾气
-        run: bash try/full/run.sh system 2>&1 | tee out/full.log
-      - name: 真录
-        run: bash try/e2e.sh both pauses kill 2>&1 | grep -v Terminated | tee out/e2e.log
-      - uses: actions/upload-artifact@v6
-        if: ${{ !cancelled() }}
-        with:
-          name: mac-26
-          path: |
-            out
-            !out/*.wav
-          retention-days: 7
+      - run: swiftc -swift-version 6 -o size try/full/size.swift 2>&1 | grep error; ./size
