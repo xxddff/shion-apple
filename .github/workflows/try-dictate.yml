@@ -33,10 +33,6 @@ jobs:
       - name: 正式版也编得过
         if: always()
         run: swift build -c release --target ShionMacSystem 2>&1 | grep -E 'warning|error|Compiling|complete'
-      - name: 权限
-        if: always()
-        timeout-minutes: 5
-        run: tar -xzf out/out.tgz -C out && bash scripts/dictate/app.sh out shots short
 
   mac26:
     name: macOS 26 上认字和麦克风
@@ -63,20 +59,13 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask blackhole-2ch > /dev/null 2>&1 || true
           sudo killall coreaudiod || true; sleep 3
           out/probe input BlackHole; out/probe output BlackHole
-      - name: 真的听写，从麦克风到字
-        if: always()
-        timeout-minutes: 20
-        run: bash scripts/dictate/app.sh out shots
-      - name: 一份份交的大小有没有关系
+      - name: 每个词各有几分把握，三种语言各听一遍
         if: always()
         run: |
-          for chunk in 0.01 0.1; do echo "== 一次 $chunk 秒"; CHUNK=$chunk LIMIT=120 out/probe live sound/human-zh.wav dictation zh_CN,ja_JP,en_US "" long 1.5 edge | grep -E '准备好了|声音完了|定下来|定了|收尾'; done
-      - name: 夹着英文的，每个词各有几分把握
-        if: always()
-        run: |
-          say -v Tingting -o sound/zh4.wav --data-format=LEI16@16000 "这个 bug 是上次 deploy 之后出现的，先 revert 再说。"
-          LIMIT=200 out/probe live sound/human-mix.wav dictation zh_CN,ja_JP,en_US "" long 1.5 edge | grep -vE '	没定	'
-          LIMIT=60 out/probe live sound/zh4.wav dictation zh_CN,ja_JP,en_US "" long 1.5 edge | grep -vE '	没定	'
+          while IFS=$'\t' read -r id locale voice text; do say -v "$voice" -o "sound/$id.wav" --data-format=LEI16@16000 "$text"; done < scripts/dictate/sentences.tsv
+          LIMIT=900 out/probe mix sound scripts/dictate/sentences.tsv dictation zh_CN,ja_JP,en_US
+          LIMIT=900 out/probe mix sound scripts/dictate/short.tsv dictation zh_CN,ja_JP,en_US
+          LIMIT=900 out/probe mix human human/table.tsv dictation zh_CN,ja_JP,en_US
       - uses: actions/upload-artifact@v6
         if: always()
         with:

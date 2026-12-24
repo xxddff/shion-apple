@@ -146,6 +146,7 @@ func table(_ path: String) throws -> [[String]] {
                     let letters = final.map(\.text).joined().count
                     let sure = final.map { $0.sure * Double($0.text.count) }.reduce(0, +) / Double(max(1, letters))
                     say(id == cells[1] ? "→ \(id)" : "  \(id)", show(sure), final.map(\.text).joined(separator: "¦"))
+                    say("    拆开", id, final.map(\.parts).joined(separator: "  "))
                 }
                 say("  用了", show(seconds(since: start)))
             } catch { say("  ", describe(error)) }

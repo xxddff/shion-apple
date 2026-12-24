@@ -18,7 +18,9 @@ for config, locale, name in [("cmn_hans_cn", "zh_CN", "zhp"), ("ja_jp", "ja_JP",
             (out / f"{name}{count}.raw.wav").write_bytes(sounds.extractfile(item).read())
             rows.append([f"{name}{count}", locale, "-", text[key]])
             if count == 10: break
-wanted = {"00193", "00208", "00225", "00228", "00229", "00238", "00243", "00269", "00272", "00297", "00299", "00328", "00332", "00347", "00392"}
+# 夹着英文的多取一些：前 15 段拿来定规矩，后面的拿来验
+wanted = {"00193", "00208", "00225", "00228", "00229", "00238", "00243", "00269", "00272", "00297", "00299", "00328", "00332", "00347", "00392",
+          "00009", "00138", "00188", "00211", "00215", "00227", "00233", "00240", "00248", "00251", "00259", "00264", "00276", "00295", "00304", "00311", "00317", "00329", "00346", "00352", "00389", "00391", "00394"}
 for offset in range(0, 400, 100):
     page = json.load(urllib.request.urlopen(f"https://datasets-server.huggingface.co/rows?dataset=CAiRE/ASCEND&config=main&split=test&offset={offset}&length=100", timeout=60))
     for row in (r["row"] for r in page["rows"]):
