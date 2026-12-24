@@ -1048,13 +1048,16 @@ final class NativeWindowTests: XCTestCase {
 
         let briefDrop = LinkState.offline(since: now.addingTimeInterval(-0.8), problem: problem)
         XCTAssertTrue(briefDrop.isWithinOfflineGrace(at: now))
-        XCTAssertEqual(briefDrop.effectiveState(at: now), .online)
+        XCTAssertEqual(briefDrop.effectiveState(at: now, hasConnectedOnce: true), .online)
+        XCTAssertEqual(briefDrop.effectiveState(at: now, hasConnectedOnce: false), .connecting)
+        XCTAssertEqual(briefDrop.effectiveState(at: now), .connecting)
         XCTAssertNotNil(briefDrop.remainingOfflineGrace(at: now))
         XCTAssertEqual(briefDrop.remainingOfflineGrace(at: now) ?? 0, 1.2, accuracy: 0.05)
 
         let prolongedDrop = LinkState.offline(since: now.addingTimeInterval(-2.5), problem: problem)
         XCTAssertFalse(prolongedDrop.isWithinOfflineGrace(at: now))
-        XCTAssertEqual(prolongedDrop.effectiveState(at: now), prolongedDrop)
+        XCTAssertEqual(prolongedDrop.effectiveState(at: now, hasConnectedOnce: true), prolongedDrop)
+        XCTAssertEqual(prolongedDrop.effectiveState(at: now, hasConnectedOnce: false), prolongedDrop)
         XCTAssertNil(prolongedDrop.remainingOfflineGrace(at: now))
     }
 

@@ -307,13 +307,19 @@ extension LinkState {
         return remaining > 0 ? remaining : nil
     }
 
-    /// Returns `.online` while within the 2-second offline reconnect grace window so brief wake/network switches
-    /// never flash offline badges; returns `self` once the grace window has elapsed.
+    /// Smooths brief (<2s) `.offline` drops during wake or network switches:
+    /// returns `.online` when this pairing session has already connected at least once (`hasConnectedOnce == true`),
+    /// or `.connecting` during cold-launch initial attempts (`hasConnectedOnce == false`) so an unreachable server
+    /// never falsely displays "Connected". Returns `self` once the grace window has elapsed.
     public func effectiveState(
         at now: Date = .now,
-        graceInterval: TimeInterval = Self.offlineGraceInterval
+        graceInterval: TimeInterval = Self.offlineGraceInterval,
+        hasConnectedOnce: Bool = false
     ) -> LinkState {
-        isWithinOfflineGrace(at: now, graceInterval: graceInterval) ? .online : self
+        guard isWithinOfflineGrace(at: now, graceInterval: graceInterval) else {
+            return self
+        }
+        return hasConnectedOnce ? .online : .connecting
     }
 
     public func shortTitle(in language: ShionLanguage) -> String {

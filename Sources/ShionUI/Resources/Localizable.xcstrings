@@ -461,6 +461,29 @@
         }
       }
     },
+    "desk.composer.model_none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No models"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデルなし"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无可用模型"
+          }
+        }
+      }
+    },
     "desk.composer.model_picker": {
       "extractionState": "manual",
       "localizations": {
@@ -674,19 +697,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Interrupt the current reply with this guidance immediately."
+            "value": "Add before her next step; the step already underway finishes first."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "回答の完了を待たず、今すぐこの指示を差し込みます。"
+            "value": "次のステップの前に補足します（進行中のステップは先に完了します）。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "不等当前回答结束，立刻把这句插进去调整方向。"
+            "value": "在她下一步之前补充，已经开始的这一步会先做完。"
           }
         }
       }
@@ -2205,6 +2228,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "配对码"
+          }
+        }
+      }
+    },
+    "pairing.code_once_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairing codes expire in 10 minutes and can only be used once."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリングコードは 10 分間有効で、1 回のみ使用できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对码 10 分钟内有效，仅可使用一次。"
           }
         }
       }
@@ -4482,6 +4528,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "随手问一句，或快速记下此刻的想法…"
+          }
+        }
+      }
+    },
+    "quickask.shortcut_conflict_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌥Space in use"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌥Space 使用中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌥Space 已被占用"
           }
         }
       }
