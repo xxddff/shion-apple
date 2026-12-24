@@ -139,8 +139,8 @@ actor FakeServer: Server {
         return UploadState(received: had.count, complete: had.count == size)
     }
     var transcripts: [String: Transcript] = [:]
-    func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript {
-        guard let one = transcripts[file + "?" + (source ?? "")] else { throw .refused(status: 404, Problem(code: "transcript_missing", params: [:])) }
+    func transcript(_ file: String, source: TranscriptSource) async throws(ServerError) -> Transcript {
+        guard let one = transcripts[file + "?" + source.raw] else { throw .refused(status: 404, Problem(code: "transcript_missing", params: [:])) }
         return one
     }
     private(set) var transcribed: [(file: String, request: TranscriptRequest)] = []

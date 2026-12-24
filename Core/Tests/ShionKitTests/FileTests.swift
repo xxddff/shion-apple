@@ -87,10 +87,10 @@ extension NetworkTests {
         }
 
         /// 转写按要的那一路去取。假服务端把问的是哪一路写在段落里。
-        @Test(arguments: [nil, "microphone", "mixed"]) func transcripts(source: String?) async throws {
+        @Test(arguments: [TranscriptSource.microphone, .mixed, .both]) func transcripts(source: TranscriptSource) async throws {
             let server = HTTPServer(base: TestServer.url("ok"), token: TestServer.token), id = String(repeating: "c", count: 64)
             let got = try await server.transcript(id, source: source)
-            #expect(got.fileId == id && got.segments.map(\.text) == ["要的是 \(source ?? "全部")"])
+            #expect(got.fileId == id && got.segments.map(\.text) == ["要的是 \(source.raw)"])
         }
 
         @Test func transcribing() async throws {
@@ -133,7 +133,7 @@ private actor Liar: Server {
     func retry(_ body: Data, session: String) async throws(ServerError) -> Accepted { throw .cancelled }
     func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary { throw .cancelled }
     func fetch(_ file: String, to place: URL) async throws(ServerError) { throw .cancelled }
-    func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript { throw .cancelled }
+    func transcript(_ file: String, source: TranscriptSource) async throws(ServerError) -> Transcript { throw .cancelled }
     func transcribe(_ file: String, _ request: TranscriptRequest) async throws(ServerError) -> TranscriptStatus { throw .cancelled }
     func connect() async throws(ServerError) -> any Connection { throw .cancelled }
 }
@@ -173,7 +173,7 @@ private actor Shaky: Server {
     func retry(_ body: Data, session: String) async throws(ServerError) -> Accepted { throw .cancelled }
     func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary { throw .cancelled }
     func fetch(_ file: String, to place: URL) async throws(ServerError) { throw .cancelled }
-    func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript { throw .cancelled }
+    func transcript(_ file: String, source: TranscriptSource) async throws(ServerError) -> Transcript { throw .cancelled }
     func transcribe(_ file: String, _ request: TranscriptRequest) async throws(ServerError) -> TranscriptStatus { throw .cancelled }
     func connect() async throws(ServerError) -> any Connection { throw .cancelled }
 }

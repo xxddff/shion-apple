@@ -8,10 +8,14 @@ public typealias Model = ShionProtocol.Model
 public typealias Cite = ShionProtocol.Cite
 /// Shion 自己录的一段是怎么录的：几点开始的，录了哪几路，中途合过几次盖子。
 public typealias RecordingInfo = ShionProtocol.RecordingInfo
+public typealias RecordingSource = ShionProtocol.RecordingSource
+public typealias RecordingSleep = ShionProtocol.RecordingSleep
 /// 一份录音转出来的字，一段一段，按时间排。两路同时说话的，段落会交叠。时间都是文件里的第几毫秒，拿去放就行。
 public typealias Transcript = ShionProtocol.Transcript
+public typealias TranscriptSegment = ShionProtocol.TranscriptSegment
 /// 转写到哪一步。`failed` 才有 `problem`。
 public typealias TranscriptStatus = ShionProtocol.TranscriptStatus
+public typealias TranscriptState = ShionProtocol.TranscriptState
 /// 她打开过的一个网页，和是几时读到的。
 public typealias OpenedPage = ShionProtocol.OpenedPage
 
@@ -55,6 +59,8 @@ public struct Attached: Codable, Equatable, Sendable, Identifiable {
     var readable: ReadableImage?
     /// 本机要留着的几份。
     var kept: [String] { [hash] + (readable.map { [$0.id] } ?? []) }
+    /// 转写要的是哪几路。同一个文件也可能当普通音频拖进来过，那份不分左右。
+    var voices: TranscriptSource { switch recording?.sources { case nil: .mixed; case [.microphone]: .microphone; case [.computer]: .computer; default: .both } }
 }
 
 extension Attached {
@@ -65,7 +71,7 @@ extension Attached {
 extension RecordingInfo {
     /// 文件里的第几毫秒，是那天的几点几分。合着盖子的那一阵没录进去，要加上。
     public func clock(at ms: Int) -> Date {
-        startedAt.addingTimeInterval(Double((sleeps ?? []).filter { $0.atMs <= ms }.reduce(ms) { $0 + $1.ms }) / 1000)
+        startedAt.addingTimeInterval((sleeps ?? []).filter { $0.atMs <= ms }.reduce(Double(ms)) { $0 + Double($1.ms) } / 1000)
     }
 }
 

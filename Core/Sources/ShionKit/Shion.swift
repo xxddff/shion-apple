@@ -261,17 +261,14 @@ extension TimeZone {
     /// 一份录音转出来的字。没转完的给到手的那些，`transcript` 说转到哪了；它变了再取一次。
     public func transcript(of file: Attached) async throws(ServerError) -> Transcript {
         guard let server else { throw .unreachable(Problem(.notPaired)) }
-        // 两路都录了就一起取。同一个文件也可能当普通音频拖进来过，那份不分左右
-        let sources = file.recording?.sources
-        return try await server.transcript(file.hash, source: sources == nil ? "mixed" : sources?.count == 1 ? sources?.first?.raw : nil)
+        return try await server.transcript(file.hash, source: file.voices)
     }
 
     /// 用户点了“转写”或“重新转写”。只补没有的，转好了的、正在转的不会再收一次费；之后的进度照旧从 `Attached.transcript` 看。
     /// 上次是 `transcription_uncertain` 的，点之前先提醒可能重复收费。
     @discardableResult public func transcribe(_ file: Attached) async throws(ServerError) -> TranscriptStatus {
         guard let server else { throw .unreachable(Problem(.notPaired)) }
-        let source: TranscriptSource = switch file.recording?.sources { case nil: .mixed; case [.microphone]: .microphone; case [.computer]: .computer; default: .both }
-        return try await server.transcribe(file.hash, TranscriptRequest(requestId: tools.newID(), source: source))
+        return try await server.transcribe(file.hash, TranscriptRequest(requestId: tools.newID(), source: file.voices))
     }
 
     /// 没配对时写的字放这里，不和哪台服务端的混在一起。服务端的文件夹名都以 http 开头，不会重。
@@ -366,7 +363,7 @@ extension TimeZone {
         func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary { throw .unreachable(Problem(.serverNotFound)) }
         func send(_ part: Data, of file: String, from: Int, size: Int) async throws(ServerError) -> UploadState { throw .unreachable(Problem(.serverNotFound)) }
         func fetch(_ file: String, to place: URL) async throws(ServerError) { throw .unreachable(Problem(.serverNotFound)) }
-        func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript { throw .unreachable(Problem(.serverNotFound)) }
+        func transcript(_ file: String, source: TranscriptSource) async throws(ServerError) -> Transcript { throw .unreachable(Problem(.serverNotFound)) }
         func transcribe(_ file: String, _ request: TranscriptRequest) async throws(ServerError) -> TranscriptStatus { throw .unreachable(Problem(.serverNotFound)) }
         func connect() async throws(ServerError) -> any Connection { throw .unreachable(Problem(.serverNotFound)) }
     }

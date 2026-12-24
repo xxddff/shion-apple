@@ -73,8 +73,8 @@ public struct HTTPServer: Server {
         do { try Depot.put(at: place) { try FileManager.default.moveItem(at: got, to: $0) } } catch { throw .unreachable(Problem(.disk)) }
     }
 
-    public func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript {
-        try await load(try request(to: "files/\(Self.escaped(file))/transcript" + (source.map { "?source=" + Self.escaped($0) } ?? "")))
+    public func transcript(_ file: String, source: TranscriptSource) async throws(ServerError) -> Transcript {
+        try await load(try request(to: "files/\(Self.escaped(file))/transcript?source=\(Self.escaped(source.raw))"))
     }
 
     public func transcribe(_ file: String, _ request: TranscriptRequest) async throws(ServerError) -> TranscriptStatus {
