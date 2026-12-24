@@ -6,17 +6,20 @@ import Testing
 
 /// 造出来的一路声音：什么时候来了什么，由测试说。
 private final class FakePickup: Pickup, @unchecked Sendable {
-    var hear: (@Sendable (Heard) -> Void)?, isCurrent = true, closed = false
+    var hear: (@Sendable (Heard) -> Void)?, isCurrent = true, opened = false, closing = false, closed = false
     /// 放了它，关设备就卡在那里，直到测试放行：收尾停在半路是什么样，靠它看。
     var gate: DispatchSemaphore?
-    let refusal: (any Error)?, slow: Duration?
-    init(_ refusal: (any Error)? = nil, slow: Duration? = nil) { self.refusal = refusal; self.slow = slow }
+    private let refusal: (any Error)?, asks: Bool, asked = AsyncStream.makeStream(of: Void.self)
+    /// asks：权限的询问留在屏幕上，answer() 才算点了允许。
+    init(_ refusal: (any Error)? = nil, asks: Bool = false) { self.refusal = refusal; self.asks = asks }
+    func answer() { asked.continuation.finish() }
+    var isSettled: Bool { hear != nil || refusal != nil || closed }
     func open(_ hear: @escaping @Sendable (Heard) -> Void) async throws {
-        if let slow { try await Task.sleep(for: slow) }
+        if asks { for await _ in asked.stream {} }
         if let refusal { throw refusal }
-        self.hear = hear
+        self.hear = hear; opened = true
     }
-    func close() { gate?.wait(); closed = true; hear = nil }
+    func close() { closing = true; gate?.wait(); closed = true; hear = nil }
 }
 
 /// 造出来的设备们，按打开的次序留着。
@@ -126,8 +129,12 @@ private struct Device {
     }
     /// 打开设备是另外一个任务，等它好了再往下。
     private func opened(_ count: Int) async throws {
-        for _ in 0..<400 { if studio.opened.values.joined().filter({ $0.hear != nil || $0.refusal != nil || $0.closed }).count >= count { return }; try await Task.sleep(for: .milliseconds(5)) }
-        Issue.record("设备没打开")
+        let studio = studio
+        try await until("设备没打开") { studio.opened.values.joined().filter(\.isSettled).count >= count }
+    }
+    private func until(_ late: Comment, _ ready: @Sendable () -> Bool) async throws {
+        for _ in 0..<1000 { if ready() { return }; try await Task.sleep(for: .milliseconds(5)) }
+        Issue.record(late)
     }
 
     /// 每半声响在文件里的第几毫秒，差多少。没听到的不算。
@@ -216,12 +223,11 @@ private struct Device {
     /// 权限的询问还在屏幕上，用户就又关掉了。等他点完，设备不能自己开着。
     @Test func aSourceTurnedOffWhileAskingStaysOff() async throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let pickup = FakePickup(slow: .milliseconds(200))
+        let pickup = FakePickup(asks: true)
         let tape = try Tape(Recording(id: "one", started: .now), in: folder, at: began) { _ in pickup }
-        await tape.turn(.microphone, on: true); try await Task.sleep(for: .milliseconds(50))
-        await tape.turn(.microphone, on: false)
-        try await Task.sleep(for: .milliseconds(400))
-        #expect(pickup.hear == nil)
+        await tape.turn(.microphone, on: true); await tape.turn(.microphone, on: false)
+        pickup.answer()
+        try await until("自己开着了") { pickup.opened && pickup.hear == nil }
     }
 
     @Test func aRefusedSourceTurnsItselfOffAndSaysWhy() async throws {
@@ -345,8 +351,8 @@ private struct Device {
 
     /// 刚点开始就点停，权限的询问还在屏幕上：停得下来，不留空文件，等他点完设备也不会自己开着。再点开始是新的一段。
     @MainActor @Test func stoppedRightAfterStarting() async throws {
-        let slow = [FakePickup(slow: .milliseconds(200)), FakePickup(slow: .milliseconds(200))], studio = studio
-        nonisolated(unsafe) var left = slow
+        let asking = [FakePickup(asks: true), FakePickup(asks: true)], studio = studio
+        nonisolated(unsafe) var left = asking
         let recorder = Recorder { source in left.isEmpty ? studio.make(source) : left.removeFirst() }
         let starting = Task { await recorder.start([.microphone, .computer], in: folder) }
         while recorder.recording == nil { await Task.yield() }
@@ -356,8 +362,8 @@ private struct Device {
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
 
         await recorder.start([.computer], in: folder); try await opened(1)
-        try await Task.sleep(for: .milliseconds(400))
-        #expect(slow.allSatisfy { $0.hear == nil && $0.closed }, "停了以后又开起来了")
+        asking.forEach { $0.answer() }
+        try await until("停了以后又开起来了") { asking.allSatisfy { $0.opened && $0.hear == nil } }
         #expect(recorder.recording != nil && recorder.tracks[.computer]?.isOn == true && recorder.tracks[.microphone]?.isOn == false)
         #expect(await recorder.stop()?.sources == [.computer])
     }
@@ -378,11 +384,12 @@ private struct Device {
         let studio = studio, recorder = Recorder { studio.make($0) }, gate = DispatchSemaphore(value: 0)
         await recorder.start([.computer], in: folder); try await opened(1)
         let id = try #require(recorder.recording?.id)
-        studio.opened[.computer]![0].gate = gate
+        let first = studio.opened[.computer]![0]; first.gate = gate
         var back = 0
         let stops = (0..<3).map { _ in Task { let done = await recorder.stop(); back += 1; return done } }
         let again = Task { await recorder.start([.computer], in: folder); back += 1 }
-        try await Task.sleep(for: .milliseconds(200))
+        try await until("没在收尾") { first.closing }
+        try await Task.sleep(for: .milliseconds(100))
         #expect(back == 0 && recorder.recording?.id == id, "还没写完就说好了")
         gate.signal()
         var all: [Recording?] = []
@@ -395,14 +402,15 @@ private struct Device {
 
     /// 录到一半写不进去，自己停。停好了才说，界面一看到就去找回，得找得到。
     @MainActor @Test func troubleIsSaidOnceItCanBeFound() async throws {
-        let pickup = FakePickup(slow: .milliseconds(200)), recorder = Recorder { _ in pickup }, gate = DispatchSemaphore(value: 0)
+        let pickup = FakePickup(asks: true), recorder = Recorder { _ in pickup }, gate = DispatchSemaphore(value: 0)
         pickup.gate = gate
         await recorder.start([.computer], in: folder)
         let id = try #require(recorder.recording?.id), files = FileManager.default, folder = folder
         // 已经开着的声音文件还写得进，说明写不进了：设备一开就要改说明
         try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
         defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
-        try await Task.sleep(for: .milliseconds(600))       // 够设备开好、它发现写不进、自己开始停了
+        pickup.answer()
+        try await until("没有自己停") { pickup.closing }
         var back = false
         let quit = Task { await recorder.stop(); back = true }
         try await Task.sleep(for: .milliseconds(100))

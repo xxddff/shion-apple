@@ -50,6 +50,10 @@ actor Tape {
         /// 最近一次来声音、最近一次听得见，都是开机以来的秒数。
         var heard = 0.0, loud = 0.0, level = 0.0
     }
+    /// 写盘会卡住线程，断电也不丢的那种一次要几十毫秒：自己占一条队列，不和别的活互相等。
+    private nonisolated let queue = DispatchSerialQueue(label: "org.shion.recorder.tape", qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     private(set) var recording: Recording
     private(set) var look = Look()
     nonisolated let folder: URL
