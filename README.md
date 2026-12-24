@@ -21,14 +21,20 @@ Shion 是放在自己服务器上的 AI 助手：模型用自己的 API，对话
 要一台 Apple 芯片、macOS 26 以上的 Mac，和一台跑着 Shion Reborn 服务端的机器。
 
 1. 登录 GitHub，打开 [`reborn` 的构建](https://github.com/xxddff/shion-apple/actions/workflows/ci.yml?query=branch%3Areborn+is%3Asuccess)，从上往下找最近一次页面底部有 `ShionReborn-macOS-Release` 的，下载它。只改了测试的那几次没有安装包。
-2. 解压，打开 `ShionReborn.dmg`，把 App 拖进“应用程序”。换新版时先按 `⌘Q` 退出旧的，只关窗口它还在菜单栏里开着。
-3. 安装包没有经过 Apple 公证，每一版第一次打开都要走四步：
-   1. 打开 App，弹出“未打开”，点“完成”。别点“移到废纸篓”，那会把 App 删掉。
-   2. 到“系统设置 > 隐私与安全性”，翻到最下面，点“仍要打开”。
-   3. 再弹一次，还是点“仍要打开”。
-   4. 输入这台 Mac 的管理员密码。
+2. 打开“终端”，运行这一条。它从“下载”里找到刚下的那份，退掉旧版、换上新版、打开：
 
-   常用终端的，拖进去以后运行 `xattr -dr com.apple.quarantine /Applications/ShionReborn.app`，就不用走这四步。
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/xxddff/shion-apple/reborn/scripts/install_mac.sh | bash
+   ```
+
+   这台 Mac 上有 Apple 开发者证书的，它会用证书在本机重签一遍，以后换版系统应该就不再问钥匙串密码。证书不离开这台 Mac。
+
+**不想用终端的**：解压，打开 `ShionReborn.dmg`，把 App 拖进“应用程序”。换新版时先按 `⌘Q` 退出旧的，只关窗口它还在菜单栏里开着。安装包没有经过 Apple 公证，这样装的，每一版第一次打开都要走四步：
+
+1. 打开 App，弹出“未打开”，点“完成”。别点“移到废纸篓”，那会把 App 删掉。
+2. 到“系统设置 > 隐私与安全性”，翻到最下面，点“仍要打开”。
+3. 再弹一次，还是点“仍要打开”。
+4. 输入这台 Mac 的管理员密码。
 
 想先核对有没有下坏，在解压出来的文件夹里运行 `shasum -a 256 -c SHA256SUMS.txt`。
 
