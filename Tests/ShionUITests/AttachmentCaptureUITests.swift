@@ -1745,7 +1745,8 @@ final class AttachmentCaptureUITests: XCTestCase {
         var lateCallbacks: [Int: @Sendable (URL?) -> Void] = [:]
         var lateDropSettled = false
         let oldFirst = shion.talk(firstID)
-        try await withExtendedLifetime(oldFirst) {
+        do {
+            defer { withExtendedLifetime(oldFirst) {} }
             shion.show(oldFirst, in: .main)
             oldFirst.draft.text = "后台收齐后按编号重新打开"
             XCTAssertTrue(
