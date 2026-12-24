@@ -407,7 +407,7 @@ public struct QuickAskFloatingBarView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .shionDebugFrameProbe("shion.quick.dictationProblem")
+                .shionDebugFrameProbe("shion.quick.dictationProblem", text: dictationProblemText)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(dictationProblemText)
                 .accessibilityIdentifier("shion.quick.dictationProblem")

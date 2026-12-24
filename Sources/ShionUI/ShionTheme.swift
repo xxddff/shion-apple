@@ -579,6 +579,7 @@ public struct RebornQuietButtonStyle: ButtonStyle {
 @MainActor
 final class ShionDebugFrameProbeNSView: NSView {
     var probeID: String = ""
+    var probeText: String?
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         nil
@@ -587,6 +588,7 @@ final class ShionDebugFrameProbeNSView: NSView {
 
 private struct ShionDebugFrameProbeRepresentable: NSViewRepresentable {
     let id: String
+    var text: String? = nil
 
     func makeNSView(context: Context) -> ShionDebugFrameProbeNSView {
         let view = ShionDebugFrameProbeNSView(frame: .zero)
@@ -600,20 +602,22 @@ private struct ShionDebugFrameProbeRepresentable: NSViewRepresentable {
 
     private func configure(_ view: ShionDebugFrameProbeNSView) {
         view.probeID = id
+        view.probeText = text
         let itemID = NSUserInterfaceItemIdentifier("debug.probe.\(id)")
         if view.identifier != itemID {
             view.identifier = itemID
         }
+        view.setAccessibilityLabel(text)
     }
 }
 #endif
 
 extension View {
     @ViewBuilder
-    func shionDebugFrameProbe(_ id: String) -> some View {
+    func shionDebugFrameProbe(_ id: String, text: String? = nil) -> some View {
         #if DEBUG && os(macOS)
         self.background(
-            ShionDebugFrameProbeRepresentable(id: id)
+            ShionDebugFrameProbeRepresentable(id: id, text: text)
                 .allowsHitTesting(false)
         )
         #else

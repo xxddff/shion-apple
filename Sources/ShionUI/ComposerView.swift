@@ -531,7 +531,7 @@ public struct ComposerView: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(p.hairline, lineWidth: 1)
         )
-        .shionDebugFrameProbe("shion.desk.composer.dictationProblem")
+        .shionDebugFrameProbe("shion.desk.composer.dictationProblem", text: message)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(message)
         .accessibilityIdentifier("shion.desk.composer.dictationProblem")
