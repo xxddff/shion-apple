@@ -438,6 +438,29 @@
         }
       }
     },
+    "desk.staged_banner": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discussions aren’t ready yet. Your draft stays here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "対話の画面はまだ準備中です。下書きはここに残ります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "讨论页还没做好，草稿先留在这里。"
+          }
+        }
+      }
+    },
     "desk.starter.breakdown": {
       "extractionState": "manual",
       "localizations": {
@@ -2025,6 +2048,144 @@
         }
       }
     },
+    "preview.turn.assistant_intro": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A warm, clear reply works best when we separate schedule flexibility from the manuscript deadline so the organizer can confirm in one glance."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "穏やかで明快な印象を保つには、「発表順の調整余地」と「原稿提出の締切日」を分けて伝えるのが最も自然です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以保持温和而明确的语气，把「议程微调的弹性」与「手稿定稿的节点」分开回应，让对方一眼看清需要配合的时间。"
+          }
+        }
+      }
+    },
+    "preview.turn.assistant_outro": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you’d like, I can draft the full message in either a formal academic tone or a concise collegial note."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ご希望に合わせて、改まった学術書簡の文体か、簡潔な連絡メールの文体で本文を仕上げます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如果你愿意，我可以按正式学术信函或简短工作邮件两种分寸直接拟好正文。"
+          }
+        }
+      }
+    },
+    "preview.turn.assistant_point1": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session order: Swapping slots within the morning panel remains open through Friday noon, after which the printed program locks."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "発表順序：今週金曜の正午まで同セッション内での順番変更が可能です。確定後に最終プログラムを更新いたします。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "报告顺序：本周五中午前仍可与同组讲者对调时段，确认后我们将统一更新最终议程单。"
+          }
+        }
+      }
+    },
+    "preview.turn.assistant_point2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manuscript deadline: Full drafts are due by October 18 so discussants have two quiet weeks to read carefully."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原稿締切：コメンテーターの閲読期間を二週間確保するため、10月18日までのご提出をお願いしております。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手稿截止：全文初稿请于 10 月 18 日前提交，以便为评议人预留两周充裕的研读时间。"
+          }
+        }
+      }
+    },
+    "preview.turn.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autumn Seminar Reply"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "秋期研究会の返信整理"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "秋季研讨会回信整理"
+          }
+        }
+      }
+    },
+    "preview.turn.user": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Help me organize this reply: a speaker asked whether the autumn seminar talk order can still be adjusted and wants to confirm the manuscript deadline."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この返信を整理してください。秋期研究会の発表順がまだ調整可能かという質問と、原稿提出の締切日の確認への返答です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "帮我整理这封回信：对方询问秋季研讨会是否还能调整报告顺序，同时想确认手稿提交的截止日期。"
+          }
+        }
+      }
+    },
     "problem.account_unavailable": {
       "extractionState": "manual",
       "localizations": {
@@ -2876,6 +3037,29 @@
         }
       }
     },
+    "problem.window_too_large": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This discussion is too large to open right now. Your other discussions still work."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この対話は大きすぎるため、いまは開けません。ほかの対話は使えます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这段讨论太大，现在打不开。别的讨论照常能用。"
+          }
+        }
+      }
+    },
     "quickask.close": {
       "extractionState": "manual",
       "localizations": {
@@ -3033,6 +3217,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在回答…"
+          }
+        }
+      }
+    },
+    "sidebar.folded_quick_asks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Earlier Quick Asks ({0})"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以前のクイック質問（{0}）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "较早的随手问（{0}）"
           }
         }
       }
@@ -3263,6 +3470,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "重试"
+          }
+        }
+      }
+    },
+    "talk.action.retry_answer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer Again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一度回答"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新回答"
           }
         }
       }

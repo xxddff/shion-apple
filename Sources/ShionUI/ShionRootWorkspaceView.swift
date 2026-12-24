@@ -20,6 +20,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
 
     @State private var columnVisibility: NavigationSplitViewVisibility
     @State private var showPairingSheet: Bool
+    @State private var showFoldedQuickAsks: Bool = false
     @State private var composerFocusCounter: Int = 1
     @State private var unpairedScratchTalk: Talk
     @State private var fallbackTalk: Talk
@@ -231,9 +232,27 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.vertical, 4)
                     } else {
-                        ForEach(shion.talks) { head in
+                        let unfolded = shion.talks.filter { !$0.folded }
+                        let folded = shion.talks.filter { $0.folded }
+
+                        ForEach(unfolded) { head in
                             sidebarTalkRow(head: head, palette: p)
                                 .tag(Optional(head.id))
+                        }
+
+                        if !folded.isEmpty {
+                            DisclosureGroup(
+                                ShionL10n.format("sidebar.folded_quick_asks", folded.count, language: activeLanguage),
+                                isExpanded: $showFoldedQuickAsks
+                            ) {
+                                ForEach(folded) { head in
+                                    sidebarTalkRow(head: head, palette: p)
+                                        .tag(Optional(head.id))
+                                }
+                            }
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("shion.sidebar.foldedQuickAsks")
                         }
                     }
                 }
@@ -279,8 +298,9 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         let trimmedTitle = head.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayTitle = (trimmedTitle?.isEmpty == false ? trimmedTitle : nil) ?? tr("sidebar.untitled")
         let isSelected = currentTalk.id == head.id
+        let isShionOpened = head.origin == .shion
         let titleWeight: Font.Weight = head.unread ? .semibold : (isSelected ? .medium : .regular)
-        let hasBadges = head.openedByShion || head.needsAction || head.busy
+        let hasBadges = isShionOpened || head.needsAction || head.busy
 
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
@@ -314,7 +334,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                             )
                     }
 
-                    if head.openedByShion {
+                    if isShionOpened {
                         Text(tr("sidebar.opened_by_shion"))
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(p.accent)
@@ -764,6 +784,9 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             unpairedScratchTalk = Self.makeDetachedScratchTalk()
         }
         fallbackTalk = active
+        if shion.talks.first(where: { $0.id == active.id })?.folded == true {
+            showFoldedQuickAsks = true
+        }
         wasUnpaired = false
     }
 

@@ -575,11 +575,14 @@ final class NativeWindowTests: XCTestCase {
 
         let refusedLineExists = activeTalk.lines.contains { line in
             if case .asked(let asked) = line.content {
-                return asked.id == "Q3-refused" && asked.phase == .failed && asked.problem?.code == "model_busy"
+                return asked.id == "Q3-refused"
+                    && asked.unsent
+                    && asked.phase == .failed
+                    && asked.problem?.code == "unsupported_effort"
             }
             return false
         }
-        XCTAssertTrue(refusedLineExists, "Expected refused ask Q3-refused with phase .failed and model_busy problem")
+        XCTAssertTrue(refusedLineExists, "Expected refused ask Q3-refused with unsent=true, phase .failed, and unsupported_effort problem")
 
         activeTalk.takeBack("Q3-refused")
         XCTAssertTrue(

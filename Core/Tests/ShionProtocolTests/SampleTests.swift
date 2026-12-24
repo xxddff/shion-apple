@@ -42,14 +42,17 @@ import Testing
                 case "pair": try same(PairRequest.self, step["body"]!, place)
                 case "ask": try same(Ask.self, step["body"]!, place)
                 case "stop": try same(Stop.self, step["body"]!, place)
-                default: break
+                case "retry": try same(Retry.self, step["body"]!, place)
+                case "read": try same(Read.self, step["body"]!, place)
+                default: Issue.record("\(place) 没见过的请求")
                 }
             case "reply":
                 guard case .number(let status)? = step["status"], status < 400 else { try same(Problem.self, step["body"]!, place); continue }
                 switch operation[text("key")] {
                 case "pair": try same(PairResponse.self, step["body"]!, place)
                 case "bootstrap": try same(Bootstrap.self, step["body"]!, place)
-                case "ask": try same(Accepted.self, step["body"]!, place)
+                case "ask", "retry": try same(Accepted.self, step["body"]!, place)
+                case "read": try same(SessionSummary.self, step["body"]!, place)
                 case "stop": try same(StopResult.self, step["body"]!, place)
                 default: Issue.record("\(place) 对不上请求")
                 }

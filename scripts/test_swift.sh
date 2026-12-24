@@ -49,16 +49,16 @@ log="$tmp_dir/swift-tests.log"
 
 for pkg in $selected_pkgs; do
   pkg_log="$tmp_dir/swift-tests-${pkg//./root}.log"
-  args=()
+  args=(--package-path "$pkg")
   if [[ "$pkg" != "." ]]; then
     # Headless Core tests run in parallel; root AppKit/ScreenCaptureKit window tests
     # must run in a single xctest process so workers never fight for NSApp activation or replayd XPC.
-    args=(--package-path "$pkg" --parallel)
+    args+=(--parallel)
   fi
   if [[ -n "${SWIFT_FILTER:-}" ]]; then
     args+=(--filter "$SWIFT_FILTER")
   fi
-  swift test "${args[@]}" 2>&1 | tee "$pkg_log"
+  swift test ${args[@]+"${args[@]}"} 2>&1 | tee "$pkg_log"
   cat "$pkg_log" >> "$log"
   if [[ -z "${SWIFT_FILTER:-}" ]]; then
     python3 - "$pkg" "$pkg_log" <<'PY'

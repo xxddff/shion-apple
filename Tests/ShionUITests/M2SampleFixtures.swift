@@ -64,20 +64,24 @@ enum M2SampleFixtures {
         let activeTitle: String
         let shionTitle: String
         let runningTitle: String
+        let foldedQuickTitle: String
 
         switch resolved {
         case .zhHans:
             activeTitle = "回信语气与离线草稿衔接"
             shionTitle = "核对两份评审通知的日期出入"
             runningTitle = "整理春季研讨文献提纲"
+            foldedQuickTitle = "昨天随手查的会议室门禁"
         case .ja:
             activeTitle = "返信の語調とオフライン下書きの整理"
             shionTitle = "審査通知の日程不一致の確認"
             runningTitle = "春学期ゼミ文献の要点整理"
+            foldedQuickTitle = "昨日さっと聞いた会議室ロック確認"
         case .en, .system:
             activeTitle = "Reply Tone & Offline Draft Continuity"
             shionTitle = "Verify Date Mismatch Across Notices"
             runningTitle = "Spring Seminar Literature Outline"
+            foldedQuickTitle = "Yesterday's Room Access Quick Check"
         }
 
         let active: [String: Any] = [
@@ -118,7 +122,21 @@ enum M2SampleFixtures {
             "updatedAt": "2026-12-24T09:25:00Z"
         ]
 
-        return (active, [active, shionOpened, runningBackground])
+        let foldedQuick: [String: Any] = [
+            "type": "summary",
+            "sessionId": "S-folded-quick",
+            "title": foldedQuickTitle,
+            "activeBranchId": "B-folded-quick",
+            "origin": "quick",
+            "folded": true,
+            "modelId": "anthropic/claude-sonnet-4-6",
+            "state": "idle",
+            "unread": false,
+            "needsAction": false,
+            "updatedAt": "2026-12-23T18:10:00Z"
+        ]
+
+        return (active, [active, shionOpened, runningBackground, foldedQuick])
     }
 
     /// Rich multi-turn editorial conversation JSONL featuring:
@@ -319,10 +337,10 @@ enum M2SampleFixtures {
             steps.append([
                 "step": "reply",
                 "key": "ask-refused-1",
-                "status": 409,
+                "status": 422,
                 "body": [
-                    "code": "model_busy",
-                    "params": [:] as [String: String]
+                    "code": "unsupported_effort",
+                    "params": ["effort": "xhigh"]
                 ]
             ])
         }
@@ -739,6 +757,42 @@ actor UITestFakeServer: Server {
             stopApplied: true,
             outcome: .stopping
         )
+    }
+
+    func retry(_ body: Data, session: String) async throws(ServerError) -> Accepted {
+        guard up else { throw .unreachable(Problem(.serverNotFound)) }
+        if revoked { throw .unpaired(Problem(.revoked)) }
+        bodies.append(body)
+        guard let req = try? Wire.decode(Retry.self, from: body),
+              let head = heads[session] else {
+            throw .refused(status: 404, Problem(code: "unavailable", params: [:]))
+        }
+        guard head.activeBranchId == req.branchId else {
+            throw .refused(status: 409, Problem(code: "branch_changed", params: [:]))
+        }
+        let runId = "r-retry-\(req.requestId)"
+        return Accepted(
+            sessionId: session,
+            branchId: req.branchId,
+            inputId: req.inputId,
+            phase: .done,
+            runId: runId,
+            deduplicated: false
+        )
+    }
+
+    func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary {
+        guard up else { throw .unreachable(Problem(.serverNotFound)) }
+        if revoked { throw .unpaired(Problem(.revoked)) }
+        guard var head = heads[session] else {
+            throw .refused(status: 404, Problem(code: "unavailable", params: [:]))
+        }
+        if head.unread {
+            head.unread = false
+            heads[session] = head
+            pushIndex(.summary(head))
+        }
+        return head
     }
 
     func connect() async throws(ServerError) -> any Connection {

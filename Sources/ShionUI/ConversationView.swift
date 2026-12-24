@@ -1,6 +1,9 @@
 import Foundation
 import SwiftUI
 import ShionKit
+#if os(macOS)
+import AppKit
+#endif
 
 // MARK: - Fine-Grained Conversation Line Row (Reusable in Main Desk & Quick Ask)
 
@@ -171,18 +174,18 @@ public struct ConversationLineRow: View {
             }
 
         case .stopped:
-            Text(tr("talk.phase.stopped"))
-                .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(p.inkMuted)
-                .padding(.horizontal, 6)
+            HStack(spacing: 10) {
+                Text(tr("talk.phase.stopped"))
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(p.inkMuted)
+
+                if talk.retryTarget == asked.id {
+                    inPlaceRetryButton(lineID: asked.id, titleKey: "talk.action.retry_answer", palette: p)
+                }
+            }
+            .padding(.horizontal, 6)
 
         case .failed:
-            let isRefusedOutbox = !talk.lines.contains {
-                if case .answered(let answered) = $0.content {
-                    return answered.questions.contains(asked.id)
-                }
-                return false
-            }
             let message = asked.problem?.localizedDescription(in: lang) ?? tr("talk.phase.failed")
 
             VStack(alignment: .leading, spacing: 8) {
@@ -198,22 +201,9 @@ public struct ConversationLineRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                if isRefusedOutbox {
+                if asked.unsent {
                     HStack(spacing: 8) {
-                        Button {
-                            talk.retry(asked.id)
-                        } label: {
-                            Text(tr("talk.action.retry"))
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(talk.sendProblem == nil ? p.accent : p.inkMuted)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4.5)
-                                .background(p.composerCard, in: Capsule())
-                                .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(talk.sendProblem != nil || talk.removed)
-                        .accessibilityIdentifier("shion.talk.retry.\(asked.id)")
+                        inPlaceRetryButton(lineID: asked.id, titleKey: "talk.action.retry", palette: p)
 
                         Button {
                             talk.takeBack(asked.id)
@@ -230,6 +220,8 @@ public struct ConversationLineRow: View {
                         .disabled(talk.removed)
                         .accessibilityIdentifier("shion.talk.takeBack.\(asked.id)")
                     }
+                } else if talk.retryTarget == asked.id {
+                    inPlaceRetryButton(lineID: asked.id, titleKey: "talk.action.retry_answer", palette: p)
                 }
             }
             .padding(.horizontal, 6)
@@ -351,7 +343,33 @@ public struct ConversationLineRow: View {
                     palette: p
                 )
             }
+
+            if talk.retryTarget == answered.id {
+                inPlaceRetryButton(lineID: answered.id, titleKey: "talk.action.retry_answer", palette: p)
+            }
         }
+    }
+
+    private func inPlaceRetryButton(lineID: Line.ID, titleKey: String, palette p: RebornPalette) -> some View {
+        let canRetry = (talk.sendProblem == nil && !talk.removed)
+        return Button {
+            talk.retry(lineID)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(tr(titleKey))
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(canRetry ? p.accent : p.inkMuted)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+            .background(p.composerCard, in: Capsule())
+            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(!canRetry)
+        .accessibilityIdentifier("shion.talk.retry.\(lineID)")
     }
 
     private func runningProsePlaceholder(palette p: RebornPalette, language lang: ShionLanguage) -> some View {
@@ -629,6 +647,7 @@ public struct ConversationView: View {
         .onAppear {
             if !talk.lines.isEmpty {
                 restoreInitialScrollPosition()
+                reportSeenIfFrontmostAtBottom()
             }
         }
         .onChange(of: talk.id) { _, _ in
@@ -637,10 +656,26 @@ public struct ConversationView: View {
             hasPositionedNonEmptyLines = false
             if !talk.lines.isEmpty {
                 restoreInitialScrollPosition()
+                reportSeenIfFrontmostAtBottom()
             } else {
                 isPinnedToBottom = true
             }
         }
+        .onChange(of: isPinnedToBottom) { _, pinned in
+            if pinned {
+                reportSeenIfFrontmostAtBottom()
+            }
+        }
+        .onChange(of: talk.head?.unread) { _, unread in
+            if unread == true {
+                reportSeenIfFrontmostAtBottom()
+            }
+        }
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            reportSeenIfFrontmostAtBottom()
+        }
+        #endif
         .onChange(of: lineIDs) { oldIDs, newIDs in
             guard !newIDs.isEmpty else {
                 showJumpToLatest = false
@@ -649,6 +684,7 @@ public struct ConversationView: View {
             }
             if !hasPositionedNonEmptyLines {
                 restoreInitialScrollPosition()
+                reportSeenIfFrontmostAtBottom()
                 return
             }
             guard !isLoadingOlder else { return }
@@ -662,6 +698,7 @@ public struct ConversationView: View {
                     isPinnedToBottom = true
                     showJumpToLatest = false
                     scrollPosition.scrollTo(id: lastId, anchor: .bottom)
+                    reportSeenIfFrontmostAtBottom()
                 }
             }
         }
@@ -801,5 +838,13 @@ public struct ConversationView: View {
             isPinnedToBottom = true
             showJumpToLatest = false
         }
+    }
+
+    private func reportSeenIfFrontmostAtBottom() {
+        guard isPinnedToBottom, !talk.lines.isEmpty else { return }
+        #if os(macOS)
+        guard NSApp.isActive else { return }
+        #endif
+        talk.seen()
     }
 }

@@ -349,8 +349,16 @@ public struct QuickAskFloatingBarView: View {
                     }
                     .frame(height: min(max(linesContentHeight, 44), 280))
                     .accessibilityIdentifier("shion.quick.lines")
-                    .onChange(of: talk.lines.count) { _, _ in
+                    .onAppear {
+                        if !state.isPanelHidden && NSApp.isActive {
+                            talk.seen()
+                        }
+                    }
+                    .onChange(of: talk.lines.count) { _, newCount in
                         proxy.scrollTo("shion.quick.streamBottom", anchor: .bottom)
+                        if newCount > 0 && !state.isPanelHidden && NSApp.isActive {
+                            talk.seen()
+                        }
                     }
                 }
             }

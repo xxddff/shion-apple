@@ -58,5 +58,7 @@ private struct Unreachable: Server {
     func pair(code: String, deviceName: String) async throws(ServerError) -> PairResponse { throw .unreachable(Problem(.serverNotFound)) }
     func ask(_ body: Data, session: String) async throws(ServerError) -> Accepted { throw .unreachable(Problem(.serverNotFound)) }
     func stop(_ stop: Stop, session: String) async throws(ServerError) -> StopResult { throw .unreachable(Problem(.serverNotFound)) }
+    func retry(_ body: Data, session: String) async throws(ServerError) -> Accepted { throw .unreachable(Problem(.serverNotFound)) }
+    func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary { throw .unreachable(Problem(.serverNotFound)) }
     func connect() async throws(ServerError) -> any Connection { await calls.add(); throw .unreachable(Problem(.serverNotFound)) }
 }

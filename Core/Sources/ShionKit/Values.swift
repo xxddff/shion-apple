@@ -20,6 +20,8 @@ public struct Asked: Identifiable, Equatable, Sendable {
     public var text: String, phase: Phase, at: Date
     /// 没发成，或者没答成的原因。界面按 `code` 翻成三种语言。
     public var problem: Problem?
+    /// 服务端没收，只在这台 Mac 上：可以再发一次，也可以放回输入框。
+    public var unsent = false
 }
 
 /// 她的一段回答。中途插话之后，后半段是新的一行。
@@ -42,9 +44,13 @@ public struct Block: Identifiable, Equatable, Sendable {
 
 /// 讨论列表里的一行。
 public struct TalkHead: Identifiable, Equatable, Sendable {
+    /// 谁起的：用户按 ⌘N、随手问，或者她自己。
+    public enum Origin: Equatable, Sendable { case user, quick, shion, unknown }
     public let id: String
     public var title: String?
-    public var openedByShion: Bool, unread: Bool, needsAction: Bool, busy: Bool
+    public var origin: Origin, unread: Bool, needsAction: Bool, busy: Bool
+    /// 随手问的过了半天收进“更早”，照样搜得到。这台 Mac 上还有没发出去的话的不收。
+    public var folded: Bool
     public var model: String, updated: Date
 }
 
@@ -77,6 +83,7 @@ public enum LocalProblem: String, CaseIterable, Sendable {
     case keychain, disk
     // 讨论
     case unreadable                                     // 服务端给的东西这一版读不懂
+    case windowTooLarge = "window_too_large"            // 最近一页就超过了服务端一次能给的
     case talkRemoved = "talk_removed"
     case modelMissing = "model_missing"                 // 还没选过模型
     case modelUnknown = "model_unknown"                 // 目录里没有这个模型，`modelId` 是它
@@ -130,7 +137,8 @@ extension Phase {
 }
 extension TalkHead {
     init(_ summary: SessionSummary) {
-        self.init(id: summary.sessionId, title: summary.title, openedByShion: summary.origin == .shion, unread: summary.unread,
-                  needsAction: summary.needsAction, busy: summary.state == .running, model: summary.modelId, updated: summary.updatedAt)
+        let origin: Origin = switch summary.origin { case .user: .user; case .quick: .quick; case .shion: .shion; case .unknown: .unknown }
+        self.init(id: summary.sessionId, title: summary.title, origin: origin, unread: summary.unread, needsAction: summary.needsAction,
+                  busy: summary.state == .running, folded: summary.folded ?? false, model: summary.modelId, updated: summary.updatedAt)
     }
 }
