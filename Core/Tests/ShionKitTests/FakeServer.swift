@@ -36,7 +36,7 @@ actor FakeServer: Server {
         }
         if revoked { throw .unpaired(Problem(.unpaired)) }
         guard let ask = try? Wire.decode(Ask.self, from: body) else { throw .unreachable(Problem(.notShion)) }
-        if ask.branchId.isEmpty { throw .refused(status: 400, Problem(code: "invalid_request", params: [:])) }
+        if ask.branchId.isEmpty || ask.timeZone?.contains(":") == true { throw .refused(status: 400, Problem(code: "invalid_request", params: [:])) }
         if let head = heads[session], head.activeBranchId != ask.branchId { throw .refused(status: 409, Problem(code: "branch_changed", params: [:])) }
         if let refuses { throw .refused(status: 409, refuses) }
         if let head = heads[session], head.modelId != ask.modelId, lines[session]?.contains(where: { if case .answer(let a) = $0 { a.phase == .running } else { false } }) == true { throw .refused(status: 409, Problem(code: "model_busy", params: [:])) }
