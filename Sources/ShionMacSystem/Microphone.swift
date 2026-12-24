@@ -56,6 +56,15 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, 
         }
     }
 
+    /// 第 `time` 秒以后一秒里最安静的一刻：下一句从那里要起，切不到字，后面没听到的也不漏。已经关了、后面又不剩什么的，是空的。
+    func next(after time: Double) -> Double? {
+        queue.sync {
+            let later = pieces.filter { $0.start >= time }.prefix(11)
+            guard !closed || later.count == 11 else { return nil }
+            return later.map(\.loudness).quietest.map { later[later.startIndex + $0].start } ?? time
+        }
+    }
+
     /// 关麦克风要等一下，不占着主线程；已经录到的先交完再结束。
     @objc func close() {
         doors.async { [self] in session.stopRunning(); queue.async { self.hand(); self.closed = true; self.feed?.finish() } }

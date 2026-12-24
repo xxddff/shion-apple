@@ -5,6 +5,7 @@ import Foundation
 import Speech
 
 extension Storm {
+    /// 环境变量 ETIQUETTE=1：叫系统把脏话换成星号，看换成什么样、别的变不变。
     /// 文件夹里每段声音各听一遍，三种语言一起听，和正式的那份一样的设法。前面空一秒，后面停一秒六，像真的说一句。
     static func readings(_ folder: URL, pace: Double) async throws {
         let storm = try Storm(folder: folder)
@@ -20,7 +21,8 @@ extension Storm {
     private func write(_ sound: [Int16], pace: Double) async throws {
         let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
         let modules = ["zh_CN", "ja_JP", "en_US"].map {
-            DictationTranscriber(locale: Locale(identifier: $0), contentHints: [], transcriptionOptions: [.punctuation], reportingOptions: [.volatileResults], attributeOptions: [.transcriptionConfidence, .audioTimeRange])
+            DictationTranscriber(locale: Locale(identifier: $0), contentHints: [], transcriptionOptions: ProcessInfo.processInfo.environment["ETIQUETTE"] == nil ? [.punctuation] : [.punctuation, .etiquetteReplacements],
+                                 reportingOptions: [.volatileResults], attributeOptions: [.transcriptionConfidence, .audioTimeRange])
         }
         let analyzer = SpeechAnalyzer(modules: modules, options: .init(priority: .userInitiated, modelRetention: .lingering))
         let (inputs, feed) = AsyncStream.makeStream(of: AnalyzerInput.self), (lines, line) = AsyncStream.makeStream(of: String.self)

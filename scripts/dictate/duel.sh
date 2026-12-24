@@ -22,7 +22,8 @@ with wave.open(f"{folder}/all.wav", "wb") as out:
 PY
 long=$(cat "$folder/long")
 echo "$count 句，$long 秒"
-. "$here/together.sh"
+. "$here/press.sh"; . "$here/together.sh"
+press hear & run Hear first --mic 1 --in zh_CN --quiet; press old & run Old first-old --mic 1 --in zh_CN --quiet
 together duel "$folder/all.wav" "$long" &
 for _ in $(seq $((long / 300))); do sleep 300; echo "$SECONDS 秒：$(ps -Ao pcpu,rss,comm | grep -E 'MacOS/Hear|XPCServices/localspeechrecognition' | awk '{n = split($3, p, "/"); printf "%s %d%% %d MB  ", p[n], $1, $2 / 1024}')"; done
 wait
@@ -37,6 +38,12 @@ for app in ("Hear", "Old"):
     lost = [i for i in range(1, n + 1) if not re.search(key[i % 3](i), whole)]
     twice = [i for i in range(1, n + 1) if len(re.findall(key[i % 3](i), whole)) > 1]
     print(f"{app}：开了 {len(logs)} 次，好好收尾的 {sum('连起来 ' in log for log in logs)} 次，定了 {len(said)} 段，一共 {len(whole)} 个字；{n} 句里没对上号的 {len(lost)} 句", lost[:60], "，出现两次以上的", twice)
+    # 中文那句的位置上写成了一串英文的
+    def slot(i):
+        a, b = re.search(key[(i - 1) % 3](i - 1), whole), re.search(key[(i + 1) % 3](i + 1), whole)
+        return whole[a.end():b.start()] if a and b and a.end() < b.start() else ""
+    made = [(i, slot(i)) for i in range(4, n, 3) if re.search("[A-Za-z]{3,}", re.sub(r"(?i)^[ .?]*(is )?(the )?(budget|button|but)", "", slot(i)))]
+    print(f"  中文那句里混进英文的 {len(made)} 句", made[:30])
     print("  中间一段：", "".join(said[len(said) // 2:len(said) // 2 + 30])[:900])
 PY
 sleep 5; python3 -I "$here/crash.py" "$shots"

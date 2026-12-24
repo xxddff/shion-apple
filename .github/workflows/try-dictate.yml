@@ -21,7 +21,7 @@ jobs:
       - name: 编译
         run: |
           swift build --package-path scripts/dictate
-          git fetch -q --depth=1 origin 502c6ce8516bf4ed02d175c94b7d04ece3cc675a && git worktree add ../old FETCH_HEAD
+          git fetch -q --depth=1 origin adb037aa86d8442b0b6b45fd594c5b9fbfe99adf && git worktree add ../old FETCH_HEAD
           swift build --package-path ../old/scripts/dictate --product Hear
           bash scripts/dictate/pack.sh "$(swift build --package-path scripts/dictate --show-bin-path)" out "$(swift build --package-path ../old/scripts/dictate --show-bin-path)"
       - uses: actions/upload-artifact@v6
@@ -40,13 +40,12 @@ jobs:
         timeout-minutes: 5
         run: tar -xzf out/out.tgz -C out && bash scripts/dictate/app.sh out shots short
 
-  mac26:
-    name: macOS 26 上认字和麦克风
+  duel:
+    name: 和上一版一起听半小时
     needs: mac27
-    if: always()
     runs-on: macos-26
-    timeout-minutes: 110
-    steps:
+    timeout-minutes: 60
+    steps: &steps
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -54,24 +53,28 @@ jobs:
         with:
           name: probe
           path: out
-      - name: 备好声音和识别资源
+      - run: bash scripts/dictate/setup.sh out ${{ github.job == 'turns' && 'voices' || '' }}
+      - if: always() && github.job == 'duel'
+        timeout-minutes: 42
+        run: bash scripts/dictate/duel.sh out shots 1800
+      - if: always() && github.job == 'turns'
+        timeout-minutes: 30
+        run: bash scripts/dictate/turns.sh out shots
+      - if: always() && github.job == 'turns'
+        timeout-minutes: 12
         run: |
-          tar -xzf out/out.tgz -C out; mkdir -p shots sound
-          for locale in zh_CN ja_JP en_US; do LIMIT=200 out/probe assets dictation $locale | grep -E '下载|status 后'; done
-          python3 -I scripts/dictate/human.py human
-          for f in human/*.raw.wav; do n=$(basename "$f" .raw.wav); afconvert -f WAVE -d LEI16@16000 -c 1 "$f" "human/$n.wav"; done
-      - name: 几句不同语言的话挤在同一段里，识别每一次给的结果原样记下来
-        if: always()
-        timeout-minutes: 25
-        run: |
-          python3 -I scripts/dictate/mixes.py human mixes; cp mixes.tsv shots/
-          LIMIT=3000 out/probe readings mixes 3 > shots/readings-mixes.txt 2>&1 || echo "没跑完，退出码 $?"
-          echo "$(grep -c '^段' shots/readings-mixes.txt) 段，结果 $(grep -c '^来' shots/readings-mixes.txt) 次，$SECONDS 秒"; grep -E '^(卡住了|出错)' shots/readings-mixes.txt || true
+          mkdir -p some; for i in 2 5 8 11 14 17 20 23 26 29 32 35 38 41; do cp mixes/num$i.wav some/; done; cp mixes/real{0,1,2,13,16,21}.wav some/
+          LIMIT=3000 ETIQUETTE=1 out/probe readings some 3 > shots/readings-etiquette.txt 2>&1 || echo "没跑完，退出码 $?"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: app-26
-          path: |
-            shots
-            sound
+          name: ${{ github.job }}
+          path: shots
           retention-days: 7
+
+  turns:
+    name: 停一下就换语言
+    needs: mac27
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps: *steps
