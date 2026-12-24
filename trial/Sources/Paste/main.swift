@@ -14,4 +14,13 @@ if CommandLine.arguments.count > 2 {
 print(html)
 let board = NSPasteboard.general
 board.clearContents()
-print("放上剪贴板：", board.setString(html, forType: .html), board.setString(markdown, forType: .string))
+if CommandLine.arguments.count > 3 {
+    // 苹果的 App 拿 RTF，别的拿原来那份 HTML
+    let time = ContinuousClock().measure {
+        let text = NSAttributedString(html: Data(html.utf8), documentAttributes: nil)!
+        board.setData(text.rtf(from: NSRange(location: 0, length: text.length)), forType: .rtf)
+    }
+    html = Prose.html(Prose.parse(markdown, finished: true))
+    print("转 RTF 用了 \(time)")
+}
+print("放上剪贴板：", board.setString(html, forType: .html), board.setString(markdown, forType: .string), board.types!.map(\.rawValue))
