@@ -220,7 +220,10 @@ public final class AttachmentStage {
                 }
             } catch {
                 if !talk.removed {
-                    self?.setProblem(Problem(.captureFailed), for: talk)
+                    self?.setProblem(
+                        Problem(code: TakeError.Reason.windowFailed.rawValue, params: [:]),
+                        for: talk
+                    )
                 }
             }
         }

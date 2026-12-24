@@ -1094,20 +1094,28 @@ final class NativeWindowTests: XCTestCase {
         try await waitUntil(timeout: 2.5, description: "NSSplitView sidebar column collapse") {
             self.isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn)
         }
-        try await WindowPicture.settle(0.2)
+        // Let AppKit's sidebar collapse NSAnimationContext and SwiftUI's NavigationSplitView binding settle completely
+        // before issuing the expand toggle; toggling mid-collapse animation is dropped or reverted on completion.
+        try await WindowPicture.settle(0.65)
         XCTAssertTrue(
             isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn),
             "Sidebar column must collapse after toggleSidebar:"
         )
 
+        if let detailColumn = splitView.subviews.last {
+            window.makeFirstResponder(detailColumn)
+        }
         XCTAssertTrue(
             triggerSidebarToggle(window: window, splitView: splitView),
             "Failed to trigger sidebar expand toggle"
         )
-        try await waitUntil(timeout: 2.5, description: "NSSplitView sidebar column expand") {
-            !self.isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn)
+        try await waitUntil(timeout: 3.0, description: "NSSplitView sidebar column expand") {
+            let visibleIntersection = splitView.bounds.intersection(sidebarColumn.frame)
+            return !self.isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn)
+                && !visibleIntersection.isNull
+                && visibleIntersection.width >= 200.0
         }
-        try await WindowPicture.settle(0.2)
+        try await WindowPicture.settle(0.35)
         XCTAssertFalse(
             isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn),
             "Sidebar column must expand back after second toggleSidebar:"

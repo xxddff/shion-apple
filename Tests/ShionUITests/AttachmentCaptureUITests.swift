@@ -1538,7 +1538,7 @@ final class AttachmentCaptureUITests: XCTestCase {
         let secondID = sessionIDs[1]
 
         let stage = AttachmentStage()
-        let staleProblem = Problem(.browserSilent, ["app": "Safari", "error": "-1712"])
+        let staleProblem = TakeError(.browserSilent, ["app": "Safari", "error": "-1712"]).problem
         weak var weakReleasedTalk: Talk?
 
         // Create and show firstID in a nested scope, record an error on it, then switch .main to secondID
