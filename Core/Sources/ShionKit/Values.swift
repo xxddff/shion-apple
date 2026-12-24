@@ -64,13 +64,14 @@ public struct Attached: Codable, Equatable, Sendable, Identifiable {
 }
 
 extension Attached {
-    /// 打开过的网页，当时读到的文字。标题里常带点，不加后缀会被当成别的文件。
-    public init(_ page: OpenedPage) { self.init(hash: page.fileId, name: page.name + ".txt", mediaType: "text/plain", size: 0) }
-}
-
-extension Attached {
     /// 一条出处指着的原件，拿给 `Shion.file(_:)` 就取得回来。带着它的那句提问没翻出来也不要紧。
-    public init(_ cite: Cite) { self.init(hash: cite.fileId, name: cite.name, mediaType: Depot.mediaType(of: cite.name), size: 0) }
+    public init(_ cite: Cite) {
+        if cite.url != nil { self.init(page: cite.fileId, cite.name) } else { self.init(hash: cite.fileId, name: cite.name, mediaType: Depot.mediaType(of: cite.name), size: 0) }
+    }
+    /// 她打开过的网页，当时读到的那一版。
+    public init(_ page: OpenedPage) { self.init(page: page.fileId, page.name) }
+    /// 存的是文字。标题里常带点，不加后缀会被当成别的文件打开。
+    private init(page id: String, _ title: String) { self.init(hash: id, name: title + ".txt", mediaType: "text/plain", size: 0) }
 }
 
 extension RecordingInfo {

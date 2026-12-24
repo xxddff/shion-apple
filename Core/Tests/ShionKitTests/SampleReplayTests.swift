@@ -83,7 +83,14 @@ import Testing
         #expect(searches.map(\.opened?.name) == [nil, "示例图书馆开放时间", "活动通知", nil] && searches.map(\.problem?.code) == [nil, nil, nil, "search_rate_limited"])
         let cite = try #require(answer.blocks.last?.cites.first), page = try #require(searches[1].opened)
         #expect(cite.link == searches[1].url && cite.fileId == page.fileId)
-        #expect(Attached(page) == Attached(hash: page.fileId, name: "示例图书馆开放时间.txt", mediaType: "text/plain", size: 0))
+        #expect(Attached(page) == Attached(hash: page.fileId, name: "示例图书馆开放时间.txt", mediaType: "text/plain", size: 0) && Attached(cite) == Attached(page))
+    }
+
+    /// 网页的标题里带着点，从打开记录进去、从出处进去，拿到的是同一份文字；用户带的文件还是原来的名字。
+    @Test func aTitleThatLooksLikeAFile() {
+        let title = "读书会 3.14.pdf", page = OpenedPage(fileId: "f", name: title, at: .now)
+        #expect(Attached(page).name == title + ".txt" && Attached(Cite(mark: "a", fileId: "f", name: title, quote: "q", found: true, url: "https://a.example/")) == Attached(page))
+        #expect(Attached(Cite(mark: "a", fileId: "f", name: title, quote: "q", found: true)).name == title)
     }
 
     /// 点得开的只有网页。
