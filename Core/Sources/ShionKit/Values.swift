@@ -17,11 +17,22 @@ public enum Phase: Equatable, Sendable {
 /// 用户说的一句话。
 public struct Asked: Identifiable, Equatable, Sendable {
     public let id: String
-    public var text: String, phase: Phase, at: Date
+    /// 有文件的时候，字可以是空的。
+    public var text: String, files: [Attached] = [], phase: Phase, at: Date
     /// 没发成，或者没答成的原因。界面按 `code` 翻成三种语言。
     public var problem: Problem?
     /// 服务端没收，只在这台 Mac 上：可以再发一次，也可以放回输入框。
     public var unsent = false
+}
+
+/// 一句话里带的一份文件。
+public struct Attached: Codable, Equatable, Sendable, Identifiable {
+    /// 内容的 SHA-256，服务端按它认。内容一样、名字不同的，可以一起带。
+    public let hash: String
+    public var id: String { hash + "/" + name }
+    public var name: String, mediaType: String, size: Int
+    /// 存下了，但这一次她没读到里面写了什么。
+    public var unread = false
 }
 
 /// 她的一段回答。中途插话之后，后半段是新的一行。
@@ -66,11 +77,22 @@ public struct TalkHead: Identifiable, Equatable, Sendable {
 /// 还没发出去的一句话，和它要用的选择。
 public struct Draft: Codable, Equatable, Sendable {
     public var text = ""
+    /// 用 `Talk.attach` 加，拷好了才在这里；不要的直接从这里拿掉。
+    public var files: [Attached] = []
     /// 空着就沿用这段讨论的；新讨论沿用上次选的。`effort` 是空字串，就是选了默认，界面用 `Talk.effort` 来设。
     public var model: String?, effort: String?
     public var withoutMemory = false
     public init() {}
-    public var isEmpty: Bool { text.allSatisfy(\.isWhitespace) }
+    public var isEmpty: Bool { text.allSatisfy(\.isWhitespace) && files.isEmpty }
+}
+extension Draft {
+    /// 旧文件里没有的字段照样读得出来，更新以后草稿不会丢。
+    public init(from decoder: any Decoder) throws {
+        let all = try decoder.container(keyedBy: CodingKeys.self)
+        text = try all.decode(String.self, forKey: .text); files = try all.decodeIfPresent([Attached].self, forKey: .files) ?? []
+        model = try all.decodeIfPresent(String.self, forKey: .model); effort = try all.decodeIfPresent(String.self, forKey: .effort)
+        withoutMemory = try all.decodeIfPresent(Bool.self, forKey: .withoutMemory) ?? false
+    }
 }
 
 /// 这台 Mac 自己起的原因，`rawValue` 就是 `Problem.code`。服务端起的另有一套，写在协议里。
@@ -120,7 +142,8 @@ public enum LinkState: Equatable, Sendable {
 
 extension Asked {
     init(_ input: Input) {
-        self.init(id: input.inputId, text: input.text, phase: Phase(input.phase), at: input.at, problem: input.problem)
+        let files = input.files?.map { Attached(hash: $0.id, name: $0.name, mediaType: $0.mediaType, size: $0.size, unread: $0.unread ?? false) }
+        self.init(id: input.inputId, text: input.text, files: files ?? [], phase: Phase(input.phase), at: input.at, problem: input.problem)
     }
 }
 extension Answered {
