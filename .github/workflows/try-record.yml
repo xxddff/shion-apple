@@ -34,6 +34,13 @@ jobs:
       - name: 测试
         id: test
         run: swift test --skip-build --filter ShionMacSystemTests 2>&1 | tee out/test.log; test ${PIPESTATUS[0]} = 0
+      - name: 磁盘满了
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash try/full/run.sh 2>&1 | tee out/full.log; test ${PIPESTATUS[0]} = 0
+      - name: 新加的那几条反复跑
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          for i in $(seq 1 15); do swift test --skip-build --filter 'RecorderTests|DevicePickupTests' > out/again.log 2>&1 || { grep -E '✘|error' out/again.log; echo "第 $i 遍没过"; exit 1; }; done; echo 15 遍都过
       - name: 编好小应用
         id: apps
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
