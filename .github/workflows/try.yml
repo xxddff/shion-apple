@@ -27,7 +27,9 @@ jobs:
         run: swift test 2>&1 | grep -vE '^\[[0-9 ]+/|Test case passing|started'; exit ${PIPESTATUS[0]}
       - name: 映射着读的文件被原地截短
         if: ${{ !cancelled() }}
-        run: swiftc try/mapped.swift -o "$RUNNER_TEMP/mapped" && { "$RUNNER_TEMP/mapped" "$RUNNER_TEMP/mapped.bin"; echo "退出码 $?（138 就是被系统用 SIGBUS 结束）"; }
+        run: |
+          swiftc try/mapped.swift -o "$RUNNER_TEMP/mapped"
+          for how in 碰过 没碰过; do echo "—— $how"; "$RUNNER_TEMP/mapped" "$RUNNER_TEMP/mapped-$how.bin" "$how" || echo "退出码 $?（138 就是被系统用 SIGBUS 结束）"; done
       - uses: actions/upload-artifact@v6
         if: always()
         with:
