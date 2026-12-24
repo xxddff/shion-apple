@@ -3066,19 +3066,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The server rejected this request format."
+            "value": "The server didn’t understand this request. If you just updated the app, update the server too."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "サーバーがこのリクエスト形式を受け付けませんでした。"
+            "value": "サーバーがこのリクエストを理解できませんでした。App を更新したばかりなら、サーバーも更新してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "服务端未能接受这份请求的格式。"
+            "value": "服务端看不懂这次请求。刚更新过 App 的话，请把服务端也更新一下。"
           }
         }
       }
