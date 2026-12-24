@@ -12,7 +12,7 @@ import Testing
     struct Step: Decodable { var step: String, state: Expected? }
     struct Expected: Decodable {
         var lines: [String]?, optimistic: [String]?, inert: [String]?, sessionIds: [String]?
-        var texts: [String: String]?, phases: [String: String]?, inputs: [String: [String]]?, runs: [String: String]?, searches: [String: String]?, order: [String: [String]]?, files: [String: [InputFile]]?
+        var texts: [String: String]?, phases: [String: String]?, inputs: [String: [String]]?, runs: [String: String]?, searches: [String: String]?, order: [String: [String]]?, files: [String: [InputFile]]?, cites: [String: [Cite]]?
         var unread: Bool?, folded: Bool?, pendingActionCount: Int?, hasOlder: Bool?, removed: Bool?, unpaired: Bool?, branchId: String?
     }
 
@@ -24,13 +24,14 @@ import Testing
             checked += 1
             let place: Comment = "\(file):\(row + 1)", shion = try Shion.replay(jsonl, steps: row), talk = shion.shown(in: .main)
             let lines = talk?.state.feed.lines ?? []
-            var texts: [String: String] = [:], phases: [String: Phase] = [:], inputs: [String: [String]] = [:], runs: [String: String] = [:], inert: [String] = [], searches: [String: Search.State] = [:], order: [String: [String]] = [:]
+            var texts: [String: String] = [:], phases: [String: Phase] = [:], inputs: [String: [String]] = [:], runs: [String: String] = [:], inert: [String] = [], searches: [String: Search.State] = [:], order: [String: [String]] = [:], cites: [String: [Cite]] = [:]
             for case .answer(let answer) in lines { runs[answer.answerId] = answer.runId }
             for line in talk?.lines ?? [] {
                 switch line.content {
                 case .asked(let asked): phases[asked.id] = asked.phase
                 case .answered(let answered):
                     phases[answered.id] = answered.phase; inputs[answered.id] = answered.questions; order[answered.id] = answered.blocks.map(\.id)
+                    for block in answered.blocks { cites[block.id] = block.cites }
                     for block in answered.blocks { switch block.kind { case .text(let text): texts[block.id] = text; case .search(let search): searches[block.id] = search.state; case .unknown: inert.append(block.id) } }
                 }
             }
@@ -44,6 +45,7 @@ import Testing
             }
             if let ids = want.inert { #expect(inert == ids, place) }
             for (id, text) in want.texts ?? [:] { #expect(texts[id].map { Array($0.utf16) } == Array(text.utf16), place) }
+            for (id, list) in want.cites ?? [:] { #expect(cites[id] == list, place) }
             for (id, phase) in want.phases ?? [:] { #expect(phases[id].map { "\($0)" } == phase, place) }
             for (id, list) in want.inputs ?? [:] { #expect(inputs[id] == list, place) }
             for (id, state) in want.searches ?? [:] { #expect(searches[id].map { "\($0)" } == state, place) }

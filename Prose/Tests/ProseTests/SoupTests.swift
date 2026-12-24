@@ -30,10 +30,16 @@ import Testing
         }
     }
 
+    /// 画出几个小标，原文就换几处，别的不动。
+    private static func relabels(_ source: String, _ blocks: [Prose.Block]) -> Bool {
+        let copy = Prose.relabel(source, ["1": "§"])
+        return copy.count { $0 == "§" } == Prose.marks(blocks).count && copy.replacing("§", with: "[^1]") == source
+    }
+
     @Test func nothingIsLost() {
         for seed in 0..<5000 {
-            let source = Self.soup(seed), blocks = Prose.parse(source, finished: true), words = blocks.words
-            guard words.letters == source.letters, words.isDrawn(from: source), Self.isEven(blocks) else {
+            let source = Self.soup(seed), blocks = Prose.parse(source, finished: true, cites: ["1"]), words = blocks.words
+            guard words.letters == source.letters, words.isDrawn(from: source), Self.isEven(blocks), Self.relabels(source, blocks) else {
                 Issue.record("第 \(seed) 份：\n\(source.debugDescription)\n变成\n\(blocks)")
                 return
             }
@@ -46,7 +52,7 @@ import Testing
             let source = Self.soup(seed).unicodeScalars
             var dice = Dice(state: UInt64(seed))
             let part = String(source.prefix(Int.random(in: 1...source.count, using: &dice)))
-            let blocks = Prose.parse(part, finished: false), words = blocks.words
+            let blocks = Prose.parse(part, finished: false, cites: ["1"]), words = blocks.words
             guard part.letters.hasPrefix(words.letters), part.letters.count - words.letters.count < 200, words.isDrawn(from: part), Self.isEven(blocks) else {
                 Issue.record("第 \(seed) 份：\n\(part.debugDescription)\n变成\n\(blocks)")
                 return

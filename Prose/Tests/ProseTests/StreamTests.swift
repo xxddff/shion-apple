@@ -43,6 +43,12 @@ import Testing
         shows("正文" + tail)
     }
 
+    /// 小标写完整了马上画，写到一半的先不给。
+    @Test func cites() {
+        for part in ["48。[^", "48。[^a"] { #expect(Prose.parse(part, finished: false, cites: ["a"]) == Self.text("48。")) }
+        #expect(Prose.parse("48。[^a]", finished: false, cites: ["a"]) == [.paragraph([.text("48。"), .cite("a")])])
+    }
+
     /// 看清楚了不是，就放出来。太长的也不等了。
     @Test(arguments: [
         "正文 a<b的时候", "正文 $5 和", "正文 $0.50 per", "正文 $PATH is set", "正文[注]在", "正文 [0, 1) 上", "正文 y = a*x", "正文 user_name", "正文[" + long, "正文 $" + String(repeating: "x+", count: 100) + "x",
