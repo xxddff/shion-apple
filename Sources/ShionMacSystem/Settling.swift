@@ -78,3 +78,10 @@ struct Settling {
         return text
     }
 }
+
+extension [Int] {
+    /// 一份份声音的响度里，最安静的是第几份。前后各一份也算进去比，不然会挑中一个字中间的小缺口。
+    var quietest: Int? {
+        indices.dropFirst().dropLast().min { self[$0 - 1...$0 + 1].reduce(0, +) < self[$1 - 1...$1 + 1].reduce(0, +) }
+    }
+}

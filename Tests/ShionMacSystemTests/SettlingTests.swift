@@ -98,6 +98,12 @@ import Testing
         #expect(settling.settle() == .settled("To the north", language: 2))
     }
 
+    /// 断在真停下来的地方，不断在一个字中间的小缺口。
+    @Test func cutsWhereItIsReallyQuiet() {
+        #expect([80, 90, 0, 90, 80, 10, 5, 10, 70].quietest == 6)
+        #expect([5, 90].quietest == nil)
+    }
+
     private func heard(_ text: String, _ start: Double, _ end: Double, sure: Double? = nil, final: Bool = false) -> Reading {
         Reading(words: text.isEmpty ? [] : [Word(text: text, start: start, end: end, sure: sure)], start: start, end: end, isFinal: final)
     }

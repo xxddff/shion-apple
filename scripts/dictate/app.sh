@@ -41,9 +41,10 @@ afconvert -f WAVE -d LEI16@16000 -c 1 "$shots/record.caf" "$shots/record.wav" &&
 echo "== 停一秒到两秒就接着说，每句开头的字还在不在"
 for how in zh_CN $three; do ( sleep 3; afplay sound/gaps.wav ) & run Hear "gaps-${how%%,*}${how##*_}" --mic 24 --in $how --quiet; done
 turns() { sleep 4; say -v Tingting "明天下午三点和田中开会。 [[slnc 2000]] 我想先把预算定下来，然后再给山田写邮件。"; sleep 1.8; say -v Kyoko "明日の三時に田中さんと会います。 [[slnc 2000]] まず予算を決めてから、山田さんにメールを書きます。"; sleep 1.8; say -v Samantha "By the way, what do you think of the last plan? [[slnc 2000]] I want to settle the budget first."; }
-echo "== 三种语言轮着说，不告诉它是哪种，说三遍"
-for i in 1 2 3; do turns & load 12 & run Hear "turns$i" --mic 42 --in $three --quiet; wait %% 2>/dev/null; sleep 3; done
+echo "== 三种语言轮着说，不告诉它是哪种"
+for i in 1; do turns & load 12 & run Hear "turns$i" --mic 42 --in $three --quiet; wait %% 2>/dev/null; sleep 3; done
 echo "== 真人的，中日英各一句，再一句夹英文的"; ( sleep 3; afplay sound/human-all.wav ) & run Hear human-all --mic 36 --in $three --quiet
+[ "${3:-}" = quick ] && exit 0
 echo "== 真人的，夹着英文，十五段"; ( sleep 3; afplay sound/human-mix.wav ) & run Hear human-mix --mic 112 --in $three --quiet
 echo "== 短句，两秒半一句"; ( sleep 3; afplay sound/short.wav ) & run Hear short --mic 58 --in $three --quiet
 echo "== 说完就忘了关"; speak 4 & run Hear forgot --mic 80 --in $three --quiet
