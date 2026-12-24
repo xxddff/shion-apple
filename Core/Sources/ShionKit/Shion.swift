@@ -66,6 +66,8 @@ public struct Tools: Sendable {
     @ObservationIgnored private var trying: Task<Result<any Connection, ServerError>, Never>?
     @ObservationIgnored private var resting: Task<Void, Never>?
     @ObservationIgnored private var hurry = false
+    /// 每次配对换一个号。上一次配对留下的请求、重试和讨论，回来得再晚也只认得旧号，碰不到现在的。
+    @ObservationIgnored private(set) var pairing = 0
     @ObservationIgnored private var index = IndexFeed()
     @ObservationIgnored private var unreadable = 0
     @ObservationIgnored private var open: [String: Talk] = [:]
@@ -118,6 +120,7 @@ public struct Tools: Sendable {
     var connected: Bool { connection != nil && link == .online }
 
     private func begin(_ access: Access) {
+        pairing += 1
         serverAddress = access.address; server = reach(access)
         shelf = root.at(Self.folder(for: access.address))
         choice = shelf.read("choice") ?? Choice()
@@ -144,9 +147,12 @@ public struct Tools: Sendable {
                 guard !Task.isCancelled else { fresh.close(); return }
                 connection = fresh
                 try await listen(to: fresh) { failures = 0 }
-            } catch .unpaired(let problem) { forget(problem); return }
-            catch { reason = error.problem }
-            // 取消了就是已经不归这个循环管了：换了服务端，或者凭据被撤了
+            } catch {
+                // 取消了就是已经不归这个循环管了：换了服务端，或者凭据被撤了
+                guard !Task.isCancelled else { return }
+                if case .unpaired(let problem) = error { forget(problem); return }
+                reason = error.problem
+            }
             guard !Task.isCancelled else { return }
             drop(reason)
             if link == .needsUpdate { return }
@@ -168,8 +174,10 @@ public struct Tools: Sendable {
             }
         }
         defer { beat.cancel(); connection.close() }
-        while !Task.isCancelled {
-            take(try await connection.receive())
+        while true {
+            let message = try await connection.receive()
+            guard !Task.isCancelled else { return }
+            take(message)
             if link == .needsUpdate { return }
             if link == .online { healthy() }
         }
@@ -184,7 +192,9 @@ public struct Tools: Sendable {
 
     private func stop() {
         flush()
+        pairing += 1
         staying?.cancel(); staying = nil; trying?.cancel(); resting?.cancel(); connection?.close(); connection = nil
+        open.values.forEach { $0.offline() }
         subscribed = [:]; open = [:]; showing = [:]; lastQuick = nil; index = IndexFeed(); server = nil; unreadable = 0
         talks = []; models = []; pendingActionCount = 0; serverAddress = nil
     }
@@ -195,9 +205,20 @@ public struct Tools: Sendable {
         link = .unpaired(problem: problem)
     }
 
+    /// 每台服务端自己一个文件夹，没送到的话不会跑到另一台去。写法不同的同一个地址算一台；
+    /// 路径分大小写，Mac 的磁盘却不分，所以小写字母、数字以外的都写成编码。
     static func folder(for address: URL) -> String {
-        let place = (address.host() ?? "server") + (address.port.map { "_\($0)" } ?? "") + address.path()
-        return String(place.map { $0.isASCII && ($0.isLetter || $0.isNumber || ".-_".contains($0)) ? $0 : "_" })
+        let scheme = address.scheme?.lowercased() ?? "", port = address.port ?? (scheme == "http" ? 80 : 443)
+        var path = address.path(percentEncoded: true)
+        while path.hasSuffix("/") { path.removeLast() }
+        return [scheme, address.host()?.lowercased() ?? "", String(port), path].map { part in
+            part.utf8.map { byte in
+                switch byte {
+                case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "."), UInt8(ascii: "-"): String(UnicodeScalar(byte))
+                default: "_" + String(byte, radix: 16)
+                }
+            }.joined()
+        }.joined(separator: "+")
     }
 
     // MARK: 样例回放
@@ -299,7 +320,7 @@ public struct Tools: Sendable {
 
     /// 换个新号订一段讨论，带上手上最早那一行。没在看的不订；还没建成的也不订，不然会收到“没有”。
     func subscribe(_ talk: Talk, older: Int? = nil) {
-        guard connected, watched(talk), !talk.state.isNew else { return }
+        guard isCurrent(talk), connected, watched(talk), !talk.state.isNew else { return }
         if let old = subscribed[talk.id] { say(.unsubscribe(Unsubscribe(sub: old))) }
         let sub = tools.newID()
         subscribed[talk.id] = sub
@@ -317,29 +338,31 @@ public struct Tools: Sendable {
 
     // MARK: 发出去
 
-    func deliver(_ body: Data, to input: String, in session: String) async -> TalkState.Reply {
-        guard let server else { return .lost }
+    /// 这段讨论是不是现在这次配对的。换过服务端、重新配过，手里还拿着的旧讨论就不是了。
+    func isCurrent(_ talk: Talk) -> Bool { talk.pairing == pairing }
+
+    func deliver(_ body: Data, to input: String, from talk: Talk) async -> TalkState.Reply {
+        guard let server, isCurrent(talk) else { return .lost }
         do {
-            _ = try await server.ask(body, session: session)
-            if let talk = open[session] {
-                let overdue: Set = [input]
-                Task { [weak talk, tools] in await tools.sleep(.seconds(3)); talk?.checkOverdue(overdue) }
-            }
+            _ = try await server.ask(body, session: talk.id)
+            let overdue: Set = [input]
+            Task { [weak talk, tools] in await tools.sleep(.seconds(3)); talk?.checkOverdue(overdue) }
             return .accepted
         }
         catch .refused(_, let problem) { return .refused(problem) }
-        catch .unpaired(let problem) { forget(problem); return .lost }
+        catch .unpaired(let problem) { lostPairing(problem, of: talk); return .lost }
         catch { return .lost }
     }
 
     /// 没有回音就是空的。true：服务端没收到过那一句，以后收到也不答。
-    func deliver(_ stop: Stop, in session: String) async -> Bool? {
-        guard let server else { return nil }
-        do { return try await server.stop(stop, session: session).outcome == .cancelledBeforeStart }
+    func deliver(_ stop: Stop, from talk: Talk) async -> Bool? {
+        guard let server, isCurrent(talk) else { return nil }
+        do { return try await server.stop(stop, session: talk.id).outcome == .cancelledBeforeStart }
         catch .refused { return false }
-        catch .unpaired(let problem) { forget(problem); return nil }
+        catch .unpaired(let problem) { lostPairing(problem, of: talk); return nil }
         catch { return nil }
     }
+    private func lostPairing(_ problem: Problem, of talk: Talk) { if isCurrent(talk) { forget(problem) } }
 
     // MARK: 讨论
 
@@ -378,6 +401,7 @@ public struct Tools: Sendable {
     /// 告诉这里正在看哪一段。没在任何地方看的，不再跟着更新。主窗看着的那段，重开 App 还在。
     public func show(_ given: Talk?, in place: Place) {
         // 放下过的又拿来看，要重新登记，不然收不到新的
+        let given = given.flatMap { isCurrent($0) ? $0 : nil }
         let talk = given.map { open[$0.id] ?? $0 }, before = showing[place]
         if let talk { open[talk.id] = talk }
         guard before !== talk else { return }
@@ -396,7 +420,7 @@ public struct Tools: Sendable {
 
     /// 没人在看、也没有没办完的事，就放下。
     func rest(_ talk: Talk) {
-        guard open[talk.id] === talk, !watched(talk), !talk.unwatched() else { return }
+        guard isCurrent(talk), open[talk.id] === talk, !watched(talk), !talk.unwatched() else { return }
         save(talk.id); open[talk.id] = nil
     }
 
@@ -408,6 +432,7 @@ public struct Tools: Sendable {
 
     /// 说了一句。第一句说完，它就不再是“新的”那一格了。
     func asked(_ talk: Talk) {
+        guard isCurrent(talk) else { return }
         if showing[.quick] === talk { lastQuick = (talk.id, tools.now()) }
         for place in Place.allCases where shelf.read("new-" + place.rawValue, as: String.self) == talk.id {
             keep { try shelf.write(String?.none, to: "new-" + place.rawValue) }
@@ -419,6 +444,7 @@ public struct Tools: Sendable {
     struct Waiting: Codable, Equatable, Sendable { var branch: String, isNew: Bool, outbox: [Outgoing], stops: [StopTarget] }
 
     func saveOutbox(of talk: Talk) {
+        guard isCurrent(talk) else { return }
         let state = talk.state
         let empty = state.outbox.isEmpty && state.stops.isEmpty
         keep { try shelf.write(empty ? nil : Waiting(branch: state.branch, isNew: state.isNew, outbox: state.outbox, stops: state.stops), to: "outbox/" + talk.id) }
@@ -426,7 +452,7 @@ public struct Tools: Sendable {
 
     /// 打字时不必每个字都写，停一小会儿再写。
     func noteChanged(_ talk: Talk) {
-        guard unsaved[talk.id] == nil else { return }
+        guard isCurrent(talk), unsaved[talk.id] == nil else { return }
         let id = talk.id
         unsaved[id] = Task { [weak self, tools] in
             await tools.sleep(.milliseconds(500))

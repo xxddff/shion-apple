@@ -353,6 +353,97 @@ import Testing
         #expect(shion.talk("s").draft.text == "还没发" && (try! keys.load())?.token == "t1")
     }
 
+    // MARK: 换服务端
+
+    /// 每个地址各有一台服务端，用同一个本机文件夹。
+    func make(_ servers: [String: FakeServer], keys: MemoryKeys) -> Shion {
+        let tools = Tools(sleep: { wait in try? await Task.sleep(for: wait == .seconds(20) ? .seconds(3600) : .milliseconds(2)) })
+        return Shion(keys: keys, shelf: Shelf(folder: folder), tools: tools) { servers[$0.address.absoluteString]! }
+    }
+    func pair(_ shion: Shion, _ address: String) async {
+        do { try await shion.pair(address: URL(string: address)!, code: "对的码", deviceName: "示例 Mac") } catch { Issue.record("没配上：\(error)") }
+        await until("连上") { shion.link == .online }
+    }
+
+    /// 写给 A 的话没有回音，换到 B 之后绝不能发给 B；配回 A 接着送。地址只差一点点也一样。
+    @Test(arguments: ["https://shion.example/team_a", "https://shion.example/team/A", "http://shion.example/team/a", "https://shion.example:8443/team/a", "https://b.example/team/a"])
+    func unsentWordsStayWithTheirServer(_ other: String) async {
+        let first = "https://shion.example/team/a", a = FakeServer(), b = FakeServer()
+        let shion = make([first: a, other: b], keys: MemoryKeys(nil))
+        await pair(shion, first)
+        await a.set { $0.losesReplies = true; $0.answersAtOnce = false }
+        let talk = shion.newTalk(in: .main)
+        talk.draft.model = "m1"; talk.draft.text = "只写给 A 的"; talk.send(); talk.draft.text = "也是只给 A 的草稿"
+        await until("发过，没有回音") { await a.bodies.count >= 1 }
+
+        shion.unpair(); await pair(shion, other)
+        // 手里还拿着旧讨论，再写、再发、再停，也不会跑到 B 去
+        talk.send(); talk.stop(talk.lines[0].id); talk.draft.text = "旧窗口里又写了一句"; talk.send()
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(await b.bodies.isEmpty)
+        #expect(await b.subscribes.isEmpty)
+        #expect(shion.talks.isEmpty && shion.newTalk(in: .main).draft.isEmpty)
+        #expect(Shelf(folder: folder).at(Shion.folder(for: URL(string: other)!)).names(in: "outbox").isEmpty)
+
+        await a.set { $0.losesReplies = false }
+        let sent = await a.bodies.count
+        shion.unpair(); await pair(shion, first)
+        await until("接着送给 A") { let now = await a.bodies.count, lines = await a.lines[talk.id]; return now > sent && lines?.count == 1 }
+        #expect(await Set(a.bodies).count == 1)
+        #expect(shion.talk(talk.id).draft.text == "也是只给 A 的草稿")
+        #expect(await b.bodies.isEmpty)
+    }
+
+    /// A 迟到的“配对失效”，不能动 B 的钥匙；原地址重新配过也一样。
+    @Test(arguments: ["https://b.example", "https://a.example"])
+    func lateUnpairedDoesNotTouchTheNewPairing(_ next: String) async throws {
+        let a = FakeServer(), b = FakeServer(), keys = MemoryKeys(nil), first = "https://a.example"
+        nonisolated(unsafe) var reached = 0
+        let tools = Tools(sleep: { _ in try? await Task.sleep(for: .milliseconds(2)) })
+        let shion = Shion(keys: keys, shelf: Shelf(folder: nil), tools: tools) { access in
+            if access.token.isEmpty { reached += 1 }
+            return reached == 1 ? a : b
+        }
+        await pair(shion, first)
+        await a.set { $0.holds = true }
+        let talk = shion.newTalk(in: .main)
+        shion.show(talk, in: .main); talk.draft.model = "m1"; talk.draft.text = "问 A"; talk.send()
+        await until("A 扣着没回") { await a.held == 1 }
+        shion.unpair(); await pair(shion, next)
+        let access = try keys.load()
+        #expect(access?.address.absoluteString == next)
+
+        await a.set { $0.revoked = true; $0.holds = false }; await a.revoke()
+        await until("A 回了") { await a.held == 0 }
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(try keys.load() == access)
+        #expect(shion.link == .online && shion.serverAddress?.absoluteString == next)
+        #expect(await b.bodies.isEmpty)
+    }
+
+    /// 往上翻到一半解除配对，等着的那边要能回来。
+    @Test func unpairingEndsAWaitingLoad() async {
+        await server.seed("s", turns: 6)
+        let shion = await online(), talk = shion.talk("s")
+        shion.show(talk, in: .main); await until("到了") { talk.hasOlder }
+        async let loading: Void = talk.loadOlder()
+        shion.unpair()
+        await loading
+        await talk.loadOlder()
+        #expect(shion.link == .unpaired())
+    }
+
+    @Test func everyServerHasItsOwnFolder() {
+        func folder(_ address: String) -> String { Shion.folder(for: URL(string: address)!) }
+        // 不同的：放在不分大小写的磁盘上也不能撞
+        let different = ["https://shion.example", "http://shion.example", "https://shion.example:8443", "https://shion.example/a/b", "https://shion.example/a_b", "https://shion.example/a%2Fb",
+                         "https://shion.example/A/b", "https://shion.example/a-b", "https://shion.example/a+b", "https://shion.example./a/b", "https://shion.example8443", "http://[2001:db8::1]:8443", "https://xn--fsq.example"]
+        #expect(Set(different.map { folder($0).lowercased() }).count == different.count)
+        #expect(different.allSatisfy { address in folder(address).allSatisfy { $0.isLowercase || $0.isNumber || "._-+".contains($0) } })
+        // 同一台的不同写法
+        for (one, other) in [("https://shion.example", "HTTPS://Shion.Example:443/"), ("http://shion.example/a", "http://shion.example:80/a//")] { #expect(folder(one) == folder(other)) }
+    }
+
     @Test func emptyReplayIsUnpaired() throws {
         let shion = try Shion.replay()
         #expect(shion.link == .unpaired() && shion.talks.isEmpty && shion.serverAddress == nil)

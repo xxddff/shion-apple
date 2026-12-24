@@ -9,8 +9,8 @@ actor FakeServer: Server {
     private(set) var bodies: [Data] = []                 // 收到的每一次发问，原样
     private(set) var connects = 0, subscribes: [SubscribeSession] = []
     private var cancelled = Set<String>(), live: FakeConnection?, watching: (sub: String, session: String, n: Int)?, index: (sub: String, n: Int)?
-    private(set) var stuck = 0
-    var up = true, hangs = false, losesReplies = false, answersAtOnce = true, version = 1, garbles = 0, refuses: Problem?, pageLimit = 50, revoked = false
+    private(set) var stuck = 0, held = 0                 // 卡在半路的连接、扣着没回的发问
+    var up = true, hangs = false, holds = false, losesReplies = false, answersAtOnce = true, version = 1, garbles = 0, refuses: Problem?, pageLimit = 50, revoked = false
 
     func set(_ change: @Sendable (isolated FakeServer) -> Void) { change(self) }
 
@@ -24,6 +24,11 @@ actor FakeServer: Server {
     func ask(_ body: Data, session: String) async throws(ServerError) -> Accepted {
         guard up else { throw .unreachable(Problem(.serverNotFound)) }
         bodies.append(body)
+        if holds {
+            held += 1; defer { held -= 1 }
+            while holds { try? await Task.sleep(for: .milliseconds(1)) }
+        }
+        if revoked { throw .unpaired(Problem(.unpaired)) }
         guard let ask = try? Wire.decode(Ask.self, from: body) else { throw .unreachable(Problem(.notShion)) }
         if let refuses { throw .refused(status: 409, refuses) }
         let known = lines[session]?.contains { $0.id == ask.inputId } ?? false

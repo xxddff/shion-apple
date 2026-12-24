@@ -33,13 +33,15 @@ import ShionProtocol
 
     @ObservationIgnored private(set) var state: TalkState
     @ObservationIgnored private weak var shion: Shion?
+    /// 是哪一次配对时的讨论。
+    @ObservationIgnored let pairing: Int
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var lost = 0
     @ObservationIgnored private var unreadable = 0
     @ObservationIgnored private var askedOlder: (from: String?, done: [CheckedContinuation<Void, Never>])?
 
     init(state: TalkState, note: Note, shion: Shion?) {
-        id = state.session; self.state = state; self.shion = shion
+        id = state.session; self.state = state; self.shion = shion; pairing = shion?.pairing ?? 0
         draft = note.draft; reading = note.reading
         refresh()
     }
@@ -80,7 +82,7 @@ import ShionProtocol
     /// 发出去，立刻出现在 `lines` 里。steering：她正在答的时候插一句，不等答完。
     public func send(steering: Bool = false) {
         let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, sendProblem == nil, let model, let shion else { return }
+        guard !text.isEmpty, sendProblem == nil, let model, let shion, shion.isCurrent(self) else { return }
         let effort = effort
         ask(text, model: model, effort: effort, withoutMemory: draft.withoutMemory, steering: steering)
         shion.chose(model: model, effort: effort)
@@ -119,7 +121,7 @@ import ShionProtocol
 
     /// 往上再取一截。取到了、断线了都会回来。
     public func loadOlder() async {
-        guard hasOlder, !olderLimited, let shion, shion.connected else { return }
+        guard hasOlder, !olderLimited, let shion, shion.isCurrent(self), shion.connected else { return }
         await withCheckedContinuation { done in
             if askedOlder != nil { askedOlder?.done.append(done); return }
             askedOlder = (state.feed.oldest, [done])
@@ -186,11 +188,11 @@ import ShionProtocol
     }
 
     private func pump() {
-        guard sending == nil, let shion, shion.connected, let item = state.next else { return }
-        sending = Task { [weak self] in
-            self?.perform(self?.state.sending(item.id) ?? [])
-            let reply = await shion.deliver(item.body, to: item.id, in: self?.id ?? "")
-            guard let self, !Task.isCancelled else { return }
+        guard sending == nil, let shion, shion.isCurrent(self), shion.connected, let item = state.next else { return }
+        sending = Task {
+            perform(state.sending(item.id))
+            let reply = await shion.deliver(item.body, to: item.id, from: self)
+            guard !Task.isCancelled, shion.isCurrent(self) else { return }
             if reply == .lost {
                 lost += 1
                 // 先记下“没有回音”，歇一会儿再发；连上了会提前叫醒
@@ -213,8 +215,8 @@ import ShionProtocol
         let stop = Stop(requestId: shion.tools.newID(), branchId: state.branch, target: target)
         Task { [weak self] in
             for attempt in 1...4 {
-                guard let self, state.stops.contains(target) else { return }
-                if let never = await shion.deliver(stop, in: id) { perform(state.stopAnswered(target, never: never)); shion.rest(self); return }
+                guard let self, shion.isCurrent(self), state.stops.contains(target) else { return }
+                if let never = await shion.deliver(stop, from: self) { perform(state.stopAnswered(target, never: never)); shion.rest(self); return }
                 await shion.tools.sleep(Backoff.delay(after: attempt))
             }
             // 还不行就等重连：新快照到了会再说一遍
@@ -223,7 +225,7 @@ import ShionProtocol
 
     /// 有回音却迟迟没出现的，隔几秒重订一次。
     func checkOverdue(_ before: Set<String>) {
-        guard !state.feed.waiting, !state.overdue.isDisjoint(with: before) else { return }
+        guard shion?.isCurrent(self) == true, !state.feed.waiting, !state.overdue.isDisjoint(with: before) else { return }
         shion?.subscribe(self)
     }
 
