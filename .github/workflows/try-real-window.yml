@@ -62,14 +62,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: reborn
-            ref: 7c4acd044aa9a146c618784fbb072192a9a34e75
-            variants: asis loose-heading loose-subtitle loose-both min-height detail-min-height turn asis-again
-            arguments: ''
           - name: m1
-            ref: 0431895877e367f0fc5ee2de76710915a5ce9c42
-            variants: asis min-height loose-both asis-again
+            ref: 323ea6d49c684200f21ebd52d29902d44dd22865
+            variants: min-height detail-min-height
             arguments: -- --shion-sample protocol/fixtures/02-reconnect.jsonl
+            samples: protocol/fixtures/01-bootstrap.jsonl protocol/fixtures/04-history.jsonl
     env:
       OUT: ${{ github.workspace }}/out
     steps:
@@ -87,6 +84,8 @@ jobs:
         env:
           VARIANTS: ${{ matrix.variants }}
           ARGUMENTS: ${{ matrix.arguments }}
+          SAMPLES: ${{ matrix.samples }}
+          MORE: 1
         run: |
           mkdir -p "$OUT"
           bash "$GITHUB_WORKSPACE/shots/scripts/sidebar.sh" "$GITHUB_WORKSPACE/shots" $VARIANTS ${ARGUMENTS/protocol/$PWD/protocol}
