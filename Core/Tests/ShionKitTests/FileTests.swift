@@ -38,6 +38,12 @@ import Testing
         #expect(await server.done == nil)
     }
 
+    /// 网快就一段段加大，慢了就减半，进度一两秒动一次。
+    @Test func piecesFitTheLine() {
+        #expect(Carrier.next(1 << 20, took: .milliseconds(300)) == 2 << 20 && Carrier.next(1 << 20, took: .milliseconds(1500)) == 1 << 20 && Carrier.next(1 << 20, took: .seconds(5)) == 512 << 10)
+        #expect(Carrier.next(Carrier.largest, took: .zero) == Carrier.largest && Carrier.next(Carrier.smallest, took: .seconds(60)) == Carrier.smallest)
+    }
+
     /// 任务取消了，下一段就不送了。
     @Test func cancelledTasksStop() async throws {
         let url = try file(noise(3_000_000, 4)), server = Shaky(seed: 4, calm: true), id = try Digest.sha256(of: url)
@@ -59,7 +65,7 @@ import Testing
     }
 
     @Test func aMissingFileSaysSo() async {
-        await #expect(throws: ServerError.refused(status: 0, Problem(.fileUnreadable))) { try await Carrier(server: Shaky(seed: 3), tools: tools).carry(folder.appending(path: "没有"), as: "x") { _ in true } }
+        await #expect(throws: ServerError.refused(status: 0, Problem(.fileUnreadable, ["name": "没有"]))) { try await Carrier(server: Shaky(seed: 3), tools: tools).carry(folder.appending(path: "没有"), as: "x", name: "没有") { _ in true } }
     }
 }
 

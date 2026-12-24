@@ -12,7 +12,7 @@ import Testing
     struct Step: Decodable { var step: String, state: Expected? }
     struct Expected: Decodable {
         var lines: [String]?, optimistic: [String]?, inert: [String]?, sessionIds: [String]?
-        var texts: [String: String]?, phases: [String: String]?, inputs: [String: [String]]?, runs: [String: String]?, searches: [String: String]?, order: [String: [String]]?
+        var texts: [String: String]?, phases: [String: String]?, inputs: [String: [String]]?, runs: [String: String]?, searches: [String: String]?, order: [String: [String]]?, files: [String: [InputFile]]?
         var unread: Bool?, folded: Bool?, pendingActionCount: Int?, hasOlder: Bool?, removed: Bool?, unpaired: Bool?, branchId: String?
     }
 
@@ -33,6 +33,10 @@ import Testing
                     phases[answered.id] = answered.phase; inputs[answered.id] = answered.questions; order[answered.id] = answered.blocks.map(\.id)
                     for block in answered.blocks { switch block.kind { case .text(let text): texts[block.id] = text; case .search(let search): searches[block.id] = search.state; case .unknown: inert.append(block.id) } }
                 }
+            }
+            for (id, given) in want.files ?? [:] {
+                let shown = talk?.lines.lazy.compactMap { if case .asked(let asked) = $0.content, asked.id == id { asked.files } else { nil } }.first
+                #expect(shown?.map { InputFile(id: $0.hash, name: $0.name, mediaType: $0.mediaType, size: $0.size, unread: $0.unread) } == given, place)
             }
             if let ids = want.lines { #expect(lines.map(\.id) == ids, place) }
             if let ids = want.optimistic {

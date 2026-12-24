@@ -43,11 +43,14 @@ actor FakeServer: Server {
         let known = lines[session]?.contains { $0.id == ask.inputId } ?? false
         if !known {
             guard heads[session] != nil || ask.create == true else { throw .refused(status: 404, Problem(code: "unavailable", params: [:])) }
+            if let missing = ask.files?.first(where: { !whole.contains($0.id) }) { throw .refused(status: 409, Problem(code: "file_missing", params: ["fileId": missing.id])) }
+            let given = ask.files?.map { InputFile(id: $0.id, name: $0.name, mediaType: $0.mediaType, size: files[$0.id]!.count, unread: understands ? nil : true) }
+            let quiet = given != nil && ask.text.isEmpty && !understands        // 只有读不了的文件：收下就完了，不答
             heads[session] = SessionSummary(sessionId: session, title: heads[session]?.title, activeBranchId: ask.branchId, origin: .user, modelId: ask.modelId, state: .running, unread: false, needsAction: false, updatedAt: .wholeMillisecond)
             let stopped = cancelled.contains(ask.inputId)
-            lines[session, default: []].append(.input(Input(inputId: ask.inputId, text: ask.text, phase: stopped ? .stopped : .running, at: .wholeMillisecond)))
+            lines[session, default: []].append(.input(Input(inputId: ask.inputId, text: ask.text, files: given, phase: stopped ? .stopped : quiet ? .done : .running, at: .wholeMillisecond)))
             pushIndex(.summary(heads[session]!)); push(session, lines[session]!.last!)
-            if answersAtOnce, !stopped { begin(session, for: ask.inputId); say(session, "收到"); finish(session) }
+            if answersAtOnce, !stopped, !quiet { begin(session, for: ask.inputId); say(session, "收到"); finish(session) }
         }
         while slowReplies { try? await Task.sleep(for: .milliseconds(1)) }       // 画面先到，回音晚到
         if losesReplies { throw .unreachable(Problem(.timedOut)) }
@@ -121,15 +124,25 @@ actor FakeServer: Server {
         send(.put(Put(sub: now.sub, n: now.n, item: .summary(head))))
     }
 
-    // 文件：先照真的那样一段段接，要弄坏时再说
-    private(set) var files: [String: Data] = [:]
+    // 文件：照真的那样一段段接。stall：收到多少字节以后就卡住不动；understands：读得了里面的内容
+    private(set) var files: [String: Data] = [:], whole = Set<String>()
+    var stall = Int.max, understands = false, fileLimit = Int.max
+    func lose(_ file: String) { files[file] = nil; whole.remove(file) }
     func send(_ part: Data, of file: String, from: Int, size: Int) async throws(ServerError) -> UploadState {
         guard up else { throw .unreachable(Problem(.serverNotFound)) }
+        if revoked { throw .unpaired(Problem(.unpaired)) }
+        if size > fileLimit { throw .refused(status: 413, Problem(code: "file_too_large", params: [:])) }
+        while (files[file]?.count ?? 0) >= stall { try? await Task.sleep(for: .milliseconds(1)); if Task.isCancelled { throw .cancelled } }
         var had = files[file] ?? Data()
         if from == had.count { had += part; files[file] = had }
+        if had.count == size { whole.insert(file) }
         return UploadState(received: had.count, complete: had.count == size)
     }
+    var slowFetch = false
+    private(set) var fetching = 0
     func fetch(_ file: String, to place: URL) async throws(ServerError) {
+        fetching += 1; defer { fetching -= 1 }
+        while slowFetch { try? await Task.sleep(for: .milliseconds(1)) }
         guard let data = files[file] else { throw .refused(status: 404, Problem(code: "file_missing", params: [:])) }
         do { try data.write(to: place) } catch { throw .unreachable(Problem(.disk)) }
     }
