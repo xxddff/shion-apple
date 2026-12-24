@@ -87,6 +87,17 @@ extension ShionTests {
         #expect(try await shion.transcript(of: Attached(hash: file.id, name: "", mediaType: "audio/mp4", size: 1)).segments.isEmpty)
     }
 
+    /// 点“重新转写”：自己录的按录了哪几路，拖进来的不分左右；每点一次是一个新的请求。
+    @Test func transcribingAgain() async throws {
+        let shion = await online(), at = Date(timeIntervalSince1970: 0), id = String(repeating: "a", count: 64)
+        for sources in [[.computer, .microphone], [.computer], [.microphone], nil] as [[RecordingSource]?] {
+            let file = Attached(hash: id, name: "x.m4a", mediaType: "audio/mp4", size: 1, recording: sources.map { RecordingInfo(startedAt: at, sources: $0) })
+            #expect(try await shion.transcribe(file).state == .queued)
+        }
+        let sent = await server.transcribed
+        #expect(sent.map(\.request.source) == [.both, .computer, .microphone, .mixed] && sent.allSatisfy { $0.file == id } && Set(sent.map(\.request.requestId)).count == 4)
+    }
+
     /// 录到第 60 秒合了十分钟盖子：第 90 秒说的话，是开始以后 11 分 30 秒说的。
     @Test func clockTimeSkipsNothing() {
         let info = RecordingInfo(startedAt: Date(timeIntervalSince1970: 0), sources: [.microphone], sleeps: [.init(atMs: 60_000, ms: 600_000), .init(atMs: 100_000, ms: 5000)])
