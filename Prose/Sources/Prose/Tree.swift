@@ -48,16 +48,20 @@ enum Tree {
     private static func flow(_ parent: any Markup, inLink: Bool = false) -> [Prose.Block] {
         var blocks: [Prose.Block] = [], line: [Prose.Inline] = [], text = ""
         func end() {
-            while line.first == .lineBreak { line.removeFirst() }
-            while line.last == .lineBreak { line.removeLast() }
+            // 一段的头尾不留空行。粗体里的留着，后面还有字
+            if !(parent is any InlineMarkup) {
+                while line.first == .lineBreak { line.removeFirst() }
+                while line.last == .lineBreak { line.removeLast() }
+            }
             if !line.isEmpty { blocks.append(.paragraph(line)); line = [] }
         }
-        /// 遮住的公式或网址。
+        /// 遮住的公式、网址或 `<br>`。
         func add(_ source: String, isOpen: Bool) {
             switch source.prefix(2) {
             case "$$", "\\[":
                 end()
                 blocks.append(.math(source.dropFirst(2).dropLast(isOpen ? 0 : 2).trimmingCharacters(in: .whitespacesAndNewlines), closed: !isOpen))
+            case "<b", "<B": line.append(.lineBreak)
             case "\\(": line.append(.math(source.dropFirst(2).dropLast(2).trimmingCharacters(in: .whitespacesAndNewlines)))
             case let head where head.first == "$": line.append(.math(String(source.dropFirst().dropLast())))
             default:
@@ -70,7 +74,7 @@ enum Tree {
                 let close = i > 0 ? part.firstIndex(of: Mask.end) : nil
                 if let close { add(Mask.lift(String(part[..<close])), isOpen: part[..<close].contains(Mask.open)) }
                 var rest = Mask.lift(String(part[(close ?? part.startIndex)...]))
-                if line.isEmpty { rest.trimPrefix(while: \.isWhitespace) }
+                if line.isEmpty || line.last == .lineBreak { rest.trimPrefix(while: \.isWhitespace) }
                 if !rest.isEmpty { line.append(.text(rest)) }
             }
             text = ""
@@ -80,7 +84,8 @@ enum Tree {
             if let node = node as? Text { text += node.string; continue }
             say()
             switch node {
-            case is SoftBreak, is LineBreak: line.append(.lineBreak)
+            // `<br>` 写在行尾的，已经换过了
+            case is SoftBreak, is LineBreak: if line.last != .lineBreak { line.append(.lineBreak) }
             case let node as InlineCode: line.append(.code(Mask.lift(node.code)))
             case let node as Strong: line.append(.strong(inlines(node, inLink: inLink)))
             case let node as Emphasis: line.append(.emphasis(inlines(node, inLink: inLink)))

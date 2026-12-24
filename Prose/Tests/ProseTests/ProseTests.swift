@@ -106,6 +106,16 @@ import Testing
         ])
     }
 
+    /// `<br>` 是换行。行尾写了又换行的，只算一次；段尾的不留空行；代码里的原样留着。
+    @Test func breakTags() {
+        #expect(line("地址：東京<br>\n电话：03 <br /> 上午<br><br>\n**注意<BR/>**田中さん<br>") == [
+            .text("地址：東京"), .lineBreak, .text("电话：03 "), .lineBreak, .text("上午"), .lineBreak, .lineBreak,
+            .strong([.text("注意"), .lineBreak]), .text("田中さん"),
+        ])
+        #expect(line("写成 `a<br>b`") == [.text("写成 "), .code("a<br>b")])
+        #expect(tree("上\n\n<br>\n\n下\n\n    a<br/>b") == [.paragraph([.text("上")]), .paragraph([.text("下")]), .code(language: nil, "a<br/>b", closed: true)])
+    }
+
     // MARK: 块
 
     @Test func headingsAndRules() {
@@ -183,10 +193,10 @@ import Testing
 
     /// 代码和公式里的竖线不切格子；多出来的格子并进最后一格，不能丢。
     @Test func tables() {
-        #expect(tree("对比：\n| 写法 | 意味 | price |\n|:--|:-:|--:|\n| `a||b` | $|x|$ | **$3** |\n| `a\\|b` | ^ | 二 | 三 |\n| 少一格 |") == [
+        #expect(tree("对比：\n| 写法 | 意味 | price |\n|:--|:-:|--:|\n| `a||b`<br>どちらか | $|x|$ | **$3** |\n| `a\\|b` | ^ | 二 | 三 |\n| 少一格 |") == [
             .paragraph([.text("对比：")]),
             .table(Prose.Table(columns: [.leading, .center, .trailing], header: [[.text("写法")], [.text("意味")], [.text("price")]], rows: [
-                [[.code("a||b")], [.math("|x|")], [.strong([.text("$3")])]], [[.code("a|b")], [.text("^")], [.text("二 | 三")]], [[.text("少一格")], [], []],
+                [[.code("a||b"), .lineBreak, .text("どちらか")], [.math("|x|")], [.strong([.text("$3")])]], [[.code("a|b")], [.text("^")], [.text("二 | 三")]], [[.text("少一格")], [], []],
             ])),
         ])
     }
@@ -215,7 +225,7 @@ import Testing
 
     /// 不认识的写法原样留着。`[注]: …` 在 Markdown 里是引用链接的定义，照规矩整句都会消失。
     @Test(arguments: [
-        "<details><summary>展开</summary>里面 a<br>b</details>", "<!-- 备忘", "用 List<String> 表示", "脚注[^1]在这里", "[^1]: 说明写在这里",
+        "<details><summary>展开</summary>里面</details>", "<bravo> a<b", "<!-- 备忘", "用 List<String> 表示", "脚注[^1]在这里", "[^1]: 说明写在这里",
         "[注]: 这一步不能省", "[参考][1]", "==高亮== H~2~O x^2^",
     ]) func unknown(text: String) {
         #expect(line("原样：" + text) == [.text("原样：" + text)])

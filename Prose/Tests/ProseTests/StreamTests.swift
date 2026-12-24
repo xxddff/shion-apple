@@ -36,8 +36,8 @@ import Testing
 
     /// 看不出是什么的，先不给。
     @Test(arguments: [
-        "**", "**[文", "[文", " ![图", " htt", " $E = m", " $5", " $P(晴天) = \\text{很", " \\(a",
-        "\n-", "\n---", "\n===", "\n1.", "\n- [x", "\n```py", "\n| 模型 | 价格 |", "\n| 模型 | 价格 |\n|---|--",
+        "**", "**[文", "[文", " ![图", " htt", "<", "<b", "<BR", "<br /", " $E = m", " $5", " $P(晴天) = \\text{很", " \\(a",
+        "\n$[0, 1", "\n-", "\n---", "\n===", "\n1.", "\n- [x", "\n```py", "\n| 模型 | 价格 |", "\n| 模型 | 价格 |\n|---|--",
     ]) func held(tail: String) {
         #expect(Prose.parse("正文" + tail, finished: false) == Self.text("正文"))
         shows("正文" + tail)
@@ -45,7 +45,7 @@ import Testing
 
     /// 看清楚了不是，就放出来。太长的也不等了。
     @Test(arguments: [
-        "正文 $5 和", "正文 $0.50 per", "正文 $PATH is set", "正文[注]在", "正文 [0, 1) 上", "正文 y = a*x", "正文 user_name", "正文[" + long,
+        "正文 a<b的时候", "正文 $5 和", "正文 $0.50 per", "正文 $PATH is set", "正文[注]在", "正文 [0, 1) 上", "正文 y = a*x", "正文 user_name", "正文[" + long,
     ]) func released(part: String) {
         #expect(Prose.parse(part, finished: false) == Self.text(part))
     }

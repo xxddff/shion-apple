@@ -7,7 +7,7 @@
 struct Mask {
     /// 垫在符号旁边的，掀开就没了。
     private static let pad: Unicode.Scalar = "\u{10FF80}"
-    /// 一整个公式或网址的两头。
+    /// 一整个公式、网址或 `<br>` 的两头。
     static let start: Unicode.Scalar = "\u{10FF81}", end: Unicode.Scalar = "\u{10FF82}"
     /// 没写完：代码、公式没收尾，或者网址没来齐。
     static let open: Unicode.Scalar = "\u{10FF83}"
@@ -152,10 +152,20 @@ struct Mask {
         // 库在整行里找 `[x]`，后面再有一个，没做的也会算做完
         case "x", "X": if out.last == "[", out.count > lead.upperBound + 1 { out.append(Self.pad) }; copy()
         // HTML 当普通的字，不然它里面和后面几行都不解析了
-        case "<": if !address() { hide() }
+        case "<": if !address(), !lineBreak() { hide() }
         case "h", "w": if !address() { copy() }
         default: copy()
         }
+    }
+
+    /// 表格里要换行，只能写 `<br>`。
+    private mutating func lineBreak() -> Bool {
+        let tags = ["<br>", "<br/>", "<br />"].map(\.unicodeScalars), rest = s[i...].prefix(6).flatMap(\.properties.lowercaseMapping.unicodeScalars)
+        // 刚写了个开头
+        if !finished, i + rest.count == s.count, tags.contains(where: { $0.count > rest.count && $0.starts(with: rest) }) { hold(); return true }
+        guard let tag = tags.first(where: { rest.starts(with: $0) }) else { return false }
+        atom(to: i + tag.count)
+        return true
     }
 
     private mutating func code() {
@@ -226,7 +236,7 @@ struct Mask {
 
     /// 公式整个遮住，内容一个字符都不动。
     private mutating func math() -> Bool {
-        let next = i + 1 < s.count ? s[i + 1] : " ", isDollar = s[i] == "$" && next != "$", isDisplay = next == "$" || next == "["
+        let next = i + 1 < s.count ? s[i + 1] : " ", isDollar = s[i] == "$" && next != "$", isDisplay = !isDollar && next != "("
         guard s[i] == "$" || next == "(" || next == "[" else { return false }
         if isDollar, next.isSpace || out.last?.isWord == true { return false }
         let closer: [Unicode.Scalar] = isDollar ? ["$"] : next == "$" ? ["$", "$"] : ["\\", next == "(" ? ")" : "]"]

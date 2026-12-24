@@ -34,8 +34,8 @@ extension [Prose.Inline] {
 }
 
 extension String {
-    /// 去掉可能是标记的：半角符号、数字、空白。剩下的一个都不能少。
-    var letters: String { String(String.UnicodeScalarView(unicodeScalars.filter { !$0.isASCII || $0.properties.isAlphabetic })) }
+    /// 去掉可能是标记的：半角符号、数字、空白、`<br>`。剩下的一个都不能少。
+    var letters: String { String(String.UnicodeScalarView(replacing(/<br ?\/?>/, with: "").unicodeScalars.filter { !$0.isASCII || $0.properties.isAlphabetic })) }
 
     /// 按次序都能在 other 里找到，没有多出来的。空白不算。
     func isDrawn(from other: String) -> Bool {
