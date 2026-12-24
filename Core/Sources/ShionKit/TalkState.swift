@@ -4,7 +4,7 @@ import ShionProtocol
 /// 用户说了、服务端那一串里还没出现的一句话。落盘，重开 App 还在。
 struct Outgoing: Codable, Equatable, Sendable, Identifiable {
     enum State: Codable, Equatable, Sendable {
-        case waiting            // 还没发过
+        case waiting            // 还没发过，也许正在传它带的文件
         case sending            // 正在路上
         case unsure             // 发过，没有回音，可能到了也可能没到
         case accepted           // 有回音了，等它在那一串里出现
@@ -12,6 +12,8 @@ struct Outgoing: Codable, Equatable, Sendable, Identifiable {
     }
     let id: String
     let text: String
+    /// 先把这些传完，才发得出去。没有就是空的。
+    var files: [Attached]?
     /// 第一次发的时候定下的原样字节，重发时一字不差。
     private(set) var body: Data
     let at: Date
@@ -124,6 +126,8 @@ struct TalkState: Sendable {
                 return [.save, .watch, .send]
             }
             if item.stopped { return giveBack(item) + [.send] }
+            // 有一份那边又没有了，这句没收下：回到没发过的样子，重新传
+            if problem.code == "file_missing", item.files != nil { change(id) { $0.state = .waiting }; return [.save, .hold] }
             // 换了模型，可她还在用原来的答：不算没答应，答完再发
             if problem.code == "model_busy" { change(id) { $0.state = .unsure }; return [.save, .hold] }
             change(id) { $0.state = .refused(problem) }
@@ -133,6 +137,13 @@ struct TalkState: Sendable {
             // 停了的重答不再发。到没到，重订一次看新的整份就知道
             return [.save] + (item.again != nil && item.stopped ? [.watch] : []) + [.send]
         }
+    }
+
+    /// 带的文件没传成。没答应的留着说明原因；只是断了，还是没发过的样子，过会儿再传。
+    mutating func notCarried(_ id: String, _ reply: Reply) -> [Effect] {
+        guard case .refused(let problem) = reply else { return [] }
+        change(id) { $0.state = .refused(problem) }
+        return [.save, .send]
     }
 
     /// 服务端收下了这一句。第一句收下，讨论也就建成了，可以订阅了。
@@ -286,7 +297,12 @@ struct TalkState: Sendable {
     private mutating func putDown(fresh: Bool = false) {
         for item in outbox {
             // 重答的，要等回答换成了自己这一次；光是那句又排上了就放下的话，再也停不到它
-            let here = item.again.map { $0.newRun != nil && answer(to: $0.input)?.runId == $0.newRun } ?? feed.lines.contains { $0.id == item.id }
+            // 只有文件的那种没有回答，看它自己答完了没有
+            let here = item.again.map { again in
+                guard again.newRun != nil else { return false }
+                if let answer = answer(to: again.input) { return answer.runId == again.newRun }
+                return feed.lines.contains { if case .input(let input) = $0 { input.inputId == again.input && input.phase == .done } else { false } }
+            } ?? feed.lines.contains { $0.id == item.id }
             // 有回音、整份里却没有的：被清掉了，或者在窗口上面。重答的那句还排着，就接着等
             let queued = item.again.map { active(StopTarget(type: .input, id: $0.input)) } ?? false
             let cleared = fresh && item.state == .accepted && settledBefore.contains(item.id) && !queued
@@ -326,7 +342,7 @@ struct TalkState: Sendable {
         }
         let known = Set(rows.map(\.id))
         for item in outbox where item.again == nil && !known.contains(item.id) {
-            var asked = Asked(id: item.id, text: item.text, phase: item.stopped ? .stopped : .sending, at: item.at)
+            var asked = Asked(id: item.id, text: item.text, files: item.files ?? [], phase: item.stopped ? .stopped : .sending, at: item.at)
             if case .refused(let problem) = item.state {
                 asked.phase = .failed; asked.problem = problem; asked.unsent = true
                 if let i = item.after == "" ? -1 : rows.lastIndex(where: { $0.id == item.after }) { rows.insert(.asked(asked), at: i + 1); continue }

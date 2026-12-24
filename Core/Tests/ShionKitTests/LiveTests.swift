@@ -21,6 +21,9 @@ import Testing
         for _ in 0..<Int(seconds * 100) { if await met() { return }; try? await Task.sleep(for: .milliseconds(10)) }
         Issue.record("等不到：\(what)")
     }
+    /// 一句话叫什么：有字用字，只有文件的用文件名。
+    func name(_ text: String, _ files: [Attached]) -> String { text.isEmpty ? "〔\(files.first?.name ?? "")〕" : text }
+    func names(_ draft: Draft) -> Set<String> { Set(draft.text.split(separator: "\n").map(String.init) + draft.files.map { "〔\($0.name)〕" }) }
     func count(to n: Int) -> String { (1...n).map { "\($0)📝" }.joined(separator: " ") }
     func paired(_ mac: Live.Mac) async throws { try await mac.shion.pair(address: live.address, code: live.code, deviceName: "联调"); await until("连上") { mac.shion.link == .online } }
 
@@ -105,6 +108,7 @@ import Testing
         var dice = Seeded(state: seed)
         try live.start(speed: 400); defer { live.stop() }
         var mac = live.mac(); try await paired(mac)
+        var brought: [String: String] = [:]     // 哪句话带了哪份文件
         var asked: [String: [String]] = [:], returned = Set<String>(), talks: [String] = [], restarts = 0, searches: [String: Int] = [:]
         for step in 0..<60 {
             let shion = mac.shion
@@ -113,11 +117,18 @@ import Testing
                 let quick = Bool.random(using: &dice), talk = talks.isEmpty || Int.random(in: 0..<5, using: &dice) == 0 ? shion.newTalk(in: quick ? .quick : .main) : shion.talk(talks.randomElement(using: &dice)!)
                 shion.show(talk, in: quick ? .quick : .main)
                 if talk.model == nil { talk.draft.model = "local" }
-                let text = "第\(step)问 \(Int.random(in: 0..<3, using: &dice) == 0 ? "先查 " : "")数到 \(Int.random(in: 1...30, using: &dice))"
-                returned.formUnion(talk.draft.text.split(separator: "\n").map(String.init))     // 撤下来还给输入框的，这里要改写掉，先记着
+                var text = "第\(step)问 \(Int.random(in: 0..<3, using: &dice) == 0 ? "先查 " : "")数到 \(Int.random(in: 1...30, using: &dice))"
+                returned.formUnion(names(talk.draft))       // 撤下来还给输入框的，这里要改写掉，先记着
+                talk.draft.files = []
+                if Live.asksWithFiles, Int.random(in: 0..<4, using: &dice) == 0 {
+                    let size = Int.random(in: 0...3_000_000, using: &dice), name = "第\(step)份.bin"
+                    #expect(await talk.attach(Data(repeating: UInt8(step), count: size), name: name, mediaType: "application/octet-stream") == nil)
+                    if Bool.random(using: &dice) { text = "" }          // 只有文件，不会有回答
+                    brought[text.isEmpty ? "〔\(name)〕" : text] = name + " \(size)"
+                }
                 talk.draft.text = text; talk.send(steering: Int.random(in: 0..<4, using: &dice) == 0)
                 guard talk.draft.isEmpty else { Issue.record("没发出去：\(String(describing: talk.sendProblem))"); break }
-                asked[talk.id, default: []].append(text); if !talks.contains(talk.id) { talks.append(talk.id) }
+                asked[talk.id, default: []].append(text.isEmpty ? "〔第\(step)份.bin〕" : text); if !talks.contains(talk.id) { talks.append(talk.id) }
             case 45..<60: mac.cut()
             case 60..<68: if let talk = shion.shown(in: .main), let line = talk.stopTarget { talk.stop(line) }
             case 68..<76: if let talk = shion.shown(in: .main), let line = talk.retryTarget { talk.retry(line) }
@@ -138,7 +149,7 @@ import Testing
             let talk = shion.talk(id), same = fresh.shion.talk(id)
             shion.show(talk, in: .main); fresh.shion.show(same, in: .main)
             // 问过的全撤回了，服务端就没有这一段
-            let allTakenBack = asked[id]!.allSatisfy { returned.contains($0) || talk.draft.text.contains($0) }
+            let allTakenBack = asked[id]!.allSatisfy { returned.contains($0) || names(talk.draft).contains($0) }
             func settled() -> Bool { talk.stopTarget == nil && talk.state.outbox.isEmpty && (!talk.lines.isEmpty || allTakenBack) && texts(talk) == texts(same) && !texts(talk).contains { $0.hasSuffix("running") || $0.hasSuffix("queued") || $0.hasSuffix("sending") || $0.contains(" running〕") } }
             for _ in 0..<2000 { if settled() { break }; try? await Task.sleep(for: .milliseconds(10)) }
             if !settled() {
@@ -150,11 +161,12 @@ import Testing
                     """)
             }
             while talk.hasOlder { await talk.loadOlder() }
-            let questions = talk.lines.compactMap { if case .asked(let asked) = $0.content { asked.text } else { nil } }
+            let questions = talk.lines.compactMap { if case .asked(let asked) = $0.content { name(asked.text, asked.files) } else { nil } }
             #expect(questions.count == Set(questions).count, "同一句问了两次")
-            // 撤下来还给输入框的可以没有，其余的都在，次序也不变
-            let given = returned.union(talk.draft.text.split(separator: "\n").map(String.init))
-            #expect(questions == asked[id]!.filter { questions.contains($0) }, "次序变了")
+            // 撤下来还给输入框的可以没有；迟到了，会记成停了，排在后面。其余的都在，次序也不变
+            let given = returned.union(names(talk.draft))
+            #expect(questions.filter { !given.contains($0) } == asked[id]!.filter { questions.contains($0) && !given.contains($0) }, "次序变了")
+            for line in talk.lines { if case .asked(let asked) = line.content { #expect(asked.files.map { "\($0.name) \($0.size)" } == (brought[name(asked.text, asked.files)].map { [$0] } ?? []), "文件不对：\(asked.text)") } }
             #expect(asked[id]!.allSatisfy { questions.contains($0) || given.contains($0) }, "有话不见了：\(asked[id]!.filter { !questions.contains($0) && !given.contains($0) })")
             for line in talk.lines { if case .answered(let answered) = line.content { for case .search(let search) in answered.blocks.map(\.kind) { searches["\(search.state)", default: 0] += 1 } } }
             // 答完的，内容一个字不少
@@ -164,7 +176,7 @@ import Testing
                 #expect(text == count(to: n) || count(to: n).hasPrefix(text), "答的不对：\(asked.text) → \(text.prefix(60))")
             }
         }
-        print("种子 \(seed)：\(talks.count) 段，\(asked.values.map(\.count).reduce(0, +)) 句，服务端被杀 \(restarts) 次，查询 \(searches.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: "、"))")
+        print("种子 \(seed)：带文件 \(brought.count)（只有文件的 \(brought.keys.count { $0.hasPrefix("〔") })），\(talks.count) 段，\(asked.values.map(\.count).reduce(0, +)) 句，服务端被杀 \(restarts) 次，查询 \(searches.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: "、"))")
     }
 }
 
@@ -172,6 +184,7 @@ import Testing
 @MainActor final class Live {
     nonisolated static var isReady: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"] != nil }
     nonisolated static var takesFiles: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].map { FileManager.default.fileExists(atPath: $0 + "/src/files.ts") } ?? false }
+    nonisolated static var asksWithFiles: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].flatMap { try? String(contentsOfFile: $0 + "/protocol/shion-protocol.schema.json", encoding: .utf8) }?.contains("\"InputFile\"") ?? false }
     /// 服务端没起来的时候送不过去，过会儿再叫一次，和 App 里一样。
     nonisolated static func carry(_ file: URL, as id: String, to server: HTTPServer, _ tools: Tools) async throws(ServerError) {
         for left in (0..<30).reversed() {

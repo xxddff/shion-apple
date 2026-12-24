@@ -128,16 +128,56 @@
         "pendingActionCount": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
       }
     },
+    "FileName": {
+      "type": "string",
+      "pattern": "^(?!\\.{1,2}$)(?=.*\\S)[^/\\\\\\x00-\\x1f\\x7f]+$",
+      "description": "A display name for this reference, never a path."
+    },
+    "MediaType": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$",
+      "description": "Declared source type without parameters. Use application/octet-stream if unknown."
+    },
+    "AskFile": {
+      "type": "object",
+      "required": ["id", "name", "mediaType"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/FileId" },
+        "name": { "$ref": "#/$defs/FileName" },
+        "mediaType": { "$ref": "#/$defs/MediaType" }
+      }
+    },
+    "InputFile": {
+      "type": "object",
+      "required": ["id", "name", "mediaType", "size"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/FileId" },
+        "name": { "$ref": "#/$defs/FileName" },
+        "mediaType": { "$ref": "#/$defs/MediaType" },
+        "size": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "width": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "durationMs": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "unread": { "type": "boolean", "description": "True when stored without supplying file contents to the model for this input." }
+      }
+    },
     "Ask": {
       "type": "object",
       "additionalProperties": false,
       "required": ["branchId", "inputId", "modelId", "text"],
+      "anyOf": [
+        { "properties": { "text": { "type": "string", "minLength": 1 } } },
+        { "properties": { "files": true }, "required": ["files"] }
+      ],
       "properties": {
         "branchId": { "$ref": "#/$defs/Id" },
         "inputId": { "$ref": "#/$defs/Id" },
         "create": { "type": "boolean", "default": false },
         "origin": { "enum": ["user", "quick"] },
-        "text": { "type": "string", "minLength": 1 },
+        "text": { "type": "string" },
+        "files": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/AskFile" } },
         "modelId": { "$ref": "#/$defs/ModelId" },
         "effort": { "type": "string", "minLength": 1 },
         "withoutMemory": { "type": "boolean", "default": false },
@@ -269,10 +309,15 @@
       "type": "object",
       "required": ["type", "inputId", "text", "phase", "at"],
       "additionalProperties": false,
+      "anyOf": [
+        { "properties": { "text": { "type": "string", "minLength": 1 } } },
+        { "properties": { "files": true }, "required": ["files"] }
+      ],
       "properties": {
         "type": { "const": "input" },
         "inputId": { "$ref": "#/$defs/Id" },
-        "text": { "type": "string", "minLength": 1 },
+        "text": { "type": "string" },
+        "files": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/InputFile" } },
         "phase": { "$ref": "#/$defs/InputPhase" },
         "at": { "$ref": "#/$defs/Instant" },
         "problem": { "$ref": "#/$defs/Problem" }
