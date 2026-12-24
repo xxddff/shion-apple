@@ -1,0 +1,18 @@
+name: Try capture again
+on: { push: { branches: [claude/try-capture2] } }
+permissions: { contents: read }
+concurrency: { group: try-capture2, cancel-in-progress: true }
+jobs:
+  again:
+    name: 选窗口和读网页再走一遍
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env: { DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer, OUT_ROOT: "${{ github.workspace }}/out" }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - run: bash trial/build.sh "$OUT_ROOT/built"
+      - run: OUT="$OUT_ROOT/again" bash trial/again.sh "$OUT_ROOT/built/lib.tgz"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with: { name: again, path: out, retention-days: 7, compression-level: 0 }
