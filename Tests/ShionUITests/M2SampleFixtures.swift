@@ -661,6 +661,7 @@ actor UITestFakeServer: Server {
     var up: Bool
     var revoked = false
     var answersAtOnce = true
+    var customModels: [Model]?
 
     init(tokenPrefix: String = "uitest-token", initiallyUp: Bool = true) {
         self.tokenPrefix = tokenPrefix
@@ -670,6 +671,7 @@ actor UITestFakeServer: Server {
     func setUp(_ value: Bool) { up = value }
     func setRevoked(_ value: Bool) { revoked = value }
     func setAnswersAtOnce(_ value: Bool) { answersAtOnce = value }
+    func setCustomModels(_ models: [Model]?) { customModels = models }
 
     func pair(code: String, deviceName: String) async throws(ServerError) -> PairResponse {
         guard up else { throw .unreachable(Problem(.serverNotFound)) }
@@ -983,7 +985,7 @@ actor UITestFakeServer: Server {
         switch frame {
         case .subscribeIndex(let ask):
             index = (ask.sub, 0)
-            let models: [Model] = [
+            let models: [Model] = customModels ?? [
                 Model(
                     id: Self.defaultModelID,
                     name: "Claude Sonnet 4.6",

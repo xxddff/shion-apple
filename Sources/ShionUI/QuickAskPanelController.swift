@@ -663,24 +663,20 @@ public struct QuickAskFloatingBarView: View {
 
     private func quickAttachMenuButton(talk: Talk, palette p: RebornPalette) -> some View {
         AttachMenu(
+            id: "shion.quick.attach",
             language: activeLanguage,
+            isEnabled: !talk.removed,
             choose: { presentAttachFilesPanel(for: talk) },
             capture: { captureFromMac($0, for: talk) }
         ) {
             Image(systemName: "plus")
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(p.inkSecondary)
+                .frame(width: 28, height: 28)
+                .background(p.userBubble, in: Circle())
+                .contentShape(Circle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
-        .disabled(talk.removed)
-        .frame(width: 28, height: 28)
-        .background(p.userBubble, in: Circle())
-        .shionDebugFrameProbe("shion.quick.attach")
-        .help(tr("desk.composer.attach"))
-        .accessibilityLabel(tr("desk.composer.attach"))
-        .accessibilityIdentifier("shion.quick.attach")
+        .fixedSize()
     }
 
     private func quickDraftAttachmentStrip(talk: Talk, isPreparing: Bool, palette p: RebornPalette) -> some View {

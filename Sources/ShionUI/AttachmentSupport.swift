@@ -500,51 +500,322 @@ public enum AttachmentSupport {
     }
 }
 
+enum ShionPopupMenuItem {
+    case action(
+        title: String,
+        systemImage: String? = nil,
+        isSelected: Bool = false,
+        isEnabled: Bool = true,
+        handler: @MainActor () -> Void
+    )
+    case label(String)
+    case separator
+}
+
+#if os(macOS)
+@MainActor
+private final class MacPopupMenuActionBox: NSObject {
+    let handler: @MainActor () -> Void
+
+    init(handler: @escaping @MainActor () -> Void) {
+        self.handler = handler
+    }
+
+    @objc func invoke(_ sender: Any?) {
+        handler()
+    }
+}
+
+@MainActor
+private final class MacTrackingRunLoopActionBox: NSObject {
+    let action: @MainActor () -> Void
+
+    init(action: @escaping @MainActor () -> Void) {
+        self.action = action
+    }
+
+    @objc func run() {
+        action()
+    }
+}
+
+/// Native AppKit `NSControl` popup-menu trigger overlaying SwiftUI capsule/circle menu labels.
+///
+/// When `MacMessageInput.Editor` (`NSTextView`) owns `window.firstResponder` (active blinking caret),
+/// SwiftUI `Menu` with `.buttonStyle(.plain)` renders as an internal `NSHostingView` gesture rather
+/// than a standalone AppKit control and fails to open on mouse click. By backing 100% of the visual
+/// capsule/circle with an `NSControl` returning `acceptsFirstResponder == false` and `acceptsFirstMouse == true`,
+/// `NSWindow.sendEvent(.leftMouseDown)` dispatches `mouseDown(with:)` directly on the first click across
+/// the full capsule geometry while keeping the editor's active caret, selection, and draft untouched.
+@MainActor
+final class MacMenuTriggerControl: NSControl, NSMenuDelegate {
+    static var testMenuWillOpenObserver: (@MainActor (String, NSMenu) -> Void)?
+
+    static func scheduleOnTrackingRunLoop(_ action: @escaping @MainActor () -> Void) {
+        let box = MacTrackingRunLoopActionBox(action: action)
+        RunLoop.main.perform(
+            #selector(MacTrackingRunLoopActionBox.run),
+            target: box,
+            argument: nil,
+            order: 0,
+            modes: [.eventTracking, .modalPanel, .default, .common]
+        )
+    }
+
+    var triggerID: String = ""
+    var buildItems: (@MainActor () -> [ShionPopupMenuItem])?
+    private var activeActionBoxes: [MacPopupMenuActionBox] = []
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+    }
+
+    override var acceptsFirstResponder: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func isAccessibilityElement() -> Bool { true }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .popUpButton }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        openPopupMenu()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled else { return false }
+        return openPopupMenu()
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        Self.testMenuWillOpenObserver?(triggerID, menu)
+    }
+
+    @discardableResult
+    func openPopupMenu() -> Bool {
+        guard isEnabled, let items = buildItems?(), !items.isEmpty else {
+            return false
+        }
+        var boxes: [MacPopupMenuActionBox] = []
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.appearance = effectiveAppearance
+        menu.delegate = self
+
+        for descriptor in items {
+            switch descriptor {
+            case .action(let title, let systemImage, let isSelected, let itemEnabled, let handler):
+                let box = MacPopupMenuActionBox(handler: handler)
+                boxes.append(box)
+                let menuItem = NSMenuItem(
+                    title: title,
+                    action: #selector(MacPopupMenuActionBox.invoke(_:)),
+                    keyEquivalent: ""
+                )
+                menuItem.target = box
+                menuItem.representedObject = box
+                menuItem.isEnabled = itemEnabled
+                menuItem.state = isSelected ? .on : .off
+                if let systemImage,
+                   let symbol = NSImage(systemSymbolName: systemImage, accessibilityDescription: nil) {
+                    let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+                    menuItem.image = symbol.withSymbolConfiguration(config) ?? symbol
+                }
+                menu.addItem(menuItem)
+
+            case .label(let text):
+                let menuItem = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+                menuItem.isEnabled = false
+                menu.addItem(menuItem)
+
+            case .separator:
+                menu.addItem(.separator())
+            }
+        }
+
+        activeActionBoxes = boxes
+        defer { activeActionBoxes = [] }
+
+        let anchor = NSPoint(x: 0, y: isFlipped ? bounds.height + 4 : -4)
+        menu.popUp(positioning: nil, at: anchor, in: self)
+        return true
+    }
+}
+
+private struct MacCapsuleMenuTriggerRepresentable: NSViewRepresentable {
+    let id: String
+    let accessibilityLabel: String
+    let accessibilityValue: String
+    let toolTip: String
+    let isEnabled: Bool
+    let buildItems: @MainActor () -> [ShionPopupMenuItem]
+
+    func makeNSView(context: Context) -> MacMenuTriggerControl {
+        let control = MacMenuTriggerControl(frame: .zero)
+        configure(control)
+        return control
+    }
+
+    func updateNSView(_ nsView: MacMenuTriggerControl, context: Context) {
+        configure(nsView)
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: MacMenuTriggerControl,
+        context: Context
+    ) -> CGSize? {
+        let w = (proposal.width?.isFinite == true) ? max(0, proposal.width ?? 0) : 0
+        let h = (proposal.height?.isFinite == true) ? max(0, proposal.height ?? 0) : 0
+        return CGSize(width: w, height: h)
+    }
+
+    private func configure(_ control: MacMenuTriggerControl) {
+        control.triggerID = id
+        let itemID = NSUserInterfaceItemIdentifier(id)
+        if control.identifier != itemID {
+            control.identifier = itemID
+        }
+        control.isEnabled = isEnabled
+        control.toolTip = toolTip.isEmpty ? nil : toolTip
+        control.buildItems = buildItems
+        control.setAccessibilityElement(true)
+        control.setAccessibilityRole(.popUpButton)
+        control.setAccessibilityIdentifier(id)
+        control.setAccessibilityLabel(accessibilityLabel)
+        control.setAccessibilityTitle(accessibilityValue.isEmpty ? accessibilityLabel : accessibilityValue)
+        control.setAccessibilityHelp(toolTip.isEmpty ? nil : toolTip)
+        control.setAccessibilityEnabled(isEnabled)
+    }
+}
+#endif
+
+struct ShionPopupMenuTrigger<LabelContent: View>: View {
+    let id: String
+    let accessibilityLabel: String
+    var accessibilityValue: String = ""
+    let help: String
+    var isEnabled: Bool = true
+    let buildItems: @MainActor () -> [ShionPopupMenuItem]
+    @ViewBuilder let label: () -> LabelContent
+
+    var body: some View {
+        #if os(macOS)
+        label()
+            .accessibilityHidden(true)
+            .overlay {
+                MacCapsuleMenuTriggerRepresentable(
+                    id: id,
+                    accessibilityLabel: accessibilityLabel,
+                    accessibilityValue: accessibilityValue,
+                    toolTip: help,
+                    isEnabled: isEnabled,
+                    buildItems: buildItems
+                )
+            }
+            .shionDebugFrameProbe(id)
+            .help(help)
+        #else
+        Menu {
+            let resolved = buildItems()
+            ForEach(Array(resolved.enumerated()), id: \.offset) { _, item in
+                switch item {
+                case .action(let title, let systemImage, let isSelected, let itemEnabled, let handler):
+                    Button(action: handler) {
+                        if isSelected {
+                            Label(title, systemImage: "checkmark")
+                        } else if let systemImage {
+                            Label(title, systemImage: systemImage)
+                        } else {
+                            Text(verbatim: title)
+                        }
+                    }
+                    .disabled(!itemEnabled)
+                case .label(let text):
+                    Text(verbatim: text)
+                case .separator:
+                    Divider()
+                }
+            }
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .disabled(!isEnabled)
+        .help(help)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier(id)
+        #endif
+    }
+}
+
 #if os(macOS)
 /// 主窗和速问共用的加号菜单。
 ///
-/// 最前面的浏览器、剪贴板里是哪一种，要问系统才知道，变了也没有通知。指针移上来、窗口到前面、菜单打开时各看一次。
-/// 不能在 body 里问：打开菜单时 body 不会重算，看到的是旧的；打字时反而每个字都要数一遍屏幕上的窗口。
+/// 最前面的浏览器、剪贴板里是哪一种，要问系统才知道，变了也没有通知。
+/// 每次用户真正点开菜单时现场问一次，不在 `body` 里问，所以打字时不会每敲一个字都去数窗口。
 struct AttachMenu<Title: View>: View {
+    let id: String
     let language: ShionLanguage
+    var isEnabled: Bool = true
     let choose: @MainActor () -> Void
     let capture: @MainActor (ThisMac.Source) -> Void
     @ViewBuilder let title: () -> Title
 
-    @State private var browser: String?
-    @State private var clip: ThisMac.Clip?
-
     var body: some View {
-        Menu {
-            Button(action: choose) { Label(tr("desk.composer.attach_files"), systemImage: "doc.badge.plus") }
-            Divider()
-            Button { capture(.window) } label: { Label(tr("desk.capture.window"), systemImage: "macwindow") }
-            Button { capture(.page) } label: { Label(pageLabel, systemImage: "globe") }
-            Button { capture(.clipboard) } label: { Label(clipLabel, systemImage: "doc.on.clipboard") }
-                .disabled(clip == nil)
-            Divider()
-            Text(tr("desk.capture.region_hint"))
-        } label: {
+        let attachLabel = tr("desk.composer.attach")
+        ShionPopupMenuTrigger(
+            id: id,
+            accessibilityLabel: attachLabel,
+            accessibilityValue: attachLabel,
+            help: attachLabel,
+            isEnabled: isEnabled,
+            buildItems: {
+                let browser = ThisMac.browser
+                let clip = ThisMac.clipboard
+                let pageLabel = browser.map {
+                    ShionL10n.format("desk.capture.page_in", $0, language: language)
+                } ?? tr("desk.capture.page")
+                let clipLabel: String = switch clip {
+                case .files: tr("desk.capture.clipboard_files")
+                case .image: tr("desk.capture.clipboard_image")
+                case .text: tr("desk.capture.clipboard_text")
+                case nil: tr("desk.capture.clipboard")
+                }
+                return [
+                    .action(
+                        title: tr("desk.composer.attach_files"),
+                        systemImage: "doc.badge.plus",
+                        handler: choose
+                    ),
+                    .separator,
+                    .action(
+                        title: tr("desk.capture.window"),
+                        systemImage: "macwindow",
+                        handler: { capture(.window) }
+                    ),
+                    .action(
+                        title: pageLabel,
+                        systemImage: "globe",
+                        handler: { capture(.page) }
+                    ),
+                    .action(
+                        title: clipLabel,
+                        systemImage: "doc.on.clipboard",
+                        isEnabled: clip != nil,
+                        handler: { capture(.clipboard) }
+                    ),
+                    .separator,
+                    .label(tr("desk.capture.region_hint"))
+                ]
+            }
+        ) {
             title()
         }
-        .onAppear(perform: look)
-        .onHover { if $0 { look() } }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in look() }
-        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in look() }
     }
 
-    private func look() { browser = ThisMac.browser; clip = ThisMac.clipboard }
     private func tr(_ key: String) -> String { ShionL10n.string(key, language: language) }
-    private var pageLabel: String {
-        browser.map { ShionL10n.format("desk.capture.page_in", $0, language: language) } ?? tr("desk.capture.page")
-    }
-    private var clipLabel: String {
-        switch clip {
-        case .files: tr("desk.capture.clipboard_files")
-        case .image: tr("desk.capture.clipboard_image")
-        case .text: tr("desk.capture.clipboard_text")
-        case nil: tr("desk.capture.clipboard")
-        }
-    }
 }
 #endif
