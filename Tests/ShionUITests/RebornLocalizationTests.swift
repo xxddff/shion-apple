@@ -108,6 +108,47 @@ final class RebornLocalizationTests: XCTestCase {
         XCTAssertEqual(ShionL10n.string("desk.welcome.heading", language: .en), "What shall we work through today?")
         XCTAssertEqual(ShionL10n.string("desk.welcome.heading", language: .ja), "今日は何を一緒に整理しましょうか？")
 
+        // Onboarding walkthrough copy regressions (Issue #27)
+        XCTAssertEqual(
+            ShionL10n.string("desk.composer.steer_help", language: .zhHans),
+            "在她下一步之前补充，已经开始的这一步会先做完。"
+        )
+        XCTAssertEqual(
+            ShionL10n.string("desk.composer.steer_help", language: .en),
+            "Add before her next step; the step already underway finishes first."
+        )
+        XCTAssertEqual(
+            ShionL10n.string("desk.composer.steer_help", language: .ja),
+            "次のステップの前に補足します（進行中のステップは先に完了します）。"
+        )
+        XCTAssertEqual(
+            ShionL10n.string("pairing.code_once_hint", language: .zhHans),
+            "配对码 10 分钟内有效，仅可使用一次。"
+        )
+        XCTAssertEqual(
+            ShionL10n.string("pairing.code_once_hint", language: .en),
+            "Pairing codes expire in 10 minutes and can only be used once."
+        )
+        XCTAssertEqual(
+            ShionL10n.string("pairing.code_once_hint", language: .ja),
+            "ペアリングコードは 10 分間有効で、1 回のみ使用できます。"
+        )
+        XCTAssertEqual(
+            ShionL10n.string("quickask.shortcut_conflict_hint", language: .zhHans),
+            "⌥Space 已被占用"
+        )
+        XCTAssertEqual(
+            ShionL10n.string("quickask.shortcut_conflict_hint", language: .en),
+            "⌥Space in use"
+        )
+        XCTAssertEqual(
+            ShionL10n.string("quickask.shortcut_conflict_hint", language: .ja),
+            "⌥Space 使用中"
+        )
+        XCTAssertEqual(ShionL10n.string("desk.composer.model_none", language: .zhHans), "无可用模型")
+        XCTAssertEqual(ShionL10n.string("desk.composer.model_none", language: .en), "No models")
+        XCTAssertEqual(ShionL10n.string("desk.composer.model_none", language: .ja), "モデルなし")
+
         // Verify every literal localization key referenced in ShionUI and ShionMacApp exists in the catalog
         let catalogKeys = Set(stringsDict.keys)
         let sourceDirs = [
