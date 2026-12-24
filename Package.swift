@@ -12,7 +12,9 @@ let package = Package(
         .library(name: "ShionUI", targets: ["ShionUI"])
     ],
     dependencies: [
-        .package(name: "ShionCore", path: "Core")
+        .package(name: "ShionCore", path: "Core"),
+        .package(path: "Prose"),
+        .package(url: "https://github.com/gonzalezreal/swiftui-math", exact: "0.1.0")
     ],
     targets: [
         .target(
@@ -26,6 +28,8 @@ let package = Package(
             name: "ShionUI",
             dependencies: [
                 .product(name: "ShionKit", package: "ShionCore"),
+                .product(name: "Prose", package: "Prose"),
+                .product(name: "SwiftUIMath", package: "swiftui-math"),
                 "ShionMacSystem"
             ],
             path: "Sources/ShionUI",
@@ -46,6 +50,8 @@ let package = Package(
             name: "ShionUITests",
             dependencies: [
                 .product(name: "ShionKit", package: "ShionCore"),
+                .product(name: "Prose", package: "Prose"),
+                .product(name: "SwiftUIMath", package: "swiftui-math"),
                 "ShionMacSystem",
                 "ShionUI"
             ],
