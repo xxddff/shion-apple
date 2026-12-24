@@ -1251,7 +1251,276 @@ final class AttachmentCaptureUITests: XCTestCase {
                   let active = shion.shown(in: .quick) else {
                 return false
             }
-            return active.attaching == 0 && active.draft.files.contains(where: { $0.name == "Preview.txt" })
+            return !AttachmentStage.shared.isPreparing(active)
+                && active.draft.files.contains(where: { $0.name == "Preview.txt" })
+        }
+    }
+
+    // MARK: - 4. Out-of-Order Drop Ordering, Pending Send/Return/Steer Lock & Cross-Talk Isolation
+
+    func testOutOfOrderDroppedFilesPendingSendSteerLockAndTalkSwitchIsolationInRealWindow() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "shion-drop-order-isolation-\(UUID().uuidString)")
+        let shelfDir = tempRoot.appending(path: "shelf")
+        let inputsDir = tempRoot.appending(path: "inputs")
+        try FileManager.default.createDirectory(at: shelfDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: inputsDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let urlA = inputsDir.appending(path: "A-第一份.txt")
+        let urlB = inputsDir.appending(path: "B-中间有效.txt")
+        let urlC = inputsDir.appending(path: "C-最后一份.txt")
+        try Data("内容 A\n".utf8).write(to: urlA, options: .atomic)
+        try Data("内容 B\n".utf8).write(to: urlB, options: .atomic)
+        try Data("内容 C\n".utf8).write(to: urlC, options: .atomic)
+
+        // Part A: Direct unit check — callbacks delivered out-of-order (3, 1=failed nil, 2, 0) keep original [0, 2, 3] order
+        var directCallbacks: [Int: @Sendable (URL?) -> Void] = [:]
+        let orderedTask = Task { @MainActor in
+            await AttachmentSupport.collectOrderedDroppedFileURLs(count: 4) { index, report in
+                directCallbacks[index] = report
+            }
+        }
+        try await waitUntil(description: "All 4 drop loaders registered") {
+            directCallbacks.count == 4
+        }
+        directCallbacks[3]?(urlC)
+        directCallbacks[1]?(nil) // middle item failed -> must not reorder A, B, C around it
+        directCallbacks[2]?(urlB)
+        directCallbacks[0]?(urlA)
+        let orderedURLs = await orderedTask.value
+        XCTAssertEqual(
+            orderedURLs.map(\.lastPathComponent),
+            ["A-第一份.txt", "B-中间有效.txt", "C-最后一份.txt"],
+            "Dropped file URLs must preserve original provider order even when callbacks complete C -> fail -> B -> A"
+        )
+
+        // Part B: Real NSWindow pending lock (before talk.attaching > 0) + Steer lock + Talk switch isolation
+        let server = UploadGateFakeServer()
+        await server.setHoldUploads(false)
+        let shion = Shion(
+            keys: UITestMemoryKeys(Access(address: M2SampleFixtures.serverAURL, token: "tok-drop-order")),
+            shelf: Shelf(folder: shelfDir),
+            tools: Tools(
+                sleep: { wait in
+                    if wait >= .seconds(20) {
+                        try? await Task.sleep(for: .seconds(3600))
+                    } else {
+                        try? await Task.sleep(for: .milliseconds(20))
+                    }
+                }
+            )
+        ) { _ in
+            server
+        }
+        defer { shion.stop() }
+        shion.start()
+        try await waitUntil(description: "Online for drop & capture isolation test") {
+            shion.link == .online && shion.models.count == 2
+        }
+
+        let talkA = shion.shown(in: .main) ?? shion.newTalk(in: .main)
+        shion.show(talkA, in: .main)
+        talkA.draft.model = UploadGateFakeServer.visionModelID
+        talkA.draft.text = "请按第一份、第二份、最后一份对比这三份记录。"
+
+        // Create a second independent discussion talkB
+        talkA.send()
+        try await waitUntil(description: "talkA establishes first turn so a second new talk can be created") {
+            talkA.lines.count == 2
+        }
+        let talkB = shion.newTalk(in: .main)
+        talkB.draft.model = UploadGateFakeServer.visionModelID
+        talkB.draft.text = "另一段讨论里不受影响的提问。"
+        shion.show(talkA, in: .main)
+        talkA.draft.text = "等拖入和网页取景落定后再发。"
+
+        let rootView = ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let (window, host) = try await makeMountedWindow(
+            rootView: rootView,
+            size: NSSize(width: 1080, height: 740),
+            scheme: .light
+        )
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+
+        let stage = AttachmentStage.shared
+
+        // 1) User cancellation during ThisMac capture (`take` returning `nil`) locks send while waiting, then unlocks with zero error
+        var cancelCaptureGate: CheckedContinuation<Taken?, Never>?
+        stage.capture(
+            into: talkA,
+            language: .zhHans,
+            take: {
+                await withCheckedContinuation { cont in
+                    cancelCaptureGate = cont
+                }
+            }
+        )
+        XCTAssertTrue(
+            stage.isPreparing(talkA),
+            "isPreparing(talkA) must flip to true synchronously when capture is accepted (while talkA.attaching == 0)"
+        )
+        XCTAssertEqual(talkA.attaching, 0)
+        try await waitUntil(description: "Preparing indicator mounts while waiting on window/page picker") {
+            cancelCaptureGate != nil && self.windowFrame(for: "shion.desk.composer.attaching", in: window) != nil
+        }
+
+        // Attempt to click Send and press Return while picker is open -> must NOT send talkA.draft.text!
+        let askCountBeforeLockedAttempt = await server.askBodiesCount
+        _ = try await clickRealControl(identifiedBy: "shion.desk.composer.send", in: window)
+        let returnDown = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: "\r",
+            charactersIgnoringModifiers: "\r",
+            isARepeat: false,
+            keyCode: 36
+        )
+        if let returnDown {
+            window.sendEvent(returnDown)
+        }
+        try await WindowPicture.settle(0.12)
+        let askCountDuringLock = await server.askBodiesCount
+        XCTAssertEqual(
+            askCountDuringLock,
+            askCountBeforeLockedAttempt,
+            "Neither Send button nor Return key may send draft text while capture/drop is still pending"
+        )
+        XCTAssertEqual(talkA.draft.text, "等拖入和网页取景落定后再发。")
+
+        cancelCaptureGate?.resume(returning: nil)
+        try await waitUntil(description: "User-cancelled capture unlocks preparing state without error") {
+            !stage.isPreparing(talkA)
+        }
+        XCTAssertNil(stage.problem(for: talkA))
+
+        // 1b) Steer mode (talkA.stopTarget != nil): while an earlier upload/turn is active so stopTarget != nil,
+        // starting a new drop/capture hides & locks Steer and blocks Return steering until preparation settles.
+        await server.setHoldUploads(true)
+        let bgAttachment = inputsDir.appending(path: "后台上传占位.txt")
+        try Data("用于让 talkA 进入 stopTarget != nil 的在途内容。\n".utf8).write(to: bgAttachment, options: .atomic)
+        _ = await talkA.attach(bgAttachment)
+        talkA.draft.text = "第一句在途消息"
+        talkA.send()
+        try await waitUntil(description: "talkA enters active stopTarget != nil state") {
+            talkA.stopTarget != nil
+        }
+
+        talkA.draft.text = "插话也必须等拖入落定"
+        try await waitUntil(description: "Steer control appears when draft has text and no attachment is preparing") {
+            self.windowFrame(for: "shion.desk.composer.steer", in: window) != nil
+        }
+
+        stage.beginPreparing(for: talkA)
+        try await waitUntil(description: "Pending preparation immediately hides/locks Steer control") {
+            self.windowFrame(for: "shion.desk.composer.steer", in: window) == nil
+        }
+        if let returnDown {
+            window.sendEvent(returnDown)
+        }
+        try await WindowPicture.settle(0.1)
+        XCTAssertEqual(
+            talkA.draft.text,
+            "插话也必须等拖入落定",
+            "Return key must not steer while attachment preparation is pending"
+        )
+        stage.endPreparing(for: talkA)
+        try await waitUntil(description: "Steer control returns once attachment preparation settles") {
+            self.windowFrame(for: "shion.desk.composer.steer", in: window) != nil
+        }
+
+        if let activeStopID = talkA.stopTarget {
+            talkA.stop(activeStopID)
+        }
+        await server.setHoldUploads(false)
+        try await waitUntil(description: "Stopped in-flight turn returns to draft") {
+            talkA.stopTarget == nil
+        }
+        talkA.draft.files.removeAll()
+        talkA.draft.text = "等拖入和网页取景落定后再发。"
+
+        // 2) Accept a 4-item drop on talkA AND start a slow failing webpage capture on talkA, THEN switch to talkB!
+        var dropCallbacks: [Int: @Sendable (URL?) -> Void] = [:]
+        let acceptedDrop = stage.acceptDroppedLoaders(count: 4, into: talkA) { index, report in
+            dropCallbacks[index] = report
+        }
+        XCTAssertTrue(acceptedDrop)
+        XCTAssertEqual(dropCallbacks.count, 4, "Drop loaders must start synchronously inside onDrop")
+        XCTAssertTrue(stage.isPreparing(talkA), "Accepted drop must mark talkA preparing synchronously before callbacks arrive")
+        XCTAssertEqual(talkA.attaching, 0)
+
+        var failCaptureGate: CheckedContinuation<Void, Never>?
+        stage.capture(
+            into: talkA,
+            language: .zhHans,
+            take: { () async throws(TakeError) -> Taken? in
+                await withCheckedContinuation { cont in
+                    failCaptureGate = cont
+                }
+                throw TakeError(.browserSilent, ["app": "Safari", "error": "-1712"])
+            }
+        )
+        try await waitUntil(description: "Failing capture gate reached on talkA") {
+            failCaptureGate != nil
+        }
+
+        // Switch active workspace view to talkB BEFORE talkA's drop or capture settles!
+        shion.show(talkB, in: .main)
+        host.layoutSubtreeIfNeeded()
+        try await WindowPicture.settle(0.15)
+        XCTAssertFalse(stage.isPreparing(talkB), "talkB must not inherit talkA's preparing lock")
+        XCTAssertNil(stage.problem(for: talkB))
+        XCTAssertNil(windowFrame(for: "shion.desk.composer.attaching", in: window))
+        XCTAssertNil(windowFrame(for: "shion.desk.composer.attachProblem", in: window))
+
+        // Resolve talkA's drop out-of-order (C -> nil -> B -> A) and throw Safari TakeError on talkA while viewing talkB!
+        dropCallbacks[3]?(urlC)
+        dropCallbacks[1]?(nil)
+        dropCallbacks[2]?(urlB)
+        dropCallbacks[0]?(urlA)
+        failCaptureGate?.resume()
+
+        try await waitUntil(description: "talkA finishes out-of-order drop & failing capture in background") {
+            !stage.isPreparing(talkA) && talkA.draft.files.count == 3 && stage.problem(for: talkA) != nil
+        }
+
+        // Verify talkB remained 100% isolated (zero leaked files, zero error banner on talkB's screen!)
+        host.layoutSubtreeIfNeeded()
+        try await WindowPicture.settle(0.1)
+        XCTAssertTrue(talkB.draft.files.isEmpty, "Late drop completion for talkA must never attach files to talkB")
+        XCTAssertNil(stage.problem(for: talkB), "Late capture error for talkA must never appear on talkB")
+        XCTAssertNil(
+            windowFrame(for: "shion.desk.composer.attachProblem", in: window),
+            "talkB screen must not show talkA's attachment error banner"
+        )
+
+        // Verify talkA received [A, B, C] in exact original order, and switching back to talkA shows its files + error banner
+        XCTAssertEqual(
+            talkA.draft.files.map(\.name),
+            ["A-第一份.txt", "B-中间有效.txt", "C-最后一份.txt"],
+            "talkA must attach dropped files in exact original provider order despite C -> nil -> B -> A callback arrival"
+        )
+        shion.show(talkA, in: .main)
+        try await waitUntil(description: "Switching back to talkA reveals its 3 ordered chips and scoped error notice") {
+            self.windowFrame(for: "shion.desk.composer.attachment.0", in: window) != nil
+                && self.windowFrame(for: "shion.desk.composer.attachment.2", in: window) != nil
+                && self.windowFrame(for: "shion.desk.composer.attachProblem", in: window) != nil
         }
     }
 }

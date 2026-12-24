@@ -24,7 +24,7 @@ public struct ComposerView: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     @State private var showSendProblemHint = false
-    @State private var attachmentProblem: Problem? = nil
+    private let attachmentStage = AttachmentStage.shared
 
     public init(
         shion: Shion,
@@ -69,8 +69,12 @@ public struct ComposerView: View {
         return shion.models.first { $0.id == modelId }
     }
 
+    private var isPreparingAttachments: Bool {
+        attachmentStage.isPreparing(talk)
+    }
+
     private var canSendDraft: Bool {
-        !talk.draft.isEmpty && talk.attaching == 0
+        !talk.draft.isEmpty && !isPreparingAttachments
     }
 
     private var visionUnsupportedModel: Model? {
@@ -101,7 +105,7 @@ public struct ComposerView: View {
         let outerShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
 
         VStack(alignment: .leading, spacing: 10) {
-            if !talk.draft.files.isEmpty || talk.attaching > 0 {
+            if !talk.draft.files.isEmpty || isPreparingAttachments {
                 draftAttachmentStrip(palette: p, language: lang)
             }
 
@@ -111,7 +115,7 @@ public struct ComposerView: View {
                 visionHintRow(for: model, palette: p, language: lang)
             }
 
-            if let problem = attachmentProblem {
+            if let problem = attachmentStage.problem(for: talk) {
                 attachmentProblemNoticeRow(problem: problem, palette: p, language: lang)
             }
 
@@ -129,14 +133,10 @@ public struct ComposerView: View {
         .overlay(outerShape.strokeBorder(p.composerHairline, lineWidth: borderWidth))
         .shadow(color: p.composerShadow, radius: 14, x: 0, y: 5)
         .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
-            guard !talk.removed else { return false }
-            return AttachmentSupport.extractDroppedFileURLs(from: providers) { urls in
-                attachURLs(urls)
-            }
+            attachmentStage.acceptDroppedProviders(providers, into: talk)
         }
         .onChange(of: talk.id) { _, _ in
             showSendProblemHint = false
-            attachmentProblem = nil
         }
         .onChange(of: talk.model) { _, _ in
             if talk.sendProblem == nil {
@@ -195,7 +195,7 @@ public struct ComposerView: View {
                     )
                 }
 
-                if talk.attaching > 0 {
+                if isPreparingAttachments {
                     HStack(spacing: 6) {
                         ProgressView()
                             .controlSize(.small)
@@ -208,6 +208,7 @@ public struct ComposerView: View {
                     .padding(.vertical, 6)
                     .background(p.userBubble, in: Capsule())
                     .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
+                    .shionDebugFrameProbe("shion.desk.composer.attaching")
                     .accessibilityIdentifier("shion.desk.composer.attaching")
                 }
             }
@@ -229,6 +230,7 @@ public struct ComposerView: View {
         let removeHelp = ShionL10n.format("desk.composer.remove_attachment", file.name, language: lang)
         let byteText = AttachmentSupport.formatByteCount(file.size)
 
+        let targetTalk = talk
         return HStack(spacing: 4) {
             Button {
                 Task { @MainActor in
@@ -239,7 +241,7 @@ public struct ComposerView: View {
                             customHandler: openAttachmentAction
                         )
                     } catch {
-                        attachmentProblem = error.problem
+                        attachmentStage.setProblem(error.problem, for: targetTalk)
                     }
                 }
             } label: {
@@ -361,7 +363,7 @@ public struct ComposerView: View {
             Spacer(minLength: 6)
 
             Button {
-                attachmentProblem = nil
+                attachmentStage.setProblem(nil, for: talk)
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10.5, weight: .semibold))
@@ -576,57 +578,29 @@ public struct ComposerView: View {
 
     #if os(macOS)
     private func presentAttachFilesPanel() {
-        guard !talk.removed else { return }
+        let targetTalk = talk
+        guard !targetTalk.removed else { return }
         AttachmentSupport.presentFilePicker { urls in
-            attachURLs(urls)
+            attachmentStage.attachURLs(urls, into: targetTalk)
         }
     }
 
     private func captureFromMac(_ source: ThisMac.Source) {
-        guard !talk.removed else { return }
-        attachmentProblem = nil
         let targetTalk = talk
         let lang = activeLanguage
-        Task { @MainActor in
-            do throws(TakeError) {
-                guard let taken = try await ThisMac.take(source) else { return }
-                if let problem = await AttachmentSupport.attachTaken(taken, to: targetTalk, language: lang) {
-                    attachmentProblem = problem
-                }
-            } catch {
-                attachmentProblem = error.problem
-            }
+        attachmentStage.capture(into: targetTalk, language: lang) {
+            try await ThisMac.take(source)
         }
     }
     #endif
 
     private func attachURLs(_ urls: [URL]) {
-        guard !talk.removed, !urls.isEmpty else { return }
-        attachmentProblem = nil
-        let targetTalk = talk
-        Task { @MainActor in
-            var firstProblem: Problem?
-            for url in urls {
-                if let problem = await targetTalk.attach(url), firstProblem == nil {
-                    firstProblem = problem
-                }
-            }
-            if let firstProblem {
-                attachmentProblem = firstProblem
-            }
-        }
+        attachmentStage.attachURLs(urls, into: talk)
     }
 
     private func attachImageData(_ pngData: Data) {
-        guard !talk.removed, !pngData.isEmpty else { return }
-        attachmentProblem = nil
-        let targetTalk = talk
         let name = "\(tr("desk.capture.name.screenshot")).png"
-        Task { @MainActor in
-            if let problem = await targetTalk.attach(pngData, name: name, mediaType: "image/png") {
-                attachmentProblem = problem
-            }
-        }
+        attachmentStage.attachImageData(pngData, name: name, into: talk)
     }
 
     // MARK: - Per-Turn Without-Memory Toggle Pill
@@ -892,7 +866,7 @@ public struct ComposerView: View {
             Button {
                 guard canSendDraft else { return }
                 showSendProblemHint = false
-                attachmentProblem = nil
+                attachmentStage.setProblem(nil, for: talk)
                 talk.send(steering: true)
             } label: {
                 Text(tr("desk.composer.steer"))
@@ -914,13 +888,13 @@ public struct ComposerView: View {
                 Button(tr("desk.composer.steer")) {
                     guard canSendDraft else { return }
                     showSendProblemHint = false
-                    attachmentProblem = nil
+                    attachmentStage.setProblem(nil, for: talk)
                     talk.send(steering: true)
                 }
                 Button(tr("desk.composer.queue_followup")) {
                     guard canSendDraft else { return }
                     showSendProblemHint = false
-                    attachmentProblem = nil
+                    attachmentStage.setProblem(nil, for: talk)
                     talk.send(steering: false)
                 }
             }
@@ -933,13 +907,13 @@ public struct ComposerView: View {
                 Button(tr("desk.composer.steer")) {
                     guard canSendDraft else { return }
                     showSendProblemHint = false
-                    attachmentProblem = nil
+                    attachmentStage.setProblem(nil, for: talk)
                     talk.send(steering: true)
                 }
                 Button(tr("desk.composer.queue_followup")) {
                     guard canSendDraft else { return }
                     showSendProblemHint = false
-                    attachmentProblem = nil
+                    attachmentStage.setProblem(nil, for: talk)
                     talk.send(steering: false)
                 }
             } label: {
@@ -993,7 +967,7 @@ public struct ComposerView: View {
                 )
         }
         .buttonStyle(.plain)
-        .disabled(talk.removed || talk.attaching > 0)
+        .disabled(talk.removed || isPreparingAttachments)
         .help(tr("desk.composer.send"))
         .accessibilityLabel(tr("desk.composer.send"))
         .accessibilityIdentifier("shion.desk.composer.send")
@@ -1013,7 +987,7 @@ public struct ComposerView: View {
             return
         }
         showSendProblemHint = false
-        attachmentProblem = nil
+        attachmentStage.setProblem(nil, for: talk)
         if talk.stopTarget != nil {
             talk.send(steering: true)
         } else {

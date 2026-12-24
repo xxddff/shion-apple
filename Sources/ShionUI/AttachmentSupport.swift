@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 import ShionKit
@@ -17,6 +18,203 @@ extension EnvironmentValues {
     public var shionOpenAttachmentAction: ShionOpenAttachmentHandler? {
         get { self[ShionOpenAttachmentActionKey.self] }
         set { self[ShionOpenAttachmentActionKey.self] = newValue }
+    }
+}
+
+/// Tracks UI-initiated attachment preparation (async drag-and-drop URL resolution, `ThisMac` window/page/clipboard
+/// capture, and queued `Talk.attach` batches) and per-discussion attachment errors keyed by `Talk` identity.
+///
+/// This guarantees:
+/// 1. Send, Return, and Steer/Queue controls are gated synchronously from the moment a drop or capture is accepted
+///    until `Talk.attach` finishes (or the user cancels), closing the window where `talk.attaching` is still `0`.
+/// 2. Switching discussions never leaks late files, preparing spinners, or capture/attach errors onto another talk.
+@MainActor
+@Observable
+public final class AttachmentStage {
+    public static let shared = AttachmentStage()
+
+    private var preparingCounts: [ObjectIdentifier: Int] = [:]
+    private var problems: [ObjectIdentifier: Problem] = [:]
+
+    public init() {}
+
+    public func beginPreparing(for talk: Talk) {
+        let key = ObjectIdentifier(talk)
+        preparingCounts[key, default: 0] += 1
+    }
+
+    public func endPreparing(for talk: Talk) {
+        let key = ObjectIdentifier(talk)
+        let next = (preparingCounts[key] ?? 0) - 1
+        if next > 0 {
+            preparingCounts[key] = next
+        } else {
+            preparingCounts.removeValue(forKey: key)
+        }
+    }
+
+    public func isPreparing(_ talk: Talk) -> Bool {
+        talk.attaching > 0 || (preparingCounts[ObjectIdentifier(talk)] ?? 0) > 0
+    }
+
+    public func problem(for talk: Talk) -> Problem? {
+        problems[ObjectIdentifier(talk)]
+    }
+
+    public func setProblem(_ problem: Problem?, for talk: Talk) {
+        let key = ObjectIdentifier(talk)
+        if let problem {
+            problems[key] = problem
+        } else {
+            problems.removeValue(forKey: key)
+        }
+    }
+
+    public func attachURLs(
+        _ urls: [URL],
+        into talk: Talk,
+        onSettled: (@MainActor () -> Void)? = nil
+    ) {
+        guard !talk.removed, !urls.isEmpty else { return }
+        setProblem(nil, for: talk)
+        beginPreparing(for: talk)
+        Task { @MainActor [weak self] in
+            defer {
+                self?.endPreparing(for: talk)
+                onSettled?()
+            }
+            var firstProblem: Problem?
+            for url in urls {
+                guard !talk.removed else { return }
+                if let problem = await talk.attach(url), firstProblem == nil {
+                    firstProblem = problem
+                }
+            }
+            if let firstProblem, !talk.removed {
+                self?.setProblem(firstProblem, for: talk)
+            }
+        }
+    }
+
+    public func attachImageData(
+        _ pngData: Data,
+        name: String,
+        into talk: Talk,
+        onSettled: (@MainActor () -> Void)? = nil
+    ) {
+        guard !talk.removed, !pngData.isEmpty else { return }
+        setProblem(nil, for: talk)
+        beginPreparing(for: talk)
+        Task { @MainActor [weak self] in
+            defer {
+                self?.endPreparing(for: talk)
+                onSettled?()
+            }
+            guard !talk.removed else { return }
+            if let problem = await talk.attach(pngData, name: name, mediaType: "image/png"), !talk.removed {
+                self?.setProblem(problem, for: talk)
+            }
+        }
+    }
+
+    public func attachTaken(
+        _ taken: Taken,
+        into talk: Talk,
+        language: ShionLanguage,
+        onSettled: (@MainActor () -> Void)? = nil
+    ) {
+        guard !talk.removed else { return }
+        setProblem(nil, for: talk)
+        beginPreparing(for: talk)
+        Task { @MainActor [weak self] in
+            defer {
+                self?.endPreparing(for: talk)
+                onSettled?()
+            }
+            guard !talk.removed else { return }
+            if let problem = await AttachmentSupport.attachTaken(taken, to: talk, language: language), !talk.removed {
+                self?.setProblem(problem, for: talk)
+            }
+        }
+    }
+
+    public func capture(
+        into talk: Talk,
+        language: ShionLanguage,
+        take: @escaping @MainActor () async throws(TakeError) -> Taken?,
+        onSettled: (@MainActor () -> Void)? = nil
+    ) {
+        guard !talk.removed else { return }
+        setProblem(nil, for: talk)
+        beginPreparing(for: talk)
+        Task { @MainActor [weak self] in
+            defer {
+                self?.endPreparing(for: talk)
+                onSettled?()
+            }
+            do throws(TakeError) {
+                guard let taken = try await take() else { return }
+                guard !talk.removed else { return }
+                if let problem = await AttachmentSupport.attachTaken(taken, to: talk, language: language), !talk.removed {
+                    self?.setProblem(problem, for: talk)
+                }
+            } catch {
+                if !talk.removed {
+                    self?.setProblem(error.problem, for: talk)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func acceptDroppedLoaders(
+        count: Int,
+        into talk: Talk,
+        onSettled: (@MainActor () -> Void)? = nil,
+        load: (Int, @escaping @Sendable (URL?) -> Void) -> Void
+    ) -> Bool {
+        guard !talk.removed, count > 0 else { return false }
+        setProblem(nil, for: talk)
+        beginPreparing(for: talk)
+        let stream = AttachmentSupport.startOrderedDroppedFileURLLoads(count: count, load: load)
+        Task { @MainActor [weak self] in
+            defer {
+                self?.endPreparing(for: talk)
+                onSettled?()
+            }
+            let urls = await AttachmentSupport.awaitOrderedDroppedFileURLs(count: count, from: stream)
+            guard !talk.removed, !urls.isEmpty else { return }
+            var firstProblem: Problem?
+            for url in urls {
+                guard !talk.removed else { return }
+                if let problem = await talk.attach(url), firstProblem == nil {
+                    firstProblem = problem
+                }
+            }
+            if let firstProblem, !talk.removed {
+                self?.setProblem(firstProblem, for: talk)
+            }
+        }
+        return true
+    }
+
+    @discardableResult
+    public func acceptDroppedProviders(
+        _ providers: [NSItemProvider],
+        into talk: Talk,
+        onSettled: (@MainActor () -> Void)? = nil
+    ) -> Bool {
+        let typeID = UTType.fileURL.identifier
+        let matching = providers.filter { $0.hasItemConformingToTypeIdentifier(typeID) }
+        return acceptDroppedLoaders(count: matching.count, into: talk, onSettled: onSettled) { index, report in
+            matching[index].loadDataRepresentation(forTypeIdentifier: typeID) { data, _ in
+                let resolved: URL? = data
+                    .flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                    .map { ($0 as NSURL).filePathURL ?? $0 }
+                    .flatMap { $0.isFileURL ? $0 : nil }
+                report(resolved)
+            }
+        }
     }
 }
 
@@ -216,40 +414,49 @@ public enum AttachmentSupport {
     #endif
 
     @MainActor
-    static func extractDroppedFileURLs(
-        from providers: [NSItemProvider],
-        perform: @escaping @MainActor ([URL]) -> Void
-    ) -> Bool {
-        let typeID = UTType.fileURL.identifier
-        let matching = providers.filter { $0.hasItemConformingToTypeIdentifier(typeID) }
-        guard !matching.isEmpty else { return false }
-        let count = matching.count
-        let (stream, continuation) = AsyncStream.makeStream(of: URL?.self)
-        for provider in matching {
-            provider.loadDataRepresentation(forTypeIdentifier: typeID) { data, _ in
-                let resolved: URL? = data
-                    .flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
-                    .map { ($0 as NSURL).filePathURL ?? $0 }
-                    .flatMap { $0.isFileURL ? $0 : nil }
-                continuation.yield(resolved)
+    static func startOrderedDroppedFileURLLoads(
+        count: Int,
+        load: (Int, @escaping @Sendable (URL?) -> Void) -> Void
+    ) -> AsyncStream<(Int, URL?)> {
+        let (stream, continuation) = AsyncStream.makeStream(of: (Int, URL?).self)
+        guard count > 0 else {
+            continuation.finish()
+            return stream
+        }
+        for index in 0..<count {
+            load(index) { resolved in
+                continuation.yield((index, resolved))
             }
         }
-        Task { @MainActor in
-            var urls: [URL] = []
-            var seen = 0
-            for await maybeURL in stream {
-                if let url = maybeURL {
-                    urls.append(url)
-                }
-                seen += 1
-                if seen >= count {
-                    break
-                }
+        return stream
+    }
+
+    @MainActor
+    static func awaitOrderedDroppedFileURLs(
+        count: Int,
+        from stream: AsyncStream<(Int, URL?)>
+    ) async -> [URL] {
+        guard count > 0 else { return [] }
+        var slots = [URL?](repeating: nil, count: count)
+        var completedIndices = Set<Int>()
+        for await (index, maybeURL) in stream {
+            guard slots.indices.contains(index), completedIndices.insert(index).inserted else {
+                continue
             }
-            if !urls.isEmpty {
-                perform(urls)
+            slots[index] = maybeURL
+            if completedIndices.count >= count {
+                break
             }
         }
-        return true
+        return slots.compactMap { $0 }
+    }
+
+    @MainActor
+    static func collectOrderedDroppedFileURLs(
+        count: Int,
+        load: (Int, @escaping @Sendable (URL?) -> Void) -> Void
+    ) async -> [URL] {
+        let stream = startOrderedDroppedFileURLLoads(count: count, load: load)
+        return await awaitOrderedDroppedFileURLs(count: count, from: stream)
     }
 }
