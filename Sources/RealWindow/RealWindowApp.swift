@@ -9,7 +9,8 @@ struct RealWindowApp: App {
 
     var body: some Scene {
         Window("给山田的回信", id: "workspace") {
-            DemoRoot(bands: UserDefaults.standard.object(forKey: "bands") == nil || UserDefaults.standard.bool(forKey: "bands"))
+            DemoRoot(bands: UserDefaults.standard.object(forKey: "bands") == nil || UserDefaults.standard.bool(forKey: "bands"),
+                     sidebarBar: UserDefaults.standard.bool(forKey: "sidebarBar"))
                 .frame(minWidth: 780, minHeight: 540)
         }
         .defaultSize(width: 1080, height: 735)
@@ -17,6 +18,7 @@ struct RealWindowApp: App {
     }
 }
 
+@MainActor
 final class Stage: NSObject, NSApplicationDelegate {
     private var panel: NSPanel?
 

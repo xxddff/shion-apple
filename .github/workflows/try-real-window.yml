@@ -42,6 +42,7 @@ jobs:
               bash scripts/shoot.sh "$APP" "$OUT/plain-$look-$round" $look -AppleLanguages '(zh-Hans)' -panel YES
             done
           done
+          bash scripts/shoot.sh "$APP" "$OUT/sidebar-bar-light" light -AppleLanguages '(zh-Hans)' -sidebarBar YES
       - name: 在测试进程里截
         run: swift test --skip-build
       - uses: actions/upload-artifact@v6
@@ -52,29 +53,46 @@ jobs:
           retention-days: 7
           compression-level: 0
 
-  real-app:
-    name: 真应用原样截一遍
+  sidebar:
+    name: 真应用的侧栏为什么是空的（${{ matrix.name }}）
     runs-on: xcode-27
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: reborn
+            ref: 7c4acd044aa9a146c618784fbb072192a9a34e75
+            variants: asis no-bar bar-before-width inset no-width paper-stays no-visibility selection plain-rows no-group bare asis-again
+            arguments: ''
+          - name: m1
+            ref: 0431895877e367f0fc5ee2de76710915a5ce9c42
+            variants: asis no-bar bar-before-width inset paper-stays no-visibility
+            arguments: -- --shion-sample protocol/fixtures/02-reconnect.jsonl
     env:
       OUT: ${{ github.workspace }}/out
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: gemini/reborn-bootstrap
+          ref: ${{ matrix.ref }}
           path: app
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
           path: shots
           persist-credentials: false
-      - name: 编译、截图、跑仓库自己的窗口测试
+      - name: 每次改一处，编一遍，截一张
         working-directory: app
-        run: mkdir -p "$OUT" && bash "$GITHUB_WORKSPACE/shots/scripts/real-app.sh" "$GITHUB_WORKSPACE/shots"
+        env:
+          VARIANTS: ${{ matrix.variants }}
+          ARGUMENTS: ${{ matrix.arguments }}
+        run: |
+          mkdir -p "$OUT"
+          bash "$GITHUB_WORKSPACE/shots/scripts/sidebar.sh" "$GITHUB_WORKSPACE/shots" $VARIANTS ${ARGUMENTS/protocol/$PWD/protocol}
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: real-app
+          name: sidebar-${{ matrix.name }}
           path: out
           retention-days: 7
           compression-level: 0

@@ -19,13 +19,24 @@ private struct Bands: View {
     }
 }
 
+/// 真应用在侧栏列表底下也挂了一条 safeAreaBar，单独试它对列表有没有影响。
+private struct SidebarBar: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.safeAreaBar(edge: .bottom) { Text("未配对").padding(8) } } else { content }
+    }
+}
+
 public struct DemoRoot: View {
     @Environment(\.colorScheme) private var scheme
     @State private var selection: String? = "reply"
     @State private var draft = "先谢谢山田，再说改了哪几处。"
-    private let bands: Bool
+    private let bands: Bool, sidebarBar: Bool
 
-    public init(bands: Bool = true) { self.bands = bands }
+    public init(bands: Bool = true, sidebarBar: Bool = false) {
+        self.bands = bands
+        self.sidebarBar = sidebarBar
+    }
 
     public var body: some View {
         NavigationSplitView {
@@ -42,6 +53,7 @@ public struct DemoRoot: View {
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 206, ideal: 228, max: 264)
+            .modifier(SidebarBar(on: sidebarBar))
         } detail: {
             letter
                 .toolbar {
