@@ -27,7 +27,7 @@ struct Settling {
     private let commas: [String]
     private var open: [Reading?], done: [[Word]]
     /// 上一句主要是第几种语言。这一句还没定的时候，先给它听到的。
-    private var lead = 0
+    private(set) var lead = 0
     /// 已经交出去的最后一个字。
     private var last: Character?
     /// 上一次定下来的，说到第几秒。下一句从这后面重新听。
