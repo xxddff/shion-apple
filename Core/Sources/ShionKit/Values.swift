@@ -8,10 +8,16 @@ public typealias Model = ShionProtocol.Model
 public typealias Cite = ShionProtocol.Cite
 /// Shion 自己录的一段是怎么录的：几点开始的，录了哪几路，中途合过几次盖子。
 public typealias RecordingInfo = ShionProtocol.RecordingInfo
+public typealias RecordingSource = ShionProtocol.RecordingSource
+public typealias RecordingSleep = ShionProtocol.RecordingSleep
 /// 一份录音转出来的字，一段一段，按时间排。两路同时说话的，段落会交叠。时间都是文件里的第几毫秒，拿去放就行。
 public typealias Transcript = ShionProtocol.Transcript
+public typealias TranscriptSegment = ShionProtocol.TranscriptSegment
 /// 转写到哪一步。`failed` 才有 `problem`。
 public typealias TranscriptStatus = ShionProtocol.TranscriptStatus
+public typealias TranscriptState = ShionProtocol.TranscriptState
+/// 她打开过的一个网页，和是几时读到的。
+public typealias OpenedPage = ShionProtocol.OpenedPage
 
 /// 一句提问或一段回答走到哪一步。
 public enum Phase: Equatable, Sendable {
@@ -53,17 +59,25 @@ public struct Attached: Codable, Equatable, Sendable, Identifiable {
     var readable: ReadableImage?
     /// 本机要留着的几份。
     var kept: [String] { [hash] + (readable.map { [$0.id] } ?? []) }
+    /// 转写要的是哪几路。同一个文件也可能当普通音频拖进来过，那份不分左右。
+    var voices: TranscriptSource { switch recording?.sources { case nil: .mixed; case [.microphone]: .microphone; case [.computer]: .computer; default: .both } }
 }
 
 extension Attached {
     /// 一条出处指着的原件，拿给 `Shion.file(_:)` 就取得回来。带着它的那句提问没翻出来也不要紧。
-    public init(_ cite: Cite) { self.init(hash: cite.fileId, name: cite.name, mediaType: Depot.mediaType(of: cite.name), size: 0) }
+    public init(_ cite: Cite) {
+        if cite.url != nil { self.init(page: cite.fileId, cite.name) } else { self.init(hash: cite.fileId, name: cite.name, mediaType: Depot.mediaType(of: cite.name), size: 0) }
+    }
+    /// 她打开过的网页，当时读到的那一版。
+    public init(_ page: OpenedPage) { self.init(page: page.fileId, page.name) }
+    /// 存的是文字。标题里常带点，不加后缀会被当成别的文件打开。
+    private init(page id: String, _ title: String) { self.init(hash: id, name: title + ".txt", mediaType: "text/plain", size: 0) }
 }
 
 extension RecordingInfo {
     /// 文件里的第几毫秒，是那天的几点几分。合着盖子的那一阵没录进去，要加上。
     public func clock(at ms: Int) -> Date {
-        startedAt.addingTimeInterval(Double((sleeps ?? []).filter { $0.atMs <= ms }.reduce(ms) { $0 + $1.ms }) / 1000)
+        startedAt.addingTimeInterval((sleeps ?? []).filter { $0.atMs <= ms }.reduce(Double(ms)) { $0 + Double($1.ms) } / 1000)
     }
 }
 
@@ -115,11 +129,29 @@ private extension Cite {
     func isSamePlace(as other: Cite) -> Bool { var other = other; other.mark = mark; return self == other }
 }
 
-/// 用什么查了什么。查到了不等于打开看过。
+/// 用什么查了什么，或者打开了哪个网页。查到了不等于打开看过，`opened` 有了才算读过。
 public struct Search: Equatable, Sendable {
     /// `stopped`：停的时候还没查完。`failed` 之后她照样可能接着答。
     public enum State: Equatable, Sendable { case running, done, failed, stopped, unknown }
     public var query: String, tool: String, state: State
+    /// 有的，是打开这个网页，不是搜索。
+    public var url: URL?
+    /// 读到的那一版，她没引用也看得到。交给 `Attached(_:)` 再用 `Shion.file(_:)` 打开，网页后来改了、没了也还在。
+    public var opened: OpenedPage?
+    /// 为什么没查成。
+    public var problem: Problem?
+}
+
+extension Cite {
+    /// 出处在哪个网页上。原件是当时读到的那一版，这里是现在的网页，两个分开给。
+    public var link: URL? { url.flatMap(URL.init(web:)) }
+}
+extension URL {
+    /// 只认 http 和 https，别的写法点下去会打开别的程序；里面夹着用户名密码的也不要。
+    init?(web text: String) {
+        guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased()), url.host()?.isEmpty == false, url.user() == nil, url.password() == nil else { return nil }
+        self = url
+    }
 }
 
 /// 讨论列表里的一行。
@@ -226,7 +258,7 @@ extension Block {
 extension Search {
     init(_ data: SearchData) {
         let state: State = switch data.state { case .running: .running; case .done: .done; case .failed: .failed; case .stopped: .stopped; case .unknown: .unknown }
-        self.init(query: data.query, tool: data.tool, state: state)
+        self.init(query: data.query, tool: data.tool, state: state, url: data.url.flatMap(URL.init(web:)), opened: data.opened, problem: data.problem)
     }
 }
 extension Phase {

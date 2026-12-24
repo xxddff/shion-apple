@@ -103,6 +103,24 @@ import Testing
         await #expect(throws: ServerError.unpaired(Problem(.unpaired))) { try await servers[1].fetch(ids[3], to: folder.appending(path: "不给")) }
     }
 
+    /// 没开转写的服务端：录音照样存下，卡片上写明没开；点“转写”、去取稿子，说法都对得上。
+    @Test(.enabled(if: Live.transcribes, "这个服务端还不转写")) func recordingsWithoutTranscription() async throws {
+        try live.start(); defer { live.stop() }
+        let mac = live.mac(); try await paired(mac)
+        let talk = mac.shion.newTalk(in: .main), sound = Scratch.folder(); mac.shion.show(talk, in: .main); talk.draft.model = "local"
+        try Data(repeating: 7, count: 5000).write(to: sound); defer { try? FileManager.default.removeItem(at: sound) }
+        #expect(await talk.attach(sound, name: "第三回.m4a", recording: RecordingInfo(startedAt: Date(timeIntervalSince1970: 1_800_000_000), sources: [.microphone, .computer])) == nil)
+        talk.draft.text = "数到 3"; talk.send()
+        func card() -> Attached? { talk.lines.lazy.compactMap { if case .asked(let asked) = $0.content { asked.files.first } else { nil } }.first }
+        await until("写明没开") { card()?.transcript?.problem?.code == "transcription_unavailable" }
+        let file = try #require(card())
+        #expect(try await mac.shion.transcribe(file).problem?.code == "transcription_unavailable")
+        let got = try await mac.shion.transcript(of: file)
+        #expect(got.fileId == file.hash && got.segments.isEmpty && got.transcript.problem?.code == "transcription_unavailable")
+        var plain = file; plain.recording = nil
+        await #expect(throws: ServerError.refused(status: 404, Problem(code: "transcript_missing", params: [:]))) { try await mac.shion.transcript(of: plain) }
+    }
+
     /// 一边问，一边随机断线、杀掉服务端再起、停、重答、重开 App。最后每句只答一次，两台看到的一样，没有一句还卡着。
     @Test(arguments: Live.seeds) func storm(_ seed: UInt64) async throws {
         var dice = Seeded(state: seed)
@@ -210,6 +228,7 @@ import Testing
     nonisolated static var asksWithFiles: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].flatMap { try? String(contentsOfFile: $0 + "/protocol/shion-protocol.schema.json", encoding: .utf8) }?.contains("\"InputFile\"") ?? false }
     nonisolated static var takesCopies: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].flatMap { try? String(contentsOfFile: $0 + "/protocol/shion-protocol.schema.json", encoding: .utf8) }?.contains("\"ReadableImage\"") ?? false }
     nonisolated static var takesRecordings: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].flatMap { try? String(contentsOfFile: $0 + "/protocol/shion-protocol.schema.json", encoding: .utf8) }?.contains("\"RecordingInfo\"") ?? false }
+    nonisolated static var transcribes: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].map { FileManager.default.fileExists(atPath: $0 + "/src/transcripts.ts") } ?? false }
     nonisolated static var readsText: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].map { FileManager.default.fileExists(atPath: $0 + "/src/file-context.ts") } ?? false }
     /// 服务端没起来的时候送不过去，过会儿再叫一次，和 App 里一样。
     nonisolated static func carry(_ file: URL, as id: String, to server: HTTPServer, _ tools: Tools) async throws(ServerError) {

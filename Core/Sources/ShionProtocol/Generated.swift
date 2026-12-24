@@ -253,6 +253,47 @@ public struct RecordingInfo: Codable, Equatable, Sendable {
     }
 }
 
+public enum TranscriptSource: Codable, Hashable, Sendable {
+    case microphone, computer, both, mixed, unknown(String)
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = switch raw {
+        case "microphone": .microphone
+        case "computer": .computer
+        case "both": .both
+        case "mixed": .mixed
+        default: .unknown(raw)
+        }
+    }
+
+    public var raw: String {
+        switch self {
+        case .microphone: "microphone"
+        case .computer: "computer"
+        case .both: "both"
+        case .mixed: "mixed"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
+    }
+}
+
+/// Explicitly start or retry transcription for already submitted audio.
+public struct TranscriptRequest: Codable, Equatable, Sendable {
+    public var requestId: String
+    public var source: TranscriptSource
+
+    public init(requestId: String, source: TranscriptSource) {
+        self.requestId = requestId
+        self.source = source
+    }
+}
+
 public enum TranscriptState: Codable, Hashable, Sendable {
     case queued, running, done, failed, unknown(String)
 
@@ -620,6 +661,19 @@ public struct StopResult: Codable, Equatable, Sendable {
     }
 }
 
+/// The immutable UTF-8 snapshot of an opened page. The timestamp belongs to this retrieval.
+public struct OpenedPage: Codable, Equatable, Sendable {
+    public var fileId: String
+    public var name: String
+    public var at: Date
+
+    public init(fileId: String, name: String, at: Date) {
+        self.fileId = fileId
+        self.name = name
+        self.at = at
+    }
+}
+
 /// A quote from one referenced version. found only reports whether the original wording matched.
 public struct Cite: Codable, Equatable, Sendable {
     public var mark: String
@@ -627,16 +681,18 @@ public struct Cite: Codable, Equatable, Sendable {
     public var name: String
     public var quote: String
     public var found: Bool
+    public var url: String?
     public var page: Int?
     public var startMs: Int?
     public var endMs: Int?
 
-    public init(mark: String, fileId: String, name: String, quote: String, found: Bool, page: Int? = nil, startMs: Int? = nil, endMs: Int? = nil) {
+    public init(mark: String, fileId: String, name: String, quote: String, found: Bool, url: String? = nil, page: Int? = nil, startMs: Int? = nil, endMs: Int? = nil) {
         self.mark = mark
         self.fileId = fileId
         self.name = name
         self.quote = quote
         self.found = found
+        self.url = url
         self.page = page
         self.startMs = startMs
         self.endMs = endMs
@@ -690,15 +746,21 @@ public struct SearchData: Codable, Equatable, Sendable {
     public var tool: String
     public var query: String
     public var state: SearchDataState
+    public var url: String?
+    public var opened: OpenedPage?
+    public var problem: Problem?
 
-    public init(tool: String, query: String, state: SearchDataState) {
+    public init(tool: String, query: String, state: SearchDataState, url: String? = nil, opened: OpenedPage? = nil, problem: Problem? = nil) {
         self.tool = tool
         self.query = query
         self.state = state
+        self.url = url
+        self.opened = opened
+        self.problem = problem
     }
 }
 
-/// One public search, in display order. fallbackText is its plain-text query.
+/// One public search or page read in display order. fallbackText is the plain-text query or address.
 public struct SearchBlock: Codable, Equatable, Sendable {
     public private(set) var type = "search"
     public var id: String
