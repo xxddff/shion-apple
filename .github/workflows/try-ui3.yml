@@ -13,14 +13,15 @@ jobs:
   walk:
     name: 三份 ${{ matrix.kind }}
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
-        kind: [plain]
+        kind: ["old plain"]
     env:
       OUT: ${{ github.workspace }}/out
-      KIND: ${{ matrix.kind }}
+      KIND: plain
+      KINDS: ${{ matrix.kind }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -29,16 +30,16 @@ jobs:
         id: built
         with:
           path: built
-          key: try-ui3-${{ matrix.kind }}-${{ hashFiles('Sources/**', 'Core/Sources/**', 'Apps/**', 'Prose/Sources/**', 'project.yml', 'Package.swift', 'shots/fixed.patch', 'shots/nokeys.py', 'shots/fakerec.py', 'shots/fakemic.py', 'shots/holdkey.swift', 'shots/build.sh', 'shots/hand.m', 'shots/ax.swift', 'shots/board.swift', 'shots/ime.swift', 'shots/typing.swift') }}
+          key: try-ui3-both-${{ hashFiles('Sources/**', 'Core/Sources/**', 'Apps/**', 'Prose/Sources/**', 'project.yml', 'Package.swift', 'shots/old.patch', 'shots/nokeys.py', 'shots/fakerec.py', 'shots/fakemic.py', 'shots/holdkey.swift', 'shots/build.sh', 'shots/hand.m', 'shots/ax.swift', 'shots/board.swift', 'shots/ime.swift', 'shots/typing.swift') }}
       - if: steps.built.outputs.cache-hit != 'true'
-        run: bash shots/build.sh ${{ matrix.kind }}
+        run: bash shots/build.sh "${{ matrix.kind }}"
         timeout-minutes: 18
       - run: bash shots/attach.sh "$(cat shots/groups.txt)"
         timeout-minutes: 28
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: ui3-${{ matrix.kind }}
+          name: ui3-out
           path: out
           retention-days: 7
           compression-level: 0

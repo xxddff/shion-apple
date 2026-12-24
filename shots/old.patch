@@ -1,0 +1,440 @@
+diff --git a/Apps/ShionMac/ShionMacApp.swift b/Apps/ShionMac/ShionMacApp.swift
+index 07cb34e..c315efe 100644
+--- a/Apps/ShionMac/ShionMacApp.swift
++++ b/Apps/ShionMac/ShionMacApp.swift
+@@ -245,9 +245,25 @@ struct ShionMacApp: App {
+                 }
+                 .keyboardShortcut(.space, modifiers: .option)
+ 
+-                RecordingMenuItem(coordinator: recordingCoordinator, language: lang) {
+-                    openWindow(id: "workspace")
+-                    NSApp.activate(ignoringOtherApps: true)
++                if recordingCoordinator.isRecording {
++                    Button(
++                        ShionL10n.format(
++                            "desk.record.menu_active",
++                            ShionRecordingCoordinator.formatElapsedSeconds(recordingCoordinator.recorder.seconds),
++                            language: lang
++                        )
++                    ) {
++                        openWindow(id: "workspace")
++                        NSApp.activate(ignoringOtherApps: true)
++                    }
++                } else {
++                    Button(tr("desk.record.menu_start")) {
++                        if !recordingCoordinator.hasAcknowledgedConsent {
++                            openWindow(id: "workspace")
++                            NSApp.activate(ignoringOtherApps: true)
++                        }
++                        recordingCoordinator.requestStartRecording()
++                    }
+                 }
+ 
+                 if sparkleUpdater.hasConfiguredFeedURL {
+@@ -310,9 +326,25 @@ struct ShionMacApp: App {
+             newDiscussionTrigger &+= 1
+             NSApp.activate(ignoringOtherApps: true)
+         }
+-        RecordingMenuItem(coordinator: recordingCoordinator, language: lang) {
+-            opener(id: "workspace")
+-            NSApp.activate(ignoringOtherApps: true)
++        if recordingCoordinator.isRecording {
++            Button(
++                ShionL10n.format(
++                    "desk.record.menu_active",
++                    ShionRecordingCoordinator.formatElapsedSeconds(recordingCoordinator.recorder.seconds),
++                    language: lang
++                )
++            ) {
++                opener(id: "workspace")
++                NSApp.activate(ignoringOtherApps: true)
++            }
++        } else {
++            Button(tr("desk.record.menu_start")) {
++                if !recordingCoordinator.hasAcknowledgedConsent {
++                    opener(id: "workspace")
++                    NSApp.activate(ignoringOtherApps: true)
++                }
++                recordingCoordinator.requestStartRecording()
++            }
+         }
+         Divider()
+         Button(tr("mac.menubar.pairing_settings")) {
+diff --git a/Sources/ShionUI/AttachmentSupport.swift b/Sources/ShionUI/AttachmentSupport.swift
+index 1441405..461d81c 100644
+--- a/Sources/ShionUI/AttachmentSupport.swift
++++ b/Sources/ShionUI/AttachmentSupport.swift
+@@ -525,7 +525,27 @@ struct AttachMenu<Title: View>: View {
+                 .disabled(clip == nil)
+             if let recordingCoordinator {
+                 Divider()
+-                RecordingMenuItem(coordinator: recordingCoordinator, language: language)
++                if recordingCoordinator.isRecording {
++                    Button {} label: {
++                        Label(
++                            ShionL10n.format(
++                                "desk.record.menu_active",
++                                ShionRecordingCoordinator.formatElapsedSeconds(recordingCoordinator.recorder.seconds),
++                                language: language
++                            ),
++                            systemImage: "waveform.circle.fill"
++                        )
++                    }
++                    .disabled(true)
++                    .accessibilityIdentifier("shion.attach.record")
++                } else {
++                    Button {
++                        recordingCoordinator.requestStartRecording()
++                    } label: {
++                        Label(tr("desk.record.menu_start"), systemImage: "waveform.circle")
++                    }
++                    .accessibilityIdentifier("shion.attach.record")
++                }
+             }
+             Divider()
+             Text(tr("desk.capture.region_hint"))
+diff --git a/Sources/ShionUI/ComposerView.swift b/Sources/ShionUI/ComposerView.swift
+index a7e8469..8bf3dae 100644
+--- a/Sources/ShionUI/ComposerView.swift
++++ b/Sources/ShionUI/ComposerView.swift
+@@ -274,8 +274,7 @@ public struct ComposerView: View {
+                     return true
+                 }
+                 return false
+-            },
+-            owner: talk.id
++            }
+         )
+         .frame(maxWidth: .infinity, minHeight: isReplyMode ? 36 : 42)
+         .accessibilityIdentifier("shion.desk.composer.input")
+@@ -671,50 +670,49 @@ public struct ComposerView: View {
+ 
+             withoutMemoryTogglePill(palette: p, iconOnly: compactMemoryIcon)
+ 
+-            if shionQuickAskShortcutConflict, let openSettings = onRequestPairing ?? onQuickAsk {
+-                // 窄窗放不下字，也留着图标：没有它，用户不知道快捷键为什么没反应。
+-                Button(action: openSettings) {
+-                    HStack(spacing: 4.5) {
+-                        Image(systemName: "exclamationmark.triangle")
+-                            .font(.system(size: 10.5, weight: .semibold))
+-                            .foregroundStyle(p.accent)
+-                        if showQuickAskHint {
++            if showQuickAskHint {
++                if shionQuickAskShortcutConflict, let openSettings = onRequestPairing ?? onQuickAsk {
++                    Button(action: openSettings) {
++                        HStack(spacing: 4.5) {
++                            Image(systemName: "exclamationmark.triangle")
++                                .font(.system(size: 10.5, weight: .semibold))
++                                .foregroundStyle(p.accent)
+                             Text(tr("quickask.shortcut_conflict_hint"))
+                                 .font(.system(size: 11.5, weight: .medium))
+                                 .foregroundStyle(p.accent)
+                                 .lineLimit(1)
+                                 .fixedSize(horizontal: true, vertical: false)
+                         }
+-                    }
+-                    .padding(.horizontal, 8.5)
+-                    .padding(.vertical, 5)
+-                    .background(p.accent.opacity(0.10), in: Capsule())
+-                    .overlay(Capsule().strokeBorder(p.accent.opacity(0.55), lineWidth: borderWidth))
+-                    .contentShape(Capsule())
+-                }
+-                .buttonStyle(.plain)
+-                .fixedSize(horizontal: true, vertical: false)
+-                .shionDebugFrameProbe("shion.desk.composer.quickAskConflictHint")
+-                .help(showQuickAskHint ? tr("mac.settings.hotkey_already_claimed") : tr("quickask.shortcut_conflict_hint"))
+-                .accessibilityLabel(tr("quickask.shortcut_conflict_hint"))
+-                .accessibilityIdentifier("shion.desk.composer.quickAskConflictHint")
+-            } else if showQuickAskHint, let onQuickAsk {
+-                Button(action: onQuickAsk) {
+-                    Text(tr("quickask.shortcut_hint"))
+-                        .font(.system(size: 11.5, weight: .medium))
+-                        .foregroundStyle(p.inkMuted)
+-                        .lineLimit(1)
+-                        .fixedSize(horizontal: true, vertical: false)
+                         .padding(.horizontal, 8.5)
+                         .padding(.vertical, 5)
+-                        .background(p.paper, in: Capsule())
+-                        .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
++                        .background(p.accent.opacity(0.10), in: Capsule())
++                        .overlay(Capsule().strokeBorder(p.accent.opacity(0.55), lineWidth: borderWidth))
+                         .contentShape(Capsule())
++                    }
++                    .buttonStyle(.plain)
++                    .fixedSize(horizontal: true, vertical: false)
++                    .shionDebugFrameProbe("shion.desk.composer.quickAskConflictHint")
++                    .help(tr("mac.settings.hotkey_already_claimed"))
++                    .accessibilityLabel(tr("quickask.shortcut_conflict_hint"))
++                    .accessibilityIdentifier("shion.desk.composer.quickAskConflictHint")
++                } else if let onQuickAsk {
++                    Button(action: onQuickAsk) {
++                        Text(tr("quickask.shortcut_hint"))
++                            .font(.system(size: 11.5, weight: .medium))
++                            .foregroundStyle(p.inkMuted)
++                            .lineLimit(1)
++                            .fixedSize(horizontal: true, vertical: false)
++                            .padding(.horizontal, 8.5)
++                            .padding(.vertical, 5)
++                            .background(p.paper, in: Capsule())
++                            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
++                            .contentShape(Capsule())
++                    }
++                    .buttonStyle(.plain)
++                    .fixedSize(horizontal: true, vertical: false)
++                    .shionDebugFrameProbe("shion.desk.composer.quickAskHint")
++                    .accessibilityIdentifier("shion.desk.composer.quickAskHint")
+                 }
+-                .buttonStyle(.plain)
+-                .fixedSize(horizontal: true, vertical: false)
+-                .shionDebugFrameProbe("shion.desk.composer.quickAskHint")
+-                .accessibilityIdentifier("shion.desk.composer.quickAskHint")
+             }
+ 
+             Spacer(minLength: compactMemoryIcon ? 6 : 8)
+@@ -756,17 +754,16 @@ public struct ComposerView: View {
+             Image(systemName: "plus")
+                 .font(.system(size: 12, weight: .semibold))
+                 .foregroundStyle(p.inkSecondary)
+-                .padding(.horizontal, 9)
+-                .padding(.vertical, 6)
+-                .background(p.paper, in: Capsule())
+-                .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
+-                .contentShape(Capsule())
+         }
+-        .menuStyle(.button)
+-        .buttonStyle(.plain)
++        .menuStyle(.borderlessButton)
+         .menuIndicator(.hidden)
++        .buttonStyle(.plain)
+         .disabled(talk.removed)
+         .fixedSize(horizontal: true, vertical: false)
++        .padding(.horizontal, 9)
++        .padding(.vertical, 6)
++        .background(p.paper, in: Capsule())
++        .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
+         .shionDebugFrameProbe("shion.desk.composer.attach")
+         .help(tr("desk.composer.attach"))
+         .accessibilityLabel(tr("desk.composer.attach"))
+@@ -926,7 +923,7 @@ public struct ComposerView: View {
+         if shion.models.isEmpty {
+             let isNoModelsProblem = (activeSendProblem?.code == "no_models")
+             let staticTitle = isNoModelsProblem
+-                ? tr("desk.composer.model_none")
++                ? (talk.model ?? tr("desk.composer.model_none"))
+                 : (talk.model ?? (
+                     shion.link == .online
+                         ? tr("desk.composer.model_catalog_pending")
+@@ -1127,15 +1124,14 @@ public struct ComposerView: View {
+                 Text(verbatim: "▾")
+                     .font(.system(size: 10.5, weight: .bold))
+                     .foregroundStyle(p.onAccent)
+-                    .padding(.leading, 6)
+-                    .padding(.trailing, 8)
+-                    .frame(height: 30)
+-                    .contentShape(Rectangle())
+             }
+-            .menuStyle(.button)
+-            .buttonStyle(.plain)
++            .menuStyle(.borderlessButton)
+             .menuIndicator(.hidden)
++            .buttonStyle(.plain)
+             .fixedSize(horizontal: true, vertical: false)
++            .padding(.leading, 6)
++            .padding(.trailing, 8)
++            .frame(height: 30)
+             .help(tr("desk.composer.queue_followup"))
+             .accessibilityLabel(tr("desk.composer.queue_followup"))
+         }
+diff --git a/Sources/ShionUI/MacMessageInput.swift b/Sources/ShionUI/MacMessageInput.swift
+index a42599b..906d20b 100644
+--- a/Sources/ShionUI/MacMessageInput.swift
++++ b/Sources/ShionUI/MacMessageInput.swift
+@@ -15,8 +15,6 @@ struct MacMessageInput: NSViewRepresentable {
+     var onAttachImageData: ((Data) -> Void)? = nil
+     var pendingText: String = ""
+     var onEscapeIntercept: (() -> Bool)? = nil
+-    /// 哪一段讨论的草稿。换了讨论，输入框要从头来过。
+-    var owner: String = ""
+ 
+     static let minimumHeight: CGFloat = 33
+     static let maximumHeight: CGFloat = 154
+@@ -430,8 +428,6 @@ struct MacMessageInput: NSViewRepresentable {
+         var value: Binding<String>
+         var storage: NSTextStorage?
+         var focus: Int?
+-        /// 现在写的是哪一段讨论的草稿。
+-        var owner: String?
+         /// 输入框和草稿上一次对得上时的字。
+         var agreed: String
+         var adding = false
+@@ -524,20 +520,6 @@ struct MacMessageInput: NSViewRepresentable {
+ 
+     func updateNSView(_ scroll: InputScroll, context: Context) {
+         guard let editor = scroll.documentView as? Editor else { return }
+-        if context.coordinator.owner != owner {
+-            // 换了一段讨论，输入框还是这一个。拼到一半的先落在原来那段里，能撤销的几步也不带过来：不然会盖掉这一段的草稿
+-            if context.coordinator.owner != nil, editor.hasMarkedText() {
+-                editor.unmarkText()
+-                editor.inputContext?.discardMarkedText()
+-            }
+-            context.coordinator.owner = owner
+-            context.coordinator.value = $text
+-            context.coordinator.adding = true
+-            scroll.restore(text, in: editor)
+-            context.coordinator.adding = false
+-            editor.needsDisplay = true
+-            editor.undoManager?.removeAllActions(withTarget: editor)
+-        }
+         context.coordinator.value = $text
+         editor.hint = placeholder
+         editor.setAccessibilityLabel(placeholder)
+diff --git a/Sources/ShionUI/QuickAskPanelController.swift b/Sources/ShionUI/QuickAskPanelController.swift
+index a27d72b..bde7bb7 100644
+--- a/Sources/ShionUI/QuickAskPanelController.swift
++++ b/Sources/ShionUI/QuickAskPanelController.swift
+@@ -230,8 +230,7 @@ public struct QuickAskFloatingBarView: View {
+                             return true
+                         }
+                         return false
+-                    },
+-                    owner: talk.id
++                    }
+                 )
+                 .frame(maxWidth: .infinity)
+                 .accessibilityIdentifier("shion.quick.input")
+@@ -692,15 +691,13 @@ public struct QuickAskFloatingBarView: View {
+             Image(systemName: "plus")
+                 .font(.system(size: 12.5, weight: .semibold))
+                 .foregroundStyle(p.inkSecondary)
+-                .frame(width: 28, height: 28)
+-                .background(p.userBubble, in: Circle())
+-                .contentShape(Circle())
+         }
+-        .menuStyle(.button)
+-        .buttonStyle(.plain)
++        .menuStyle(.borderlessButton)
+         .menuIndicator(.hidden)
++        .buttonStyle(.plain)
+         .disabled(talk.removed)
+-        .fixedSize()
++        .frame(width: 28, height: 28)
++        .background(p.userBubble, in: Circle())
+         .shionDebugFrameProbe("shion.quick.attach")
+         .help(tr("desk.composer.attach"))
+         .accessibilityLabel(tr("desk.composer.attach"))
+diff --git a/Sources/ShionUI/RecordingCoordinator.swift b/Sources/ShionUI/RecordingCoordinator.swift
+index 4f546a7..e9a5b03 100644
+--- a/Sources/ShionUI/RecordingCoordinator.swift
++++ b/Sources/ShionUI/RecordingCoordinator.swift
+@@ -504,57 +504,6 @@ public struct RecordingControlPopoverView: View {
+     }
+ }
+ 
+-// MARK: - Small Pieces That Change While Recording
+-
+-/// 录了多久。只有它一秒重算一次。
+-private struct RecordingClock: View {
+-    let recorder: Recorder
+-    var body: some View {
+-        Text(ShionRecordingCoordinator.formatElapsedSeconds(recorder.seconds)).lineLimit(1).fixedSize()
+-    }
+-}
+-
+-/// 现在有多响。一秒变十次，大小固定，只有它自己重画。
+-private struct RecordingLevel: View {
+-    let recorder: Recorder
+-    let source: Recorder.Source
+-    let color: Color
+-    var body: some View {
+-        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+-            .fill(color.opacity(0.30 + 0.70 * min(1, max(0, recorder.levels[source] ?? 0))))
+-            .frame(width: 14, height: 4)
+-            .accessibilityHidden(true)
+-    }
+-}
+-
+-/// 菜单里“录音”那一项。正在录的时候每秒都在变，单独一块，别的菜单和窗口不用跟着重算。
+-/// open：把主窗带到前面。空着的，正在录的时候点不了。
+-public struct RecordingMenuItem: View {
+-    private let coordinator: ShionRecordingCoordinator, language: ShionLanguage, open: (@MainActor () -> Void)?
+-
+-    public init(coordinator: ShionRecordingCoordinator, language: ShionLanguage, open: (@MainActor () -> Void)? = nil) {
+-        self.coordinator = coordinator; self.language = language; self.open = open
+-    }
+-
+-    public var body: some View {
+-        if coordinator.isRecording {
+-            Button { open?() } label: {
+-                Label(ShionL10n.format("desk.record.menu_active", ShionRecordingCoordinator.formatElapsedSeconds(coordinator.recorder.seconds), language: language), systemImage: "waveform.circle.fill")
+-            }
+-            .disabled(open == nil)
+-            .accessibilityIdentifier("shion.attach.record")
+-        } else {
+-            Button {
+-                if !coordinator.hasAcknowledgedConsent { open?() }
+-                coordinator.requestStartRecording()
+-            } label: {
+-                Label(ShionL10n.string("desk.record.menu_start", language: language), systemImage: "waveform.circle")
+-            }
+-            .accessibilityIdentifier("shion.attach.record")
+-        }
+-    }
+-}
+-
+ // MARK: - Shared Warm Editorial Recording Controls Layout
+ 
+ private struct RecordingControlsStack: View {
+@@ -795,14 +744,11 @@ private struct RecordingControlsStack: View {
+                 Spacer(minLength: 6)
+             }
+ 
+-            // 每秒都在变。占的地方固定，字叠在上面：不然每一秒整个窗口都要重排一遍，聊得长的时候打字会卡
+-            Text(verbatim: "0:00:00")
+-                .fixedSize()
+-                .hidden()
+-                .overlay(alignment: layoutMode == .popover ? .trailing : .leading) {
+-                    RecordingClock(recorder: coordinator.recorder).foregroundStyle(palette.accent)
+-                }
++            Text(ShionRecordingCoordinator.formatElapsedSeconds(coordinator.recorder.seconds))
+                 .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
++                .foregroundStyle(palette.accent)
++                .lineLimit(1)
++                .fixedSize(horizontal: true, vertical: false)
+         }
+     }
+ 
+@@ -834,6 +780,8 @@ private struct RecordingControlsStack: View {
+         probeID: String
+     ) -> some View {
+         let isActive = coordinator.isSourceActive(source)
++        let rawLevel = coordinator.isRecording ? (coordinator.recorder.levels[source] ?? 0) : 0
++        let clampedLevel = min(1.0, max(0.0, rawLevel))
+         let fill = isActive ? palette.accent.opacity(0.14) : palette.paper
+         let stroke = isActive ? palette.accent.opacity(0.65) : palette.hairline
+         let fg = isActive ? palette.accent : palette.inkSecondary
+@@ -855,7 +803,10 @@ private struct RecordingControlsStack: View {
+                     .fixedSize(horizontal: true, vertical: false)
+ 
+                 if coordinator.isRecording && isActive {
+-                    RecordingLevel(recorder: coordinator.recorder, source: source, color: palette.accent)
++                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
++                        .fill(palette.accent.opacity(0.30 + 0.70 * clampedLevel))
++                        .frame(width: 14, height: 4)
++                        .accessibilityHidden(true)
+                 }
+             }
+             .padding(.horizontal, 9)
+diff --git a/Sources/ShionUI/RecordingTranscriptView.swift b/Sources/ShionUI/RecordingTranscriptView.swift
+index d4bbd05..30ab61b 100644
+--- a/Sources/ShionUI/RecordingTranscriptView.swift
++++ b/Sources/ShionUI/RecordingTranscriptView.swift
+@@ -770,8 +770,7 @@ private struct TranscriptBadgeFlowLayout: SwiftUI.Layout {
+         for (index, subview) in subviews.enumerated() {
+             let natural = subview.sizeThatFits(.unspecified)
+             let itemSize: CGSize
+-            // 系统会拿 0 来问最窄能到多窄。当成不限宽来答，长一点的失败原因会把整个窗口撑出去
+-            if let limit = maxLineWidth, natural.width > limit {
++            if let limit = maxLineWidth, limit >= 120, natural.width > limit {
+                 let constrained = subview.sizeThatFits(ProposedViewSize(width: limit, height: nil))
+                 itemSize = CGSize(width: min(limit, ceil(constrained.width)), height: ceil(constrained.height))
+             } else {

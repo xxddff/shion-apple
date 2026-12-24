@@ -6,6 +6,7 @@
   hear 转写每一步隔几秒，空着就是没开通转写；segs 稿子有几段，0 是每四秒一段；upto 只读到全长的几成；lost=1 取稿时说取不到；models=none 一个模型也没配"""
 import base64, hashlib, json, queue, struct, sys, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 knobs = dict(speed="0", queue="0.4", think="0.6", words="12", gap="0.05", unread="", refuse="", fail="", hold="", asks="", cite="", hear="0.8", segs="0", upto="", lost="", models="")
@@ -239,6 +240,11 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(404, dict(code="unavailable", params={}))
 
 
+class Quiet(ThreadingHTTPServer):
+    """自带的开张时会去问本机叫什么名字，系统就弹“想查找本地网络上的设备”，挡住正在走的那个窗口。"""
+    def server_bind(self): TCPServer.server_bind(self); self.server_name, self.server_port = "localhost", self.server_address[1]
+
+
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler); server.daemon_threads = True
+    server = Quiet(("127.0.0.1", int(sys.argv[1])), Handler); server.daemon_threads = True
     note("开在", sys.argv[1]); server.serve_forever()

@@ -30,7 +30,3 @@ echo "- 速问的加号"; hand key 49 alt; sleep 1.3; export WIN=quick; tryedge 
 
 say "四、服务端没有模型"; ctl models=none; for round in "zh-Hans light 1080 735" "ja light 780 540" "en dark 780 540"; do read -r TONGUE shade w h <<< "$round"; look "$shade"; fresh; start; size "$w" "$h"; shot "nomodel-$TONGUE-1"; click role:AXTextArea 0.3; keys "hello"; hand key 36; sleep 0.8; shot "nomodel-$TONGUE-2-sent"; done; TONGUE=zh-Hans; look light
 echo "- 选过模型以后，服务端的模型没了"; ctl models=; fresh; start; size 1080 735; edge shion.desk.composer.model 中; item 1; quit; ctl models=none; start; size 1080 735; shot nomodel-3-had-one; ctl models=
-
-say "五、⌥空格 被别的程序占着"; "$tools/holdkey" 100 > "$T/hold.txt" & hold=$!; sleep 0.8; cat "$T/hold.txt"
-for round in "zh-Hans light 1080 735" "zh-Hans light 780 540" "ja dark 1080 735" "en light 1080 735" "en dark 780 540"; do read -r TONGUE shade w h <<< "$round"; look "$shade"; fresh; start; size "$w" "$h"; shot "taken-$TONGUE-$w"; echo "  $TONGUE ${w}：$(ax frame shion.desk.composer.quickAskConflictHint)"; done
-TONGUE=zh-Hans; look light; echo "- 点它"; click shion.desk.composer.quickAskConflictHint 1.2; shot taken-clicked; hand key 53; kill $hold
