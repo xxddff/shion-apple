@@ -180,6 +180,18 @@ import Testing
         #expect(settling.settle() == .settled("，好"))
     }
 
+    /// 说过话以后安静了一秒，才算说完。
+    @Test func aSentenceEndsAfterAQuietSecond() {
+        func end(_ sound: (count: Int, loudness: Int)...) -> Int? {
+            var ending = Ending()
+            return sound.flatMap { Array(repeating: $0.loudness, count: $0.count) }.firstIndex { ending.reached(with: $0) }
+        }
+        #expect(end((30, 5), (5, 900), (12, 30)) == 44)                 // 空三秒，说半秒，停住：安静的第十份就是
+        #expect(end((8, 900), (9, 40), (8, 900), (9, 40)) == nil)       // 每次停不到一秒
+        #expect(end((60, 200)) == nil)                                  // 没人说话，风扇一直响
+        #expect(end((8, 700), (1, 9000), (20, 700)) == nil)             // 说话的时候桌子响了一下
+    }
+
     /// 断在真停下来的地方，不断在一个字中间的小缺口。
     @Test func cutsWhereItIsReallyQuiet() {
         #expect([80, 90, 0, 90, 80, 10, 5, 10, 70].quietest == 6)

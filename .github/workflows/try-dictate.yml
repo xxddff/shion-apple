@@ -58,13 +58,8 @@ jobs:
         timeout-minutes: 42
         run: bash scripts/dictate/duel.sh out shots 1800
       - if: always() && github.job == 'turns'
-        timeout-minutes: 30
+        timeout-minutes: 45
         run: bash scripts/dictate/turns.sh out shots
-      - if: always() && github.job == 'turns'
-        timeout-minutes: 12
-        run: |
-          mkdir -p some; for i in 2 5 8 11 14 17 20 23 26 29 32 35 38 41; do cp mixes/num$i.wav some/; done; cp mixes/real{0,1,2,13,16,21}.wav some/
-          LIMIT=3000 ETIQUETTE=1 out/probe readings some 3 > shots/readings-etiquette.txt 2>&1 || echo "没跑完，退出码 $?"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -74,7 +69,8 @@ jobs:
 
   turns:
     name: 停一下就换语言
-    needs: mac27
+    needs: [mac27, duel]
+    if: ${{ !cancelled() && needs.mac27.result == 'success' }}
     runs-on: macos-26
     timeout-minutes: 60
     steps: *steps

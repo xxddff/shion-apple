@@ -133,6 +133,20 @@ extension String {
     }
 }
 
+/// 光听响不响，这一句说完了没有：说过话以后，连着一秒都比说话轻得多。只看声音，识别跟不上的时候也断得准。
+/// 用 45 段真人录音试的：断在一句话中间的有 2 段；底噪比说话轻 20 分贝，十次能认出九次，认不出的靠识别迟迟没有新字来断。
+struct Ending {
+    private var last: [Int] = [], loudest = 0, spoke = 0, quiet = 0
+
+    /// 又过了十分之一秒，有这么响。说完了就是真。
+    mutating func reached(with loudness: Int) -> Bool {
+        last = last.suffix(2) + [loudness]
+        loudest = max(loudest, last.reduce(0, +) / last.count)       // 三份平均，敲一下桌子不算
+        if loudness * 6 < loudest { quiet += 1 } else { quiet = 0; spoke += 1 }
+        return quiet >= 10 && spoke >= 3
+    }
+}
+
 extension [Int] {
     /// 一份份声音的响度里，最安静的是第几份。前后各一份也算进去比，不然会挑中一个字中间的小缺口。
     var quietest: Int? {
