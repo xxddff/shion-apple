@@ -1,0 +1,26 @@
+# 一台一直开着的 Mac：改了代码推过来，一会儿就知道编不编得过、测试过不过，不用每次排队从头编。
+# 平时不用管这里，用 scripts/warm_mac.py，没有开着的它会自己开。二十分钟没人用就关。
+name: Warm Mac
+run-name: 一直开着的 Mac
+on:
+  push:
+    branches: [warm/on]
+permissions:
+  contents: write       # 结果推回 refs/warm/out
+concurrency:
+  group: warm-mac
+
+jobs:
+  serve:
+    name: 等着编译和测试
+    runs-on: xcode-27
+    timeout-minutes: 340
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/apple-setup
+        with:
+          project: 'false'
+      - run: bash scripts/stage_mac_display.sh
+      - run: python3 -u scripts/warm_mac.py serve

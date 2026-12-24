@@ -59,6 +59,7 @@ Shion 是放在自己服务器上的 AI 助手：模型用自己的 API，对话
 ```sh
 swift test --package-path Core     # 核心，Linux 也行
 swift test                         # 全部，要 Mac 和 Xcode 27
+scripts/warm_mac.py [测试名]        # 手边没有 Mac：在一台开着的 GitHub Mac 上编、测，要有这个仓库的写权限
 brew install xcodegen && xcodegen generate && open ShionApple.xcodeproj
 python3 scripts/codegen_swift.py   # 换了协议，重新生成类型
 ```

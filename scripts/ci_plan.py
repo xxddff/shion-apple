@@ -32,7 +32,7 @@ _MODIFIERS = {
 def for_path(path):
     if path.startswith("docs/") or path in (".gitignore", "LICENSE") or ("/" not in path and path.endswith(".md")):
         return set()
-    if path.startswith("scripts/tests/"):
+    if path.startswith("scripts/tests/") or path in ("scripts/warm_mac.py", ".github/workflows/warm-mac.yml"):
         return set()
     if path == "scripts/codegen_swift.py":
         return {"protocol"}
@@ -348,7 +348,7 @@ def swift_match(name):
 
     suites, tests = discover_swift_tests(ROOT)
 
-    suite_patterns = {}
+    suite_patterns = {module: r"^" + re.escape(module) + r"\." for _, module, _ in suites}  # a whole test target
     for _, module, suite_path in suites:
         for selector, pattern in _suite_selectors(module, suite_path).items():
             suite_patterns.setdefault(selector, pattern)
