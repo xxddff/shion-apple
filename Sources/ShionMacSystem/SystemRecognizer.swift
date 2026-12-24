@@ -76,9 +76,9 @@ import Speech
                     if !Task.isCancelled { event.yield(.pause(at: end)) }
                 }
             case .pause(let time) where cut == nil:
-                cut = time + 0.2            // 最后那个字的尾音别带到下一句去
-                let last = CMTime(seconds: time + 0.2, preferredTimescale: 48000)
-                Task { try? await analyzer.finalizeAndFinish(through: last) }
+                let quiet = microphone.quietest(after: time)
+                cut = quiet
+                Task { try? await analyzer.finalizeAndFinish(through: CMTime(seconds: quiet, preferredTimescale: 48000)) }
             default: break
             }
         }
@@ -109,8 +109,9 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, 
     private let session = AVCaptureSession(), queue = DispatchQueue(label: "org.shion.microphone")
     // 下面这些只在 `queue` 上碰
     private var format = AVAudioFormat(), heard = Data(), frames: Int64 = 0
-    /// 这一句从头录到现在的，十分之一秒一份。
-    private var pieces: [AnalyzerInput] = [], feed: AsyncStream<AnalyzerInput>.Continuation?, closed = false
+    /// 这一句从头录到现在的，十分之一秒一份，和它有多响。
+    private var pieces: [(sound: AnalyzerInput, start: Double, loudness: Int)] = []
+    private var feed: AsyncStream<AnalyzerInput>.Continuation?, closed = false
 
     /// 问用户让不让听。
     func ask() async throws {
@@ -135,11 +136,22 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, 
     func sound(from time: Double) -> AsyncStream<AnalyzerInput> {
         queue.sync {
             feed?.finish()
-            pieces.removeAll { $0.bufferStartTime!.seconds < time }
+            pieces.removeAll { $0.start < time }
             let (sound, feed) = AsyncStream.makeStream(of: AnalyzerInput.self)
-            pieces.forEach { feed.yield($0) }
+            pieces.forEach { feed.yield($0.sound) }
             if closed { feed.finish() } else { self.feed = feed }
             return sound
+        }
+    }
+
+    /// 第 `time` 秒以后最安静的一刻：前后各十分之一秒也算进去比。在那里断开，切不到字。
+    func quietest(after time: Double) -> Double {
+        queue.sync {
+            let later = pieces.filter { $0.start >= time }
+            let middle = later.indices.dropFirst().dropLast().min { a, b in
+                later[a - 1...a + 1].map(\.loudness).reduce(0, +) < later[b - 1...b + 1].map(\.loudness).reduce(0, +)
+            }
+            return middle.map { later[$0].start } ?? time
         }
     }
 
@@ -155,13 +167,17 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, 
     }
 
     private func hand() {
+        guard !heard.isEmpty else { return }
         let count = AVAudioFrameCount(heard.count) / format.streamDescription.pointee.mBytesPerFrame
-        guard count > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) else { return }
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) else { return }
         buffer.frameLength = count
-        heard.withUnsafeBytes { buffer.mutableAudioBufferList.pointee.mBuffers.mData?.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        let loudness = heard.withUnsafeBytes { bytes in
+            buffer.mutableAudioBufferList.pointee.mBuffers.mData?.copyMemory(from: bytes.baseAddress!, byteCount: bytes.count)
+            return bytes.bindMemory(to: Int16.self).reduce(0) { $0 + abs(Int($1)) }
+        }
         heard = Data()
-        let piece = AnalyzerInput(buffer: buffer, bufferStartTime: CMTime(value: frames, timescale: CMTimeScale(format.sampleRate)))
+        let start = CMTime(value: frames, timescale: CMTimeScale(format.sampleRate)), sound = AnalyzerInput(buffer: buffer, bufferStartTime: start)
         frames += Int64(count)
-        pieces.append(piece); feed?.yield(piece)
+        pieces.append((sound, start.seconds, loudness)); feed?.yield(sound)
     }
 }

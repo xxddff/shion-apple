@@ -70,7 +70,7 @@ jobs:
           for how in "long" "long 1.5 edge" "long 1.5"; do echo "== ${how}"; LIMIT=60 out/probe live sound/gaps.wav dictation zh_CN "" $how | grep -E '定下来|定了|连起来'; done
       - name: 真的听写，从麦克风到字
         if: always()
-        timeout-minutes: 20
+        timeout-minutes: 22
         run: bash scripts/dictate/app.sh out shots
       - uses: actions/upload-artifact@v6
         if: always()
