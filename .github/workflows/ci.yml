@@ -52,10 +52,10 @@ on:
         type: boolean
         default: false
 
-# A main/reborn push only covers its own diff. Keep every branch push and manual dispatch
-# independent, coalesce updates to a PR, and serialize reruns for a given tag.
+# Pushes to main/reborn wait for the one before; of those waiting only the newest runs, and it covers everything since
+# the last green one. Coalesce updates to a PR, keep manual runs independent, and serialize reruns for a given tag.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/reborn') && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -66,6 +66,9 @@ jobs:
     name: Select tasks
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       protocol: ${{ steps.plan.outputs.protocol }}
       core: ${{ steps.plan.outputs.core }}
@@ -74,6 +77,7 @@ jobs:
       xcode: ${{ steps.plan.outputs.xcode }}
       screenshots: ${{ steps.plan.outputs.screenshots }}
       swift_filter: ${{ steps.plan.outputs.swift_filter }}
+      swift_packages: ${{ steps.plan.outputs.swift_packages }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -104,6 +108,8 @@ jobs:
         run: python3 -B -m unittest discover -s scripts/tests
       - name: Select requested tasks or inspect changed paths
         id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci_plan.py
       - name: Verify Swift protocol generation
         if: steps.plan.outputs.protocol == 'true'
@@ -171,6 +177,7 @@ jobs:
         id: tests
         env:
           SWIFT_FILTER: ${{ needs.plan.outputs.swift_filter }}
+          SWIFT_PACKAGES: ${{ needs.plan.outputs.swift_packages }}
           CAPTURE_SCREENSHOTS: ${{ needs.plan.outputs.screenshots }}
         run: |
           touch "$RUNNER_TEMP/tests-began"

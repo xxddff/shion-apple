@@ -37,6 +37,20 @@ let package = Package(
                 .process("Resources")
             ]
         ),
+        // project.yml builds the real app. Its own files are compiled here too, so a pull request that skips the
+        // installer still fails when Core or ShionUI changes in a way the app cannot use.
+        .executableTarget(
+            name: "ShionReborn",
+            dependencies: [
+                .product(name: "ShionKit", package: "ShionCore"),
+                "ShionMacSystem",
+                "ShionUI"
+            ],
+            path: "Apps/ShionMac",
+            exclude: ["Info.plist", "en.lproj", "ja.lproj", "zh-Hans.lproj"],
+            // SWIFT_APPROACHABLE_CONCURRENCY in project.yml
+            swiftSettings: [.enableUpcomingFeature("InferIsolatedConformances"), .enableUpcomingFeature("NonisolatedNonsendingByDefault")]
+        ),
         .testTarget(
             name: "ShionMacSystemTests",
             dependencies: [

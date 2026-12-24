@@ -98,7 +98,7 @@ struct ShionMacApp: App {
 
         let isSampleLaunch = info.arguments.contains("--shion-sample")
         let rootShion = Self.sample(info.arguments) ?? Shion.onThisMac()
-        rootShion.start()
+        rootShion.launch()
 
         let coordinator: ShionRecordingCoordinator
         if isSampleLaunch {
