@@ -15,12 +15,20 @@ public struct Access: Codable, Equatable, Sendable {
         return id.isEmpty || secret.isEmpty ? [:] : ["CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret]
     }
 
-    /// 用户填的地址。没写开头的当成 https；空的就是填得不对。
+    /// 用户填的地址。没写开头的，本机和局域网的多半没设 https，当成 http，别的当成 https；空的就是填得不对。
     public static func address(from typed: String) -> URL? {
         let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: typed.contains("://") ? typed : "https://" + typed),
-              ["http", "https"].contains(url.scheme?.lowercased()), url.host()?.isEmpty == false else { return nil }
-        return url
+              ["http", "https"].contains(url.scheme?.lowercased()), let host = url.host(), !host.isEmpty else { return nil }
+        return typed.contains("://") || !isNearby(host.lowercased()) ? url : URL(string: "http://" + typed)
+    }
+
+    /// 本机、局域网、VPN 里的地址，和只有一个词的机器名。
+    private static func isNearby(_ host: String) -> Bool {
+        if host.contains(":") { return host == "::1" || ["fe80", "fc", "fd"].contains(where: host.hasPrefix) }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4, case let n = parts.compactMap({ UInt8($0) }), n.count == 4 else { return parts.count == 1 || host.hasSuffix(".local") }
+        return switch (n[0], n[1]) { case (127, _), (10, _), (192, 168), (169, 254), (172, 16...31), (100, 64...127): true; default: false }
     }
 }
 public protocol Keys: Sendable {
@@ -90,6 +98,8 @@ extension TimeZone {
     @ObservationIgnored private var rewriting: Task<Void, Never>?
     @ObservationIgnored private var unsent = Set<String>()                   // 有草稿、或者有话没送到的讨论
     private(set) var choice = Choice()
+    /// 从没选过时用哪个：服务端列在最前面、现在能用的。一个都用不了也给第一个，好说出为什么。
+    var firstModel: String? { (models.first(where: \.available) ?? models.first)?.id }
 
     struct Choice: Codable, Equatable, Sendable { var model: String?, effort: String? }
 
@@ -110,9 +120,13 @@ extension TimeZone {
     }
 
     public func pair(address: URL, code: String, deviceName: String, headers: [String: String] = [:]) async throws(ServerError) {
-        let reply = try await reach(Access(address: address, token: "", headers: headers)).pair(code: code, deviceName: deviceName)
+        let reply: PairResponse
+        do { reply = try await reach(Access(address: address, token: "", headers: headers)).pair(code: code, deviceName: deviceName) } catch {
+            // 还没连上过，谈不上“断了，正在重新连”。隧道开着、服务端没开，就是这样
+            throw error == .unreachable(Problem(.connectionLost)) ? .unreachable(Problem(.serverNotFound)) : error
+        }
         let access = Access(address: address, token: reply.deviceToken, headers: headers)
-        do { try keys.save(access) } catch { trouble = Problem(.keychain) }
+        remember(access)
         stop()
         tidyFiles(cap: 0)
         begin(access)
@@ -224,8 +238,12 @@ extension TimeZone {
         shelf = root.at(Self.loose); carried = []
     }
 
+    private func remember(_ access: Access?) {
+        do { try keys.save(access); if trouble == Problem(.keychain) { trouble = nil } } catch { trouble = Problem(.keychain) }
+    }
+
     private func forget(_ problem: Problem?) {
-        do { try keys.save(nil) } catch { trouble = Problem(.keychain) }
+        remember(nil)
         stop()
         link = .unpaired(problem: problem)
         tidyFiles(cap: 0)

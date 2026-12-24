@@ -35,9 +35,9 @@ import Testing
         await server.set { $0.answersAtOnce = false }
         let talk = shion.newTalk(in: .main)
         shion.show(talk, in: .main)
-        #expect(talk.sendProblem?.code == "model_missing")
-        talk.draft.model = "m1"; talk.draft.text = "  帮我准备报名材料 "
-        talk.send()
+        // 第一天：没选过模型，也问得出去
+        #expect(talk.model == "m1" && talk.sendProblem == nil)
+        talk.draft.text = "  帮我准备报名材料 "; talk.send()
         #expect(texts(talk) == ["问 帮我准备报名材料 sending"] && talk.draft.text.isEmpty && talk.stopTarget == talk.lines[0].id)
         await until("在那一串里出现") { texts(talk) == ["问 帮我准备报名材料 running"] }
         let id = talk.lines[0].id
@@ -132,9 +132,44 @@ import Testing
     }
 
     @Test(arguments: [("shion.example", "https://shion.example"), (" http://192.0.2.7:8787/shion \n", "http://192.0.2.7:8787/shion"),
-                      ("HTTPS://shion.example:8443", "HTTPS://shion.example:8443"), ("", nil), ("https://", nil), ("ftp://shion.example", nil)])
+                      ("HTTPS://shion.example:8443", "HTTPS://shion.example:8443"), ("", nil), ("https://", nil), ("ftp://shion.example", nil),
+                      // 没写开头的，近处的当成 http
+                      ("127.0.0.1:8790", "http://127.0.0.1:8790"), ("localhost:8790/", "http://localhost:8790/"), ("Mac-mini.local", "http://Mac-mini.local"), ("nas:8790", "http://nas:8790"),
+                      ("192.168.1.5:8790", "http://192.168.1.5:8790"), ("172.20.0.3", "http://172.20.0.3"), ("100.101.2.3:8790", "http://100.101.2.3:8790"), ("[::1]:8790", "http://[::1]:8790"),
+                      ("https://192.168.1.5", "https://192.168.1.5"), ("172.40.0.3", "https://172.40.0.3"), ("203.0.113.7", "https://203.0.113.7"), ("10.example.com", "https://10.example.com"), ("[2001:db8::1]", "https://[2001:db8::1]")])
     func typedAddress(_ typed: String, _ address: String?) {
         #expect(Access.address(from: typed)?.absoluteString == address)
+    }
+
+    /// 从没选过模型：用服务端列的第一个能用的；选过一次就一直用选的那个，用不了也不偷偷换。一个能用的也没有，说得出为什么。
+    @Test func theFirstModelOnTheFirstDay() async {
+        await server.set { $0.offers = [("m1", false), ("m2", true), ("m3", true)] }
+        let shion = await online(), talk = shion.newTalk(in: .main)
+        shion.show(talk, in: .main)
+        #expect(talk.model == "m2" && talk.sendProblem == nil)
+        talk.draft.model = "m3"; talk.draft.text = "用这个"; talk.send(); await until("答完") { texts(talk).last == "答 收到 done" }
+        #expect(shion.newTalk(in: .main).model == "m3")
+        await server.set { $0.offers = [("m1", true), ("m3", false)] }; await server.drop(); await until("又连上") { await server.connects == 2 && shion.models.count == 2 }
+        #expect(shion.newTalk(in: .main).model == "m3" && shion.newTalk(in: .main).sendProblem?.code == "account_unavailable")
+
+        for (offers, code) in [([("m1", false)], "account_unavailable"), ([], "no_models")] as [([(String, Bool)], String)] {
+            await server.set { $0.offers = offers }
+            let shion = Shion(keys: keys, shelf: Shelf(folder: nil)) { [server] _ in server }       // 什么都没选过的另一台
+            shion.start(); await until("连上") { shion.link == .online }
+            #expect(shion.newTalk(in: .main).sendProblem?.code == code)
+        }
+    }
+
+    /// 配对时没连上，说的是连不上，不说“断了，正在重连”；上次没存成凭据的警告，这次存成了就收掉。
+    @Test func pairingAgainClearsTheWarning() async throws {
+        let keys = MemoryKeys(nil), shion = Shion(keys: keys, shelf: Shelf(folder: folder)) { [server] _ in server }
+        await server.set { $0.hangs = true }
+        await #expect(throws: ServerError.unreachable(Problem(.serverNotFound))) { try await shion.pair(address: URL(string: "http://a.example")!, code: "对的码", deviceName: "测试") }
+        await server.set { $0.hangs = false }
+        keys.broken = true; try await shion.pair(address: URL(string: "http://a.example")!, code: "对的码", deviceName: "测试")
+        #expect(shion.trouble == Problem(.keychain))
+        keys.broken = false; try await shion.pair(address: URL(string: "http://a.example")!, code: "对的码", deviceName: "测试")
+        #expect(try shion.trouble == nil && keys.load()?.token == "t1")
     }
 
     @Test func newTalksKeepTheLastModelAndEffort() async {

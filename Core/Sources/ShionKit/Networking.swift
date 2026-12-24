@@ -27,6 +27,7 @@ extension ServerError {
     static func notShion(_ status: Int) -> ServerError {
         let reason: LocalProblem = switch status {
         case 300..<400, 401, 403: .signInRequired       // 前面有代理，要先登录
+        case 501, 505: .notShion                        // 别的网页服务，不认得这样的请求
         case 500...: .serverFault
         default: .notShion
         }
@@ -48,7 +49,8 @@ extension ServerError {
         case .notConnectedToInternet: Problem(.networkOffline)
         case .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost: Problem(.serverNotFound)
         case .appTransportSecurityRequiresSecureConnection: Problem(.httpsRequired)
-        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate, .serverCertificateNotYetValid: Problem(.certificateUntrusted)
+        case .secureConnectionFailed: Problem(.notEncrypted)
+        case .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate, .serverCertificateNotYetValid: Problem(.certificateUntrusted)
         default: Problem(.connectionLost, ["error": "\((error as NSError).domain) \((error as NSError).code)"])
         }
         return .unreachable(problem)

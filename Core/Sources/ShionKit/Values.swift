@@ -156,6 +156,7 @@ public enum LocalProblem: String, CaseIterable, Sendable {
     case timedOut = "timed_out"
     case signInRequired = "sign_in_required"            // 被转去了别处，多半是服务端前面的代理要先登录
     case httpsRequired = "https_required"               // 系统不让走不加密的 http
+    case notEncrypted = "not_encrypted"                 // 按 https 连，对方却不会，多半是没设 https
     case certificateUntrusted = "certificate_untrusted" // https 的证书过不了
     case serverFault = "server_fault"                   // 服务端出错了，或者太忙，`status` 是状态码
     case notShion = "not_shion"                         // 有回应，但看不懂，对方可能不是 Shion
@@ -170,7 +171,8 @@ public enum LocalProblem: String, CaseIterable, Sendable {
     case unreadable                                     // 服务端给的东西这一版读不懂
     case windowTooLarge = "window_too_large"            // 最近一页就超过了服务端一次能给的
     case talkRemoved = "talk_removed"
-    case modelMissing = "model_missing"                 // 还没选过模型
+    case modelMissing = "model_missing"                 // 还没连上过，不知道有哪些模型
+    case noModels = "no_models"                         // 服务端一个模型也没配
     case modelUnknown = "model_unknown"                 // 目录里没有这个模型，`modelId` 是它
     case modelUnavailable = "model_unavailable"
 }
