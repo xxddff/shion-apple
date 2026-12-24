@@ -37,6 +37,11 @@ import ShionProtocol
     /// 读到那一行的哪里，0 是开头，1 是结尾。一条回答有几屏长时要靠它。
     public var readingPart: Double? { didSet { if readingPart != oldValue { shion?.noteChanged(self) } } }
 
+    /// 正在拷几份文件。拷好之前先不能发。
+    public private(set) var attaching = 0
+    /// 正在传的文件，按 `Attached.hash` 记各送到了多少字节。还没轮到的没有；传完的留着，等整句发出去才清掉。
+    public private(set) var sent: [String: Int] = [:]
+
     @ObservationIgnored private(set) var state: TalkState
     @ObservationIgnored private weak var shion: Shion?
     /// 是哪一次配对时的讨论。
@@ -93,23 +98,48 @@ import ShionProtocol
         return found.available ? nil : found.problem ?? Problem(.modelUnavailable, ["modelId": model])
     }
 
-    /// 发出去，立刻出现在 `lines` 里。steering：她正在答的时候插一句，不等答完。
-    public func send(steering: Bool = false) {
-        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, sendProblem == nil, let model, let shion, shion.isCurrent(self) else { return }
-        let effort = effort
-        ask(text, model: model, effort: effort, withoutMemory: draft.withoutMemory, steering: steering)
-        shion.chose(model: model, effort: effort)
-        draft.text = ""; draft.withoutMemory = false
+    /// 带上一份文件。先拷一份自己的，拷好、算好编号才进草稿；读不了就说为什么，草稿不动。
+    @discardableResult public func attach(_ file: URL) async -> Problem? {
+        await attach(file.lastPathComponent, nil) { try Depot.copy(file, to: $0) }
+    }
+    /// 截图、粘贴来的图：没有原件的。
+    @discardableResult public func attach(_ data: Data, name: String, mediaType: String) async -> Problem? {
+        await attach(name, mediaType) { try data.write(to: $0) }
+    }
+    private func attach(_ name: String, _ mediaType: String?, _ put: @escaping @Sendable (URL) throws -> Void) async -> Problem? {
+        guard let depot = shion?.depot else { return nil }
+        attaching += 1
+        defer { attaching -= 1; shion?.rest(self) }
+        do {
+            let (hash, size) = try await depot.take(put), file = Attached(hash: hash, name: Depot.clean(name), mediaType: mediaType ?? Depot.mediaType(of: name), size: size)
+            if !draft.files.contains(where: { $0.id == file.id }) { draft.files.append(file) }
+            return nil
+        } catch { return Problem((error as? CocoaError)?.code == .fileWriteOutOfSpace ? .disk : .fileUnreadable, ["name": name]) }
     }
 
-    private func ask(_ text: String, model: String, effort: String?, withoutMemory: Bool, steering: Bool) {
+    /// 发出去，立刻出现在 `lines` 里。steering：她正在答的时候插一句，不等答完。
+    public func send(steering: Bool = false) {
+        guard !draft.isEmpty, attaching == 0, sendProblem == nil, let model, let shion, shion.isCurrent(self) else { return }
+        let effort = effort
+        ask(draft.text.trimmingCharacters(in: .whitespacesAndNewlines), draft.files, model: model, effort: effort, withoutMemory: draft.withoutMemory, steering: steering)
+        shion.chose(model: model, effort: effort)
+        draft.text = ""; draft.files = []; draft.withoutMemory = false
+    }
+
+    private func ask(_ text: String, _ files: [Attached], model: String, effort: String?, withoutMemory: Bool, steering: Bool) {
         guard let shion else { return }
-        let ask = Ask(branchId: state.branch, inputId: shion.tools.newID(), text: text, modelId: model,
+        let ask = Ask(branchId: state.branch, inputId: shion.tools.newID(), text: text,
+                      files: files.isEmpty ? nil : files.map { AskFile(id: $0.hash, name: $0.name, mediaType: $0.mediaType) }, modelId: model,
                       effort: effort, withoutMemory: withoutMemory ? true : nil, whenBusy: steering ? .steer : nil)
         guard let body = try? Wire.encode(ask) else { return }
-        perform(state.ask(Outgoing(id: ask.inputId, text: text, body: body, at: shion.tools.now(), after: lines.last?.id ?? (state.isNew ? "" : nil))))
+        perform(state.ask(Outgoing(id: ask.inputId, text: text, files: files.isEmpty ? nil : files, body: body, at: shion.tools.now(), after: lines.last?.id ?? (state.isNew ? "" : nil))))
         shion.asked(self)
+    }
+
+    /// 送到了多少。返回还要不要接着送：点了停、撤下了，就不要了。
+    func progressed(_ file: String, to count: Int, for item: String) -> Bool {
+        sent[file] = count
+        return state.outbox.contains { $0.id == item && !$0.stopped }
     }
 
     /// 停一行：正在答的、在排队的、还没送到的都行。
@@ -125,7 +155,7 @@ import ShionProtocol
         }
         guard let item = refused(line), let model, sendProblem == nil else { return }
         perform(state.discard(line))
-        ask(item.text, model: model, effort: effort, withoutMemory: item.ask?.withoutMemory ?? false, steering: item.ask?.whenBusy == .steer)
+        ask(item.text, item.files ?? [], model: model, effort: effort, withoutMemory: item.ask?.withoutMemory ?? false, steering: item.ask?.whenBusy == .steer)
     }
 
     /// 没发成的那句放回输入框。
@@ -208,7 +238,7 @@ import ShionProtocol
     private func finishOlder() { let done = askedOlder?.done ?? []; askedOlder = nil; done.forEach { $0.resume() } }
 
     /// 没人在看了：收下了的不用再等。返回还有没有没办完的事。
-    func unwatched() -> Bool { finishOlder(); perform(state.forgetAccepted()); return !state.outbox.isEmpty || !state.stops.isEmpty }
+    func unwatched() -> Bool { finishOlder(); perform(state.forgetAccepted()); return !state.outbox.isEmpty || !state.stops.isEmpty || attaching > 0 }
 
     /// 只给样例回放用：不走网络，直接当成说过了、有回音了。
     func replay(_ ask: Outgoing) { var ask = ask; ask.state = .sending; _ = state.ask(ask); refresh() }
@@ -225,7 +255,8 @@ import ShionProtocol
             case .save: shion?.saveOutbox(of: self)
             case .hold: break
             case .giveBack(let item):
-                draft.text = draft.isEmpty ? item.text : item.text + "\n" + draft.text
+                draft.text = [item.text, draft.text].filter { !$0.allSatisfy(\.isWhitespace) }.joined(separator: "\n")
+                draft.files = (item.files ?? []) + draft.files.filter { file in item.files?.contains { $0.id == file.id } != true }
                 // 当时说了不用记忆的，放回来还是不用
                 if item.ask?.withoutMemory == true { draft.withoutMemory = true }
             }
@@ -241,6 +272,7 @@ import ShionProtocol
             guard let item = state.sendNext() else { sending = nil; return }
             perform([.save])
             let reply = await shion.deliver(item, from: self)
+            sent = [:]
             guard !Task.isCancelled, shion.isCurrent(self) else { return }
             let effects = state.replied(item.id, reply)
             if reply == .lost || effects.contains(.hold) {

@@ -12,6 +12,8 @@ struct Outgoing: Codable, Equatable, Sendable, Identifiable {
     }
     let id: String
     let text: String
+    /// 先把这些传完，才发得出去。没有就是空的。
+    var files: [Attached]?
     /// 第一次发的时候定下的原样字节，重发时一字不差。
     private(set) var body: Data
     let at: Date
@@ -326,7 +328,7 @@ struct TalkState: Sendable {
         }
         let known = Set(rows.map(\.id))
         for item in outbox where item.again == nil && !known.contains(item.id) {
-            var asked = Asked(id: item.id, text: item.text, phase: item.stopped ? .stopped : .sending, at: item.at)
+            var asked = Asked(id: item.id, text: item.text, files: item.files ?? [], phase: item.stopped ? .stopped : .sending, at: item.at)
             if case .refused(let problem) = item.state {
                 asked.phase = .failed; asked.problem = problem; asked.unsent = true
                 if let i = item.after == "" ? -1 : rows.lastIndex(where: { $0.id == item.after }) { rows.insert(.asked(asked), at: i + 1); continue }

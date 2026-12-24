@@ -58,6 +58,7 @@ public struct Tools: Sendable {
     @ObservationIgnored let tools: Tools
     @ObservationIgnored private let keys: any Keys
     @ObservationIgnored private let root: Shelf
+    @ObservationIgnored let depot: Depot
     @ObservationIgnored private let reach: @Sendable (Access) -> any Server
     @ObservationIgnored private var shelf: Shelf
     @ObservationIgnored private var server: (any Server)?
@@ -84,7 +85,7 @@ public struct Tools: Sendable {
     struct Choice: Codable, Equatable, Sendable { var model: String?, effort: String? }
 
     public init(keys: any Keys, shelf: Shelf, tools: Tools = Tools(), reach: @escaping @Sendable (Access) -> any Server) {
-        self.keys = keys; root = shelf; self.shelf = shelf.at(Self.loose); self.tools = tools; self.reach = reach
+        self.keys = keys; root = shelf; self.shelf = shelf.at(Self.loose); depot = shelf.depot; self.tools = tools; self.reach = reach
     }
 
     // MARK: 配对和连接
@@ -92,6 +93,7 @@ public struct Tools: Sendable {
     /// App 启动时叫一次。配过对就开始连，上次没送到的接着送。
     public func start() {
         guard staying == nil else { return }
+        tidyFiles(cap: 1 << 30)
         do {
             guard let access = try keys.load() else { return }
             begin(access)
@@ -216,6 +218,31 @@ public struct Tools: Sendable {
         do { try keys.save(nil) } catch { trouble = Problem(.keychain) }
         stop()
         link = .unpaired(problem: problem)
+        tidyFiles(cap: 0)
+    }
+
+    /// 发过的、取回来看过的文件留着看得快，一共不超过 cap 个字节。草稿和待发的里用着的，哪台服务端的都不算在内，也不删。
+    private func tidyFiles(cap: Int) {
+        guard shelf.isAllWritten else { return }        // 有没写成的，磁盘上看不全是谁在用
+        var used = Set<String>()
+        for shelf in root.places.map(root.at) {
+            for id in shelf.names(in: "notes") { used.formUnion(shelf.read("notes/" + id, as: Talk.Note.self)?.draft.files.map(\.hash) ?? []) }
+            for id in shelf.names(in: "outbox") { used.formUnion(shelf.read("outbox/" + id, as: Waiting.self)?.outbox.flatMap { $0.files ?? [] }.map(\.hash) ?? []) }
+        }
+        depot.tidy(keeping: used, cap: cap)
+    }
+
+    /// 手上就有的，马上给，画缩略图用。没有就是空的，用 `file(_:)` 去取。名字是内容的编号，没有后缀。
+    public func local(_ file: Attached) -> URL? { depot.has(file.hash) ? depot.place(of: file.hash) : nil }
+
+    /// 一份文件，有名字有后缀，拿去看、拿去打开都行，改了也不影响留着的那份。手上没有就从服务端取。
+    public func file(_ file: Attached) async throws(ServerError) -> URL {
+        guard let place = depot.place(of: file.hash) else { throw .refused(status: 0, Problem(.fileUnreadable, ["name": file.name])) }
+        if !depot.has(file.hash) {
+            guard let server else { throw .unreachable(Problem(.notPaired)) }
+            try await server.fetch(file.hash, to: place)
+        }
+        do { return try await depot.named(file) } catch { throw .unreachable(Problem(.disk)) }
     }
 
     /// 没配对时写的字放这里，不和哪台服务端的混在一起。服务端的文件夹名都以 http 开头，不会重。
@@ -281,7 +308,7 @@ public struct Tools: Sendable {
                 let bytes = try Wire.encode(body), ask = try Wire.decode(Ask.self, from: bytes), talk = shion.talk(session)
                 asks[key] = (talk, ask.inputId)
                 if !talk.lines.contains(where: { $0.id == ask.inputId }) {
-                    talk.replay(Outgoing(id: ask.inputId, text: ask.text, body: bytes, at: .now, after: talk.lines.last?.id))
+                    talk.replay(Outgoing(id: ask.inputId, text: ask.text, files: ask.files?.map { Attached(hash: $0.id, name: $0.name, mediaType: $0.mediaType, size: 0) }, body: bytes, at: .now, after: talk.lines.last?.id))
                 }
             case "request" where step.op == "stop":
                 let stop = try Wire.decode(Stop.self, from: Wire.encode(step.body ?? .null))
@@ -404,12 +431,17 @@ public struct Tools: Sendable {
     func deliver(_ item: Outgoing, from talk: Talk) async -> TalkState.Reply {
         guard let server, isCurrent(talk) else { return .lost }
         do {
+            for file in item.files ?? [] {
+                guard let place = depot.place(of: file.hash) else { return .refused(Problem(.fileUnreadable, ["name": file.name])) }
+                try await Carrier(server: server, tools: tools).carry(place, as: file.hash, name: file.name) { [weak talk] count in await talk?.progressed(file.hash, to: count, for: item.id) ?? false }
+                guard talk.progressed(file.hash, to: file.size, for: item.id) else { return .lost }
+            }
             let accepted = if item.again == nil { try await server.ask(item.body, session: talk.id) } else { try await server.retry(item.body, session: talk.id) }
             let overdue: Set = [item.id]
             Task { [weak talk, tools] in await tools.sleep(.seconds(3)); talk?.checkOverdue(overdue) }
             return .accepted(run: accepted.runId)
         }
-        catch .refused(_, let problem) { return .refused(problem) }
+        catch .refused(_, let problem) { return problem.code == "file_missing" ? .lost : .refused(problem) }      // 刚传完又没了：过会儿再传
         catch .unpaired(let problem) { lostPairing(problem, of: talk); return .lost }
         catch { return .lost }
     }

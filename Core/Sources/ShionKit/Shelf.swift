@@ -14,6 +14,11 @@ public struct Shelf: Sendable {
     public init(folder: URL?) { self.init(folder: folder, held: Held()) }
     private init(folder: URL?, held: Held) { self.folder = folder; self.held = held }
 
+    /// 有哪几台服务端的，加上没配对时的那份。
+    var places: [String] { folder.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) } ?? [] }
+    /// 文件不分服务端，都放一处。
+    var depot: Depot { Depot(folder: folder?.appending(path: "files")) }
+
     /// 每台服务端各用各的，换服务端时草稿不跟过去。
     func at(_ name: String) -> Shelf { Shelf(folder: folder?.appending(path: name), held: held) }
 
