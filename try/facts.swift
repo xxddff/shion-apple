@@ -283,10 +283,14 @@ if sections.contains("volumes") {
         let watch = Watch("/Volumes/\(name)", latency: 0.5, name: String(name)); pause(1); try? Data("一".utf8).write(to: URL(fileURLWithPath: "/Volumes/\(name)/一.txt")); pause(1.5); watch.stop()
         sh("hdiutil detach -force /Volumes/\(name)")
     }
+}
+if sections.contains("nets") {
     for path in CommandLine.arguments.dropFirst(4) {
         say("\n######## 网络盘 \(path)"); say(sh("mount | grep '\(path)'")); plainStyles(in: URL(fileURLWithPath: path).appendingPathComponent("t"))
         let v = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeIsLocalKey, .volumeUUIDStringKey, .volumeSupportsPersistentIDsKey]); say("  本机的盘 \(v?.volumeIsLocal ?? false)，编号 \(v?.volumeUUIDString ?? "没有")，编号长久 \(v?.volumeSupportsPersistentIDs ?? false)")
         let served = "/private/tmp/served/" + URL(fileURLWithPath: path).lastPathComponent
+        try? Data("零".utf8).write(to: URL(fileURLWithPath: path + "/零.txt"))
+        if let v = try? URL(fileURLWithPath: path + "/零.txt").resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey, .attributeModificationDateKey, .addedToDirectoryDateKey]) { say("  创建 \(String(describing: v.creationDate))，改动 \(String(describing: v.contentModificationDate))，状态 \(String(describing: v.attributeModificationDate))，放进 \(String(describing: v.addedToDirectoryDate))，现在 \(Date())") }
         let watch = Watch(path, latency: 0.5, name: URL(fileURLWithPath: path).lastPathComponent); pause(1)
         say("  \(stamp()) 从这边写"); try? Data("一".utf8).write(to: URL(fileURLWithPath: path + "/一.txt")); pause(2)
         say("  \(stamp()) 从那边写（当成别的电脑改的）"); sh("echo 二 > '\(served)/二.txt'"); pause(3)
@@ -294,6 +298,16 @@ if sections.contains("volumes") {
         if let data = try? URL(fileURLWithPath: path + "/t").bookmarkData() { resolve(data, "网络盘上的文件夹"); sh("umount -f '\(path)' || sudo umount -f '\(path)'"); pause(1); resolve(data, "断开以后") }
     }
 }
+if sections.contains("eject") {
+    say("\n######## 盯着的时候推出，会不会拖慢、推不出去")
+    let image = root.path + "/推出.dmg"; try! fm.createDirectory(at: root, withIntermediateDirectories: true); sh("hdiutil create -quiet -size 60m -fs APFS -volname Eject '\(image)'")
+    for (name, flags) in [("没人盯", -1), ("盯着，不看根目录", 0), ("盯着，也看根目录", kFSEventStreamCreateFlagWatchRoot), ("没人盯", -1), ("盯着，也看根目录", kFSEventStreamCreateFlagWatchRoot)] {
+        sh("hdiutil attach -quiet '\(image)' && mkdir -p /Volumes/Eject/论文 && echo 一 > /Volumes/Eject/论文/一.txt"); pause(2)
+        let watch = flags < 0 ? nil : Watch("/Volumes/Eject/论文", latency: 2, name: name, flags: flags); pause(1); let t = Date()
+        let words = sh("diskutil eject /Volumes/Eject"); say("  \(name)：推出用了 \(String(format: "%.1f", Date().timeIntervalSince(t))) 秒，\(words)"); watch?.stop()
+    }
+}
+
 if sections.contains("dataless") {
     say("\n######## 不替用户下载：这个线程上关掉")
     say("  原来 \(getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD))，关掉返回 \(setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF))，现在 \(getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD))，SF_DATALESS 0x\(String(UInt32(SF_DATALESS), radix: 16))")

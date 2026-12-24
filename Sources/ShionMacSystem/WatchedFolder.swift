@@ -61,8 +61,8 @@ extension WatchedFolder {
             files[path] = file
             if let from { files[from.path] = nil; lost[from.path] = nil; changes.append(.moved(from: from.path, file)) }
             guard let last = old ?? from else { changes.append(.added(file)); continue }
-            // 软件存盘就算换了一个文件，也是刚写完就换上来；隔了一分钟以上的，是用户从别处拿来的
-            let isAnother = last.created != new.created && new.placed - new.written > 60_000_000
+            // 软件存盘就算换了一个文件，也是刚写完就换上来；早就写好、后来才放进来的，是用户从别处拿来的
+            let isAnother = last.created != new.created && new.placed - new.written > 10_000_000
             if last.sha256 != sha { changes.append(isAnother ? .replaced(file) : .changed(file)) }
         }
 
