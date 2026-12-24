@@ -152,6 +152,14 @@ import Testing
         await server.set { $0.offers = [("m1", true), ("m3", false)] }; await server.drop(); await until("又连上") { await server.connects == 2 && shion.models.count == 2 }
         #expect(shion.newTalk(in: .main).model == "m3" && shion.newTalk(in: .main).sendProblem?.code == "account_unavailable")
 
+        // 模型全撤掉了：以前选过、草稿里正选着的，都发不出去，写的字留着
+        await server.set { $0.offers = [] }; await server.drop(); await until("又连上") { await server.connects == 3 && shion.link == .online }
+        for model in [nil, "m3"] {
+            let talk = shion.newTalk(in: .main); shion.show(talk, in: .main); talk.draft.model = model; talk.draft.text = "还没发的"; talk.send()
+            #expect(talk.sendProblem?.code == "no_models" && talk.draft.text == "还没发的" && talk.lines.isEmpty)
+        }
+        #expect(talk.sendProblem?.code == "no_models")
+
         for (offers, code) in [([("m1", false)], "account_unavailable"), ([], "no_models")] as [([(String, Bool)], String)] {
             await server.set { $0.offers = offers }
             let shion = Shion(keys: keys, shelf: Shelf(folder: nil)) { [server] _ in server }       // 什么都没选过的另一台

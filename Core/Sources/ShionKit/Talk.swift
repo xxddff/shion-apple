@@ -93,7 +93,9 @@ import ShionProtocol
     public var sendProblem: Problem? {
         if removed { return Problem(.talkRemoved) }
         if case .unpaired? = shion?.link { return Problem(.notPaired) }
-        guard let model else { return Problem(shion?.link == .online ? .noModels : .modelMissing) }
+        // 连着、目录却是空的，是服务端一个也没配，以前选过也没用
+        if shion?.link == .online, shion?.models.isEmpty == true { return Problem(.noModels) }
+        guard let model else { return Problem(.modelMissing) }
         // 目录还没取到时先不拦，发到服务端再说
         guard let models = shion?.models, !models.isEmpty else { return nil }
         guard let found = models.first(where: { $0.id == model }) else { return Problem(.modelUnknown, ["modelId": model]) }
