@@ -23,7 +23,8 @@ private struct PairedCitationKeys: Keys {
 }
 
 private actor Citation09TestServer: Server {
-    private let sessionID = "S09"
+    private let sessionID: String
+    private let hasOlder: Bool
     private let fileHash: String
     private let files: [String: Data]
     private var fileAvailable: Bool
@@ -34,16 +35,25 @@ private actor Citation09TestServer: Server {
     private var sessionWatchers: [String: Int] = [:]
     private(set) var fetchCount = 0
 
-    init(fileHash: String, fileBytes: Data, initiallyFileAvailable: Bool = true) {
+    init(
+        sessionID: String,
+        title: String,
+        hasOlder: Bool,
+        fileHash: String,
+        fileBytes: Data,
+        initiallyFileAvailable: Bool = true,
+        sessionLines: [ShionProtocol.Line]
+    ) {
+        self.sessionID = sessionID
+        self.hasOlder = hasOlder
         self.fileHash = fileHash
         self.files = [fileHash: fileBytes]
         self.fileAvailable = initiallyFileAvailable
 
-        let t0 = Date(timeIntervalSince1970: 1_798_111_200)
         let t1 = Date(timeIntervalSince1970: 1_798_111_205)
         self.summary = SessionSummary(
-            sessionId: "S09",
-            title: "要招几人，何时截止？",
+            sessionId: sessionID,
+            title: title,
             activeBranchId: "B",
             origin: .user,
             modelId: "local",
@@ -52,7 +62,12 @@ private actor Citation09TestServer: Server {
             needsAction: false,
             updatedAt: t1
         )
-        self.sessionLines = [
+        self.sessionLines = sessionLines
+    }
+
+    init(fileHash: String, fileBytes: Data, initiallyFileAvailable: Bool = true) {
+        let t0 = Date(timeIntervalSince1970: 1_798_111_200)
+        let lines: [ShionProtocol.Line] = [
             .input(
                 Input(
                     inputId: "Q",
@@ -104,6 +119,15 @@ private actor Citation09TestServer: Server {
                 )
             )
         ]
+        self.init(
+            sessionID: "S09",
+            title: "要招几人，何时截止？",
+            hasOlder: false,
+            fileHash: fileHash,
+            fileBytes: fileBytes,
+            initiallyFileAvailable: initiallyFileAvailable,
+            sessionLines: lines
+        )
     }
 
     func setFileAvailable(_ available: Bool) {
@@ -210,7 +234,7 @@ private actor Citation09TestServer: Server {
                     Snapshot(
                         sub: ask.sub,
                         n: 0,
-                        value: .session(SessionView(summary: summary, lines: sessionLines, hasOlder: false))
+                        value: .session(SessionView(summary: summary, lines: sessionLines, hasOlder: hasOlder))
                     )
                 )
             )
@@ -275,6 +299,7 @@ final class CitationUITests: XCTestCase {
 
     private struct AXSummary {
         var framesByIdentifier: [String: NSRect] = [:]
+        var labelsByIdentifier: [String: String] = [:]
         var debugProbeScreenFrames: [String: NSRect] = [:]
         var debugProbeRootWindowFrames: [String: NSRect] = [:]
 
@@ -282,6 +307,11 @@ final class CitationUITests: XCTestCase {
             debugProbeScreenFrames[id]
                 ?? framesByIdentifier[id]
                 ?? framesByIdentifier.first(where: { $0.key.hasSuffix(id) })?.value
+        }
+
+        func label(for id: String) -> String? {
+            labelsByIdentifier[id]
+                ?? labelsByIdentifier.first(where: { $0.key.hasSuffix(id) })?.value
         }
 
         @MainActor
@@ -384,6 +414,9 @@ final class CitationUITests: XCTestCase {
                 let axID = axIDOpt ?? ""
                 if !axID.isEmpty, !screenRect.isEmpty {
                     summary.framesByIdentifier[axID] = screenRect
+                    if let axLabel = view.accessibilityLabel(), !axLabel.isEmpty {
+                        summary.labelsByIdentifier[axID] = axLabel
+                    }
                 }
                 for sub in view.subviews {
                     recordView(sub)
@@ -400,6 +433,9 @@ final class CitationUITests: XCTestCase {
                     let frame = proto.accessibilityFrame()
                     if !ident.isEmpty, frame.width > 0, frame.height > 0 {
                         summary.framesByIdentifier[ident] = frame
+                        if let axLabel = proto.accessibilityLabel(), !axLabel.isEmpty {
+                            summary.labelsByIdentifier[ident] = axLabel
+                        }
                     }
                     for childList in [
                         proto.accessibilityChildren(),
@@ -1499,6 +1535,226 @@ final class CitationUITests: XCTestCase {
         XCTAssertTrue(copiedHTML.contains("<sup>[1]</sup>"))
         XCTAssertTrue(copiedHTML.contains("<sup>[2?]</sup>"))
         XCTAssertTrue(copiedHTML.contains("<sup>[3]</sup>"))
+    }
+
+    // MARK: - Test 3: Same-Hash Different-Name Citation From Unloaded Older Page Preserves Cited Name & Extension
+
+    func testSameHashOlderPageCitationPreservesCitedNameOnChipOpenURLAndCopy() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let shelfFolder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shion-citation-older-page-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: shelfFolder, withIntermediateDirectories: true)
+        let namedCacheFolder = FileManager.default.temporaryDirectory
+            .appending(path: "shion-files-\(getuid())/\(Self.fixture09FileHash)")
+        try? FileManager.default.removeItem(at: namedCacheFolder)
+        defer {
+            try? FileManager.default.removeItem(at: shelfFolder)
+            try? FileManager.default.removeItem(at: namedCacheFolder)
+        }
+
+        let boardName = "org.shion.tests.citations-older-page.\(UUID().uuidString)"
+        let board = NSPasteboard(name: NSPasteboard.Name(boardName))
+        board.clearContents()
+        defer {
+            board.clearContents()
+            board.releaseGlobally()
+        }
+
+        let fileBytes = Data(Self.fixture09FileText.utf8)
+        let t0 = Date(timeIntervalSince1970: 1_798_111_300)
+        let t1 = Date(timeIntervalSince1970: 1_798_111_305)
+
+        // Current loaded page (`hasOlder: true`) only contains `younger.txt` with the same SHA-256,
+        // while the answer cites `prior.md` (which belonged to an unloaded older page).
+        let currentPageLines: [ShionProtocol.Line] = [
+            .input(
+                Input(
+                    inputId: "Q2",
+                    text: "对照新抄本复核上一页原件的人数。",
+                    files: [
+                        InputFile(
+                            id: Self.fixture09FileHash,
+                            name: "younger.txt",
+                            mediaType: "text/plain",
+                            size: fileBytes.count,
+                            unread: false
+                        )
+                    ],
+                    phase: .done,
+                    at: t0
+                )
+            ),
+            .answer(
+                Answer(
+                    answerId: "A2",
+                    runId: "R2",
+                    inputIds: ["Q2"],
+                    modelId: "local",
+                    blocks: [
+                        .text(
+                            TextBlock(
+                                id: "T2-1",
+                                text: "前页原件写明招 48 人。[^p1]",
+                                cites: [
+                                    Cite(
+                                        mark: "p1",
+                                        fileId: Self.fixture09FileHash,
+                                        name: "prior.md",
+                                        quote: "计划招募 ４８ 人。",
+                                        found: true
+                                    )
+                                ]
+                            )
+                        )
+                    ],
+                    phase: .done,
+                    at: t1
+                )
+            )
+        ]
+
+        let testServer = Citation09TestServer(
+            sessionID: "S-OLDER",
+            title: "复核前页原件",
+            hasOlder: true,
+            fileHash: Self.fixture09FileHash,
+            fileBytes: fileBytes,
+            initiallyFileAvailable: true,
+            sessionLines: currentPageLines
+        )
+        let fastTools = Tools(
+            sleep: { wait in
+                if wait == .seconds(20) {
+                    try? await Task.sleep(for: .seconds(3600))
+                } else {
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+        )
+        let shion = Shion(
+            keys: PairedCitationKeys(address: M2SampleFixtures.serverURL),
+            shelf: Shelf(folder: shelfFolder),
+            tools: fastTools
+        ) { _ in
+            testServer
+        }
+        defer { shion.stop() }
+
+        shion.start()
+        try await waitUntil(description: "Shion connects and loads S-OLDER summary") {
+            shion.link == .online && shion.talks.contains(where: { $0.id == "S-OLDER" })
+        }
+
+        let talk = shion.talk("S-OLDER")
+        shion.show(talk, in: .main)
+        try await waitUntil(description: "S-OLDER current page loads Q2 (younger.txt) and A2 (citing prior.md)") {
+            talk.lines.count == 2 && talk.hasOlder
+        }
+
+        // Verify current loaded page indeed only carries `younger.txt` on Q2, while A2's AnswerCitationPlan names `prior.md`
+        let loadedInputFileNames = talk.lines.compactMap { line -> [String]? in
+            if case .asked(let asked) = line.content {
+                return asked.files.map(\.name)
+            }
+            return nil
+        }.flatMap { $0 }
+        XCTAssertEqual(loadedInputFileNames, ["younger.txt"])
+
+        guard case .answered(let answeredA2)? = talk.lines.last?.content else {
+            XCTFail("Expected answered line A2")
+            return
+        }
+        let planA2 = AnswerCitationPlan(answered: answeredA2)
+        XCTAssertEqual(planA2.displayedSources.map(\.source.cite.name), ["prior.md"])
+        let chipAXLabel = CitationSupport.badgeAccessibilityLabel(for: planA2.displayedSources[0], language: .zhHans)
+        XCTAssertTrue(chipAXLabel.contains("prior.md"), "Chip accessibility label must name 'prior.md': \(chipAXLabel)")
+        XCTAssertFalse(chipAXLabel.contains("younger.txt"), "Chip accessibility label must not alias to 'younger.txt': \(chipAXLabel)")
+
+        let openRecords = CapturedCitationOpens()
+        let rootView = ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
+            .environment(\.shionOpenCitationFileAction, { attached, url in
+                openRecords.items.append((attached: attached, url: url))
+            })
+            .environment(\.shionPasteboardName, boardName)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let (window, host) = try await makeMountedWindow(
+            rootView: rootView,
+            size: NSSize(width: 1080, height: 760),
+            scheme: .light
+        )
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+
+        try await waitUntil(description: "S-OLDER mounts source chip shion.talk.source.A2.1 and copy button shion.talk.copy.A2") {
+            let ax = self.collectAccessibilitySummary(rootWindow: window)
+            return ax.screenFrame(for: "shion.talk.source.A2.1") != nil
+                && ax.screenFrame(for: "shion.talk.copy.A2") != nil
+        }
+
+        // 1. Verify bottom chip geometry & mounted accessibility label
+        let axMounted = collectAccessibilitySummary(rootWindow: window)
+        let chipFrame = try XCTUnwrap(axMounted.windowFrame(for: "shion.talk.source.A2.1", in: window))
+        XCTAssertGreaterThan(chipFrame.width, 32)
+        XCTAssertGreaterThan(chipFrame.height, 16)
+        if let mountedLabel = axMounted.label(for: "shion.talk.source.A2.1"), !mountedLabel.isEmpty {
+            XCTAssertTrue(mountedLabel.contains("prior.md"), "Mounted source chip AX label must contain 'prior.md': \(mountedLabel)")
+            XCTAssertFalse(mountedLabel.contains("younger.txt"), "Mounted source chip AX label must not contain 'younger.txt': \(mountedLabel)")
+        }
+
+        // 2. Click bottom source chip -> click Open Original -> verify opened Attached & materialized URL keep `prior.md`
+        let clickedChip = try await clickRealControl(identifiedBy: "shion.talk.source.A2.1", in: window)
+        XCTAssertTrue(clickedChip, "Expected to click 'shion.talk.source.A2.1'")
+        try await waitUntil(description: "Popover shion.talk.sourceDetail.A2.1 opens") {
+            self.collectAccessibilitySummary(rootWindow: window).screenFrame(for: "shion.talk.sourceOpen.A2.1") != nil
+        }
+
+        let clickedOpen = try await clickRealControl(identifiedBy: "shion.talk.sourceOpen.A2.1", in: window)
+        XCTAssertTrue(clickedOpen, "Expected to click 'shion.talk.sourceOpen.A2.1'")
+        try await waitUntil(description: "shionOpenCitationFileAction receives opened file for prior.md") {
+            openRecords.items.count == 1
+        }
+
+        let opened = try XCTUnwrap(openRecords.items.first)
+        XCTAssertEqual(opened.attached.hash, Self.fixture09FileHash)
+        XCTAssertEqual(opened.attached.name, "prior.md")
+        XCTAssertEqual(opened.attached.mediaType, "text/markdown")
+        XCTAssertEqual(opened.url.lastPathComponent, "prior.md")
+        XCTAssertEqual(opened.url.pathExtension, "md")
+        XCTAssertNotEqual(opened.url.lastPathComponent, "younger.txt")
+        XCTAssertEqual(try String(contentsOf: opened.url, encoding: .utf8), Self.fixture09FileText)
+
+        try await dismissOpenPopoversIfNeeded(in: window)
+
+        // 3. Click Copy Full Answer -> verify both .string and .html carry `prior.md` and never `younger.txt`
+        let clickedCopy = try await clickRealControl(identifiedBy: "shion.talk.copy.A2", in: window)
+        XCTAssertTrue(clickedCopy, "Expected to click 'shion.talk.copy.A2'")
+        try await waitUntil(description: "Isolated pasteboard receives copied A2 answer") {
+            board.string(forType: .string) != nil
+        }
+
+        let copiedPlain = try XCTUnwrap(board.string(forType: .string))
+        let rawHTML = board.string(forType: .html)
+            ?? board.data(forType: .html).flatMap { String(data: $0, encoding: .utf8) }
+        let copiedHTML = try XCTUnwrap(rawHTML)
+
+        for payload in [copiedPlain, copiedHTML] {
+            XCTAssertTrue(payload.contains("[1]"), "Expected [1] in copied payload: \(payload)")
+            XCTAssertTrue(payload.contains("prior.md"), "Expected cited filename 'prior.md' in copied payload: \(payload)")
+            XCTAssertTrue(payload.contains("计划招募 ４８ 人。"), "Expected quote in copied payload: \(payload)")
+            XCTAssertFalse(payload.contains("younger.txt"), "Must not alias cited name to 'younger.txt' in copied payload: \(payload)")
+            XCTAssertFalse(payload.contains("[^p1]"), "Raw mark [^p1] must not leak into copied payload: \(payload)")
+        }
     }
 }
 #endif

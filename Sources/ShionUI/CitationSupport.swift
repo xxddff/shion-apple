@@ -41,25 +41,6 @@ public struct AnswerCitationPlan: Equatable, Sendable {
     public let displayedSources: [IndexedCitationSource]
 
     public init(blocks: [Block], phase: Phase, forceFinished: Bool = false) {
-        self.init(blocks: blocks, phase: phase, forceFinished: forceFinished, carrier: nil)
-    }
-
-    internal init(answered: Answered, forceFinished: Bool = false) {
-        TemplateAnsweredBox.shared.seed(answered)
-        self.init(
-            blocks: answered.blocks,
-            phase: answered.phase,
-            forceFinished: forceFinished,
-            carrier: answered
-        )
-    }
-
-    private init(
-        blocks: [Block],
-        phase: Phase,
-        forceFinished: Bool,
-        carrier: Answered?
-    ) {
         guard !blocks.allSatisfy({ $0.cites.isEmpty }) else {
             self.displayedSources = []
             return
@@ -67,14 +48,14 @@ public struct AnswerCitationPlan: Equatable, Sendable {
 
         var shownMarksForCitedBlocks: [[String]] = []
         shownMarksForCitedBlocks.reserveCapacity(blocks.count)
-        var shownCites: [Cite] = []
+        var allShownMarks: Set<String> = []
 
         for (index, block) in blocks.enumerated() where !block.cites.isEmpty {
             let marks: [String]
+            let declaredMarks = Set(block.cites.map(\.mark))
             if case .text(let text) = block.kind, !text.isEmpty {
                 let finished = forceFinished
                     || !ConversationLineRow.isGrowingTextBlock(at: index, in: blocks, phase: phase)
-                let declaredMarks = Set(block.cites.map(\.mark))
                 let tree = Prose.parse(text, finished: finished, cites: declaredMarks)
                 marks = Prose.marks(tree)
             } else {
@@ -82,35 +63,25 @@ public struct AnswerCitationPlan: Equatable, Sendable {
             }
 
             shownMarksForCitedBlocks.append(marks)
-            if !marks.isEmpty {
-                let markSet = Set(marks)
-                for cite in block.cites where markSet.contains(cite.mark) {
-                    shownCites.append(cite)
-                }
+            for mark in marks where declaredMarks.contains(mark) {
+                allShownMarks.insert(mark)
             }
         }
 
-        guard !shownCites.isEmpty,
-              var template = carrier ?? TemplateAnsweredBox.shared.templateAnswered()
-        else {
+        guard !allShownMarks.isEmpty else {
             self.displayedSources = []
             return
         }
 
-        template.blocks = blocks
-        template.phase = phase
-
         var citedBlockCursor = 0
-        let ordered = template.sources { _ in
+        let ordered = blocks.sources { _ in
             defer { citedBlockCursor += 1 }
             guard citedBlockCursor < shownMarksForCitedBlocks.count else { return [] }
             return shownMarksForCitedBlocks[citedBlockCursor]
         }
 
         let visible = ordered.filter { source in
-            shownCites.contains { shownCite in
-                Self.isSameCitationPlace(shownCite, source.cite)
-            }
+            source.marks.contains(where: allShownMarks.contains)
         }
 
         self.displayedSources = visible.enumerated().map { offset, source in
@@ -118,15 +89,24 @@ public struct AnswerCitationPlan: Equatable, Sendable {
         }
     }
 
+    internal init(answered: Answered, forceFinished: Bool = false) {
+        self.init(
+            blocks: answered.blocks,
+            phase: answered.phase,
+            forceFinished: forceFinished
+        )
+    }
+
     public func badges(for block: Block) -> [String: IndexedCitationSource] {
         guard !displayedSources.isEmpty, !block.cites.isEmpty else {
             return [:]
         }
+        let validMarks = Set(block.cites.map(\.mark))
         var mapped: [String: IndexedCitationSource] = [:]
-        mapped.reserveCapacity(block.cites.count)
-        for cite in block.cites where mapped[cite.mark] == nil {
-            if let hit = displayedSources.first(where: { Self.isSameCitationPlace($0.source.cite, cite) }) {
-                mapped[cite.mark] = hit
+        mapped.reserveCapacity(validMarks.count)
+        for item in displayedSources {
+            for mark in item.source.marks where validMarks.contains(mark) && mapped[mark] == nil {
+                mapped[mark] = item
             }
         }
         return mapped
@@ -134,72 +114,6 @@ public struct AnswerCitationPlan: Equatable, Sendable {
 
     public func labels(for block: Block) -> [String: String] {
         badges(for: block).mapValues(\.badgeText)
-    }
-
-    internal static func isSameCitationPlace(_ lhs: Cite, _ rhs: Cite) -> Bool {
-        var adjusted = rhs
-        adjusted.mark = lhs.mark
-        return lhs == adjusted
-    }
-}
-
-/// Thread-safe holder caching an empty `Answered` value constructed via `Shion.replay` so `AnswerCitationPlan`
-/// delegates reading-order deduplication directly to `Answered.sources(shown:)` without `@MainActor` lock-in.
-private final class TemplateAnsweredBox: @unchecked Sendable {
-    static let shared = TemplateAnsweredBox()
-
-    private let lock = NSLock()
-    private var cached: Answered?
-
-    func seed(_ answered: Answered) {
-        lock.withLock {
-            guard cached == nil else { return }
-            var empty = answered
-            empty.blocks = []
-            empty.problem = nil
-            cached = empty
-        }
-    }
-
-    func templateAnswered() -> Answered? {
-        if let existing = lock.withLock({ cached }) {
-            return existing
-        }
-        let created: Answered?
-        if Thread.isMainThread {
-            created = MainActor.assumeIsolated {
-                Self.makeViaReplay()
-            }
-        } else {
-            created = DispatchQueue.main.sync {
-                MainActor.assumeIsolated {
-                    Self.makeViaReplay()
-                }
-            }
-        }
-        if let created {
-            lock.withLock {
-                if cached == nil {
-                    cached = created
-                }
-            }
-        }
-        return lock.withLock { cached }
-    }
-
-    @MainActor
-    private static func makeViaReplay() -> Answered? {
-        let jsonl = """
-        {"step":"send","frame":{"type":"subscribe","sub":"s","scope":"session","sessionId":"t"}}
-        {"step":"receive","frame":{"type":"snapshot","sub":"s","n":0,"value":{"type":"session","summary":{"type":"summary","sessionId":"t","activeBranchId":"b","origin":"user","modelId":"m","state":"idle","unread":false,"needsAction":false,"updatedAt":"2026-01-01T00:00:00Z"},"hasOlder":false,"lines":[{"type":"answer","answerId":"a","runId":"r","inputIds":[],"modelId":"m","phase":"done","at":"2026-01-01T00:00:00Z","blocks":[]}]}}}
-        """
-        guard let shion = try? Shion.replay(jsonl) else { return nil }
-        defer { shion.stop() }
-        guard let line = shion.shown(in: .main)?.lines.first,
-              case .answered(let answered) = line.content else {
-            return nil
-        }
-        return answered
     }
 }
 
@@ -298,28 +212,6 @@ public enum CitationSupport: Sendable {
         return "<hr><p><strong>\(escapeHTML(heading))</strong></p><ul>\(itemsHTML)</ul>"
     }
 
-    @MainActor
-    internal static func resolveAttachedFile(for cite: Cite, in talk: Talk) -> Attached? {
-        guard !cite.fileId.isEmpty else { return nil }
-        var hashFallback: Attached?
-        for line in talk.lines {
-            if case .asked(let asked) = line.content {
-                for file in asked.files {
-                    if file.hash == cite.fileId && file.name == cite.name {
-                        return file
-                    }
-                    if hashFallback == nil && file.hash == cite.fileId {
-                        hashFallback = file
-                    }
-                }
-            }
-        }
-        if let hashFallback {
-            return hashFallback
-        }
-        return decodeSyntheticAttached(hash: cite.fileId, name: cite.name)
-    }
-
     internal static func badgeAccessibilityLabel(
         for item: IndexedCitationSource,
         language: ShionLanguage
@@ -361,26 +253,6 @@ public enum CitationSupport: Sendable {
     }
 
     // MARK: - Private Formatting Helpers
-
-    private struct SyntheticAttachedPayload: Encodable {
-        let hash: String
-        let name: String
-        let mediaType: String
-        let size: Int
-        let unread: Bool
-    }
-
-    private static func decodeSyntheticAttached(hash: String, name: String) -> Attached? {
-        let payload = SyntheticAttachedPayload(
-            hash: hash,
-            name: name,
-            mediaType: "application/octet-stream",
-            size: 0,
-            unread: false
-        )
-        guard let data = try? JSONEncoder().encode(payload) else { return nil }
-        return try? JSONDecoder().decode(Attached.self, from: data)
-    }
 
     private static func footnoteMetadata(for cite: Cite, language: ShionLanguage) -> String {
         let namePart: String? = cite.name.isEmpty ? nil : cite.name
@@ -892,11 +764,7 @@ public struct CitationDetailPopoverView: View {
 
     private func triggerOpenOriginal() {
         guard !cite.fileId.isEmpty, !isOpening else { return }
-        guard let attached = CitationSupport.resolveAttachedFile(for: cite, in: talk) else {
-            openErrorMessage = Problem(.fileUnreadable, ["name": cite.name])
-                .localizedDescription(in: language, models: shion.models)
-            return
-        }
+        let attached = Attached(cite)
 
         isOpening = true
         openErrorMessage = nil

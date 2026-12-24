@@ -36,6 +36,12 @@ import Testing
         #expect(sources.map(\.marks) == [["a", "c"], ["b"], ["d"], ["e"]])
     }
 
+    /// 拿一条出处就能去取原件，不用先找到带着它的那句提问。
+    @Test func openingTheOriginal() {
+        let file = Attached(cite("a", "一", name: "讲义 第3回.pdf"))
+        #expect(file.hash == "f" && file.name == "讲义 第3回.pdf" && !file.unread)
+    }
+
     /// 只写在代码里的不占前面的号，不然正文第一个小标不是 1。
     @Test func onesInCodeComeLast() {
         let sources = sources(
