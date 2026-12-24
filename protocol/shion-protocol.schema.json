@@ -6,6 +6,7 @@
   "anyOf": [
     { "$ref": "#/$defs/PairRequest" },
     { "$ref": "#/$defs/PairResponse" },
+    { "$ref": "#/$defs/UploadState" },
     { "$ref": "#/$defs/Ask" },
     { "$ref": "#/$defs/Accepted" },
     { "$ref": "#/$defs/Retry" },
@@ -21,6 +22,20 @@
     "Id": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$"
+    },
+    "FileId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of the entire original in lowercase hex."
+    },
+    "UploadState": {
+      "type": "object",
+      "required": ["received", "complete"],
+      "additionalProperties": false,
+      "properties": {
+        "received": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "complete": { "type": "boolean" }
+      }
     },
     "ModelId": {
       "type": "string",

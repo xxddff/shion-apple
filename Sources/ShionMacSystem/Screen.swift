@@ -57,7 +57,7 @@ enum Screen {
             try await withCheckedThrowingContinuation { done = $0; begin() }
         } onCancel: { Task { @MainActor in giveUp() } }
     }
-    /// 不要了：正在拍的也停下，拍出来了也不给。
+    /// 不要了：正在拍的也停下，拍出来了也不给。系统的选取画面程序收不掉，留着等用户按 Esc，这时再选也没人收。
     private func giveUp() { shooting?.cancel(); answer(.success(nil)) }
     private func answer(_ result: Result<Taken?, any Error>) { done?.resume(with: result); done = nil }
 

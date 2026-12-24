@@ -18,6 +18,7 @@ const challenges = {
   basic: 'Basic realm="Shion"', bearer: 'Bearer realm="shion"', other: 'Bearer realm="shion", error="insufficient_scope"', split: 'Bearer realm="shion", Basic realm="x", error="invalid_token"',
   both: `Basic realm="代理", ${unpaired}`,
 };
+const files = new Map();
 const parse = (url) => url.match(/^\/([^/]+)(\/api\/v1\/(.*))$/)?.slice(1) ?? [];
 
 const server = http.createServer(async (request, response) => {
@@ -36,6 +37,20 @@ const server = http.createServer(async (request, response) => {
   if (scene !== 'ok') return reply(+scene, { code: `problem-${scene}`, params: { status: scene } });
 
   if (name === 'pair') return reply(200, { deviceId: JSON.parse(body).deviceName, deviceToken: [JSON.parse(body).code, authorization, proxy].join('|') });
+  // 文件：按编号一段段接，回收到多少；GET 原样还回来
+  const file = name.match(/^files\/([0-9a-f]{64})(\?from=(\d+)&size=(\d+))?$/);
+  if (file) {
+    if (authorization !== `Bearer ${token}`) return reply(401, { code: 'unpaired', params: {} });
+    const had = files.get(file[1]);
+    if (request.method === 'GET' && file[1] === 'b'.repeat(64)) return response.writeHead(200, { 'content-type': 'application/octet-stream' }).end('不是这一份');
+    if (request.method === 'GET') return had ? response.writeHead(200, { 'content-type': 'application/octet-stream' }).end(had) : reply(404, { code: 'file_missing', params: {} });
+    if (request.headers['content-type'] !== 'application/octet-stream') return reply(400, { code: 'invalid_request', params: {} });
+    const now = +file[3] === (had?.length ?? 0) ? Buffer.concat([had ?? Buffer.alloc(0), body]) : had;
+    files.set(file[1], now);
+    if (now.length < +file[4]) return reply(200, { received: now.length, complete: false });
+    if (createHash('sha256').update(now).digest('hex') !== file[1]) { files.delete(file[1]); return reply(422, { code: 'file_mismatch', params: {} }); }
+    return reply(200, { received: now.length, complete: true });
+  }
   const [, session, verb] = name.match(/^sessions\/([^/]*)\/(inputs|stop)$/) ?? [];
   if (request.method !== 'POST' || authorization !== `Bearer ${token}`) return reply(401, { code: 'unpaired', params: {} });
   if (verb === 'inputs') return reply(202, { sessionId: session, branchId: request.headers['content-type'], inputId: body.toString('base64'), runId: proxy, phase: 'queued', deduplicated: false });

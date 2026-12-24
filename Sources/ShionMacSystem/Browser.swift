@@ -28,6 +28,9 @@ enum Browser {
         }.get()
     }
 
+    // PDF、SVG 这些页面里，选区和 body 都可能没有
+    static let selection = "String(getSelection() ?? '').trim()", body = "document.body?.innerText ?? ''"
+
     /// 能问标签页的几样。
     enum Question: Equatable { case address, title, text, run(String) }
 
@@ -35,11 +38,11 @@ enum Browser {
         // 是一样样问的，中间用户可能切了标签：问完再看一眼网址和标题，不是那一页就从头问，不能拿甲的网址配乙的正文
         for _ in 0..<2 {
             let now = try ask(.address)
-            guard let address = URL(string: now), ["http", "https", "file"].contains(address.scheme) else { throw TakeError(.pageMissing, ["app": app]) }
+            guard let address = URL(string: now), ["http", "https", "file"].contains(address.scheme?.lowercased()) else { throw TakeError(.pageMissing, ["app": app]) }
             var page = Taken(content: .address, app: app, title: try ask(.title), address: shareable(address))
             // 用户在浏览器里打开过“允许 Apple 事件中的 JavaScript”才跑得了，默认是关的
-            if let selected = try? ask(.run("String(getSelection()).trim()")), !selected.isEmpty { page.content = .selection(selected) }
-            else if let text = try? ask(dialect == .safari ? .text : .run("document.body.innerText")), !text.isEmpty { page.content = .page(text) }
+            if let selected = try? ask(.run(selection)), !selected.isEmpty { page.content = .selection(selected) }
+            else if let text = try? ask(dialect == .safari ? .text : .run(body)), !text.isEmpty { page.content = .page(text) }
             if try ask(.address) == now, try ask(.title) == page.title { return page }
         }
         throw TakeError(.pageChanged, ["app": app])
@@ -47,7 +50,7 @@ enum Browser {
 
     /// 写进提问的网址：不带用户名和口令。打开的是本机的文件就不写，路径里有用户的名字。
     static func shareable(_ address: URL) -> URL? {
-        guard address.scheme != "file", var parts = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return nil }
+        guard address.scheme?.lowercased() != "file", var parts = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return nil }
         parts.user = nil; parts.password = nil
         return parts.url
     }
@@ -60,7 +63,8 @@ private struct AppleEvents {
 
     /// 第一次会弹窗，一直等到用户答了。
     func permit() throws(TakeError) {
-        let status = AEDeterminePermissionToAutomateTarget(browser.aeDesc, typeWildCard, typeWildCard, true)
+        // aeDesc 指着 target 里面，编译器不知道，得拿住 target 不放
+        let target = browser, status = withExtendedLifetime(target) { AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, true) }
         if status != noErr { throw refused(Int(status)) }
     }
 
