@@ -138,7 +138,11 @@ actor FakeServer: Server {
         if had.count == size { whole.insert(file) }
         return UploadState(received: had.count, complete: had.count == size)
     }
+    var slowFetch = false
+    private(set) var fetching = 0
     func fetch(_ file: String, to place: URL) async throws(ServerError) {
+        fetching += 1; defer { fetching -= 1 }
+        while slowFetch { try? await Task.sleep(for: .milliseconds(1)) }
         guard let data = files[file] else { throw .refused(status: 404, Problem(code: "file_missing", params: [:])) }
         do { try data.write(to: place) } catch { throw .unreachable(Problem(.disk)) }
     }

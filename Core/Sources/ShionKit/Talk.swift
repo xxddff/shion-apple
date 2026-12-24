@@ -47,6 +47,8 @@ import ShionProtocol
     /// 是哪一次配对时的讨论。
     @ObservationIgnored let pairing: Int
     @ObservationIgnored private var sending: Task<Void, Never>?
+    /// 正在传哪句话带的文件。
+    @ObservationIgnored private var carrying: String?
     @ObservationIgnored private var lost = 0
     @ObservationIgnored private var unreadable = 0
     @ObservationIgnored private var seenThrough: Date?
@@ -111,7 +113,7 @@ import ShionProtocol
         attaching += 1
         defer { attaching -= 1; shion?.rest(self) }
         do {
-            let (hash, size) = try await depot.take(put), file = Attached(hash: hash, name: Depot.clean(name), mediaType: mediaType ?? Depot.mediaType(of: name), size: size)
+            let (hash, size) = try await depot.take(put), file = Attached(hash: hash, name: Depot.clean(name), mediaType: mediaType.map(Depot.clean(mediaType:)) ?? Depot.mediaType(of: name), size: size)
             if !draft.files.contains(where: { $0.id == file.id }) { draft.files.append(file) }
             return nil
         } catch { return Problem((error as? CocoaError)?.code == .fileWriteOutOfSpace ? .disk : .fileUnreadable, ["name": name]) }
@@ -136,10 +138,11 @@ import ShionProtocol
         shion.asked(self)
     }
 
-    /// 送到了多少。返回还要不要接着送：点了停、撤下了，就不要了。
+    /// 送到了多少。返回还要不要接着送：点了停，就不是在传它了。
     func progressed(_ file: String, to count: Int, for item: String) -> Bool {
+        guard carrying == item else { return false }
         sent[file] = count
-        return state.outbox.contains { $0.id == item && !$0.stopped }
+        return true
     }
 
     /// 停一行：正在答的、在排队的、还没送到的都行。
@@ -220,7 +223,7 @@ import ShionProtocol
     /// 连上了：等着的话马上接着发。
     func online() { wake(); perform(state.online()) }
     /// 歇着等重发的，现在就发。
-    private func wake() { lost = 0; if lostWaiting { sending?.cancel(); sending = nil; lostWaiting = false }; pump() }
+    private func wake() { lost = 0; if lostWaiting { sending?.cancel(); sending = nil }; lostWaiting = false; pump() }
     func offline() { finishOlder() }
     /// 要的这一截太大，服务端给不了：退回最近一页，也不再往上要。最近一页也太大，就先不订了：一订，整条连接都会断。
     func narrow() {
@@ -255,6 +258,8 @@ import ShionProtocol
             case .save: shion?.saveOutbox(of: self)
             case .hold: break
             case .giveBack(let item):
+                // 正在传它的文件，或者没传成正歇着：马上停下，后面排着的接上
+                if carrying == item.id || lostWaiting { sending?.cancel(); sending = nil; carrying = nil; sent = [:]; wake() }
                 draft.text = [item.text, draft.text].filter { !$0.allSatisfy(\.isWhitespace) }.joined(separator: "\n")
                 draft.files = (item.files ?? []) + draft.files.filter { file in item.files?.contains { $0.id == file.id } != true }
                 // 当时说了不用记忆的，放回来还是不用
@@ -267,14 +272,24 @@ import ShionProtocol
     private func pump() {
         guard sending == nil, let shion, shion.isCurrent(self), shion.connected, state.next != nil else { return }
         sending = Task {
+            // 轮到了才定是哪一句：刚才那句可能已经撤下了
             guard !Task.isCancelled else { return }
-            // 真要发了才定是哪一句：刚才那句可能已经撤下了
-            guard let item = state.sendNext() else { sending = nil; return }
-            perform([.save])
-            let reply = await shion.deliver(item, from: self)
-            sent = [:]
+            guard let first = state.next else { sending = nil; return }
+            let reply: TalkState.Reply, effects: [TalkState.Effect]
+            // 先传它带的文件。这时还没问出去，点停就当场还给输入框
+            if first.state == .waiting, first.files != nil { carrying = first.id }
+            let trouble = carrying == nil ? nil : await shion.carry(first, from: self)
             guard !Task.isCancelled, shion.isCurrent(self) else { return }
-            let effects = state.replied(item.id, reply)
+            carrying = nil
+            if let trouble { reply = trouble; effects = state.notCarried(first.id, trouble) }
+            else {
+                guard let item = state.sendNext() else { sending = nil; return }
+                perform([.save])
+                reply = await shion.deliver(item, from: self)
+                guard !Task.isCancelled, shion.isCurrent(self) else { return }
+                effects = state.replied(item.id, reply)
+            }
+            sent = [:]
             if reply == .lost || effects.contains(.hold) {
                 lost += 1
                 // 先记下来，歇一会儿再发；连上了、她答完了会提前叫醒

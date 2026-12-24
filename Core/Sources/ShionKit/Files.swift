@@ -73,7 +73,9 @@ enum Digest {
 struct Depot: Sendable {
     let folder: URL?
 
-    func place(of id: String) -> URL? { folder?.appending(path: id) }
+    /// 编号是服务端给的，先看是不是 64 位十六进制，不然能拼出别处的路径来。
+    func place(of id: String) -> URL? { Self.isHash(id) ? folder?.appending(path: id) : nil }
+    private static func isHash(_ id: String) -> Bool { id.utf8.count == 64 && id.utf8.allSatisfy { 0x30...0x39 ~= $0 || 0x61...0x66 ~= $0 } }
     func has(_ id: String) -> Bool { place(of: id).map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
 
     /// 先放一份自己的，再算编号：原件边传边改、传完之前删了，都不碍事。同一块盘上拷的是克隆，不多占地方。
@@ -88,29 +90,40 @@ struct Depot: Sendable {
         touch(id)
         return (id, size ?? 0)
     }
+    /// 选的是个链接，就拷它指着的那份。文件夹不收。
     static func copy(_ file: URL, to place: URL) throws {
-        var isFolder: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isFolder), !isFolder.boolValue else { throw CocoaError(.fileReadUnknown) }
+        let file = file.resolvingSymlinksInPath()
+        guard try FileManager.default.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType == .typeRegular else { throw CocoaError(.fileReadUnknown) }
         try FileManager.default.copyItem(at: file, to: place)
     }
 
-    /// 带着原来名字的一份。放在临时的地方，系统会收拾。
+    /// 带着原来名字的一份。放在临时的地方，系统会收拾；几个用户同用一台机器，各放各的。
     @concurrent func named(_ file: Attached) async throws -> URL {
         guard let place = place(of: file.hash) else { throw CocoaError(.fileNoSuchFile) }
         touch(file.hash)
-        let folder = FileManager.default.temporaryDirectory.appending(path: "shion-files/" + file.hash), copy = folder.appending(path: Self.clean(file.name))
-        if FileManager.default.fileExists(atPath: copy.path) { return copy }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try FileManager.default.copyItem(at: place, to: copy)
+        let copy = FileManager.default.temporaryDirectory.appending(path: "shion-files-\(getuid())/\(file.hash)/\(Self.clean(file.name))")
+        if !FileManager.default.fileExists(atPath: copy.path) { try Self.put(at: copy) { try FileManager.default.copyItem(at: place, to: $0) } }
         return copy
+    }
+
+    /// 先放到旁边再换名：别人看不到放了一半的；放不成，原来那份还在；那里是个文件夹，也不会动它。
+    static func put(at place: URL, _ make: (URL) throws -> Void) throws {
+        let folder = place.deletingLastPathComponent(), beside = folder.appending(path: "new-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: beside) }
+        try make(beside)
+        guard rename(beside.path, place.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
     }
 
     /// 没人要用的，从最久没碰的删起，一共留 cap 个字节。
     func tidy(keeping used: Set<String>, cap: Int) {
         guard let folder, let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
-        let spare = names.filter { !used.contains($0) }.compactMap { name -> (URL, Date, Int)? in
-            let file = folder.appending(path: name), facts = try? FileManager.default.attributesOfItem(atPath: file.path)
-            return facts.map { (file, $0[.modificationDate] as? Date ?? .distantPast, $0[.size] as? Int ?? 0) }
+        var spare: [(URL, Date, Int)] = []
+        for name in names where !used.contains(name) {
+            let file = folder.appending(path: name), facts = try? FileManager.default.attributesOfItem(atPath: file.path), touched = facts?[.modificationDate] as? Date ?? .distantPast
+            if Self.isHash(name) { spare.append((file, touched, facts?[.size] as? Int ?? 0)) }
+            // 名字不是编号的，是正在放进来的；放了一天还在，就是上次没放完的
+            else if touched.timeIntervalSinceNow < -86_400 { try? FileManager.default.removeItem(at: file) }
         }
         var left = spare.reduce(0) { $0 + $1.2 }
         for (file, _, size) in spare.sorted(by: { $0.1 < $1.1 }) where left > cap { try? FileManager.default.removeItem(at: file); left -= size }
@@ -119,9 +132,19 @@ struct Depot: Sendable {
     private func touch(_ id: String) { if let place = place(of: id) { try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: place.path) } }
 
     /// 协议不收斜杠、反斜杠和控制字符，Mac 上的文件名却可以有。日文名字在有的磁盘上是拆开存的，合起来才搜得到。
+    /// 网页的标题能有几百个字，磁盘上的名字最多 255 个字节，后缀留着。
     static func clean(_ name: String) -> String {
         let name = String(name.map { "/\\".contains($0) || $0.unicodeScalars.contains { $0.value < 32 || $0.value == 127 } ? "_" : $0 }).precomposedStringWithCanonicalMapping
-        return name.allSatisfy(\.isWhitespace) || [".", ".."].contains(name) ? "file" : name
+        guard !name.allSatisfy(\.isWhitespace), ![".", ".."].contains(name) else { return "file" }
+        let dot = name.lastIndex(of: ".").flatMap { name[$0...].utf8.count <= 16 ? $0 : nil } ?? name.endIndex
+        var stem = name[..<dot]
+        while stem.utf8.count + name[dot...].utf8.count > 255 { stem.removeLast() }
+        return String(stem + name[dot...])
+    }
+    /// 协议只收不带参数的写法，别的都当不知道是什么。
+    static func clean(mediaType: String) -> String {
+        let type = String(mediaType.prefix { $0 != ";" }).trimmingCharacters(in: .whitespaces)
+        return type.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/) == nil ? "application/octet-stream" : type
     }
     static func mediaType(of name: String) -> String {
         #if canImport(CryptoKit)

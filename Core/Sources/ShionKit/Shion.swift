@@ -105,6 +105,7 @@ public struct Tools: Sendable {
         let access = Access(address: address, token: reply.deviceToken, headers: headers)
         do { try keys.save(access) } catch { trouble = Problem(.keychain) }
         stop()
+        tidyFiles(cap: 0)
         begin(access)
     }
 
@@ -240,7 +241,10 @@ public struct Tools: Sendable {
         guard let place = depot.place(of: file.hash) else { throw .refused(status: 0, Problem(.fileUnreadable, ["name": file.name])) }
         if !depot.has(file.hash) {
             guard let server else { throw .unreachable(Problem(.notPaired)) }
+            let now = pairing
             try await server.fetch(file.hash, to: place)
+            // 取的时候换了服务端、解除了配对：留着看的都清过了，这份也不留
+            guard now == pairing else { try? FileManager.default.removeItem(at: place); throw .cancelled }
         }
         do { return try await depot.named(file) } catch { throw .unreachable(Problem(.disk)) }
     }
@@ -428,7 +432,8 @@ public struct Tools: Sendable {
     /// 这段讨论是不是现在这次配对的。换过服务端、重新配过，手里还拿着的旧讨论就不是了。
     func isCurrent(_ talk: Talk) -> Bool { talk.pairing == pairing }
 
-    func deliver(_ item: Outgoing, from talk: Talk) async -> TalkState.Reply {
+    /// 把一句话带的文件传完。都到了就是空的。
+    func carry(_ item: Outgoing, from talk: Talk) async -> TalkState.Reply? {
         guard let server, isCurrent(talk) else { return .lost }
         do {
             for file in item.files ?? [] {
@@ -436,12 +441,22 @@ public struct Tools: Sendable {
                 try await Carrier(server: server, tools: tools).carry(place, as: file.hash, name: file.name) { [weak talk] count in await talk?.progressed(file.hash, to: count, for: item.id) ?? false }
                 guard talk.progressed(file.hash, to: file.size, for: item.id) else { return .lost }
             }
+            return nil
+        }
+        catch .refused(_, let problem) { return .refused(problem) }
+        catch .unpaired(let problem) { lostPairing(problem, of: talk); return .lost }
+        catch { return .lost }
+    }
+
+    func deliver(_ item: Outgoing, from talk: Talk) async -> TalkState.Reply {
+        guard let server, isCurrent(talk) else { return .lost }
+        do {
             let accepted = if item.again == nil { try await server.ask(item.body, session: talk.id) } else { try await server.retry(item.body, session: talk.id) }
             let overdue: Set = [item.id]
             Task { [weak talk, tools] in await tools.sleep(.seconds(3)); talk?.checkOverdue(overdue) }
             return .accepted(run: accepted.runId)
         }
-        catch .refused(_, let problem) { return problem.code == "file_missing" ? .lost : .refused(problem) }      // 刚传完又没了：过会儿再传
+        catch .refused(_, let problem) { return .refused(problem) }
         catch .unpaired(let problem) { lostPairing(problem, of: talk); return .lost }
         catch { return .lost }
     }

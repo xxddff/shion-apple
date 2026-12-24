@@ -41,6 +41,50 @@ extension ShionTests {
         #expect(try String(contentsOf: await shion.file(file), encoding: .utf8) == "第一页", "手上没有，就从服务端取")
     }
 
+    /// 编号是服务端给的，拼不出别处的路径；手上没有的去取，核过内容才放。
+    @Test(arguments: ["../../../../etc/hosts", "", "..", String(repeating: "A", count: 64), String(repeating: "a", count: 63) + "/"])
+    func idsThatAreNotHashes(_ id: String) async {
+        let shion = await online(), file = Attached(hash: id, name: "hosts", mediaType: "text/plain", size: 1)
+        #expect(shion.local(file) == nil && shion.depot.place(of: id) == nil)
+        await #expect(throws: ServerError.refused(status: 0, Problem(.fileUnreadable, ["name": "hosts"]))) { try await shion.file(file) }
+    }
+
+    /// 选的是个链接，带的是它指着的那份内容，不是链接本身。
+    @Test func attachingALink() async throws {
+        let shion = await online(), talk = shion.newTalk(in: .main), original = try note("真的内容"), link = folder.appending(path: "链接.txt"), pipe = folder.appending(path: "管子")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "原件/" + original.lastPathComponent)
+        #expect(await talk.attach(link) == nil)
+        try Data("改过了".utf8).write(to: original)
+        #expect(talk.draft.files.map(\.name) == ["链接.txt"] && talk.draft.files.map(\.size) == [12])
+        #expect(shion.local(talk.draft.files[0]).flatMap { try? String(contentsOf: $0, encoding: .utf8) } == "真的内容")
+        mkfifo(pipe.path, 0o600)
+        #expect(await talk.attach(pipe)?.code == "file_unreadable", "读不完的东西不收，也不会卡住")
+    }
+
+    /// 两处同时拿去看，谁也看不到放了一半的。
+    @Test func openedByTwoAtOnce() async throws {
+        let depot = Shelf(folder: folder).depot, data = Data((0..<4_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31) }), id = try await depot.take { try data.write(to: $0) }.id
+        let all = (0..<8).map { _ in Task.detached { try Data(contentsOf: await depot.named(Attached(hash: id, name: "\(id.prefix(6)).bin", mediaType: "x/y", size: data.count))) == data } }
+        var whole = true
+        for one in all { whole = try await one.value && whole }
+        #expect(whole)
+    }
+
+    /// 取到一半解除了配对：取回来的不留。
+    @Test func unpairedWhileFetching() async throws {
+        let shion = await online(), talk = shion.newTalk(in: .main)
+        shion.show(talk, in: .main); talk.draft.model = "m1"; await talk.attach(try note("第一页")); talk.send()
+        await until("收下了") { texts(talk) == ["问  done"] }
+        let file = files(talk)[0][0]
+        try FileManager.default.removeItem(at: shion.local(file)!)
+        await server.set { $0.slowFetch = true }
+        let getting = Task { try await shion.file(file) }
+        await until("在取") { await server.fetching == 1 }
+        shion.unpair(); await server.set { $0.slowFetch = false }
+        await #expect(throws: ServerError.cancelled) { try await getting.value }
+        #expect(kept.isEmpty)
+    }
+
     @Test func unreadableFilesSayWhy() async throws {
         let shion = await online(), talk = shion.newTalk(in: .main)
         #expect(await talk.attach(folder.appending(path: "没有.pdf")) == Problem(.fileUnreadable, ["name": "没有.pdf"]))
@@ -75,13 +119,46 @@ extension ShionTests {
         talk.send()
         await until("传了一部分") { talk.sent.values.first == 1 << 20 }
         #expect(texts(talk) == ["问 整理一下这段 sending"])
+        // 还没问出去，不用等服务端点头，当场就还
         talk.stop(talk.lines[0].id)
-        await until("还回来了") { talk.lines.isEmpty && talk.draft.text == "整理一下这段" && talk.draft.files.map(\.name) == ["录音.m4a"] }
+        #expect(talk.lines.isEmpty && talk.draft.text == "整理一下这段" && talk.draft.files.map(\.name) == ["录音.m4a"] && talk.sent.isEmpty && talk.state.stops.isEmpty)
         await server.set { $0.stall = .max }
         #expect(await server.bodies.isEmpty)
         talk.draft.text += "，要点就行"; talk.send()
         await until("发出去了") { texts(talk) == ["问 整理一下这段，要点就行 done", "答 收到 done"] }
         #expect(await server.files.values.first?.count == 5_000_000)
+    }
+
+    /// 传着传着断网了，点停也当场还；后面排着的那句，网好了自己发。
+    @Test func stoppedWhileOffline() async throws {
+        await server.seed("s", turns: 1)
+        let shion = await online(), talk = shion.talk("s"), big = folder.appending(path: "录音.m4a")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true); try Data(repeating: 7, count: 5_000_000).write(to: big)
+        shion.show(talk, in: .main); await until("旧的到了") { talk.lines.count == 2 }
+        await talk.attach(big); await server.set { $0.stall = 1_000_000 }
+        talk.send(); talk.draft.text = "排在后面的"; talk.send()
+        await until("传了一部分") { talk.sent.values.first == 1 << 20 }
+        await server.set { $0.up = false; $0.stall = .max }; await server.drop()
+        await until("断了") { if case .offline = shion.link { true } else { false } }
+        talk.stop(talk.lines[2].id)
+        #expect(texts(talk).dropFirst(2) == ["问 排在后面的 sending"] && talk.draft.files.map(\.name) == ["录音.m4a"])
+        await server.set { $0.up = true }
+        await until("后面那句发出去了") { texts(talk).last == "答 收到 done" }
+        #expect(await server.bodies.count == 1 && talk.draft.files.count == 1)
+    }
+
+    /// 只有文件的那句停过再答一次，服务端直接说好了、没有回答：别一直等着。
+    @Test func retryingWithoutAnAnswer() {
+        let line = ShionProtocol.Line.input(Input(inputId: "Q", text: "", files: [InputFile(id: "h", name: "甲.txt", mediaType: "text/plain", size: 1, unread: true)], phase: .stopped, at: .wholeMillisecond))
+        let summary = SessionSummary(sessionId: "s", title: nil, activeBranchId: "B", origin: .user, modelId: "m1", state: .idle, unread: false, needsAction: false, updatedAt: .wholeMillisecond)
+        var state = TalkState(session: "s", branch: "B", isNew: false)
+        state.watching(as: "x")
+        _ = state.take(.snapshot(Snapshot(sub: "x", n: 0, value: .session(SessionView(summary: summary, lines: [line], hasOlder: false)))))
+        _ = state.ask(Outgoing(id: "R", text: "", body: Data(), at: .now, after: nil, again: state.again))
+        _ = state.sendNext(); _ = state.replied("R", .accepted(run: "r9"))
+        #expect(state.outbox.count == 1)
+        _ = state.take(.put(Put(sub: "x", n: 1, item: .input(Input(inputId: "Q", text: "", files: nil, phase: .done, at: .wholeMillisecond)))))
+        #expect(state.outbox.isEmpty)
     }
 
     /// 带两份时看得出哪份传完了、哪份还没轮到。
@@ -154,6 +231,19 @@ extension ShionTests {
         #expect(kept == [left, waiting].sorted())
     }
 
+    /// 不解除、直接配到另一台，前一台留着看的也清掉，写了一半的不动。
+    @Test func switchingServersClearsCopies() async throws {
+        let first = "https://a.example", other = "https://b.example", shion = make([first: server, other: FakeServer()], keys: MemoryKeys(nil))
+        await pair(shion, first)
+        let talk = shion.newTalk(in: .main)
+        shion.show(talk, in: .main); talk.draft.model = "m1"; await talk.attach(try note("发过的", "甲.txt")); talk.send()
+        await until("收下了") { texts(talk) == ["问  done"] }
+        await talk.attach(try note("写了一半的", "乙.txt"))
+        let left = talk.draft.files[0].hash
+        await pair(shion, other)
+        #expect(kept == [left])
+    }
+
     /// 留着看的超过了就从最久没碰的删起；草稿里用着的不算，也不删。
     @Test func oldCopiesMakeRoom() async throws {
         let depot = Shelf(folder: folder).depot
@@ -162,14 +252,25 @@ extension ShionTests {
         // 原件是老文件，拷进来那一刻起算新的
         let old = try note("老文件"); try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: old.path)
         ids.append(try await depot.take { try Depot.copy(old, to: $0) }.id)
+        // 正在放进来的不碰；放了几天还在的，是上次没放完的
+        let coming = folder.appending(path: "files/new-1"), left = folder.appending(path: "files/new-2")
+        for file in [coming, left] { try Data([1]).write(to: file) }
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -200_000)], ofItemAtPath: left.path)
         depot.tidy(keeping: [ids[0]], cap: 250)
-        #expect(kept == [ids[0], ids[3], ids[4], ids[5]].sorted())
+        #expect(kept == [ids[0], ids[3], ids[4], ids[5], "new-1"].sorted())
         #expect(try await depot.named(Attached(hash: ids[5], name: "../上/下.txt", mediaType: "text/plain", size: 9)).lastPathComponent == ".._上_下.txt")
     }
 
     /// 协议不收的字符，带上的时候就换掉，不然整句都发不出去。
     @Test(arguments: [("a\\b\n.txt", "a_b_.txt"), ("カ\u{3099}イト\u{3099}.pdf", "ガイド.pdf"), ("..", "file"), ("  ", "file"), ("第3回 📝.md", "第3回 📝.md")])
     func namesTheServerAccepts(_ name: String, _ clean: String) { #expect(Array(Depot.clean(name).unicodeScalars) == Array(clean.unicodeScalars)) }
+
+    @Test func longTitlesAndOddTypes() {
+        let name = Depot.clean(String(repeating: "很长的标题", count: 60) + ".txt")
+        #expect(name.utf8.count <= 255 && name.utf8.count > 250 && name.hasSuffix(".txt") && name.hasPrefix("很长的标题"))
+        #expect(Depot.clean(String(repeating: "a", count: 300)).utf8.count == 255)
+        #expect(Depot.clean(mediaType: "text/plain; charset=utf-8") == "text/plain" && Depot.clean(mediaType: "") == "application/octet-stream" && Depot.clean(mediaType: "图片") == "application/octet-stream")
+    }
 
     /// 旧版本留下的草稿没有 files 这一项，照样读得出来。
     @Test func olderDrafts() throws {
