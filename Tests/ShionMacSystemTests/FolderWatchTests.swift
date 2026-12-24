@@ -76,6 +76,8 @@ import Testing
         watch = Watch(saved)
         #expect(await watch.next(1) == ["改 一.txt"])
         #expect(watch.folder.url?.lastPathComponent == "论文 2026")
+        // 原来的名字又有了一个新文件夹，那是别的
+        try write("别的", to: "别的.txt")
 
         // 开着的时候整个搬走，接着看新地方
         try files.createDirectory(at: moved.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -85,23 +87,57 @@ import Testing
         #expect(await watch.next(1) == ["新 三.txt"])
     }
 
-    @Test func aFolderOutOfReachIsNotEmpty() async throws {
-        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path + "/锁着"); try? files.removeItem(at: base) }
-        try write("一", to: "锁着/一.txt"); try write("二", to: "二.txt")
-        try files.createDirectory(at: root.appending(path: "笔记.rtfd"), withIntermediateDirectories: true); try write("三", to: "笔记.rtfd/TXT.rtf")
+    @Test func whatCannotBeOpenedIsNotGone() async throws {
+        let locked = root.path + "/锁着"
+        func mode(_ mode: Int, _ path: String) throws { try files.setAttributes([.posixPermissions: mode], ofItemAtPath: path) }
+        defer { try? mode(0o700, root.path); try? mode(0o700, locked); try? files.removeItem(at: base) }
+        try write("一", to: "锁着/一.txt"); try write("二", to: "二.txt"); try write("三", to: "笔记.rtfd/TXT.rtf")
         var watch = Watch(try WatchedFolder(root))
         #expect(await watch.next(2) == ["新 二.txt", "新 锁着/一.txt"])
         #expect(watch.last?.leftOut.mapValues(\.code) == ["笔记.rtfd": "is_package"])
 
-        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: root.path + "/锁着")
-        try files.removeItem(at: root.appending(path: "二.txt"))
+        try mode(0, locked); try files.removeItem(at: root.appending(path: "二.txt"))
         #expect(await watch.next(1) == ["没 二.txt"])
         #expect(watch.last?.leftOut["锁着"]?.code == "folder_denied" && watch.folder.files.keys.sorted() == ["锁着/一.txt"])
 
-        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path + "/锁着")
-        try files.removeItem(at: root)
-        while watch.last?.problem == nil { _ = await watch.step() }
-        #expect(watch.last?.problem?.code == "folder_missing" && watch.folder.files.keys.sorted() == ["锁着/一.txt"])
+        try write("四", to: "四.txt"); try mode(0, root.path)
+        while watch.last?.problem == nil { #expect(await watch.step() == []) }
+        #expect(watch.last?.problem?.code == "folder_denied")
+        try mode(0o700, root.path); try mode(0o700, locked); try write("五", to: "五.txt")
+        #expect(await watch.next(2) == ["新 五.txt", "新 四.txt"])
+        #expect(watch.last?.problem == nil && watch.folder.files.count == 3)
+    }
+
+    @Test func aFolderInTheTrashIsNotEmpty() async throws {
+        defer { try? files.removeItem(at: base) }
+        try write("一", to: "一.txt")
+        var watch = Watch(try WatchedFolder(root))
+        #expect(await watch.next(1) == ["新 一.txt"])
+        let trash = base.appending(path: ".Trash")
+        try files.createDirectory(at: trash, withIntermediateDirectories: true)
+        try files.moveItem(at: root, to: trash.appending(path: "论文"))
+        while watch.last?.problem == nil { #expect(await watch.step() == []) }
+        #expect(watch.last?.problem?.code == "folder_missing" && watch.folder.files.count == 1)
+        // 放回来就接着看
+        try files.moveItem(at: trash.appending(path: "论文"), to: root)
+        try write("二", to: "二.txt")
+        #expect(await watch.next(1) == ["新 二.txt"])
+        #expect(watch.last?.problem == nil && watch.folder.files.count == 2)
+    }
+
+    /// 访达拷大文件的时候，改动时间一直是老的，也可能中途停一下。
+    @Test func waitsForACopyToFinish() async throws {
+        defer { try? files.removeItem(at: base) }
+        var watch = Watch(try WatchedFolder(root))
+        _ = await watch.step()
+        let file = root.appending(path: "录像.mp4")
+        for i in 1...10 {
+            try Data(repeating: 7, count: i * 1000).write(to: file)
+            try files.setAttributes([.modificationDate: Date.now - 86400], ofItemAtPath: file.path)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        #expect(await watch.next(1) == ["新 录像.mp4"])
+        #expect(watch.folder.files["录像.mp4"]?.size == 10000)
     }
 }
 

@@ -22,12 +22,14 @@ jobs:
           persist-credentials: false
       - name: 单元测试
         run: swift test --filter ShionMacSystemTests 2>&1 | grep -vE '^\[[0-9 ]+/|Test case passing'; exit ${PIPESTATUS[0]}
-      - name: 用正式的代码走一遍
-        if: ${{ !cancelled() }}
-        run: bash try/probe.sh
       - name: 云盘里还没下载的
         if: ${{ !cancelled() }}
+        timeout-minutes: 6
         run: bash try/cloud/cloud.sh
+      - name: 用正式的代码走一遍
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: bash try/probe.sh net disk huge churn office
       - uses: actions/upload-artifact@v6
         if: always()
         with:

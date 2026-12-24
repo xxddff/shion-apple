@@ -1,14 +1,14 @@
-// 假云盘的扩展：东西都写在自己容器里的 server.json，下载一次就在 fetched.log 里记一行。
+// 假云盘的扩展：东西都写在 /private/tmp/cloud/server.json，下载一次就在 fetched.log 里记一行。
 // iCloud 云盘、OneDrive、Dropbox 在 Mac 上走的都是这一套（File Provider）。
 import FileProvider
 import UniformTypeIdentifiers
 
 struct Remote: Codable { var id: String, parent: String?, name: String, text: String?, written: Double, created: Double?, version: Int }
 func note(_ line: String) {
-    let file = URL.homeDirectory.appending(path: "fetched.log"), data = Data("\(Date.now.formatted(.iso8601)) \(line)\n".utf8)
+    let file = URL(filePath: "/private/tmp/cloud/fetched.log"), data = Data("\(Date.now.formatted(.iso8601)) \(line)\n".utf8)
     if let handle = try? FileHandle(forWritingTo: file) { handle.seekToEndOfFile(); handle.write(data); try? handle.close() } else { try? data.write(to: file) }
 }
-func server() -> [Remote] { (try? JSONDecoder().decode([Remote].self, from: Data(contentsOf: URL.homeDirectory.appending(path: "server.json")))) ?? [] }
+func server() -> [Remote] { (try? JSONDecoder().decode([Remote].self, from: Data(contentsOf: URL(filePath: "/private/tmp/cloud/server.json")))) ?? [] }
 func find(_ id: NSFileProviderItemIdentifier) -> Item? {
     if id == .rootContainer { return Item(Remote(id: "root", parent: nil, name: "根", text: nil, written: 0, created: nil, version: 1)) }
     return server().first { $0.id == id.rawValue }.map(Item.init)

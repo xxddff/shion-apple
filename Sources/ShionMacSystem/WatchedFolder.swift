@@ -42,15 +42,14 @@ extension WatchedFolder {
     /// 拿这一轮扫到的和上次的比，再记下新的样子。
     /// - closed: 这一轮打不开的子文件夹，里面的照旧，不算没了。
     /// - read: 给内容的 SHA-256。只有非读不可的才叫它；读不了就给空，下一轮再说。
-    /// - Returns: 变化，和最晚什么时候要再扫一轮。
-    mutating func take(_ seen: [String: Seen], closed: [String] = [], now: Int, quiet: Int, read: (String) -> String?) -> (changes: [FolderChange], again: Int?) {
-        var changes: [FolderChange] = [], waiting: [Seen] = [], again: Int?
+    /// - Returns: 变化；刚动过、还在等停笔的有几份；最晚什么时候要再扫一轮。
+    mutating func take(_ seen: [String: Seen], closed: [String] = [], now: Int, quiet: Int, read: (String) -> String?) -> (changes: [FolderChange], busy: Int, again: Int?) {
+        var changes: [FolderChange] = [], waiting: [Seen] = [], busy = 0, again: Int?
         var lost = files.filter { path, _ in seen[path] == nil && !closed.contains(where: path.hasPrefix) }
 
-        for (path, new) in seen.sorted(by: { $0.key < $1.key }) {
+        for (path, new) in seen.filter({ files[$0.key]?.looksLike($0.value) != true }).sorted(by: { $0.key < $1.key }) {
             let old = files[path]
-            if let old, old.looksLike(new) { continue }
-            guard now - new.touched >= quiet else { waiting.append(new); again = max(again ?? 0, new.touched + quiet); continue }
+            guard now - new.touched >= quiet else { waiting.append(new); busy += 1; again = max(again ?? 0, new.touched + quiet); continue }
 
             let from = old == nil ? lost.values.first { $0.created == new.created && $0.looksLike(new) }
                 // 解压出来的几份，创建时间常是同一个整秒，光凭它认会认错
@@ -72,7 +71,7 @@ extension WatchedFolder {
         }
         missing = Set(lost.keys)
         if !missing.isEmpty { again = max(again ?? 0, now + quiet) }
-        return (changes, again)
+        return (changes, busy, again)
     }
 
     /// 看名字就知道不用收的：占着文件的记号、没下完的、编译出来的。存盘时一闪而过的临时文件不用列，它们等不到停笔。

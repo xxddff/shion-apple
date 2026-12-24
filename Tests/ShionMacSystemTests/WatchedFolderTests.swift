@@ -11,7 +11,7 @@ private struct Desk {
     var folder = WatchedFolder(bookmark: Data())
     var disk: [String: (Seen, text: String)] = [:]
     var closed: [String] = []
-    var reads: [String] = [], again: Int?
+    var reads: [String] = [], again: Int?, busy = 0
 
     /// 原地写，或者先写在旁边、写完马上换上来：created 给新的就是后一种。
     mutating func save(_ path: String, _ text: String, at now: Int, created: Int? = nil) {
@@ -27,11 +27,11 @@ private struct Desk {
 
     mutating func look(at now: Int, unreadable: Set<String> = []) -> [String] {
         var reads: [String] = []
-        let (changes, again) = folder.take(disk.mapValues(\.0), closed: closed, now: now, quiet: 2 * minute) { path in
+        let (changes, busy, again) = folder.take(disk.mapValues(\.0), closed: closed, now: now, quiet: 2 * minute) { path in
             reads.append(path)
             return unreadable.contains(path) ? nil : "sha:" + disk[path]!.text
         }
-        self.reads = reads; self.again = again
+        self.reads = reads; self.again = again; self.busy = busy
         return changes.map {
             switch $0 {
             case .added(let file): "新 \(file.path)"
@@ -76,9 +76,9 @@ private struct Desk {
     @Test func waitsForTheLastOneStillBeingWritten() {
         var desk = Desk()
         desk.save("甲.docx", "甲", at: nine); desk.save("乙.docx", "乙", at: nine + minute)
-        #expect(desk.look(at: nine + minute) == [] && desk.again == nine + 3 * minute)
-        #expect(desk.look(at: nine + 2 * minute) == ["新 甲.docx"] && desk.again == nine + 3 * minute)
-        #expect(desk.look(at: nine + 3 * minute) == ["新 乙.docx"] && desk.again == nil)
+        #expect(desk.look(at: nine + minute) == [] && desk.busy == 2 && desk.again == nine + 3 * minute)
+        #expect(desk.look(at: nine + 2 * minute) == ["新 甲.docx"] && desk.busy == 1 && desk.again == nine + 3 * minute)
+        #expect(desk.look(at: nine + 3 * minute) == ["新 乙.docx"] && desk.busy == 0 && desk.again == nil)
     }
 
     @Test func aFileStillBeingCopiedInWaitsEvenIfItLooksOld() {
@@ -193,6 +193,42 @@ private struct Desk {
         #expect(desk.look(at: nine + 3 * minute).sorted() == ["改 稿子.docx 第二稿", "新 新的.docx"].sorted())
     }
 
+    /// 随便存、改名、拷贝、换掉、删掉，看的时机也随便。照着收到的变化一步步做，最后要和盘上一样。
+    @Test func followingTheChangesGivesTheSameFolder() {
+        for seed in 1...300 as ClosedRange<UInt64> {
+            var dice = Dice(state: seed), desk = Desk(), library: [String: String] = [:], now = nine
+            let names = ["甲.docx", "乙.docx", "丙/甲.docx", "丙/丁.docx"]
+            func look(unreadable: Set<String> = []) {
+                let disk = desk.disk
+                let (changes, _, _) = desk.folder.take(disk.mapValues(\.0), now: now, quiet: 2 * minute) { unreadable.contains($0) ? nil : disk[$0]!.text }
+                for change in changes {
+                    switch change {
+                    case .added(let file): #expect(library.updateValue(file.sha256, forKey: file.path) == nil)
+                    case .changed(let file), .replaced(let file): #expect(library.updateValue(file.sha256, forKey: file.path) != file.sha256)
+                    case .moved(let from, let file): #expect(library[file.path] == nil); library[file.path] = library.removeValue(forKey: from)
+                    case .gone(let file): #expect(library.removeValue(forKey: file.path) != nil)
+                    }
+                }
+            }
+            for step in 0..<60 {
+                now += dice.roll(200) * second + 1
+                let path = names[dice.roll(4)], other = names[dice.roll(4)]
+                switch dice.roll(8) {
+                case 0, 1: desk.save(path, "第 \(step) 步", at: now)
+                case 2: desk.save(path, "第 \(step) 步", at: now, created: now)
+                case 3 where desk.disk[path] != nil && path != other: desk.rename(path, to: other, at: now)
+                case 4 where path != other: desk.disk[path].map { desk.put(other, $0, at: now) }
+                case 5: desk.put(path, (Seen(size: step + 1, written: now - day, created: now - day, touched: 0, placed: 0), "别处 \(step)"), at: now)
+                case 6: desk.disk[path] = nil
+                default: look(unreadable: [other])
+                }
+            }
+            for _ in 1...3 { now += 3 * minute; look() }
+            #expect(library == desk.disk.mapValues(\.text), "第 \(seed) 次")
+            #expect(desk.folder.files.mapValues(\.sha256) == library && desk.folder.missing.isEmpty)
+        }
+    }
+
     @Test(arguments: [
         ("~$稿子.docx", true), ("~WRL0001.tmp", true), ("Word Work File D_12.TMP", true), ("稿子.docx", false), ("稿子.tex~", true),
         ("讲义.pdf.crdownload", true), ("讲义.pdf.download", true), ("讲义.pdf.part", true), ("讲义.part1.rar", false),
@@ -200,5 +236,14 @@ private struct Desk {
         ("论文.log", true), ("论文.out", true), ("实验.log", false), ("slurm-12.out", false), ("tmp", false),
     ]) func leavesOutWhatOtherSoftwareLeavesBehind(name: String, skipped: Bool) {
         #expect(WatchedFolder.skips(name, beside: ["论文.tex", "论文.aux", "论文.log", "论文.out", "实验.log", "slurm-12.out"]) == skipped)
+    }
+}
+
+/// 每次都一样的骰子，出了错能原样再来一遍。
+private struct Dice {
+    var state: UInt64
+    mutating func roll(_ sides: Int) -> Int {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return Int(state >> 33) % sides
     }
 }

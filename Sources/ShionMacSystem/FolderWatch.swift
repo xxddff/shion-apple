@@ -7,6 +7,8 @@ public struct FolderUpdate: Equatable, Sendable {
     public var changes: [FolderChange] = []
     /// `changes` 都办妥了再存，下次从这里接着看。
     public var folder: WatchedFolder
+    /// 刚动过、等停笔再收的有几份。
+    public var waiting = 0
     /// 里面没收的几份，和为什么。
     public var leftOut: [String: Problem] = [:]
     /// 整个文件夹现在看不了。会自己一直再试，好了就空下来。
@@ -25,8 +27,8 @@ extension WatchedFolder {
     /// 用户在系统的面板里选的那个。
     public init(_ url: URL) throws { self.init(bookmark: try url.bookmarkData()) }
 
-    /// 现在在哪里。找不到就是空的。
-    public var url: URL? { var folder = self; return try? folder.locate() }
+    /// 上次看到它在哪里。只读书签里记着的，不碰磁盘，拔掉的盘也说得出名字。
+    public var url: URL? { URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: bookmark)?.path.map { URL(filePath: $0, directoryHint: .isDirectory) } }
 
     /// 开始盯：先补上 App 没开着时的变化，以后停笔 `quiet` 收一版。不再取下一条（退出循环、取消 Task）就停。
     public func watch(quiet: Duration = .seconds(120)) -> AsyncStream<FolderUpdate> {
@@ -43,15 +45,15 @@ extension WatchedFolder {
     private func keepWatch(_ quiet: Double, _ bell: DispatchSemaphore, _ out: AsyncStream<FolderUpdate>.Continuation) {
         // 还在云端的文件一读就会下载。在这个线程上关掉，读到就报错，不替用户下
         setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
-        // 盘拔掉的时候，盘上的文件夹什么动静都没有
+        // 盘拔掉、插上的时候，盘上的文件夹自己什么动静都没有
         let center = NSWorkspace.shared.notificationCenter
-        let unmounted = center.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: nil) { _ in bell.signal() }
-        defer { center.removeObserver(unmounted) }
+        let disks = [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification].map { center.addObserver(forName: $0, object: nil, queue: nil) { _ in bell.signal() } }
+        defer { disks.forEach(center.removeObserver) }
 
         var folder = self, last: FolderUpdate?, stirrings: Stirrings?
         while !Thread.current.isCancelled {
             let wait: Double? = autoreleasepool {
-                var update = FolderUpdate(folder: folder), wait: Double? = 60
+                var update = FolderUpdate(folder: folder), wait: Double? = 60          // 看不了就一分钟再试一次
                 do {
                     let root = try folder.locate()
                     // 先听着再扫，扫的时候改的才不会漏
@@ -60,12 +62,12 @@ extension WatchedFolder {
                     try look.around(root)
                     let started = Date.now
                     var isCut = false
-                    let (changes, again) = folder.take(look.seen, closed: look.closed, now: started.micros, quiet: Int(quiet * 1e6)) { path in
+                    let (changes, busy, again) = folder.take(look.seen, closed: look.closed, now: started.micros, quiet: Int(quiet * 1e6)) { path in
                         // 头一回连上可能有几万份要读，隔几秒先交一次，中途退出也不用从头来
                         if started.timeIntervalSinceNow < -5 { isCut = true }
                         return isCut ? nil : look.read(path, in: root)
                     }
-                    update.changes = changes; update.leftOut = look.leftOut
+                    update.changes = changes; update.waiting = busy; update.leftOut = look.leftOut
                     wait = isCut ? 0 : again.map { Double($0) / 1e6 - Date.now.timeIntervalSince1970 }
                 } catch { update.problem = Problem(FolderProblem(error)) }
                 update.folder = folder
