@@ -27,6 +27,7 @@ public final class QuickAskState {
 
     public var focusTrigger: Int = 0
     public var colorSchemeOverride: ColorScheme?
+    fileprivate var recordingCoordinator: ShionRecordingCoordinator?
 
     public init(promptText: String = "") {
         self.initialSeedText = promptText
@@ -55,8 +56,14 @@ public struct QuickAskFloatingBarView: View {
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.shionOpenAttachmentAction) private var openAttachmentAction
     @Environment(\.shionMakeDictation) private var makeDictation
+    @Environment(\.shionRecordingCoordinator) private var environmentRecordingCoordinator
     @Environment(\.colorScheme) private var environmentColorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private struct PendingQuickRecordingDiscard: Equatable {
+        let offset: Int
+        let fileID: String
+    }
 
     @State private var fallbackTalk: Talk
     @State private var showSendNotice: Bool = false
@@ -64,6 +71,7 @@ public struct QuickAskFloatingBarView: View {
     @State private var dictation: Dictation?
     @State private var dismissedDictationProblem: Problem?
     @State private var dictationTargetTalk: Talk?
+    @State private var pendingRecordingDiscard: PendingQuickRecordingDiscard?
     private let attachmentStage = AttachmentStage.shared
     @State private var isHostWindowKey: Bool = false
     @State private var isTailVisibleInViewport: Bool = false
@@ -114,6 +122,10 @@ public struct QuickAskFloatingBarView: View {
         state.colorSchemeOverride ?? environmentColorScheme
     }
 
+    private var recordingCoordinator: ShionRecordingCoordinator? {
+        environmentRecordingCoordinator ?? state.recordingCoordinator
+    }
+
     private var activeLanguage: ShionLanguage {
         (languageOverride ?? ShionLocaleManager.shared.resolvedLanguage).resolved()
     }
@@ -124,6 +136,16 @@ public struct QuickAskFloatingBarView: View {
 
     private func tr(_ key: String) -> String {
         ShionL10n.string(key, language: activeLanguage)
+    }
+
+    private func resolvedPendingRecordingDiscardIndex(in files: [Attached]) -> Int? {
+        guard let pending = pendingRecordingDiscard else { return nil }
+        if files.indices.contains(pending.offset),
+           files[pending.offset].id == pending.fileID,
+           files[pending.offset].recording != nil {
+            return pending.offset
+        }
+        return files.firstIndex { $0.id == pending.fileID && $0.recording != nil }
     }
 
     internal var currentTalk: Talk {
@@ -325,12 +347,36 @@ public struct QuickAskFloatingBarView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 15)
 
+            if let coordinator = recordingCoordinator, coordinator.hasVisibleBanner {
+                Rectangle()
+                    .fill(p.hairline)
+                    .frame(height: 1)
+
+                RecordingWorkspaceBannerView(
+                    coordinator: coordinator,
+                    talk: talk,
+                    compact: true
+                )
+            }
+
             if !talk.draft.files.isEmpty || isPreparing {
                 Rectangle()
                     .fill(p.hairline)
                     .frame(height: 1)
 
                 quickDraftAttachmentStrip(talk: talk, isPreparing: isPreparing, palette: p)
+
+                if resolvedPendingRecordingDiscardIndex(in: talk.draft.files) != nil {
+                    Rectangle()
+                        .fill(p.hairline)
+                        .frame(height: 1)
+
+                    quickDraftRecordingDiscardConfirmationRow(
+                        talk: talk,
+                        palette: p,
+                        borderWidth: borderWidth
+                    )
+                }
             }
 
             if dictState == .downloading {
@@ -583,6 +629,13 @@ public struct QuickAskFloatingBarView: View {
             dictationTargetTalk = talk
             isTailVisibleInViewport = false
             isQuickPinnedToBottom = true
+            pendingRecordingDiscard = nil
+        }
+        .onChange(of: talk.draft.files) { _, newFiles in
+            if pendingRecordingDiscard != nil,
+               resolvedPendingRecordingDiscardIndex(in: newFiles) == nil {
+                pendingRecordingDiscard = nil
+            }
         }
         .onChange(of: talk.removed) { _, removed in
             if removed {
@@ -621,6 +674,13 @@ public struct QuickAskFloatingBarView: View {
         .onChange(of: shion.serverAddress) { _, _ in
             syncActiveTalk()
         }
+        .onChange(of: recordingCoordinator?.recorder.trouble) { _, newTrouble in
+            if newTrouble != nil, let coordinator = recordingCoordinator {
+                Task { @MainActor in
+                    await coordinator.recoverUnfinished()
+                }
+            }
+        }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
         } action: { height in
@@ -638,7 +698,7 @@ public struct QuickAskFloatingBarView: View {
             }
             if shown.lines.isEmpty {
                 linesContentHeight = 44
-                if shown.draft.isEmpty {
+                if shown.draft.isEmpty && !(recordingCoordinator?.hasVisibleBanner ?? false) {
                     onHeightChange?(QuickAskPanelController.minimumBarHeight)
                 }
             }
@@ -654,7 +714,7 @@ public struct QuickAskFloatingBarView: View {
         if fresh.lines.isEmpty {
             linesContentHeight = 44
             showSendNotice = false
-            if fresh.draft.isEmpty {
+            if fresh.draft.isEmpty && !(recordingCoordinator?.hasVisibleBanner ?? false) {
                 onHeightChange?(QuickAskPanelController.minimumBarHeight)
             }
         }
@@ -746,7 +806,14 @@ public struct QuickAskFloatingBarView: View {
                         .accessibilityIdentifier("shion.quick.attachment.\(offset)")
 
                         Button {
-                            if talk.draft.files.indices.contains(offset) {
+                            guard talk.draft.files.indices.contains(offset) else { return }
+                            let targetFile = talk.draft.files[offset]
+                            if targetFile.recording != nil {
+                                pendingRecordingDiscard = PendingQuickRecordingDiscard(
+                                    offset: offset,
+                                    fileID: targetFile.id
+                                )
+                            } else {
                                 talk.draft.files.remove(at: offset)
                             }
                         } label: {
@@ -767,7 +834,14 @@ public struct QuickAskFloatingBarView: View {
                     .padding(.trailing, 4)
                     .padding(.vertical, 4)
                     .background(p.userBubble, in: chipShape)
-                    .overlay(chipShape.strokeBorder(p.hairline, lineWidth: 1))
+                    .overlay(
+                        chipShape.strokeBorder(
+                            resolvedPendingRecordingDiscardIndex(in: talk.draft.files) == offset
+                                ? p.accent.opacity(0.65)
+                                : p.hairline,
+                            lineWidth: 1
+                        )
+                    )
                 }
 
                 if isPreparing {
@@ -793,6 +867,67 @@ public struct QuickAskFloatingBarView: View {
         .shionDebugFrameProbe("shion.quick.attachments")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shion.quick.attachments")
+    }
+
+    private func quickDraftRecordingDiscardConfirmationRow(
+        talk: Talk,
+        palette p: RebornPalette,
+        borderWidth: CGFloat
+    ) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(p.accent)
+                .accessibilityHidden(true)
+
+            Text(tr("desk.record.discard_confirm_prompt"))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(p.inkPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 6)
+
+            Button {
+                pendingRecordingDiscard = nil
+            } label: {
+                Text(tr("desk.record.consent_cancel"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(p.inkSecondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 9.5)
+                    .padding(.vertical, 4)
+                    .background(p.paper, in: Capsule())
+                    .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
+            }
+            .buttonStyle(.plain)
+            .shionDebugFrameProbe("shion.quick.discardRecording.cancel")
+            .accessibilityIdentifier("shion.quick.discardRecording.cancel")
+
+            Button {
+                if let index = resolvedPendingRecordingDiscardIndex(in: talk.draft.files) {
+                    talk.draft.files.remove(at: index)
+                }
+                pendingRecordingDiscard = nil
+            } label: {
+                Text(tr("desk.record.discard_confirm_action"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(p.onAccent)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 9.5)
+                    .padding(.vertical, 4)
+                    .background(p.accent, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .shionDebugFrameProbe("shion.quick.discardRecording.confirm")
+            .accessibilityIdentifier("shion.quick.discardRecording.confirm")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .shionDebugFrameProbe("shion.quick.discardRecording")
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shion.quick.discardRecording")
     }
 
     private func presentAttachFilesPanel(for talk: Talk) {
@@ -854,6 +989,7 @@ public struct QuickAskFloatingBarView: View {
         dismissedDictationProblem = dictation?.problem
         onActiveTalkChanged?(fresh)
         showSendNotice = false
+        pendingRecordingDiscard = nil
         linesContentHeight = 44
         state.focusTrigger &+= 1
     }
@@ -942,6 +1078,7 @@ public final class QuickAskPanelController {
     private var requestPairingHandler: (@MainActor () -> Void)?
     private var submitHandler: (@MainActor (String) -> Void)?
     private var makeDictationHandler: ShionMakeDictationHandler?
+    private var recordingCoordinator: ShionRecordingCoordinator?
     private(set) var panel: QuickAskVibrancyPanel?
 
     public static let minimumBarHeight: CGFloat = 64
@@ -970,6 +1107,11 @@ public final class QuickAskPanelController {
 
     public func setMakeDictationHandler(_ handler: @escaping ShionMakeDictationHandler) {
         self.makeDictationHandler = handler
+    }
+
+    public func setRecordingCoordinator(_ coordinator: ShionRecordingCoordinator?) {
+        self.recordingCoordinator = coordinator
+        self.state.recordingCoordinator = coordinator
     }
 
     public func setAppearanceOverride(_ scheme: ColorScheme?) {
@@ -1016,7 +1158,7 @@ public final class QuickAskPanelController {
         activeTalk = talk
 
         let p = ensurePanel()
-        if talk.draft.isEmpty && talk.lines.isEmpty {
+        if talk.draft.isEmpty && talk.lines.isEmpty && !(recordingCoordinator?.hasVisibleBanner ?? false) {
             fitContent(Self.minimumBarHeight)
         }
         refreshPanelLocalization()
@@ -1196,13 +1338,24 @@ public final class QuickAskPanelController {
         })
         .shionLocaleScope()
 
-        let host = NSHostingView(rootView: root)
+        let hosted = QuickAskCoordinatorHostView(state: state, content: root)
+        let host = NSHostingView(rootView: hosted)
         host.sizingOptions = []
         host.frame = rect
         host.autoresizingMask = [.width, .height]
         p.contentView = host
         panel = p
         return p
+    }
+}
+
+private struct QuickAskCoordinatorHostView<Content: View>: View {
+    let state: QuickAskState
+    let content: Content
+
+    var body: some View {
+        content
+            .environment(\.shionRecordingCoordinator, state.recordingCoordinator)
     }
 }
 #endif

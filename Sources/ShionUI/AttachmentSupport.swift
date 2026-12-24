@@ -764,6 +764,8 @@ struct AttachMenu<Title: View>: View {
     let capture: @MainActor (ThisMac.Source) -> Void
     @ViewBuilder let title: () -> Title
 
+    @Environment(\.shionRecordingCoordinator) private var recordingCoordinator
+
     var body: some View {
         let attachLabel = tr("desk.composer.attach")
         ShionPopupMenuTrigger(
@@ -784,7 +786,7 @@ struct AttachMenu<Title: View>: View {
                 case .text: tr("desk.capture.clipboard_text")
                 case nil: tr("desk.capture.clipboard")
                 }
-                return [
+                var items: [ShionPopupMenuItem] = [
                     .action(
                         title: tr("desk.composer.attach_files"),
                         systemImage: "doc.badge.plus",
@@ -806,10 +808,20 @@ struct AttachMenu<Title: View>: View {
                         systemImage: "doc.on.clipboard",
                         isEnabled: clip != nil,
                         handler: { capture(.clipboard) }
-                    ),
-                    .separator,
-                    .label(tr("desk.capture.region_hint"))
+                    )
                 ]
+                if let recordingCoordinator {
+                    items.append(.separator)
+                    if recordingCoordinator.isRecording {
+                        let clock = ShionRecordingCoordinator.formatElapsedSeconds(recordingCoordinator.recorder.seconds)
+                        items.append(.action(title: ShionL10n.format("desk.record.menu_active", clock, language: language), systemImage: "waveform.circle.fill", isEnabled: false, handler: {}))
+                    } else {
+                        items.append(.action(title: tr("desk.record.menu_start"), systemImage: "waveform.circle", handler: { recordingCoordinator.requestStartRecording() }))
+                    }
+                }
+                items.append(.separator)
+                items.append(.label(tr("desk.capture.region_hint")))
+                return items
             }
         ) {
             title()

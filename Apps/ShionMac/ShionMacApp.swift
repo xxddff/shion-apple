@@ -40,11 +40,43 @@ final class ShionSparkleUpdaterBridge {
     }
 }
 
+@MainActor
+final class ShionAppTerminationDelegate: NSObject, NSApplicationDelegate {
+    static weak var sharedShion: Shion?
+    static weak var sharedRecordingCoordinator: ShionRecordingCoordinator?
+
+    weak var shion: Shion?
+    weak var recordingCoordinator: ShionRecordingCoordinator?
+    private var isTerminating = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let activeShion = shion ?? Self.sharedShion
+        let activeCoordinator = recordingCoordinator ?? Self.sharedRecordingCoordinator
+        guard let coordinator = activeCoordinator, coordinator.isRecording else {
+            activeShion?.flush()
+            return .terminateNow
+        }
+        guard !isTerminating else {
+            return .terminateLater
+        }
+        isTerminating = true
+        Task { @MainActor in
+            await coordinator.stopForAppTermination()
+            activeShion?.flush()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
 @main
 struct ShionMacApp: App {
+    @NSApplicationDelegateAdaptor(ShionAppTerminationDelegate.self) private var appDelegate
     private let deskStyle: RebornDeskStyle
 
     @State private var shion: Shion
+    @State private var recordingCoordinator: ShionRecordingCoordinator
+    @State private var recordingStatusBar: RecordingStatusBarController
     @State private var quickAskController: QuickAskPanelController
     @State private var globalHotKey: GlobalHotKeyController
     @State private var sparkleUpdater = ShionSparkleUpdaterBridge()
@@ -65,16 +97,41 @@ struct ShionMacApp: App {
             environment: info.environment
         ) ?? .flatEditorialPaper
 
+        let isSampleLaunch = info.arguments.contains("--shion-sample")
         let rootShion = Self.sample(info.arguments) ?? Shion.onThisMac()
         rootShion.launch()
+
+        let coordinator: ShionRecordingCoordinator
+        if isSampleLaunch {
+            let sampleFolder = FileManager.default.temporaryDirectory
+                .appending(path: "shion-sample-recordings-\(UUID().uuidString)", directoryHint: .isDirectory)
+            coordinator = ShionRecordingCoordinator(recordingsFolder: sampleFolder)
+        } else {
+            coordinator = ShionRecordingCoordinator()
+        }
+
         let panelController = QuickAskPanelController(shion: rootShion)
-        if !info.arguments.contains("--shion-sample") {
+        panelController.setRecordingCoordinator(coordinator)
+        let statusBarController = RecordingStatusBarController(
+            coordinator: coordinator,
+            shion: rootShion
+        )
+
+        ShionAppTerminationDelegate.sharedShion = rootShion
+        ShionAppTerminationDelegate.sharedRecordingCoordinator = coordinator
+
+        if !isSampleLaunch {
             ThisMac.onSelection { taken in
                 panelController.receiveExternalCapture(taken)
+            }
+            Task { @MainActor in
+                await coordinator.recoverUnfinished()
             }
         }
         _shion = State(initialValue: rootShion)
         _hasReachedOnlineInCurrentPairing = State(initialValue: rootShion.link == .online)
+        _recordingCoordinator = State(initialValue: coordinator)
+        _recordingStatusBar = State(initialValue: statusBarController)
         _quickAskController = State(initialValue: panelController)
         _globalHotKey = State(initialValue: GlobalHotKeyController {
             panelController.togglePanel()
@@ -132,6 +189,7 @@ struct ShionMacApp: App {
                 MacIntegrationsSettingsSection(hotKey: globalHotKey, sparkle: sparkleUpdater)
             }
             .environment(\.shionQuickAskShortcutConflict, globalHotKey.conflict != nil)
+            .environment(\.shionRecordingCoordinator, recordingCoordinator)
             .frame(minWidth: 780, minHeight: 540)
             .onChange(of: ShionLocaleManager.shared.resolvedLanguage) { _, _ in
                 quickAskController.refreshPanelLocalization()
@@ -140,10 +198,14 @@ struct ShionMacApp: App {
                 hasReachedOnlineInCurrentPairing = (shion.link == .online)
             }
             .task {
-                quickAskController.setOpenWorkspaceHandler {
+                appDelegate.shion = shion
+                appDelegate.recordingCoordinator = recordingCoordinator
+                let openWorkspaceAction: @MainActor () -> Void = {
                     opener(id: "workspace")
                     NSApp.activate(ignoringOtherApps: true)
                 }
+                quickAskController.setOpenWorkspaceHandler(openWorkspaceAction)
+                recordingStatusBar.setOpenWorkspaceHandler(openWorkspaceAction)
                 quickAskController.setRequestPairingHandler {
                     opener(id: "workspace")
                     pairingOpenTrigger &+= 1
@@ -182,6 +244,14 @@ struct ShionMacApp: App {
                     quickAskController.togglePanel()
                 }
                 .keyboardShortcut(.space, modifiers: .option)
+
+                RecordingCommandsContent(
+                    recordingCoordinator: recordingCoordinator,
+                    language: lang
+                ) {
+                    openWindow(id: "workspace")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
 
                 if sparkleUpdater.hasConfiguredFeedURL {
                     Button(tr("mac.menubar.check_updates")) {
@@ -243,6 +313,13 @@ struct ShionMacApp: App {
             newDiscussionTrigger &+= 1
             NSApp.activate(ignoringOtherApps: true)
         }
+        RecordingCommandsContent(
+            recordingCoordinator: recordingCoordinator,
+            language: lang
+        ) {
+            opener(id: "workspace")
+            NSApp.activate(ignoringOtherApps: true)
+        }
         Divider()
         Button(tr("mac.menubar.pairing_settings")) {
             opener(id: "workspace")
@@ -276,6 +353,33 @@ struct ShionMacApp: App {
             NSApplication.shared.terminate(nil)
         }
         .keyboardShortcut("q")
+    }
+}
+
+private struct RecordingCommandsContent: View {
+    let recordingCoordinator: ShionRecordingCoordinator
+    let language: ShionLanguage
+    let onOpenWorkspace: @MainActor () -> Void
+
+    var body: some View {
+        if recordingCoordinator.isRecording {
+            Button(
+                ShionL10n.format(
+                    "desk.record.menu_active",
+                    ShionRecordingCoordinator.formatElapsedSeconds(recordingCoordinator.recorder.seconds),
+                    language: language
+                )
+            ) {
+                onOpenWorkspace()
+            }
+        } else {
+            Button(ShionL10n.string("desk.record.menu_start", language: language)) {
+                if !recordingCoordinator.hasAcknowledgedConsent {
+                    onOpenWorkspace()
+                }
+                recordingCoordinator.requestStartRecording()
+            }
+        }
     }
 }
 
