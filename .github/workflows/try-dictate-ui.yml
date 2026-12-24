@@ -1,0 +1,44 @@
+name: Try dictate ui
+on:
+  push:
+    branches: [claude/review-dictate]
+permissions:
+  contents: read
+concurrency:
+  group: try-dictate-ui
+  cancel-in-progress: true
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+jobs:
+  walk:
+    name: 听写 ${{ matrix.kind }}
+    runs-on: xcode-27
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [plain]
+    env:
+      OUT: ${{ github.workspace }}/out
+      KIND: ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        id: built
+        with:
+          path: built
+          key: try-dictate-ui2-${{ matrix.kind }}-${{ hashFiles('Sources/**', 'Core/Sources/**', 'Apps/**', 'Prose/Sources/**', 'project.yml', 'Package.swift', 'shots/fixed.patch', 'shots/nokeys.py', 'shots/fakemic.py', 'shots/build.sh', 'shots/hand.m', 'shots/ax.swift', 'shots/board.swift', 'shots/ime.swift') }}
+      - if: steps.built.outputs.cache-hit != 'true'
+        run: bash shots/build.sh ${{ matrix.kind }}
+        timeout-minutes: 18
+      - run: bash shots/attach.sh dictate
+        timeout-minutes: 15
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: dictate-${{ matrix.kind }}
+          path: out
+          retention-days: 7
+          compression-level: 0
