@@ -1,7 +1,7 @@
 import Foundation
 
 extension Prose {
-    /// 复制回答时带格式的那一份，贴进 Word、邮件、备忘录用。
+    /// 复制回答时带格式的那一份，贴进备忘录、邮件、Word 用。
     ///
     /// 外面的图换成链接：图贴进邮件，收信的人一打开就去对方服务器上取，等于告诉对方看过了。
     public static func html(_ blocks: [Block]) -> String {
@@ -16,28 +16,58 @@ extension Prose {
     }
 }
 
-private enum HTML {
-    static func blocks(_ blocks: some Sequence<Prose.Block>) -> String { blocks.map(block).joined() }
+private struct HTML {
+    private var out = ""
+    /// 开着的几层列表怎么收尾，外面的在前。
+    private var open: [String] = []
+    /// 列表在半路上收掉过几次。
+    private var breaks = 0
 
-    private static func block(_ block: Prose.Block) -> String {
+    static func blocks(_ blocks: [Prose.Block]) -> String {
+        var html = HTML()
+        for block in blocks { html.block(block) }
+        return html.out
+    }
+
+    private mutating func block(_ block: Prose.Block) {
+        if case .list(let start, let items) = block { return list(start, items) }
+        // 代码、表格放在列表里，苹果的 App 会给它们逐行编号。先把列表收掉，后面的接着往下编
+        if !open.isEmpty {
+            for tag in open.reversed() { out += "</li>" + tag }
+            open = []
+            breaks += 1
+        }
         switch block {
-        case .heading(let level, let line): "<h\(level)>\(inlines(line))</h\(level)>"
-        case .paragraph(let line): "<p>\(inlines(line))</p>"
-        case .code(_, let code, _): "<pre><code>\(escape(code))</code></pre>"
-        case .quote(let blocks): "<blockquote>\(self.blocks(blocks))</blockquote>"
-        case .list(nil, let items): "<ul>\(items.map(item).joined())</ul>"
-        case .list(let start?, let items): "<ol start=\"\(start)\">\(items.map(item).joined())</ol>"
-        case .table(let table): self.table(table)
-        case .math(let tex, _): "<p>$$\(escape(tex))$$</p>"
-        case .rule: "<hr>"
+        case .heading(let level, let line): out += "<h\(level)>\(Self.inlines(line))</h\(level)>"
+        case .paragraph(let line): out += "<p>\(Self.inlines(line))</p>"
+        case .code(_, let code, _): out += "<pre><code>\(Self.escape(code))</code></pre>"
+        case .quote(let blocks): out += "<blockquote>\(Self.blocks(blocks))</blockquote>"
+        case .table(let table): out += Self.table(table)
+        case .math(let tex, _): out += "<p>$$\(Self.escape(tex))$$</p>"
+        case .rule: out += "<hr>"
+        case .list: break
         }
     }
 
-    private static func item(_ item: Prose.Item) -> String {
-        let mark = item.checked.map { $0 ? "☑ " : "☐ " } ?? ""
-        // 第一段不套 <p>，不然圆点和字会分成两行
-        guard case .paragraph(let line)? = item.blocks.first else { return "<li>\(mark)\(blocks(item.blocks))</li>" }
-        return "<li>\(mark)\(inlines(line))\(blocks(item.blocks.dropFirst()))</li>"
+    private mutating func list(_ start: Int?, _ items: [Prose.Item]) {
+        /// 这层列表是第几次收掉以后开的。对不上，就是半路上被收掉了。
+        var opened = -1
+        for (i, item) in items.enumerated() {
+            if opened != breaks {
+                out += start.map { "<ol start=\"\($0 + i)\">" } ?? "<ul>"
+                open.append(start == nil ? "</ul>" : "</ol>")
+                opened = breaks
+            }
+            out += "<li>" + (item.checked.map { $0 ? "☑ " : "☐ " } ?? "")
+            let paragraphs = item.blocks.count { if case .paragraph = $0 { true } else { false } }
+            for block in item.blocks {
+                if opened == breaks, paragraphs == 1, case .paragraph(let line) = block { out += Self.inlines(line) }
+                else if opened == breaks, case .paragraph(let line) = block { out += "<p>\(Self.inlines(line))</p>" }
+                else { self.block(block) }
+            }
+            if opened == breaks { out += "</li>" }
+        }
+        if opened == breaks { out += open.removeLast() }
     }
 
     private static func table(_ table: Prose.Table) -> String {
@@ -67,7 +97,8 @@ private enum HTML {
 
     private static func link(_ text: String, _ url: String?) -> String {
         guard let url = url.flatMap(Prose.address) else { return text }
-        return "<a href=\"\(escape(url.absoluteString))\">\(text.isEmpty ? escape(url.absoluteString) : text)</a>"
+        let address = escape(url.absoluteString)
+        return "<a href=\"\(address)\">\(text.isEmpty ? address : text)</a>"
     }
 
     private static func escape(_ text: String) -> String {

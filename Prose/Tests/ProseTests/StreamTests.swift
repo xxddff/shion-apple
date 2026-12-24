@@ -45,7 +45,7 @@ import Testing
 
     /// 看清楚了不是，就放出来。太长的也不等了。
     @Test(arguments: [
-        "正文 a<b的时候", "正文 $5 和", "正文 $0.50 per", "正文 $PATH is set", "正文[注]在", "正文 [0, 1) 上", "正文 y = a*x", "正文 user_name", "正文[" + long,
+        "正文 a<b的时候", "正文 $5 和", "正文 $0.50 per", "正文 $PATH is set", "正文[注]在", "正文 [0, 1) 上", "正文 y = a*x", "正文 user_name", "正文[" + long, "正文 $" + String(repeating: "x+", count: 100) + "x",
     ]) func released(part: String) {
         #expect(Prose.parse(part, finished: false) == Self.text(part))
     }
