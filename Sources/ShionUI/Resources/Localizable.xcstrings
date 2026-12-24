@@ -2761,6 +2761,29 @@
         }
       }
     },
+    "problem.storage_full": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server’s disk is full. Free up space on the server and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーのディスク容量が不足しています。空き容量を確保してからやり直してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务端磁盘空间已满，请清理后再试。"
+          }
+        }
+      }
+    },
     "problem.talk_removed": {
       "extractionState": "manual",
       "localizations": {
@@ -3313,6 +3336,52 @@
         }
       }
     },
+    "talk.action.copied_answer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピー済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制"
+          }
+        }
+      }
+    },
+    "talk.action.copy_answer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制"
+          }
+        }
+      }
+    },
     "talk.action.retry": {
       "extractionState": "manual",
       "localizations": {
@@ -3756,19 +3825,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Thinking…"
+            "value": "Answering…"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "整理中…"
+            "value": "回答中…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在梳理…"
+            "value": "正在回答…"
           }
         }
       }

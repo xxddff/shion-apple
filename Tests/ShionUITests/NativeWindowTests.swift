@@ -1739,6 +1739,18 @@ final class NativeWindowTests: XCTestCase {
                 && afterAX.screenFrame(for: "shion.talk.search.F2") != nil
                 && afterAX.screenFrame(for: "shion.talk.search.F3") != nil
         }
+
+        // Verify clicking the full-answer copy button copies prose text blocks without search chrome
+        try await WindowPicture.settle(0.15)
+        foldHost.layoutSubtreeIfNeeded()
+        NSPasteboard.general.clearContents()
+        let copied = try await clickRealControl(identifiedBy: "shion.talk.copy.AF1", in: foldWin)
+        XCTAssertTrue(copied, "Expected 'shion.talk.copy.AF1' copy button on completed answer row")
+        XCTAssertEqual(
+            NSPasteboard.general.string(forType: .string),
+            "三处都核对完毕。",
+            "Copy Full Answer must copy prose text blocks cleanly without search status chrome"
+        )
     }
 }
 #endif

@@ -21,6 +21,7 @@ public struct ConversationLineRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var expandedSearchGroupIDs: Set<String> = []
+    @State private var didCopyAnswer = false
 
     public init(
         shion: Shion,
@@ -347,10 +348,71 @@ public struct ConversationLineRow: View {
                 )
             }
 
-            if talk.retryTarget == answered.id {
-                inPlaceRetryButton(lineID: answered.id, titleKey: "talk.action.retry_answer", palette: p)
+            let copyableText = copyableAnswerText(for: answered)
+            let canShowCopy = !compact && answered.phase != .running && !copyableText.isEmpty
+            let canShowRetry = (talk.retryTarget == answered.id)
+
+            if canShowRetry || canShowCopy {
+                HStack(spacing: 8) {
+                    if canShowRetry {
+                        inPlaceRetryButton(lineID: answered.id, titleKey: "talk.action.retry_answer", palette: p)
+                    }
+                    if canShowCopy {
+                        copyFullAnswerButton(answerID: answered.id, text: copyableText, palette: p)
+                    }
+                    Spacer(minLength: 0)
+                }
             }
         }
+    }
+
+    private func copyableAnswerText(for answered: Answered) -> String {
+        answered.blocks.compactMap { block -> String? in
+            switch block.kind {
+            case .text(let text):
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : text
+            case .search, .unknown:
+                return nil
+            }
+        }
+        .joined(separator: "\n\n")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func copyFullAnswerButton(answerID: Line.ID, text: String, palette p: RebornPalette) -> some View {
+        let labelText = didCopyAnswer ? tr("talk.action.copied_answer") : tr("talk.action.copy_answer")
+        let iconName = didCopyAnswer ? "checkmark" : "doc.on.doc"
+
+        return Button {
+            #if os(macOS)
+            let board = NSPasteboard.general
+            board.clearContents()
+            board.setString(text, forType: .string)
+            #endif
+            didCopyAnswer = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1600))
+                didCopyAnswer = false
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: iconName)
+                    .font(.system(size: 10.5, weight: .medium))
+                Text(labelText)
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(didCopyAnswer ? p.accent : p.inkMuted)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4.5)
+            .background(p.codeBlock.opacity(0.75), in: Capsule())
+            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .shionDebugFrameProbe("shion.talk.copy.\(answerID)")
+        .help(tr("talk.action.copy_answer"))
+        .accessibilityLabel(labelText)
+        .accessibilityIdentifier("shion.talk.copy.\(answerID)")
     }
 
     private enum GroupedAnswerBlockItem: Identifiable {
@@ -852,6 +914,24 @@ public struct ConversationView: View {
                 .padding(.bottom, 6)
                 .frame(maxWidth: .infinity)
             }
+        }
+        .overlay(alignment: .top) {
+            let topPaper = (deskStyle == .cardedWarmGradient && !reduceTransparency)
+                ? p.paperGradientTop
+                : p.paper
+            LinearGradient(
+                colors: [
+                    topPaper,
+                    topPaper.opacity(0.95),
+                    topPaper.opacity(0.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 56)
+            .frame(maxWidth: .infinity)
+            .ignoresSafeArea(.container, edges: .top)
+            .allowsHitTesting(false)
         }
         .overlay(alignment: .bottom) {
             if showJumpToLatest {
