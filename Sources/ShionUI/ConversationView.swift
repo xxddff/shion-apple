@@ -426,9 +426,15 @@ public struct ConversationView: View {
     @State private var isHostWindowKey = false
     @State private var showJumpToLatest = false
     @State private var hasPositionedNonEmptyLines = false
+    @State private var isRestoringScroll = false
+    @State private var rowFrames: [String: CGRect] = [:]
+
+    private static let scrollContentSpaceName = "shion.talk.scrollContent"
 
     private struct ScrollMetrics: Equatable {
         var contentHeight: CGFloat
+        var visibleMinY: CGFloat
+        var visibleHeight: CGFloat
         var distanceFromBottom: CGFloat
         var isTailInViewport: Bool
     }
@@ -557,6 +563,10 @@ public struct ConversationView: View {
             VStack(alignment: .leading, spacing: 24) {
                 paginationHeader(palette: p)
 
+                if talk.lines.isEmpty && !talk.isNew && talk.problem == nil {
+                    existingTalkPendingPlaceholder(palette: p, language: lang)
+                }
+
                 ForEach(talk.lines) { line in
                     ConversationLineRow(
                         shion: shion,
@@ -566,6 +576,19 @@ public struct ConversationView: View {
                         compact: false
                     )
                     .id(line.id)
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .named(Self.scrollContentSpaceName))
+                    } action: { newRect in
+                        let quantized = CGRect(
+                            x: 0,
+                            y: round(newRect.minY),
+                            width: round(newRect.width),
+                            height: round(newRect.height)
+                        )
+                        if rowFrames[line.id] != quantized {
+                            rowFrames[line.id] = quantized
+                        }
+                    }
                 }
             }
             .scrollTargetLayout()
@@ -574,6 +597,7 @@ public struct ConversationView: View {
             .padding(.top, 24)
             .padding(.bottom, 18)
             .frame(maxWidth: .infinity)
+            .coordinateSpace(name: Self.scrollContentSpaceName)
         }
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
@@ -583,6 +607,8 @@ public struct ConversationView: View {
                 && distance <= 4.0
             return ScrollMetrics(
                 contentHeight: round(geometry.contentSize.height),
+                visibleMinY: round(geometry.visibleRect.minY),
+                visibleHeight: round(geometry.visibleRect.height),
                 distanceFromBottom: round(distance),
                 isTailInViewport: tailVisible
             )
@@ -590,6 +616,7 @@ public struct ConversationView: View {
             if isTailVisibleInViewport != newMetrics.isTailInViewport {
                 isTailVisibleInViewport = newMetrics.isTailInViewport
             }
+            guard hasPositionedNonEmptyLines, !isRestoringScroll else { return }
             if !isLoadingOlder,
                isPinnedToBottom,
                newMetrics.contentHeight > oldMetrics.contentHeight,
@@ -602,6 +629,7 @@ public struct ConversationView: View {
                 if showJumpToLatest != shouldShowJump {
                     showJumpToLatest = shouldShowJump
                 }
+                updateReadingBookmark(metrics: newMetrics)
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -680,6 +708,8 @@ public struct ConversationView: View {
             showJumpToLatest = false
             isTailVisibleInViewport = false
             hasPositionedNonEmptyLines = false
+            isRestoringScroll = false
+            rowFrames = [:]
             if !talk.lines.isEmpty {
                 restoreInitialScrollPosition()
             } else {
@@ -687,6 +717,8 @@ public struct ConversationView: View {
             }
         }
         .onChange(of: lineIDs) { oldIDs, newIDs in
+            let validSet = Set(newIDs)
+            rowFrames = rowFrames.filter { validSet.contains($0.key) }
             guard !newIDs.isEmpty else {
                 showJumpToLatest = false
                 isTailVisibleInViewport = false
@@ -697,7 +729,7 @@ public struct ConversationView: View {
                 restoreInitialScrollPosition()
                 return
             }
-            guard !isLoadingOlder else { return }
+            guard !isLoadingOlder, !isRestoringScroll else { return }
             if newIDs.last != oldIDs.last, let lastId = newIDs.last {
                 let localUserJustAsked: Bool = {
                     guard let lastLine = talk.lines.last else { return false }
@@ -714,11 +746,56 @@ public struct ConversationView: View {
             }
         }
         .onChange(of: scrollPosition.viewID(type: String.self)) { _, newID in
-            guard hasPositionedNonEmptyLines, !isLoadingOlder, let newID else { return }
-            if talk.reading != newID {
+            guard hasPositionedNonEmptyLines, !isRestoringScroll, !isLoadingOlder, let newID else { return }
+            // Only fall back to viewID when row geometry has not yet resolved a bookmark
+            if rowFrames.isEmpty, talk.reading != newID {
                 talk.reading = newID
+                talk.readingPart = nil
             }
         }
+    }
+
+    // MARK: - Existing Unfetched Talk Calm Placeholder (Never Shows Empty-Desk Welcome)
+
+    private func existingTalkPendingPlaceholder(
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        let isOffline: Bool = {
+            if case .offline = shion.link.effectiveState(at: .now) { return true }
+            return false
+        }()
+        let trimmedTitle = talk.head?.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return VStack(spacing: 12) {
+            if let title = trimmedTitle, !title.isEmpty {
+                Text(verbatim: title)
+                    .shionEditorialSerif(size: 20, weight: .medium, language: lang)
+                    .foregroundStyle(p.inkPrimary)
+                    .multilineTextAlignment(.center)
+            }
+
+            if isOffline {
+                Text(tr("talk.loading.offline_hint"))
+                    .font(.system(size: 13.5, weight: .regular))
+                    .foregroundStyle(p.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(tr("talk.loading.fetching"))
+                        .font(.system(size: 13.5, weight: .regular))
+                        .foregroundStyle(p.inkSecondary)
+                }
+            }
+        }
+        .padding(.vertical, 56)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("shion.talk.pendingExisting")
     }
 
     // MARK: - Top Banners & Pagination Header
@@ -828,26 +905,92 @@ public struct ConversationView: View {
         .accessibilityIdentifier("shion.talk.jumpToLatest")
     }
 
-    // MARK: - Initial Reading Position Restoration
+    // MARK: - Initial Reading Position Restoration & Long-Line Fractional Bookmarking
+
+    private func updateReadingBookmark(metrics: ScrollMetrics) {
+        guard !talk.lines.isEmpty, metrics.visibleHeight > 0 else { return }
+
+        if metrics.isTailInViewport, let lastID = talk.lines.last?.id {
+            let lastPart: Double?
+            if let rect = rowFrames[lastID], rect.height > metrics.visibleHeight + 1.0 {
+                lastPart = 1.0
+            } else {
+                lastPart = nil
+            }
+            if talk.reading != lastID { talk.reading = lastID }
+            if talk.readingPart != lastPart { talk.readingPart = lastPart }
+            return
+        }
+
+        let targetID: String?
+        if let hit = talk.lines.first(where: { line in
+            guard let rect = rowFrames[line.id] else { return false }
+            return rect.maxY > metrics.visibleMinY + 6.0
+        })?.id {
+            targetID = hit
+        } else {
+            targetID = scrollPosition.viewID(type: String.self)
+        }
+
+        guard let targetID else { return }
+
+        let targetPart: Double?
+        if let rect = rowFrames[targetID], rect.height > metrics.visibleHeight + 1.0 {
+            let span = rect.height - metrics.visibleHeight
+            let raw = Double((metrics.visibleMinY - rect.minY) / span)
+            let clamped = min(max(raw, 0.0), 1.0)
+            targetPart = (clamped * 1000.0).rounded() / 1000.0
+        } else {
+            targetPart = nil
+        }
+
+        if talk.reading != targetID {
+            talk.reading = targetID
+        }
+        if talk.readingPart != targetPart {
+            talk.readingPart = targetPart
+        }
+    }
 
     private func restoreInitialScrollPosition() {
         hasPositionedNonEmptyLines = true
+        isRestoringScroll = true
+        let applyScroll: () -> Void
+
         if let saved = talk.reading, talk.lines.contains(where: { $0.id == saved }) {
             let isLast = (saved == talk.lines.last?.id)
-            isPinnedToBottom = isLast
-            if isLast {
-                showJumpToLatest = false
-                scrollPosition.scrollTo(id: saved, anchor: .bottom)
+            if let part = talk.readingPart, part.isFinite {
+                let clamped = min(max(part, 0.0), 1.0)
+                let atTail = isLast && clamped >= 0.98
+                isPinnedToBottom = atTail
+                showJumpToLatest = !atTail && talk.lines.count > 2
+                applyScroll = {
+                    scrollPosition.scrollTo(id: saved, anchor: UnitPoint(x: 0.5, y: clamped))
+                }
             } else {
-                scrollPosition.scrollTo(id: saved, anchor: .center)
+                isPinnedToBottom = isLast
+                showJumpToLatest = !isLast && talk.lines.count > 2
+                applyScroll = {
+                    scrollPosition.scrollTo(id: saved, anchor: isLast ? .bottom : .top)
+                }
             }
         } else if let lastId = talk.lines.last?.id {
             isPinnedToBottom = true
             showJumpToLatest = false
-            scrollPosition.scrollTo(id: lastId, anchor: .bottom)
+            applyScroll = {
+                scrollPosition.scrollTo(id: lastId, anchor: .bottom)
+            }
         } else {
             isPinnedToBottom = true
             showJumpToLatest = false
+            applyScroll = {}
+        }
+
+        applyScroll()
+        Task { @MainActor in
+            applyScroll()
+            try? await Task.sleep(for: .milliseconds(60))
+            isRestoringScroll = false
         }
     }
 

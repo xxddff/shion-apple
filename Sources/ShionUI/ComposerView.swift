@@ -260,7 +260,7 @@ public struct ComposerView: View {
             Toggle(
                 isOn: Binding(
                     get: { currentEffort == nil },
-                    set: { _ in talk.draft.effort = nil }
+                    set: { _ in talk.effort = nil }
                 )
             ) {
                 Text(tr("talk.effort.default"))
@@ -272,7 +272,7 @@ public struct ComposerView: View {
                 Toggle(
                     isOn: Binding(
                         get: { currentEffort == level },
-                        set: { _ in talk.draft.effort = level }
+                        set: { _ in talk.effort = level }
                     )
                 ) {
                     Text(ShionL10n.effortDisplayName(level, in: lang))
@@ -420,8 +420,8 @@ public struct ComposerView: View {
     private func selectModel(_ model: Model) {
         guard model.available else { return }
         talk.draft.model = model.id
-        if let eff = talk.draft.effort, !model.efforts.contains(eff) {
-            talk.draft.effort = nil
+        if let eff = talk.draft.effort, !eff.isEmpty, !model.efforts.contains(eff) {
+            talk.effort = nil
         }
         if talk.sendProblem == nil {
             showSendProblemHint = false

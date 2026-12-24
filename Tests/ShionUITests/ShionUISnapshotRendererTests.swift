@@ -263,7 +263,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                 filename: "11-reborn-pairing-sheet-proxy-light.png",
                 language: .zhHans,
                 width: 560,
-                height: 560,
+                height: 680,
                 colorScheme: .light,
                 hasSidebar: false,
                 useDesktopBackdrop: false,

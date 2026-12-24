@@ -110,7 +110,8 @@ final class NativeWindowTests: XCTestCase {
                 for childList in [
                     proto.accessibilityChildren(),
                     proto.accessibilityVisibleChildren(),
-                    proto.accessibilityRows()
+                    proto.accessibilityRows(),
+                    proto.accessibilityChildrenInNavigationOrder()
                 ] {
                     if let children = childList {
                         for child in children {
@@ -118,7 +119,9 @@ final class NativeWindowTests: XCTestCase {
                         }
                     }
                 }
-            } else if let obj = node as? NSObject, let legacy = WindowPicture.legacyAXSnapshot(of: obj) {
+            }
+
+            if let obj = node as? NSObject, let legacy = WindowPicture.legacyAXSnapshot(of: obj) {
                 if !legacy.identifier.isEmpty,
                    legacy.frame.width > 0,
                    legacy.frame.height > 0,
@@ -318,7 +321,8 @@ final class NativeWindowTests: XCTestCase {
                 for childList in [
                     proto.accessibilityChildren(),
                     proto.accessibilityVisibleChildren(),
-                    proto.accessibilityRows()
+                    proto.accessibilityRows(),
+                    proto.accessibilityChildrenInNavigationOrder()
                 ] {
                     if let children = childList {
                         for child in children where searchAX(child as AnyObject) {
@@ -326,7 +330,9 @@ final class NativeWindowTests: XCTestCase {
                         }
                     }
                 }
-            } else if let obj = node as? NSObject, let legacy = WindowPicture.legacyAXSnapshot(of: obj) {
+            }
+
+            if let obj = node as? NSObject, let legacy = WindowPicture.legacyAXSnapshot(of: obj) {
                 if matchesAccessibilityIdentifier(legacy.identifier, targetID: targetID) {
                     if performAXPress(on: obj) {
                         return true
@@ -467,12 +473,18 @@ final class NativeWindowTests: XCTestCase {
                 "Missing real NSSplitView inside NavigationSplitView for \(scenario.label)"
             )
 
-            // Guard against the 1393pt / 2818pt vertical stretch bug: NSSplitView height must match window contentLayoutRect!
-            let heightDelta = abs(splitView.frame.height - window.contentLayoutRect.height)
+            // Guard against the 1393pt / 2818pt vertical stretch bug: on macOS 26/27 with .fullSizeContentView
+            // and unified Liquid Glass toolbar, NSSplitView spans either contentLayoutRect (683pt) or full host height (735pt),
+            // and must never shrink below contentLayoutRect or stretch past the window host height.
+            XCTAssertGreaterThanOrEqual(
+                splitView.frame.height,
+                window.contentLayoutRect.height - 2.0,
+                "\(scenario.label): NSSplitView height (\(splitView.frame.height)) shrank below contentLayoutRect (\(window.contentLayoutRect.height))"
+            )
             XCTAssertLessThanOrEqual(
-                heightDelta,
-                2.0,
-                "\(scenario.label): NSSplitView height (\(splitView.frame.height)) stretched past contentLayoutRect (\(window.contentLayoutRect.height))"
+                splitView.frame.height,
+                host.bounds.height + 2.0,
+                "\(scenario.label): NSSplitView height (\(splitView.frame.height)) stretched past window host height (\(host.bounds.height))"
             )
 
             let sidebarColumn = try XCTUnwrap(
@@ -1188,6 +1200,153 @@ final class NativeWindowTests: XCTestCase {
             return receipts.contains(where: { $0.seenThrough == tScrollDone })
                 && scrollTalk.head?.unread == false
         }
+    }
+
+    // MARK: - 8. PR #10 UI Wiring: Existing Unfetched Talk Placeholder, Default Effort Reset & ReadingPart Restoration
+
+    func testExistingUnfetchedTalkPlaceholderDefaultEffortResetAndReadingPartRestorationInRealWindow() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let shelfFolder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shion-m2-pr10-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: shelfFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: shelfFolder) }
+
+        let serverURL = URL(string: "https://pr10.shion.test")!
+        let server = UITestFakeServer(tokenPrefix: "pr10")
+        let longBody = (1...45).map { "第 \($0) 段长回答正文：用于验证 Talk.readingPart 在多屏长回答中能恢复到中间阅读位置，而不是直接跳到底部。" }
+            .joined(separator: "\n\n")
+        await server.seed("s-existing", turns: 1, title: "既有讨论离线重开")
+        await server.startStreamingTurn(
+            session: "s-long",
+            inputId: "q-long-1",
+            questionText: "请写一段多屏长回答",
+            answerId: "a-long-1",
+            runId: "r-long-1",
+            partialText: "思考中",
+            at: Date(timeIntervalSince1970: 1_800_002_000)
+        )
+        await server.finishStreamingTurn(
+            session: "s-long",
+            inputId: "q-long-1",
+            answerId: "a-long-1",
+            runId: "r-long-1",
+            finalText: longBody,
+            finishedAt: Date(timeIntervalSince1970: 1_800_002_010)
+        )
+
+        let keys = UITestMemoryKeys(initial: Access(address: serverURL, token: "pr10-1"))
+        let first = M2SampleFixtures.makeMultiServerShion(
+            servers: [serverURL: server],
+            keys: keys,
+            shelfFolder: shelfFolder
+        )
+        first.start()
+        try await waitUntil(description: "First Shion connects") {
+            first.link == .online
+        }
+
+        // 1. Default effort reset: send once with "high", then open a new talk -> inherits "high" -> reset to nil -> sends effort == nil
+        let firstNew = first.newTalk(in: .main)
+        first.show(firstNew, in: .main)
+        firstNew.effort = "high"
+        firstNew.draft.text = "先用高强度发一句"
+        firstNew.send()
+        try await waitUntil(description: "First high-effort ask delivered") {
+            await server.bodies.count == 1
+        }
+
+        let secondNew = first.newTalk(in: .main)
+        first.show(secondNew, in: .main)
+        XCTAssertEqual(secondNew.effort, "high", "New talk must initially inherit previous high effort")
+        secondNew.effort = nil
+        XCTAssertNil(secondNew.effort, "Setting talk.effort = nil must override inherited effort back to Default")
+        secondNew.draft.text = "切回默认强度再发一句"
+        secondNew.send()
+        try await waitUntil(description: "Second default-effort ask delivered") {
+            await server.bodies.count == 2
+        }
+        let allBodies = await server.bodies
+        let secondAsk = try XCTUnwrap(try? Wire.decode(Ask.self, from: allBodies[1]))
+        XCTAssertNil(secondAsk.effort, "Sending after talk.effort = nil must omit effort on the wire")
+
+        // 2. Point .main to s-existing, quit, go offline, and reopen -> !talk.isNew && talk.lines.isEmpty must render pendingExisting (never emptyWelcome)
+        let existingBeforeQuit = first.talk("s-existing")
+        first.show(existingBeforeQuit, in: .main)
+        try await waitUntil(description: "s-existing loads before quit") {
+            existingBeforeQuit.lines.count == 2
+        }
+        first.stop()
+
+        await server.setUp(false)
+        let reopenedOffline = M2SampleFixtures.makeMultiServerShion(
+            servers: [serverURL: server],
+            keys: keys,
+            shelfFolder: shelfFolder
+        )
+        defer { reopenedOffline.stop() }
+        reopenedOffline.start()
+
+        let reopenedTalk = try XCTUnwrap(reopenedOffline.shown(in: .main))
+        XCTAssertFalse(reopenedTalk.isNew, "Reopened existing talk must have isNew == false even before lines arrive")
+        XCTAssertTrue(reopenedTalk.lines.isEmpty)
+
+        let view = ShionRootWorkspaceView(shion: reopenedOffline, deskStyle: .flatEditorialPaper)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let (window, host) = try await makeMountedWindow(
+            rootView: view,
+            size: NSSize(width: 1080, height: 735),
+            scheme: .light
+        )
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+
+        let searchRoot = window.contentView?.superview ?? host
+        let offlineAX = collectAccessibilitySummary(window: window, rootView: searchRoot)
+        XCTAssertNotNil(
+            offlineAX.framesByIdentifier["shion.talk.pendingExisting"]
+                ?? offlineAX.framesByIdentifier.first(where: { $0.key.hasSuffix("shion.talk.pendingExisting") })?.value,
+            "Unfetched existing talk (!isNew && lines.isEmpty) must display 'shion.talk.pendingExisting'"
+        )
+        XCTAssertNil(
+            offlineAX.framesByIdentifier["shion.desk.emptyWelcome"]
+                ?? offlineAX.framesByIdentifier.first(where: { $0.key.hasSuffix("shion.desk.emptyWelcome") })?.value,
+            "Unfetched existing talk (!isNew) must NEVER display '今天想一起梳理什么？' empty-desk welcome"
+        )
+
+        // 3. Reconnect and open s-long with reading = "a-long-1", readingPart = 0.3 -> restores mid-answer (not pinned to bottom!)
+        await server.setUp(true)
+        reopenedOffline.reconnect()
+        try await waitUntil(description: "reopenedOffline reconnects") {
+            reopenedOffline.link == .online
+        }
+
+        let longTalk = reopenedOffline.talk("s-long")
+        longTalk.reading = "a-long-1"
+        longTalk.readingPart = 0.3
+        reopenedOffline.show(longTalk, in: .main)
+        try await waitUntil(description: "s-long loads 2 lines with multi-screen answer") {
+            longTalk.lines.count == 2
+        }
+        try await WindowPicture.settle(0.65)
+        host.layoutSubtreeIfNeeded()
+
+        // Because readingPart = 0.3 positioned the viewport partway down the multi-screen answer (far above the bottom),
+        // s-long's unread badge must NOT have been marked seen yet!
+        let longReceiptsAtMid = await server.readReceipts.filter { $0.session == "s-long" }
+        XCTAssertTrue(
+            longReceiptsAtMid.isEmpty,
+            "Restoring readingPart = 0.3 on a multi-screen answer must keep viewport mid-answer (not jump to bottom and clear unread)"
+        )
+        XCTAssertEqual(longTalk.reading, "a-long-1")
     }
 }
 #endif

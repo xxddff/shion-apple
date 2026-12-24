@@ -63,13 +63,24 @@ enum WindowPicture {
             snapshot.frame = NSRect(origin: posVal.pointValue, size: sizeVal.sizeValue)
         }
 
-        for key in [NSAccessibility.Attribute.title, .description, .value] {
+        for key in [
+            NSAccessibility.Attribute.title,
+            .description,
+            .value,
+            .help,
+            NSAccessibility.Attribute(rawValue: "AXLabel")
+        ] {
             if let text = attr(key) as? String, !text.isEmpty {
                 snapshot.texts.append(text)
             }
         }
 
-        for key in [NSAccessibility.Attribute.children, .visibleChildren, .rows] {
+        for key in [
+            NSAccessibility.Attribute.children,
+            .visibleChildren,
+            .rows,
+            .childrenInNavigationOrder
+        ] {
             if let items = attr(key) as? [AnyObject] {
                 snapshot.children.append(contentsOf: items)
             }

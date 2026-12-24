@@ -427,7 +427,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         return ZStack(alignment: .topLeading) {
             deskPaperBackground(palette: p)
 
-            if talk.lines.isEmpty && !talk.removed && talk.problem == nil {
+            if talk.isNew && talk.lines.isEmpty && !talk.removed && talk.problem == nil {
                 emptyDeskCenterpiece(talk: talk, palette: p)
             } else {
                 ConversationView(
@@ -473,6 +473,8 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 16)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("shion.desk.emptyWelcome")
 
                 ComposerView(
                     shion: shion,

@@ -3543,6 +3543,52 @@
         }
       }
     },
+    "talk.loading.fetching": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading this discussion…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この対話を読み込んでいます…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在载入这段讨论…"
+          }
+        }
+      }
+    },
+    "talk.loading.offline_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline right now—earlier messages will appear once reconnected, and anything you send now will wait safely in queue."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在オフラインです。再接続後にこの対話の履歴を読み込みます。今送信した内容は接続後に届けられます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前未连上服务端，重连后会载入这段讨论；现在写下的话会在连上后发出。"
+          }
+        }
+      }
+    },
     "talk.effort.default": {
       "extractionState": "manual",
       "localizations": {
