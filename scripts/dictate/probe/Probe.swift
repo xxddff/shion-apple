@@ -4,7 +4,7 @@ import CoreAudio
 import Foundation
 import Speech
 
-struct Heard: Sendable { let text: String, final: Bool, from: Double, to: Double, at: Double, sure: Double }
+struct Heard: Sendable { let text: String, final: Bool, from: Double, to: Double, at: Double, sure: Double, parts: String }
 typealias Listener = Task<[Heard], any Error>
 
 enum Kind: String, CaseIterable {
@@ -20,22 +20,23 @@ enum Kind: String, CaseIterable {
         switch self {
         case .dictation:
             let module = DictationTranscriber(locale: locale, contentHints: style == "short" ? [.shortForm] : [], transcriptionOptions: [.punctuation],
-                                              reportingOptions: !live ? [] : style == "long" || style == "vad" ? [.volatileResults] : [.volatileResults, .frequentFinalization], attributeOptions: [.transcriptionConfidence])
+                                              reportingOptions: !live ? [] : style == "long" || style == "vad" ? [.volatileResults] : [.volatileResults, .frequentFinalization], attributeOptions: [.transcriptionConfidence, .audioTimeRange])
             return (module, Listener { var all: [Heard] = []; for try await r in module.results { all.append(heard(r.text, r.isFinal, r.range, start)); each(all.last!) }; return all })
         case .speech:
-            let module = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: live ? [.volatileResults, .fastResults] : [], attributeOptions: [.transcriptionConfidence])
+            let module = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: live ? [.volatileResults, .fastResults] : [], attributeOptions: [.transcriptionConfidence, .audioTimeRange])
             return (module, Listener { var all: [Heard] = []; for try await r in module.results { all.append(heard(r.text, r.isFinal, r.range, start)); each(all.last!) }; return all })
         }
     }
 }
 func heard(_ text: AttributedString, _ final: Bool, _ range: CMTimeRange, _ start: ContinuousClock.Instant) -> Heard {
-    var sum = 0.0, count = 0
+    var sum = 0.0, count = 0, parts: [String] = []
     for run in text.runs {
+        parts.append("\(String(text[run.range].characters))|\(run.transcriptionConfidence.map(show) ?? "-")|\(run.audioTimeRange.map { show($0.start.seconds) + "–" + show($0.end.seconds) } ?? "-")")
         guard let sure = run.transcriptionConfidence else { continue }
         let length = text[run.range].characters.count
         sum += sure * Double(length); count += length
     }
-    return Heard(text: String(text.characters), final: final, from: range.start.seconds, to: range.end.seconds, at: seconds(since: start), sure: count == 0 ? -1 : sum / Double(count))
+    return Heard(text: String(text.characters), final: final, from: range.start.seconds, to: range.end.seconds, at: seconds(since: start), sure: count == 0 ? -1 : sum / Double(count), parts: parts.joined(separator: "  "))
 }
 func seconds(since start: ContinuousClock.Instant) -> Double { (ContinuousClock.now - start) / .seconds(1) }
 func show(_ value: Double) -> String { String(format: "%.2f", value) }
@@ -161,6 +162,7 @@ func table(_ path: String) throws -> [[String]] {
             let (module, listener) = kind.make(Locale(identifier: id), live: true, style: style, since: start) { h in
                 changed.yield(h)
                 say(show(h.at), id, h.final ? "定了" : "没定", "[\(show(h.from))–\(show(h.to))]", show(h.sure), "「\(h.text)」")
+                if h.final { say("    拆开", id, h.parts) }
             }
             modules.append(module); listeners.append(listener)
         }
@@ -181,13 +183,14 @@ func table(_ path: String) throws -> [[String]] {
         let (inputs, feed) = AsyncStream.makeStream(of: AnalyzerInput.self)
         let feeder = Task {
             let file = try AVAudioFile(forReading: path, commonFormat: format.commonFormat, interleaved: format.isInterleaved)
-            let step = AVAudioFrameCount(file.processingFormat.sampleRate / 10)
+            let chunk = Double(ProcessInfo.processInfo.environment["CHUNK"] ?? "0.1")!      // 一次喂几秒
+            let step = AVAudioFrameCount(file.processingFormat.sampleRate * chunk)
             var due = ContinuousClock.now
             while file.framePosition < file.length {
                 guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: step) else { break }
                 try file.read(into: buffer, frameCount: step)
                 feed.yield(AnalyzerInput(buffer: buffer))
-                due += .milliseconds(100)
+                due += .seconds(chunk)
                 try await Task.sleep(until: due)
             }
             say(show(seconds(since: start)), "声音完了")

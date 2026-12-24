@@ -32,12 +32,10 @@ load() { sleep "$1"; echo "  这时候的占用（CPU%，内存 KB）："; ps -A
 echo "== 听麦克风，第一次"; press first & run Hear first --mic 2 --in zh_CN; asked hear
 [ "${3:-}" = short ] && exit 0
 three=zh_CN,ja_JP,en_US
-echo "== 还没开始听就不要了"; run Hear cancel --cancel 0.03 --in $three
 echo "== 三种语言轮着说，不告诉它是哪种"
 ( sleep 4; say -v Tingting "明天下午三点和田中开会。 [[slnc 1800]] 我想先把预算定下来，然后再给山田写邮件。"; sleep 1.6; say -v Kyoko "明日の三時に田中さんと会います。 [[slnc 1800]] まず予算を決めてから、山田さんにメールを書きます。"; sleep 1.6; say -v Samantha "By the way, what do you think of the last plan? [[slnc 1800]] I want to settle the budget first." ) &
 load 12 & run Hear turns --mic 38 --in $three
-for f in human-all:36 human-zh:46 human-ja:34 human-en:34 short:62 human-mix:112; do
+for f in human-all:36 human-zh:46 short:62; do
   echo "== ${f%%:*}，三种一起听"; ( sleep 3; afplay "sound/${f%%:*}.wav" ) & run Hear "${f%%:*}" --mic "${f##*:}" --in $three --quiet
 done
-load 20 & echo "== human-mix，只听中文"; ( sleep 3; afplay sound/human-mix.wav ) & run Hear mix-zh --mic 112 --in zh_CN --quiet
-echo "== 新旧两种识别比一比"; ( sleep 5; say -v Tingting "明天下午三点和田中开会。 [[slnc 1800]] 我想先把预算定下来，然后再给山田写邮件。" ) & run Hear compare --compare $three --seconds 16
+echo "== human-zh，只听中文"; load 20 & ( sleep 3; afplay sound/human-zh.wav ) & run Hear only-zh --mic 46 --in zh_CN --quiet

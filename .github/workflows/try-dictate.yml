@@ -67,11 +67,16 @@ jobs:
         if: always()
         timeout-minutes: 20
         run: bash scripts/dictate/app.sh out shots
-      - name: 每次结果什么时候来，系统自己觉得有没有人说话
+      - name: 一份份交的大小有没有关系
         if: always()
         run: |
-          for f in human-zh:zh_CN human-ja:ja_JP human-en:en_US; do echo "== $f"; LIMIT=120 out/probe live "sound/${f%%:*}.wav" dictation "${f##*:}"; done
-          for f in human-zh:zh_CN human-ja:ja_JP; do echo "== vad $f"; LIMIT=120 out/probe live "sound/${f%%:*}.wav" dictation "${f##*:}" "" vad; done
+          for chunk in 0.01 0.1; do echo "== 一次 $chunk 秒"; CHUNK=$chunk LIMIT=120 out/probe live sound/human-zh.wav dictation zh_CN,ja_JP,en_US "" long 1.5 edge | grep -E '准备好了|声音完了|定下来|定了|收尾'; done
+      - name: 夹着英文的，每个词各有几分把握
+        if: always()
+        run: |
+          say -v Tingting -o sound/zh4.wav --data-format=LEI16@16000 "这个 bug 是上次 deploy 之后出现的，先 revert 再说。"
+          LIMIT=200 out/probe live sound/human-mix.wav dictation zh_CN,ja_JP,en_US "" long 1.5 edge | grep -vE '	没定	'
+          LIMIT=60 out/probe live sound/zh4.wav dictation zh_CN,ja_JP,en_US "" long 1.5 edge | grep -vE '	没定	'
       - uses: actions/upload-artifact@v6
         if: always()
         with:

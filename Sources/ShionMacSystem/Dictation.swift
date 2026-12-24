@@ -29,7 +29,7 @@ import ShionKit
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var silence: Task<Void, Never>?
 
-    public convenience init() { self.init(tools: Tools()) { SystemRecognizer(languages: $0, sound: Microphone()) } }
+    public convenience init() { self.init(tools: Tools()) { SystemRecognizer(languages: $0) } }
     init(tools: Tools, recognize: @escaping ([Locale]) -> any Recognizer) { self.tools = tools; self.recognize = recognize }
 
     /// 开始听。给几种语言就几种一起听，每停一下留最有把握的那种，用户不用选。
