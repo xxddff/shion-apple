@@ -16,6 +16,22 @@ import Testing
         #expect(settling.settle() == nil)
     }
 
+    /// 前半句没再说，起点往后挪了；或者最后把整句又说了一遍。不丢字，也不重字。
+    @Test mutating func aNewReadingOnlyReplacesWhatItCovers() {
+        _ = settling.take(Reading(words: [Word(text: "明天", start: 0, end: 1.2, sure: 0.8), Word(text: "下", start: 1.2, end: 2.5, sure: 0.8)], start: 0, end: 2.5), from: 0)
+        #expect(settling.take(heard("下午", 1.2, 3), from: 0) == .pending("明天下午"))
+        #expect(settling.take(heard("开会", 3, 4), from: 0) == .pending("明天下午开会"))
+        #expect(settling.take(heard("明天下午开会。", 0, 4, final: true), from: 0) == .pending("明天下午开会。"))
+        #expect(settling.settle() == .settled("明天下午开会。"))
+    }
+
+    /// 标点不占时间，换语言的地方也跟着前一个字。
+    @Test mutating func punctuationStaysWithTheWordBefore() {
+        _ = settling.take(Reading(words: [Word(text: "必要ありません", start: 0, end: 2, sure: 0.9), Word(text: "。", start: 2, end: 2, sure: nil)], start: 0, end: 2, isFinal: true), from: 1)
+        _ = settling.take(heard("Thanks", 2, 4, sure: 0.9, final: true), from: 2)
+        #expect(settling.settle() == .settled("必要ありません。Thanks", language: 1))
+    }
+
     /// 停了以后又开口：那几个字下一句会从头重新听，这一句里的不要，不然就重了。
     @Test mutating func wordsPastTheCutBelongToTheNextSentence() {
         _ = settling.take(heard("预算定下来", 0, 2, final: true), from: 0)

@@ -54,7 +54,10 @@ import ShionKit
     public func stop() {
         switch state {
         case .off: break
-        case .listening: state = .finishing; silence?.cancel(); recognizer?.finish()
+        case .listening:
+            state = .finishing; recognizer?.finish(); silence?.cancel()
+            // 平常不到半秒。系统要是卡住了，不能让等着发送的一直等
+            silence = Task { await tools.sleep(.seconds(3)); if !Task.isCancelled { stop() } }
         case .preparing, .downloading, .finishing: work?.cancel(); end()
         }
     }
@@ -70,8 +73,8 @@ import ShionKit
 
     /// 半分钟没有新的字，就当是忘了关。系统自己的听写也是半分钟。
     private func waitForWords(heardAny: Bool = true) {
-        silence?.cancel()
         guard state == .listening else { return }
+        silence?.cancel()
         silence = Task {
             await tools.sleep(.seconds(30))
             guard !Task.isCancelled else { return }

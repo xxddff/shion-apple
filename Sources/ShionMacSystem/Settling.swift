@@ -18,10 +18,12 @@ struct Settling {
 
     /// 第 `i` 种语言来了一次结果。
     mutating func take(_ reading: Reading, from i: Int) -> Hearing? {
-        // 没再变的，系统不一定重说一遍“定了”，只是接着往后说
-        if let before = open[i], reading.start >= before.end { done[i] += before.words }
+        // 新来的只盖掉它说的那一段。没再变的，系统不一定重说一遍“定了”，只是接着往后说，所以在它前面的都留下
+        done[i].removeAll { $0.end > reading.start && $0.start < reading.end }
+        done[i] += open[i]?.words.filter { $0.end <= reading.start } ?? []
         open[i] = reading.isFinal ? nil : reading
         if reading.isFinal { done[i] += reading.words }
+        done[i].sort { ($0.start, $0.end) < ($1.start, $1.end) }
         return i == lead ? .pending(write([(i, done[i] + (open[i]?.words ?? []))])) : nil
     }
 
@@ -60,7 +62,8 @@ struct Settling {
 
         var stretches: [Stretch] = []
         let words = done.enumerated().flatMap { i, words in words.map { (i, $0) } }.sorted { ($0.1.start, $0.1.end) < ($1.1.start, $1.1.end) }
-        for (i, word) in words where languages[edges.lastIndex { $0 <= (word.start + word.end) / 2 }!] == i {
+        // 标点有的不占时间，算前一个字那边的
+        for (i, word) in words where languages[edges.lastIndex { $0 < (word.start + word.end) / 2 } ?? 0] == i {
             let i = voices[i].offset
             if stretches.last?.language == i { stretches[stretches.count - 1].words.append(word) } else { stretches.append((i, [word])) }
         }

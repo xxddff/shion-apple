@@ -58,6 +58,21 @@ import Testing
         #expect(desk.heard == ["so"] && dictation.problem == nil)
     }
 
+    /// 系统收尾时卡住了：三秒以后自己收场，画着的字留下。收尾途中又来了字，也不重新等。
+    @Test func finishingDoesNotWaitForever() async throws {
+        let dictation = desk.dictation
+        dictation.start(in: [zh]) { desk.heard.append($0) }
+        desk.say(.listening, .pending("明天"))
+        try await until { dictation.pending == "明天" && desk.naps.count == 2 }
+        dictation.stop()
+        desk.say(.pending("明天下午"))
+        try await until { dictation.pending == "明天下午" && desk.naps.count == 3 }
+        #expect(desk.naps.last == .seconds(3) && dictation.state == .finishing)
+        desk.wake(2)
+        try await until { dictation.state == .off }
+        #expect(desk.heard == ["明天下午"] && dictation.problem == nil)
+    }
+
     @Test func saysSoWhenNothingWasHeard() async throws {
         let dictation = desk.dictation
         dictation.start(in: [en]) { desk.heard.append($0) }
