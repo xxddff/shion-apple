@@ -31,7 +31,7 @@ import Speech
         }
         if await !Set(locales).isSubset(of: DictationTranscriber.installedLocales) { tell(.downloading) }
         // 装好了的也要问一次：每个 App 要自己登记用哪几种语言
-        let modules = locales.map(Self.transcriber)
+        let modules = locales.map { Self.transcriber($0) }
         if let request = try await AssetInventory.assetInstallationRequest(supporting: modules) {
             do { try await request.downloadAndInstall() } catch { throw DictationProblem.downloadFailed }
         }
@@ -53,7 +53,8 @@ import Speech
     /// 系统自己要到最后才定，用户就一直改不了刚说的那几句。叫它中途定（`finalize(through:)`）又不行：已经收下、还没认出来的
     /// 那一小段会不见；几种语言一起听时，macOS 26 的识别还会崩，整个 App 跟着没。所以一句换一个，后一个从前一句说完的地方重新听起。
     @concurrent private nonisolated static func sentence(in locales: [Locale], from start: Double, of microphone: Microphone, _ settling: inout Settling, _ tell: (Hearing) -> Void) async throws -> Double? {
-        let voices = locales.map(Self.transcriber), (events, event) = AsyncStream.makeStream(of: Event.self)
+        // 听别的语言时常常听成脏话，没定的时候也会画出来，换成星号。上一句说的那种照实写：用户真说了的，一个字不改
+        let voices = locales.enumerated().map { [lead = settling.lead] in Self.transcriber($1, masksSwearing: $0 != lead) }, (events, event) = AsyncStream.makeStream(of: Event.self)
         let analyzer = SpeechAnalyzer(modules: voices, options: .init(priority: .userInitiated, modelRetention: .lingering))
         try await analyzer.start(inputSequence: microphone.sound(from: start))
         async let heardAll: Void = {
@@ -88,13 +89,13 @@ import Speech
         pause?.cancel()
         try await heardAll                      // 中途出错就到此为止：画着的那几个字由 `Dictation` 留下
         tell(settling.settle(before: cut ?? .infinity) ?? .pending(""))
-        return microphone.next(after: settling.end.flatMap { $0 > start ? $0 : nil } ?? cut)
+        if let rest = settling.rest { tell(.pending(rest.words)) }      // 重新听出来之前先画着。收尾时卡住了，也有它在
+        return microphone.next(after: settling.end.flatMap { $0 > start ? $0 : nil } ?? cut, before: settling.rest?.start ?? cut)
     }
 
     /// 用系统听写的那种：哪台 Mac 都有，每个词还说得出几分把握，拿来比是哪种语言。
-    /// 听别的语言时常常听成脏话，没定的时候也会画出来，所以叫系统换成星号；真说了的也会换。
-    private nonisolated static func transcriber(_ locale: Locale) -> DictationTranscriber {
-        DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [.punctuation, .etiquetteReplacements], reportingOptions: [.volatileResults], attributeOptions: [.transcriptionConfidence, .audioTimeRange])
+    private nonisolated static func transcriber(_ locale: Locale, masksSwearing: Bool = false) -> DictationTranscriber {
+        DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: masksSwearing ? [.punctuation, .etiquetteReplacements] : [.punctuation], reportingOptions: [.volatileResults], attributeOptions: [.transcriptionConfidence, .audioTimeRange])
     }
 }
 

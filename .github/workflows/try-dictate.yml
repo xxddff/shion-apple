@@ -23,7 +23,10 @@ jobs:
           swift build --package-path scripts/dictate
           git fetch -q --depth=1 origin adb037aa86d8442b0b6b45fd594c5b9fbfe99adf && git worktree add ../old FETCH_HEAD
           swift build --package-path ../old/scripts/dictate --product Hear
-          bash scripts/dictate/pack.sh "$(swift build --package-path scripts/dictate --show-bin-path)" out "$(swift build --package-path ../old/scripts/dictate --show-bin-path)"
+          git worktree add ../mask HEAD; sed -i '' 's/masksSwearing: \$0 != lead/masksSwearing: true/' ../mask/Sources/ShionMacSystem/SystemRecognizer.swift; grep -c 'masksSwearing: true' ../mask/Sources/ShionMacSystem/SystemRecognizer.swift
+          swift build --package-path ../mask/scripts/dictate --product Hear
+          bin() { swift build --package-path "$1/scripts/dictate" --show-bin-path; }
+          bash scripts/dictate/pack.sh "$(bin .)" out "$(bin ../old)" "$(bin ../mask)"
       - uses: actions/upload-artifact@v6
         with:
           name: probe
@@ -40,12 +43,12 @@ jobs:
         timeout-minutes: 5
         run: tar -xzf out/out.tgz -C out && bash scripts/dictate/app.sh out shots short
 
-  duel:
-    name: 和上一版一起听半小时
+  mac26:
+    name: 短词、收尾、骂人的话、真人、吵的房间
     needs: mac27
     runs-on: macos-26
-    timeout-minutes: 60
-    steps: &steps
+    timeout-minutes: 100
+    steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -53,24 +56,13 @@ jobs:
         with:
           name: probe
           path: out
-      - run: bash scripts/dictate/setup.sh out ${{ github.job == 'turns' && 'voices' || '' }}
-      - if: always() && github.job == 'duel'
-        timeout-minutes: 42
-        run: bash scripts/dictate/duel.sh out shots 1800
-      - if: always() && github.job == 'turns'
-        timeout-minutes: 45
-        run: bash scripts/dictate/turns.sh out shots
+      - run: bash scripts/dictate/setup.sh out voices
+      - if: always()
+        timeout-minutes: 80
+        run: bash scripts/dictate/round.sh out shots
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: ${{ github.job }}
+          name: round
           path: shots
           retention-days: 7
-
-  turns:
-    name: 停一下就换语言
-    needs: [mac27, duel]
-    if: ${{ !cancelled() && needs.mac27.result == 'success' }}
-    runs-on: macos-26
-    timeout-minutes: 60
-    steps: *steps

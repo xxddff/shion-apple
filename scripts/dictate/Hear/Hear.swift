@@ -54,6 +54,26 @@ import Speech
             try? await Task.sleep(for: .seconds(2)); say("停了，\(dictation.state)，麦克风\(inputIsRunning() ? "开着" : "关着")")
             return
         }
+        // 自己放一段给麦克风听，放完隔一会儿就停，来回几次：短词丢没丢、重没重，收尾要多久
+        if let clips = value("--clips") {
+            let times = Int(value("--times") ?? "1")!, waits = (value("--after") ?? "0.1").split(separator: ",").compactMap { Double($0) }, dictation = Dictation()
+            func now() -> Double { (ContinuousClock.now - begin) / .seconds(1) }
+            for i in 0..<times {
+                for clip in clips.split(separator: ",") {
+                    guard let player = try? AVAudioPlayer(contentsOf: URL(filePath: String(clip))) else { say("放不了", clip); continue }
+                    var heard = "", last = 0.0
+                    dictation.start(in: locales) { heard += $0; last = now() }
+                    for _ in 0..<500 where dictation.state != .listening { try? await Task.sleep(for: .milliseconds(10)) }
+                    try? await Task.sleep(for: .milliseconds(300))
+                    player.play(); try? await Task.sleep(for: .seconds(player.duration + waits[i % waits.count]))
+                    let shown = dictation.pending, stop = now()
+                    dictation.stop()
+                    while dictation.state != .off { try? await Task.sleep(for: .milliseconds(5)) }
+                    print("次", URL(filePath: String(clip)).deletingPathExtension().lastPathComponent, waits[i % waits.count], String(format: "%.2f\t%.2f", max(0, last - stop), now() - stop), heard, shown, dictation.problem?.code ?? "", separator: "\t")
+                }
+            }
+            return
+        }
         // 只认文件，不碰麦克风
         if let path = value("--file") {
             for kind in ["dictation", "speech"] {

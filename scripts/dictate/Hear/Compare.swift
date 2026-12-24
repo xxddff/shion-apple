@@ -76,5 +76,5 @@ private func sentence(_ ears: [Ear], from start: Double, of microphone: Micropho
         print(ear.name, count == 0 ? "  ?" : String(format: "%3.0f%%", 100 * sure / count), String(words.characters), separator: "  ")
     }
     print("")
-    return cut
+    return microphone.next(after: cut, before: cut)
 }

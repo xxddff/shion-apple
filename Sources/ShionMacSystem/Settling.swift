@@ -27,11 +27,13 @@ struct Settling {
     private let commas: [String]
     private var open: [Reading?], done: [[Word]]
     /// 上一句主要是第几种语言。这一句还没定的时候，先给它听到的。
-    private var lead = 0
+    private(set) var lead = 0
     /// 已经交出去的最后一个字。
     private var last: Character?
     /// 上一次定下来的，说到第几秒。下一句从这后面重新听。
     private(set) var end: Double?
+    /// 上一次舍下、要重新听的那几个字，从第几秒说起。没有就是空的。
+    private(set) var rest: (words: String, start: Double)?
 
     init(commas: [String]) { self.commas = commas; open = commas.map { _ in nil }; done = commas.map { _ in [] } }
 
@@ -65,9 +67,10 @@ struct Settling {
         let turn = parts.indices.dropFirst().first { parts[$0][0].language != parts[$0 - 1].last!.language || Self.sure(parts[$0]) < 0.5 } ?? parts.count
         let kept = parts[..<turn].flatMap { $0 }, words = write(kept)
         end = kept.last(where: \.word.takesTime)?.word.end
+        last = words.last ?? last
+        rest = turn < parts.count ? (write(parts[turn...].flatMap { $0 }), parts[turn][0].word.start) : nil
         guard !words.isEmpty else { return nil }
         lead = commas.indices.max { Self.time(kept, in: $0) < Self.time(kept, in: $1) }!
-        last = words.last
         return .settled(words, language: lead)
     }
 
@@ -144,6 +147,19 @@ struct Ending {
         loudest = max(loudest, last.reduce(0, +) / last.count)       // 三份平均，敲一下桌子不算
         if loudness * 6 < loudest { quiet += 1 } else { quiet = 0; spoke += 1 }
         return quiet >= 10 && spoke >= 3
+    }
+}
+
+/// 录到的十分之一秒：从第几秒起，有多响。
+struct Slice { var start: Double, loudness: Int }
+
+extension [Slice] {
+    /// 下一句从哪里听起：第 `time` 秒以后一秒里最安静的一刻，切不到字，后面没听到的也不漏。
+    /// 第 `words` 秒起有字要重新听，就在它前面挑，关了也要听；不然已经关了、声音都给过（到第 `given` 秒）、后面又不剩一秒的，不用再听，是空的。
+    func next(after time: Double, before words: Double?, given: Double, closed: Bool) -> Double? {
+        let later = filter { $0.start >= time && $0.start < words ?? .infinity }
+        guard words != nil || !closed || later.count > 10 || later.last.map({ $0.start >= given }) == true else { return nil }
+        return later.prefix(11).map(\.loudness).quietest.map { later[$0].start } ?? time
     }
 }
 
