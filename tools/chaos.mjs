@@ -4,14 +4,16 @@
 //   every         每条连接都在 [min, max] 之间随机断
 //   stall         [n, ...] 送到 n 字节就不动了，也不关（像合上盖子、换了网络）
 //   dropFinal     前几个 2xx 最终回答不给客户端，直接断
+//   dropFinalEvery / stallEvery   每几个回答丢一个 / 每几条连接卡住一条
 import net from 'node:net'
 const [, , listen, target, rules = '{}'] = process.argv
-const { rate = Infinity, cuts = [], every, stall = [], dropFinal = 0 } = JSON.parse(rules)
-let dropped = 0
+const { rate = Infinity, cuts = [], every, stall = [], dropFinal = 0, dropFinalEvery, stallEvery } = JSON.parse(rules)
+let dropped = 0, answers = 0, connections = 0
 const say = (event, more) => console.log(JSON.stringify({ t: Date.now(), chaos: event, ...more }))
 net.createServer({ noDelay: true }, (client) => {
   const server = net.connect({ port: Number(target), host: '127.0.0.1', noDelay: true })
-  let sent = 0, counted = false, limit = every ? every[0] + Math.random() * (every[1] - every[0]) : Infinity, freeze = Infinity
+  let sent = 0, counted = false, limit = every ? Math.floor(every[0] + Math.random() * (every[1] - every[0])) : Infinity, freeze = Infinity
+  if (stallEvery && ++connections % stallEvery === 0) freeze = Math.floor(limit / 2)
   const began = Date.now()
   let budgetFrom = 0, budgetAt = began
   const end = (how) => { if (!client.destroyed) say(how, { sent }); client.resetAndDestroy(); server.destroy() }
@@ -33,6 +35,7 @@ net.createServer({ noDelay: true }, (client) => {
   server.on('data', (data) => {
     if (sent >= freeze) return
     if (dropped < dropFinal && /^HTTP\/1\.1 2\d\d|\r\n\r\nHTTP\/1\.1 2\d\d/.test(data.toString('latin1')) && sent > 4096) { dropped++; return end('dropFinal') }
+    if (dropFinalEvery && /HTTP\/1\.1 2\d\d/.test(data.toString('latin1')) && ++answers % dropFinalEvery === 0) return end('dropFinal')
     client.write(data)
   })
   client.on('end', () => server.end()); server.on('end', () => { if (sent < freeze) client.end() })

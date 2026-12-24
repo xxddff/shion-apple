@@ -2,6 +2,8 @@
 //   native up   <地址> <文件> <续传数据>            前台会话；失败把续传数据写到第三个参数，下次有就接着传
 //   native bg   <地址> <文件> <会话名> <留几秒>      后台会话；留几秒之后直接退出，不等
 //   native join <会话名> <最多等几秒>                另一个进程接回同一个后台会话
+//   native chunks <地址> <目录> <会话名> <几条连接>  后台会话：目录里切好的每一段各是一个任务，按名字排好，全交出去就退出
+//   环境变量 TIMEOUT：多少秒没动静算超时
 //   native hold <地址> <文件> <续传数据> <几秒后暂停>  主动暂停，拿到续传数据就退出
 import Foundation
 
@@ -49,7 +51,9 @@ switch arguments[1] {
 case "up", "hold":
     let resume = URL(fileURLWithPath: arguments[4])
     watcher.resume = resume
-    let session = URLSession(configuration: .ephemeral, delegate: watcher, delegateQueue: nil)
+    let configuration = URLSessionConfiguration.ephemeral
+    if let seconds = ProcessInfo.processInfo.environment["TIMEOUT"] { configuration.timeoutIntervalForRequest = Double(seconds)! }
+    let session = URLSession(configuration: configuration, delegate: watcher, delegateQueue: nil)
     let task: URLSessionUploadTask
     if let data = try? Data(contentsOf: resume) {
         say("用上次的续传数据，\(data.count) 字节")
@@ -79,6 +83,15 @@ case "bg":
     task.resume()
     say("后台任务 \(task.taskIdentifier) 已交出去，包标识 \(Bundle.main.bundleIdentifier ?? "无")")
     if watcher.finished.wait(timeout: .now() + Double(arguments[5])!) == .timedOut { say("不等了，直接退出"); exit(0) }
+case "chunks":
+    let configuration = URLSessionConfiguration.background(withIdentifier: arguments[4])
+    configuration.isDiscretionary = false
+    configuration.httpMaximumConnectionsPerHost = Int(arguments[5])!
+    let session = URLSession(configuration: configuration, delegate: watcher, delegateQueue: nil)
+    let pieces = try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: arguments[3]), includingPropertiesForKeys: nil).sorted { $0.lastPathComponent < $1.lastPathComponent }
+    for piece in pieces { session.uploadTask(with: request(arguments[2] + "?piece=" + piece.lastPathComponent), fromFile: piece).resume() }
+    say("\(pieces.count) 段都交出去了")
+    Thread.sleep(forTimeInterval: 0.5); exit(0)
 case "join":
     let configuration = URLSessionConfiguration.background(withIdentifier: arguments[2])
     let session = URLSession(configuration: configuration, delegate: watcher, delegateQueue: nil)

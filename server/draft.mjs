@@ -1,10 +1,14 @@
 // 按 IETF 草案收文件的服务器，几个互通版本都会说，顺手把每个请求记下来。
+// 环境变量 RATE：每秒最多收多少字节（不经过代理时放慢用）
 // node server/draft.mjs <端口> <目录> [same|none|<版本号>]   最后一个：104 里报哪个版本
 import http from 'node:http'
 import fs from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
+const RATE = Number(process.env.RATE ?? Infinity)
+async function* slowly(source) { for await (const data of source) { yield data; if (RATE !== Infinity) await sleep(data.length / RATE * 1000) } }
 const [, , port, dir, answer = 'same'] = process.argv
 fs.mkdirSync(dir, { recursive: true })
 const say = (event, more) => console.log(JSON.stringify({ t: Date.now(), draft: event, ...more }))
@@ -50,7 +54,7 @@ const server = http.createServer(async (req, res) => {
   const file = fs.createWriteStream(part(), { flags: 'r+', start })
   busy.set(id, { req, written: new Promise((resolve) => file.once('close', resolve)) })
   try {
-    await pipeline(req, file)
+    await pipeline(req, slowly, file)
   } catch (error) {
     return say('broken', { id, start, have: size(part()), error: error.code })
   } finally {

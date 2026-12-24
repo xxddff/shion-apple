@@ -1,0 +1,11 @@
+{
+  "name": "try-upload",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@hono/node-server": "2.1.13",
+    "@tus/file-store": "2.1.2",
+    "@tus/server": "2.4.7",
+    "hono": "5.0.5"
+  }
+}

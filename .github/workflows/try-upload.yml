@@ -10,21 +10,27 @@ concurrency:
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 jobs:
-  probe:
-    name: 系统自带的续传，难的那几种
+  try:
+    name: ${{ matrix.name }}
     runs-on: xcode-27
-    timeout-minutes: 10
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: own
+            run: bash tests/own.sh cut twice changed torn forty limit100 buffered answers && bash tests/own.sh kills stall
+          - name: native-more
+            run: bash tests/native-more.sh e1 e2 e3 bg2 bg3a bg3b
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: bash tests/native-hard.sh c d e f g h i j k l
-      - run: bash tests/native-hard.sh bg
-        if: always()
+      - run: ${{ matrix.run }}
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: native-27
+          name: ${{ matrix.name }}
           path: |
             out/*.log
             out/*.txt
