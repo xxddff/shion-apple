@@ -47,7 +47,7 @@ import Testing
             var dice = Dice(state: UInt64(seed))
             let part = String(source.prefix(Int.random(in: 1...source.count, using: &dice)))
             let blocks = Prose.parse(part, finished: false), words = blocks.words
-            guard part.letters.hasPrefix(words.letters), part.letters.count - words.letters.count < 100, words.isDrawn(from: part), Self.isEven(blocks) else {
+            guard part.letters.hasPrefix(words.letters), part.letters.count - words.letters.count < 200, words.isDrawn(from: part), Self.isEven(blocks) else {
                 Issue.record("第 \(seed) 份：\n\(part.debugDescription)\n变成\n\(blocks)")
                 return
             }

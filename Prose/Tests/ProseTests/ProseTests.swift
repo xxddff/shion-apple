@@ -52,6 +52,8 @@ import Testing
         #expect(line("([文档](https://example.com/a)/[API](https://example.com/b)s)") == [
             .text("("), .link([.text("文档")], url: "https://example.com/a", title: nil), .text("/"), .link([.text("API")], url: "https://example.com/b", title: nil), .text("s)"),
         ])
+        // 网址里有空格或者括号，会写在尖括号里
+        #expect(line("[文档](<https://example.com/a b(1).pdf>)") == [.link([.text("文档")], url: "https://example.com/a b(1).pdf", title: nil)])
         #expect(line("結果：![架构图](https://example.com/a.png)") == [.text("結果："), .image([.text("架构图")], url: "https://example.com/a.png", title: nil)])
     }
 
@@ -75,20 +77,22 @@ import Testing
     /// 公式里的一个字符都不动。
     @Test(arguments: [
         #"E = mc^2"#, #"a*b*c"#, #"L = \{x_i * y_i\}"#, #"\int f(x)\,dx"#, #"a \\ b"#, #"|x| < [y](z)"#, #"\$5 + x"#, "2^n",
-        #"\text{准确率} = 0.5"#, #"准确率 = \frac{TP}{N}"#, "a，b",
+        #"\text{准确率} = 0.5"#, #"准确率 = \frac{TP}{N}"#, "a，b", "10 kg", #"3 \text{ 个，all of them}"#,
     ]) func inlineMath(tex: String) {
         #expect(line("能量$\(tex)$，また\\( \(tex) \\)です") == [.text("能量"), .math(tex), .text("，また"), .math(tex), .text("です")])
     }
 
     /// 钱和变量名不是公式。
     @Test(arguments: [
-        "价格从 $5 涨到 $10", "单价$5，运费$3，一共$8", "the $5/$10 plans", "US$/HK$ のレート", "运费$5，另收$保价费", "先看 $HOME 再看 $PATH", "只有一个 $x 没有收尾",
+        "价格从 $5 涨到 $10", "单价$5，运费$3，一共$8", "the $5/$10 plans", "US$/HK$ のレート", "运费$5，另收$保价费", "It costs $100 in US$ or EUR", "先看 $HOME 再看 $PATH", "先看$HOME再看$PATH", "cp $HOME/$USER/a", "只有一个 $x 没有收尾",
     ]) func money(text: String) {
         #expect(line(text) == [.text(text)])
     }
 
     /// 公式不会跨过代码，也不会跨过空行。单个的 `$` 连行也不跨。
     @Test func mathStopsThere() {
+        #expect(line("the $n$th") == [.text("the "), .math("n"), .text("th")])
+        #expect(tree("> $$ 是进程号\n>\n> **不是** $$ 公式") == [.quote([.paragraph([.text("$$ 是进程号")]), .paragraph([.strong([.text("不是")]), .text(" $$ 公式")])])])
         #expect(line("先看 $A\n再看 B$ 这边") == [.text("先看 $A"), .lineBreak, .text("再看 B$ 这边")])
         #expect(line("路径 $A 和 `b$` 不同") == [.text("路径 $A 和 "), .code("b$"), .text(" 不同")])
         #expect(tree("$$ 是进程号\n\n**不是** $$ 公式") == [.paragraph([.text("$$ 是进程号")]), .paragraph([.strong([.text("不是")]), .text(" $$ 公式")])])
@@ -152,6 +156,13 @@ import Testing
         #expect(steps.count == 1)
     }
 
+    /// 代码里缩进了的围栏是代码的一部分，不是收尾。
+    @Test(arguments: ["    ", "\t"]) func fenceInCode(indent: String) {
+        let code = "text = \"\"\"\n\(indent)```json\n\(indent){}\n\(indent)```\n\"\"\""
+        #expect(tree("```python\n\(code)\n```\n**注意：**看这里") == [.code(language: "python", code, closed: true), .paragraph([.strong([.text("注意：")]), .text("看这里")])])
+        #expect(Prose.parse("```python\n\(code)\nd = [1, 2", finished: false) == [.code(language: "python", code + "\nd = [1, 2", closed: false)])
+    }
+
     /// 没收尾的围栏照样是代码。
     @Test func openCode() {
         #expect(tree("```swift title=\"a.swift\" \nlet a = 1\n\n") == [.code(language: "swift title=\"a.swift\"", "let a = 1\n", closed: false)])
@@ -165,6 +176,7 @@ import Testing
             .quote([.paragraph([.strong([.text("注意：")]), .text("田中さんへ")]), .quote([.paragraph([.text("再套一层")])]), .code(language: "sh", "ls", closed: true)]),
             .paragraph([.text("正文")]),
         ])
+        #expect(tree("> ```\n> ls\n") == [.quote([.code(language: nil, "ls", closed: false)])])
         // 引用到头，代码也就到头了
         #expect(tree("> ```\n> ls\n\n**正文**") == [.quote([.code(language: nil, "ls", closed: true)]), .paragraph([.strong([.text("正文")])])])
     }
@@ -246,8 +258,29 @@ import Testing
         #expect(line("<details>\n**重点**") == [.text("<details>"), .lineBreak, .strong([.text("重点")])])
     }
 
-    /// 一行几千个 `>` 或者 `- `，库会把栈撑爆，App 直接闪退。
+    /// 遮住用的那些字，原文里真有也不会当成遮住的。
+    @Test func reserved() {
+        #expect(line("\u{10FF81}javascript:alert(1)\u{10FF82}，`a\0`，hello*** \u{10FF84}") == [
+            .text("\u{FFFD}javascript:alert(1)\u{FFFD}，"), .code("a\u{FFFD}"), .text("，hello*** \u{FFFD}"),
+        ])
+    }
+
+    private func depth(_ blocks: [Prose.Block]) -> Int {
+        blocks.map { block in
+            switch block {
+            case .quote(let blocks): 1 + depth(blocks)
+            case .list(_, let items): 1 + (items.map { depth($0.blocks) }.max() ?? 0)
+            default: 0
+            }
+        }.max() ?? 0
+    }
+
+    /// 一行几千个 `>` 或者 `- `，或者一行比一行缩进得深，库会把栈撑爆，App 直接闪退。
     @Test(arguments: [">", "- ", "1. ", "**a "]) func deepNesting(mark: String) {
+        for indent in ["  ", "\t"] {
+            let steps = tree((0..<200).map { String(repeating: indent, count: $0) + mark + "山田" }.joined(separator: "\n"))
+            #expect(depth(steps) <= 20 && steps.words.matches(of: /山田/).count == 200)
+        }
         let text = String(repeating: mark, count: 5000) + "山田"
         #expect(tree(text).words.hasSuffix("山田\n"))
         #expect(Prose.parse(text, finished: false).words.contains("山田"))

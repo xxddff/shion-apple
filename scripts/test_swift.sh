@@ -13,7 +13,7 @@ from pathlib import Path
 
 pattern = os.environ.get("SWIFT_FILTER", "")
 if not pattern:
-    print("Core .")
+    print("Core Prose .")
     raise SystemExit(0)
 
 packages = [("Core", Path("Core/Tests")), (".", Path("Tests"))]

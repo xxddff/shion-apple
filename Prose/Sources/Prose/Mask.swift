@@ -29,7 +29,8 @@ struct Mask {
     }
 
     static func cover(_ markdown: String, finished: Bool) -> String {
-        var mask = Mask(s: markdown.unicodeScalars.filter { $0 != "\r" }, finished: finished)
+        // 遮住用的那些字，原文里真有的先换掉，不然分不清
+        var mask = Mask(s: markdown.unicodeScalars.filter { $0 != "\r" }.map { $0.value == 0 || $0.value >= 0x10FF00 ? "\u{FFFD}" : $0 }, finished: finished)
         if !finished {
             // `&nbsp;` 写到一半，或者符号刚冒头，等后面的字来了再说
             if let and = mask.s.lastIndex(of: "&"), mask.s[(and + 1)...].allSatisfy({ $0.isWord || $0 == "#" }) { mask.s.removeSubrange(and...) }
@@ -82,15 +83,17 @@ struct Mask {
     /// 行首的引用、列表记号原样过去。
     private mutating func markers() {
         let start = out.count
+        var column = 0
         defer { lead = start..<out.count }
         for depth in 0... {
-            while i < s.count, s[i] == " " || s[i] == "\t" { copy() }
+            while i < s.count, s[i] == " " || s[i] == "\t" { column += s[i].width; copy() }
             let digits = s[i...].prefix(while: \.isDigit).count, next = i + digits + 1
             let mark = next <= s.count ? s[next - 1] : "\n", isFollowed = next >= s.count || s[next].isSpace
             guard digits > 0 ? mark.isOne(of: ".)") && isFollowed : mark == ">" || mark.isOne(of: "-+*") && isFollowed else { return }
             // 套得太深，库和界面都会把栈撑爆，整个闪退
-            if depth == 10 { return hide(digits + 1) }
+            if depth == 10 || column >= 40 { return hide(digits + 1) }
             copy(digits + 1)
+            column += digits + 1
         }
     }
 
@@ -116,13 +119,15 @@ struct Mask {
             // 这一行才来了个开头
             if !finished, end == s.count, body.allSatisfy({ $0 == ">" || $0 == " " }) { hold(); break }
             // 引用到头，代码也就到头了
-            if quotes > 0, body.first != ">" { return true }
+            if quotes > 0, i + 1 < s.count, body.first != ">" { return true }
             copy()
             // 缩进不够的补上，不然列表从这里断开，后面的代码和正文全反了
             if quotes == 0, !body.isEmpty { out += repeatElement(" ", count: max(0, lead.count - indent)) }
             copy(end - i)
             let rest = body.drop { $0.isOne(of: " \t>") }, tail = rest.drop { $0 == mark }
-            if rest.count - tail.count >= count, tail.allSatisfy(\.isSpace) { return true }
+            // 比外面多缩进了四格的，是代码里的围栏
+            let gap = s[..<rest.startIndex].reversed().prefix { $0 == " " || $0 == "\t" }.reduce(0) { $0 + $1.width }
+            if gap < 4 + (quotes > 0 ? 1 : lead.count), rest.count - tail.count >= count, tail.allSatisfy(\.isSpace) { return true }
         }
         out.insert(Self.open, at: label)
         return true
@@ -151,8 +156,8 @@ struct Mask {
         case "^": copy(); out.append(Self.pad)
         // 库在整行里找 `[x]`，后面再有一个，没做的也会算做完
         case "x", "X": if out.last == "[", out.count > lead.upperBound + 1 { out.append(Self.pad) }; copy()
-        // HTML 当普通的字，不然它里面和后面几行都不解析了
-        case "<": if !address(), !lineBreak() { hide() }
+        // HTML 当普通的字，不然它里面和后面几行都不解析了。`[文档](<网址>)` 是链接
+        case "<": if out.suffix(2) == ["]", "("] { copy() } else if !address(), !lineBreak() { hide() }
         case "h", "w": if !address() { copy() }
         default: copy()
         }
@@ -248,22 +253,23 @@ struct Mask {
             close += s[close] == "\\" ? 2 : 1
         }
         if close >= s.count {
-            guard !finished, isDisplay && out.count == lead.upperBound || looksLikeMath(from: body) else { return false }
+            // 太长的也不像，不等了
+            guard !finished, isDisplay && out.count == lead.upperBound || s.count - body < 200 && !hasWords(s[min(body, s.count)...], isOpen: true) else { return false }
             if isDisplay, s.dropFirst(body).contains(where: { !$0.isSpace }) { atom(to: s.count, isOpen: true) } else { hold() }
             return true
         }
         let tex = s[body..<close]
-        // `$5 和 $10` 是钱
-        if isDollar, tex.last!.isSpace || close + 1 < s.count && s[close + 1].isDigit || tex.first!.isDigit && tex.contains(where: \.isWide) { return false }
+        // `$5 和 $10`、`$5 in US$` 是钱，`$HOME/$USER` 是变量名
+        if isDollar, tex.last!.isSpace || close + 1 < s.count && (s[close + 1].isDigit || "A"..."Z" ~= s[close + 1]) || tex.first!.isDigit && hasWords(tex) { return false }
         if tex.allSatisfy(\.isSpace) { return false }
         atom(to: close + closer.count)
         return true
     }
 
-    /// 没收尾的 `$` 后面像不像公式：括号外面出现汉字、假名，数字后面跟着词，或者连着两个词，就是钱或者变量名。
-    private func looksLikeMath(from body: Int) -> Bool {
-        let bare = String(String.UnicodeScalarView(s.dropFirst(body))).replacing(/^[^\x00-\x7F]+|\\[A-Za-z]+|[({][^(){}]*[)}]?/, with: "")
-        return !bare.contains(/[\u{3040}-\u{9FFF}\u{AC00}-\u{D7AF}]|^[\d.,]+ [A-Za-z]{2}|[A-Za-z]{2} [A-Za-z]{2}|\s\|\s/)
+    /// 括号外面有汉字、假名，或者连着两个词：是钱或者变量名，不是公式。没收尾的，数字后面跟着词也算。
+    private func hasWords(_ tex: ArraySlice<Unicode.Scalar>, isOpen: Bool = false) -> Bool {
+        let bare = String(String.UnicodeScalarView(tex)).replacing(/^[^\x00-\x7F]+|\\[A-Za-z]+|[({][^(){}]*[)}]?/, with: "")
+        return bare.contains(/[\u{3040}-\u{9FFF}\u{AC00}-\u{D7AF}]|[A-Za-z]{2} [A-Za-z]{2}|\s\|\s/) || isOpen && bare.contains(/^[\d.,]+ [A-Za-z]{2}/)
     }
 
     private mutating func atom(to end: Int, isOpen: Bool = false) {
@@ -313,10 +319,10 @@ struct Mask {
 
     private func lineEnd(_ i: Int) -> Int { i < s.count ? s[i...].firstIndex(of: "\n") ?? s.count : s.count }
     private func run(at i: Int) -> Int { s[i...].prefix { $0 == s[i] }.count }
-    /// 下一行是空行。还没来的不算。
+    /// 下一行是空行，引用里的只剩 `>`。还没来的不算。
     private func isBlank(after newline: Int) -> Bool {
         let end = lineEnd(newline + 1)
-        return end < s.count && s[(newline + 1)..<end].allSatisfy(\.isSpace)
+        return end < s.count && s[(newline + 1)..<end].allSatisfy { $0.isSpace || quotes > 0 && $0 == ">" }
     }
     /// 和这个括号配对的在哪里。
     private func match(_ open: Unicode.Scalar, _ close: Unicode.Scalar, from: Int) -> Int? {
@@ -332,6 +338,8 @@ struct Mask {
 private extension Unicode.Scalar {
     func isOne(of text: String) -> Bool { text.unicodeScalars.contains(self) }
     var isSpace: Bool { properties.isWhitespace }
+    /// 缩进时占几格。
+    var width: Int { self == "\t" ? 4 : 1 }
     var isDigit: Bool { "0"..."9" ~= self }
     var isWord: Bool { isDigit || "a"..."z" ~= self || "A"..."Z" ~= self }
     /// 前面加了反斜杠就只是它自己的。
