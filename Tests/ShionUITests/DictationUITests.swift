@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 import ShionKit
-@_spi(Testing) import ShionMacSystem
+import ShionMacSystem
 @testable import ShionUI
 
 @MainActor
@@ -819,8 +819,10 @@ final class DictationUITests: XCTestCase {
         await server.seed("talk-a", turns: 1, title: "讨论 A")
         await server.seed("talk-b", turns: 1, title: "讨论 B")
 
+        let sharedKeys = UITestMemoryKeys()
         let shion = M2SampleFixtures.makeMultiServerShion(
             servers: [M2SampleFixtures.serverAURL: server],
+            keys: sharedKeys,
             shelfFolder: tempFolder
         )
         defer { shion.stop() }
@@ -834,11 +836,9 @@ final class DictationUITests: XCTestCase {
             shion.link == .online && !shion.talks.isEmpty
         }
 
-        let talkA = shion.talk("talk-a")
-        let talkB = shion.talk("talk-b")
-        shion.show(talkA, in: .main)
-        try await waitUntil(description: "talkA snapshot loaded") {
-            talkA.lines.count == 2
+        shion.show(shion.talk("talk-a"), in: .main)
+        try await waitUntil(description: "talk-a snapshot loaded") {
+            shion.shown(in: .main)?.lines.count == 2
         }
 
         let harness = FakeDictationHarness()
@@ -854,44 +854,78 @@ final class DictationUITests: XCTestCase {
             size: NSSize(width: 1080, height: 740),
             scheme: .light
         )
+        var windowClosed = false
         defer {
-            window.orderOut(nil)
-            window.close()
+            if !windowClosed {
+                window.orderOut(nil)
+                window.close()
+            }
         }
         let searchRoot = window.contentView?.superview ?? host
 
         let clickedDictate = try await clickRealControl(identifiedBy: "shion.desk.composer.dictate", in: window)
         XCTAssertTrue(clickedDictate)
-        try await waitUntil(description: "Dictation started on talkA") {
+        try await waitUntil(description: "Dictation started on talk-a") {
             harness.latestDictation?.state == .preparing
         }
 
         harness.yield(.listening, .settled("第一段，"), .pending("还没说完的后半句"))
-        try await waitUntil(description: "talkA receives settled prefix and pending suffix") {
+        try await waitUntil(description: "talk-a receives settled prefix and pending suffix") {
             harness.latestDictation?.state == .listening
-                && talkA.draft.text == "第一段，"
+                && shion.shown(in: .main)?.draft.text == "第一段，"
                 && self.firstEditor(in: searchRoot)?.pendingText == "还没说完的后半句"
         }
-        XCTAssertEqual(talkB.draft.text, "")
+        XCTAssertEqual(shion.talk("talk-b").draft.text, "")
 
-        // Switch active main talk to talkB mid-dictation
+        // Switch active main talk to talk-b mid-dictation without keeping a strong test reference to talk-a
+        let talkB = shion.talk("talk-b")
         shion.show(talkB, in: .main)
 
-        try await waitUntil(description: "Switching talk stops dictation immediately and flushes pending words to talkA") {
+        try await waitUntil(description: "Switching talk stops dictation immediately and flushes pending words to talk-a on Shelf") {
             let allOff = !harness.dictations.isEmpty && harness.dictations.allSatisfy { $0.state == .off }
-            return allOff && talkA.draft.text == "第一段，还没说完的后半句"
+            return allOff && shion.shown(in: .main)?.id == "talk-b"
         }
         try await WindowPicture.settle(0.12)
 
-        // Emit a late event on the old recognizer to prove it cannot touch talkA or talkB after stopping
+        // Emit a late event on the old recognizer to prove it cannot touch talk-a or talk-b after stopping
         harness.recognizers.first?.yield(.settled("绝不串台的迟到字"))
         try await WindowPicture.settle(0.08)
 
         XCTAssertTrue(harness.dictations.allSatisfy { $0.state == .off })
-        XCTAssertEqual(talkA.draft.text, "第一段，还没说完的后半句")
         XCTAssertEqual(talkB.draft.text, "", "Zero cross-talk dictation leakage allowed onto talkB")
         XCTAssertEqual(firstEditor(in: searchRoot)?.string ?? "", "")
         XCTAssertEqual(firstEditor(in: searchRoot)?.pendingText ?? "", "")
+
+        // (a) Re-open talk-a by ID and verify both Talk.draft.text and MacMessageInput.Editor.string retain the flushed tail
+        let reopenedA = shion.talk("talk-a")
+        XCTAssertEqual(reopenedA.draft.text, "第一段，还没说完的后半句")
+        shion.show(reopenedA, in: .main)
+        try await waitUntil(description: "Switching back to talk-a restores full flushed draft in MacMessageInput.Editor") {
+            self.firstEditor(in: searchRoot)?.string == "第一段，还没说完的后半句"
+        }
+        XCTAssertEqual(reopenedA.draft.text, "第一段，还没说完的后半句")
+        XCTAssertEqual(firstEditor(in: searchRoot)?.string, "第一段，还没说完的后半句")
+        XCTAssertEqual(firstEditor(in: searchRoot)?.pendingText ?? "", "")
+
+        // (b) Relaunch a brand-new Shion instance on the exact same Shelf folder and verify disk persistence
+        window.orderOut(nil)
+        window.close()
+        windowClosed = true
+        shion.flush()
+        shion.stop()
+
+        let relaunchedShion = M2SampleFixtures.makeMultiServerShion(
+            servers: [M2SampleFixtures.serverAURL: server],
+            keys: sharedKeys,
+            shelfFolder: tempFolder
+        )
+        defer { relaunchedShion.stop() }
+        relaunchedShion.start()
+        try await waitUntil(description: "Relaunched Shion reconnects on the same Shelf") {
+            relaunchedShion.link == .online
+        }
+        XCTAssertEqual(relaunchedShion.talk("talk-a").draft.text, "第一段，还没说完的后半句")
+        XCTAssertEqual(relaunchedShion.talk("talk-b").draft.text, "")
     }
 
     // MARK: - 5. Dictation Problem Banner Displays Localized Error, Captures @2x PNG & Dismisses
@@ -1057,11 +1091,29 @@ final class DictationUITests: XCTestCase {
         ShionLocaleManager.shared.selectedLanguage = .zhHans
         defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
 
-        let shion = try Shion.replay(
-            M2SampleFixtures.onlineEditorialConversation(language: .zhHans),
-            address: M2SampleFixtures.serverURL
+        let tempFolder = FileManager.default.temporaryDirectory
+            .appending(path: "shion-quickask-dictation-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempFolder) }
+
+        let server = UITestFakeServer(tokenPrefix: "quickask-dictation")
+        await server.seed("seed-main", turns: 1, title: "主窗讨论")
+
+        let sharedKeys = UITestMemoryKeys()
+        let shion = M2SampleFixtures.makeMultiServerShion(
+            servers: [M2SampleFixtures.serverAURL: server],
+            keys: sharedKeys,
+            shelfFolder: tempFolder
         )
         defer { shion.stop() }
+
+        try await shion.pair(
+            address: M2SampleFixtures.serverAURL,
+            code: UITestFakeServer.validPairingCode,
+            deviceName: "QuickAsk Dictation Mac"
+        )
+        try await waitUntil(description: "Paired online to test server for QuickAsk") {
+            shion.link == .online
+        }
 
         let harness = FakeDictationHarness()
         let controller = QuickAskPanelController(shion: shion)
@@ -1077,8 +1129,8 @@ final class DictationUITests: XCTestCase {
         XCTAssertTrue(panel.isVisible)
         XCTAssertTrue(controller.isVisible)
 
-        let quickTalk = try XCTUnwrap(controller.activeTalk, "Expected activeTalk after showPanel()")
-        XCTAssertEqual(quickTalk.draft.text, "")
+        let quickTalkID = try XCTUnwrap(controller.activeTalk?.id, "Expected activeTalk after showPanel()")
+        XCTAssertEqual(controller.activeTalk?.draft.text, "")
 
         let panelContentView = try XCTUnwrap(panel.contentView)
         panelContentView.layoutSubtreeIfNeeded()
@@ -1092,12 +1144,12 @@ final class DictationUITests: XCTestCase {
             harness.latestDictation?.state == .preparing
         }
 
-        harness.yield(.listening, .pending("速问听写草稿"))
+        harness.yield(.listening, .pending("第一段，"))
         try await waitUntil(description: "Quick Ask editor renders pending dictation text") {
             harness.latestDictation?.state == .listening
-                && self.firstEditor(in: panelSearchRoot)?.pendingText == "速问听写草稿"
+                && self.firstEditor(in: panelSearchRoot)?.pendingText == "第一段，"
         }
-        XCTAssertEqual(quickTalk.draft.text, "")
+        XCTAssertEqual(controller.activeTalk?.draft.text, "")
 
         // Send 1st Escape (keyCode: 53) to the focused MacMessageInput.Editor -> stops dictation WITHOUT closing panel
         let editor = try XCTUnwrap(firstEditor(in: panelSearchRoot), "Expected MacMessageInput.Editor in Quick Ask")
@@ -1131,41 +1183,49 @@ final class DictationUITests: XCTestCase {
         }
 
         try await waitUntil(description: "First Escape stops dictation and commits pending draft without closing panel") {
-            harness.latestDictation?.state == .off && quickTalk.draft.text == "速问听写草稿"
+            harness.latestDictation?.state == .off && controller.activeTalk?.draft.text == "第一段，"
         }
         XCTAssertTrue(panel.isVisible)
         XCTAssertTrue(controller.isVisible)
         XCTAssertEqual(editor.pendingText, "")
-        XCTAssertEqual(quickTalk.draft.text, "速问听写草稿")
+        XCTAssertEqual(editor.string, "第一段，")
 
-        // Verify hidePanel() mid-dictation immediately flushes unsettled words into quickTalk.draft.text
+        // Verify hidePanel() mid-dictation immediately flushes unsettled words AND persists to Shelf so showPanel() reloads them
         let clickedQuickDictateAgain = try await clickRealControl(identifiedBy: "shion.quick.dictate", in: panel)
         XCTAssertTrue(clickedQuickDictateAgain)
         try await waitUntil(description: "Second Quick Ask dictation reaches .preparing") {
             harness.recognizers.count == 2 && harness.latestDictation?.state == .preparing
         }
 
-        harness.yield(.listening, .pending("，收起时自动落稿"))
+        harness.yield(.listening, .pending("收起时自动落稿"))
         try await waitUntil(description: "Second Quick Ask pending words visible") {
             harness.latestDictation?.state == .listening
-                && self.firstEditor(in: panelSearchRoot)?.pendingText == "，收起时自动落稿"
+                && self.firstEditor(in: panelSearchRoot)?.pendingText == "收起时自动落稿"
         }
-        XCTAssertEqual(quickTalk.draft.text, "速问听写草稿")
+        XCTAssertEqual(controller.activeTalk?.draft.text, "第一段，")
 
         controller.hidePanel()
-        try await waitUntil(description: "hidePanel() flushes pending dictation words immediately") {
+        try await waitUntil(description: "hidePanel() stops dictation and flushes pending tail to Shelf") {
             harness.latestDictation?.state == .off
-                && quickTalk.draft.text == "速问听写草稿，收起时自动落稿"
         }
+        try await WindowPicture.settle(0.10)
         XCTAssertFalse(panel.isVisible)
         XCTAssertFalse(controller.isVisible)
-        XCTAssertEqual(quickTalk.draft.text, "速问听写草稿，收起时自动落稿")
 
-        // Re-open while dictation is .off -> Escape now closes the panel normally while preserving draft
+        // Re-open Quick Ask via showPanel() -> must reload full flushed draft into BOTH activeTalk.draft.text AND Editor.string
         controller.showPanel()
-        try await WindowPicture.settle(0.25)
-        XCTAssertTrue(panel.isVisible)
+        try await waitUntil(description: "Re-opened Quick Ask panel mounts full flushed draft in Editor") {
+            panel.isVisible
+                && controller.activeTalk?.draft.text == "第一段，收起时自动落稿"
+                && self.firstEditor(in: panelSearchRoot)?.string == "第一段，收起时自动落稿"
+        }
         let reopenedEditor = try XCTUnwrap(firstEditor(in: panelSearchRoot))
+        XCTAssertEqual(controller.activeTalk?.id, quickTalkID)
+        XCTAssertEqual(controller.activeTalk?.draft.text, "第一段，收起时自动落稿")
+        XCTAssertEqual(reopenedEditor.string, "第一段，收起时自动落稿")
+        XCTAssertEqual(reopenedEditor.pendingText, "")
+
+        // Escape while dictation is .off closes the panel normally while keeping the persisted draft on disk
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(reopenedEditor)
         try await WindowPicture.settle(0.08)
@@ -1187,7 +1247,237 @@ final class DictationUITests: XCTestCase {
         panel.sendEvent(closeEscape)
         try await WindowPicture.settle(0.15)
         XCTAssertFalse(panel.isVisible, "Escape when dictation is .off must close the Quick Ask panel")
-        XCTAssertEqual(quickTalk.draft.text, "速问听写草稿，收起时自动落稿")
+
+        // Relaunch a fresh Shion instance on the exact same Shelf and verify the Quick Ask draft persisted on disk
+        shion.flush()
+        shion.stop()
+        let relaunchedShion = M2SampleFixtures.makeMultiServerShion(
+            servers: [M2SampleFixtures.serverAURL: server],
+            keys: sharedKeys,
+            shelfFolder: tempFolder
+        )
+        defer { relaunchedShion.stop() }
+        relaunchedShion.start()
+        try await waitUntil(description: "Relaunched Shion reconnects on the same Shelf for QuickAsk") {
+            relaunchedShion.link == .online
+        }
+        let relaunchedQuickTalk = relaunchedShion.quickTalk()
+        XCTAssertEqual(relaunchedQuickTalk.id, quickTalkID)
+        XCTAssertEqual(relaunchedQuickTalk.draft.text, "第一段，收起时自动落稿")
+
+        let relaunchedController = QuickAskPanelController(shion: relaunchedShion)
+        relaunchedController.setAppearanceOverride(.light)
+        defer { relaunchedController.hidePanel() }
+        relaunchedController.showPanel()
+        let relaunchedPanel = try XCTUnwrap(relaunchedController.panel)
+        relaunchedPanel.animationBehavior = .none
+        let relaunchedContent = try XCTUnwrap(relaunchedPanel.contentView)
+        let relaunchedSearchRoot = relaunchedContent.superview ?? relaunchedContent
+        try await waitUntil(description: "Fresh QuickAskPanelController on relaunched Shion mounts persisted draft in Editor") {
+            relaunchedController.activeTalk?.draft.text == "第一段，收起时自动落稿"
+                && self.firstEditor(in: relaunchedSearchRoot)?.string == "第一段，收起时自动落稿"
+        }
+        XCTAssertEqual(firstEditor(in: relaunchedSearchRoot)?.string, "第一段，收起时自动落稿")
+    }
+
+    // MARK: - 8. IME Marked Text Interleaved With Settled Dictation & Mid-Sentence Editing Caret Preservation
+
+    func testIMEMarkedTextCompositionInterleavedWithSettledDictationPreservesBothAndCaret() async throws {
+        WindowPicture.activateApp()
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let shion = try Shion.replay(
+            M2SampleFixtures.onlineEditorialConversation(language: .zhHans),
+            address: M2SampleFixtures.serverURL
+        )
+        defer { shion.stop() }
+
+        let talk = try XCTUnwrap(shion.shown(in: .main))
+        XCTAssertEqual(talk.draft.text, "")
+
+        let harness = FakeDictationHarness()
+        let rootView = ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
+            .environment(\.shionMakeDictation, harness.makeDictationHandler)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let (window, host) = try await makeMountedWindow(
+            rootView: rootView,
+            size: NSSize(width: 1080, height: 740),
+            scheme: .light
+        )
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        let searchRoot = window.contentView?.superview ?? host
+
+        let editor = try XCTUnwrap(firstEditor(in: searchRoot), "Expected MacMessageInput.Editor in main composer")
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(editor)
+        try await WindowPicture.settle(0.08)
+
+        // 1. Type initial committed prefix "上午"
+        editor.insertText("上午", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await waitUntil(description: "Initial prefix committed to talk.draft.text") {
+            talk.draft.text == "上午" && editor.string == "上午"
+        }
+
+        // 2. Start dictation (.listening)
+        let clickedDictate = try await clickRealControl(identifiedBy: "shion.desk.composer.dictate", in: window)
+        XCTAssertTrue(clickedDictate)
+        try await waitUntil(description: "Dictation reaches .preparing") {
+            harness.latestDictation?.state == .preparing
+        }
+        harness.yield(.listening)
+        try await waitUntil(description: "Dictation reaches .listening") {
+            harness.latestDictation?.state == .listening
+        }
+
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(editor)
+        try await WindowPicture.settle(0.05)
+
+        // 3. Simulate Chinese IME marked text composition "jiudian" at the end of "上午"
+        editor.setMarkedText(
+            "jiudian",
+            selectedRange: NSRange(location: 7, length: 0),
+            replacementRange: NSRange(location: 2, length: 0)
+        )
+        XCTAssertTrue(editor.hasMarkedText(), "Editor must hold active IME marked text")
+        XCTAssertEqual(editor.string, "上午jiudian")
+        XCTAssertEqual(talk.draft.text, "上午", "Uncommitted Pinyin must NOT enter talk.draft.text")
+
+        // 4. Dictation settles "开会" while editor.hasMarkedText() == true
+        harness.yield(.settled("开会"))
+        try await waitUntil(description: "Settled dictation words append to talk.draft.text without interrupting IME") {
+            talk.draft.text == "上午开会"
+        }
+        XCTAssertTrue(editor.hasMarkedText(), "Settled dictation must NOT cancel active IME marked text")
+        XCTAssertEqual(editor.string, "上午jiudian")
+
+        // 5. Commit IME candidate "九点" -> must preserve both "九点" and "开会" AND keep caret right after "九点"
+        editor.insertText("九点", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await waitUntil(description: "IME commit reconciles settled dictation and syncs draft") {
+            !editor.hasMarkedText()
+                && editor.string == "上午九点开会"
+                && talk.draft.text == "上午九点开会"
+        }
+        XCTAssertFalse(editor.hasMarkedText())
+        XCTAssertEqual(editor.string, "上午九点开会")
+        XCTAssertEqual(talk.draft.text, "上午九点开会")
+        XCTAssertEqual(
+            editor.selectedRange(),
+            NSRange(location: 4, length: 0),
+            "Caret must stay right after IME-committed '九点' instead of jumping past dictated '开会'"
+        )
+
+        // 6. Verify editing earlier text while dictating does NOT yank caret to the end when new words settle
+        editor.setSelectedRange(NSRange(location: 2, length: 0))
+        harness.yield(.settled("，准时开始"))
+        try await waitUntil(description: "Settled dictation appends incrementally while preserving mid-sentence caret") {
+            talk.draft.text == "上午九点开会，准时开始"
+                && editor.string == "上午九点开会，准时开始"
+        }
+        XCTAssertEqual(
+            editor.selectedRange(),
+            NSRange(location: 2, length: 0),
+            "Editing earlier text must keep caret in place when dictation appends at the end"
+        )
+        XCTAssertTrue(editor.undoManager?.canUndo == true, "Incremental dictation append must remain undoable via ⌘Z")
+
+        // 7. Verify IME cancellation (setMarkedText("") + unmarkText()) still appends settled words even when draft == agreed + late
+        let endOffset = (editor.string as NSString).length
+        editor.setSelectedRange(NSRange(location: endOffset, length: 0))
+        editor.setMarkedText(
+            "ceshi",
+            selectedRange: NSRange(location: 5, length: 0),
+            replacementRange: NSRange(location: endOffset, length: 0)
+        )
+        XCTAssertTrue(editor.hasMarkedText())
+        XCTAssertEqual(talk.draft.text, "上午九点开会，准时开始")
+
+        harness.yield(.settled("，记得带材料"))
+        try await waitUntil(description: "Settled dictation recorded in draft while second IME composition is active") {
+            talk.draft.text == "上午九点开会，准时开始，记得带材料"
+        }
+        XCTAssertTrue(editor.hasMarkedText())
+
+        editor.setMarkedText(
+            "",
+            selectedRange: NSRange(location: 0, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: 0)
+        )
+        editor.unmarkText()
+        try await waitUntil(description: "Cancelling IME composition still materializes queued settled dictation in editor") {
+            !editor.hasMarkedText()
+                && editor.string == "上午九点开会，准时开始，记得带材料"
+                && talk.draft.text == "上午九点开会，准时开始，记得带材料"
+        }
+        XCTAssertFalse(editor.hasMarkedText())
+        XCTAssertEqual(editor.string, "上午九点开会，准时开始，记得带材料")
+        XCTAssertEqual(talk.draft.text, "上午九点开会，准时开始，记得带材料")
+
+        // 8. Also verify QuickAskPanelController uses the same MacMessageInput IME + dictation reconciliation
+        let quickHarness = FakeDictationHarness()
+        let quickController = QuickAskPanelController(shion: shion)
+        quickController.setAppearanceOverride(.light)
+        quickController.setMakeDictationHandler(quickHarness.makeDictationHandler)
+        defer { quickController.hidePanel() }
+
+        quickController.showPanel()
+        try await WindowPicture.settle(0.35)
+        let panel = try XCTUnwrap(quickController.panel)
+        panel.animationBehavior = .none
+        let panelContent = try XCTUnwrap(panel.contentView)
+        let panelSearchRoot = panelContent.superview ?? panelContent
+        let quickEditor = try XCTUnwrap(firstEditor(in: panelSearchRoot))
+        let quickTalk = try XCTUnwrap(quickController.activeTalk)
+
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(quickEditor)
+        try await WindowPicture.settle(0.05)
+
+        quickEditor.insertText("下午", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await waitUntil(description: "Quick Ask initial prefix committed") {
+            quickTalk.draft.text == "下午"
+        }
+
+        let clickedQuickDictate = try await clickRealControl(identifiedBy: "shion.quick.dictate", in: panel)
+        XCTAssertTrue(clickedQuickDictate)
+        try await waitUntil(description: "Quick Ask dictation reaches .preparing") {
+            quickHarness.latestDictation?.state == .preparing
+        }
+        quickHarness.yield(.listening)
+        try await waitUntil(description: "Quick Ask dictation reaches .listening") {
+            quickHarness.latestDictation?.state == .listening
+        }
+
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(quickEditor)
+        quickEditor.setMarkedText(
+            "sandian",
+            selectedRange: NSRange(location: 7, length: 0),
+            replacementRange: NSRange(location: 2, length: 0)
+        )
+        XCTAssertTrue(quickEditor.hasMarkedText())
+        quickHarness.yield(.settled("评审"))
+        try await waitUntil(description: "Quick Ask draft receives settled dictation during IME") {
+            quickTalk.draft.text == "下午评审"
+        }
+        XCTAssertTrue(quickEditor.hasMarkedText())
+
+        quickEditor.insertText("三点", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await waitUntil(description: "Quick Ask IME commit merges settled dictation and preserves caret") {
+            !quickEditor.hasMarkedText()
+                && quickEditor.string == "下午三点评审"
+                && quickTalk.draft.text == "下午三点评审"
+        }
+        XCTAssertEqual(quickEditor.selectedRange(), NSRange(location: 4, length: 0))
     }
 }
 #endif

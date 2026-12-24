@@ -50,6 +50,22 @@ import Testing
         #expect(await server.bodies.count == 1)
     }
 
+    /// 换讨论、收起速问的时候，听写总是晚一步才收尾。讨论已经放下了，最后半句也留得住；重新打开过以后，旧的那个再改就不算数。
+    @Test func wordsThatComeAfterPuttingDown() async {
+        await server.seed("s", turns: 1); await server.seed("t", turns: 1)
+        let shion = await online(), old = shion.talk("s"), quick = shion.newTalk(in: .quick)
+        shion.show(old, in: .main); old.draft.text = "第一段，"; shion.show(quick, in: .quick); quick.draft.text = "随手，"
+        shion.show(shion.talk("t"), in: .main); shion.show(nil, in: .quick)
+        old.draft.text += "后半句"; quick.draft.text += "后半句"
+        let back = shion.talk("s"), quickBack = shion.talk(quick.id)
+        #expect(back !== old && back.draft.text == "第一段，后半句" && quickBack.draft.text == "随手，后半句")
+        shion.show(back, in: .main); back.draft.text = "改过了"; shion.show(nil, in: .main)
+        old.draft.text = "旧的那个还在改"
+        shion.stop()
+        let again = await online()
+        #expect(again.talk("s").draft.text == "改过了" && again.talk(quick.id).draft.text == "随手，后半句")
+    }
+
     /// 每句带着问的时候在哪个时区。断网时说的，网好了再送，还是说的那时候的。
     @Test func eachQuestionKnowsWhereItWasAsked() async throws {
         await server.seed("s", turns: 1)

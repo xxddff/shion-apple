@@ -85,6 +85,8 @@ extension TimeZone {
     private var showing: [Place: Talk] = [:]
     @ObservationIgnored private var lastQuick: (id: String, at: Date)?
     @ObservationIgnored private var unsaved: [String: Task<Void, Never>] = [:]
+    /// 放下了的。同一段重新打开过，旧的那个就不算数了。
+    @ObservationIgnored private var rested: [String: () -> Talk?] = [:]
     /// 没配对时写下、带进了这台的：在哪里写的，那时的编号，现在的编号。原件还没删。
     @ObservationIgnored private var carried: [(place: Place, from: String, to: String)] = []
     @ObservationIgnored private var rewriting: Task<Void, Never>?
@@ -218,7 +220,7 @@ extension TimeZone {
         pairing += 1
         staying?.cancel(); staying = nil; trying?.cancel(); resting?.cancel(); connection?.close(); connection = nil
         open.values.forEach { $0.close() }
-        subscribed = [:]; open = [:]; showing = [:]; unsent = []; lastQuick = nil; index = IndexFeed(); server = nil; unreadable = 0
+        subscribed = [:]; open = [:]; rested = [:]; showing = [:]; unsent = []; lastQuick = nil; index = IndexFeed(); server = nil; unreadable = 0
         talks = []; models = []; pendingActionCount = 0; serverAddress = nil; choice = Choice()
         // 原件还没删的，从这里起又是用户正在写的那份，不能再删
         shelf = root.at(Self.loose); carried = []
@@ -559,12 +561,12 @@ extension TimeZone {
     /// 没人在看、也没有没办完的事，就放下。
     func rest(_ talk: Talk) {
         guard isCurrent(talk), open[talk.id] === talk, !watched(talk), !talk.unwatched() else { return }
-        save(talk.id); open[talk.id] = nil
+        save(talk.id); open[talk.id] = nil; rested[talk.id] = { [weak talk] in talk }
     }
 
     private func make(_ state: TalkState, _ note: Talk.Note, _ head: TalkHead? = nil) -> Talk {
         let talk = Talk(state: state, note: note, head: head, shion: self)
-        open[state.session] = talk
+        open[state.session] = talk; rested[state.session] = nil
         return talk
     }
 
@@ -591,6 +593,8 @@ extension TimeZone {
 
     /// 打字时不必每个字都写，停一小会儿再写。
     func noteChanged(_ talk: Talk) {
+        // 放下的时候存过了，又有字进来：换讨论、收起速问，听写总是晚一步才收尾。当场再存一次，不然下次打开少半句
+        if isCurrent(talk), open[talk.id] == nil, rested[talk.id]?() === talk { open[talk.id] = talk; save(talk.id); return rest(talk) }
         guard isCurrent(talk), unsaved[talk.id] == nil else { return }
         let id = talk.id
         unsaved[id] = Task { [weak self, tools] in

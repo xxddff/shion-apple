@@ -73,9 +73,9 @@ final class RebornLocalizationTests: XCTestCase {
             zhHans: "正在收尾最后几个字…"
         ),
         "desk.dictate.downloading": (
-            en: "Downloading macOS on-device speech resources (first use only; audio stays on this Mac)…",
-            ja: "macOS のオンデバイス音声認識データをダウンロードしています（初回のみ・音声はこの Mac から出ません）…",
-            zhHans: "正在下载 macOS 本机语音识别资源（首次使用约需数百 MB，音频不出本机）…"
+            en: "Downloading dictation files (over 1 GB, first use only)…",
+            ja: "音声入力のファイルをダウンロード中（初回のみ、1 GB 以上）…",
+            zhHans: "正在下载听写文件，一个多 GB，只下这一次…"
         ),
         "desk.dictate.cancel_download": (
             en: "Cancel",

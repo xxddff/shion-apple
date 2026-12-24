@@ -72,6 +72,23 @@ struct MacMessageInput: NSViewRepresentable {
             needsLayout = true
         }
 
+        /// 听写接上来的一段，加在最后，能用 ⌘Z 撤掉。光标不在末尾就别动它：用户正在改前面的字。
+        func add(_ words: String, to editor: Editor, keepCaretAt pinnedCaret: NSRange? = nil) {
+            let end = NSRange(location: editor.string.utf16.count, length: 0), caret = pinnedCaret ?? editor.selectedRange()
+            editor.breakUndoCoalescing()
+            editor.insertText(words, replacementRange: end)
+            editor.breakUndoCoalescing()
+            if pinnedCaret == nil, caret == end {
+                restoredEnd = editor.string.utf16.count
+            } else {
+                let limit = editor.string.utf16.count
+                let loc = min(caret.location, limit)
+                editor.setSelectedRange(NSRange(location: loc, length: min(caret.length, limit - loc)))
+            }
+            arrangeEditor()
+            needsLayout = true
+        }
+
         override func layout() {
             super.layout()
             arrangeEditor()
@@ -218,15 +235,32 @@ struct MacMessageInput: NSViewRepresentable {
             phantomManager.ensureLayout(for: phantomContainer)
         }
 
+        fileprivate var isInsertingText = false
+
+        override func insertText(_ string: Any, replacementRange: NSRange) {
+            isInsertingText = true
+            super.insertText(string, replacementRange: replacementRange)
+            isInsertingText = false
+            if !hasMarkedText() {
+                (delegate as? Coordinator)?.finishEditing(self)
+            }
+        }
+
         override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
             super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
             needsDisplay = true
             (enclosingScrollView as? InputScroll)?.arrangeEditor()
+            if !isInsertingText, !hasMarkedText() {
+                (delegate as? Coordinator)?.finishEditing(self)
+            }
         }
 
         override func unmarkText() {
             super.unmarkText()
             needsDisplay = true
+            if !isInsertingText, !hasMarkedText() {
+                (delegate as? Coordinator)?.finishEditing(self)
+            }
         }
 
         override func draw(_ dirtyRect: NSRect) {
@@ -394,12 +428,40 @@ struct MacMessageInput: NSViewRepresentable {
         var value: Binding<String>
         var storage: NSTextStorage?
         var focus: Int?
-        init(_ value: Binding<String>) { self.value = value }
+        /// 输入框和草稿上一次对得上时的字。
+        var agreed: String
+        var adding = false
+        init(_ value: Binding<String>) { self.value = value; agreed = value.wrappedValue }
+
+        func finishEditing(_ editor: Editor) {
+            guard !adding, !editor.hasMarkedText() else { return }
+            // 拼字的时候听写又定了几句，先记在草稿里了。选好字（或取消拼音）以后接在末尾，光标留在输入法落字处
+            let draft = value.wrappedValue
+            var late = draft.hasPrefix(agreed) ? String(draft.dropFirst(agreed.count)) : ""
+            if late.first == " ",
+               DictationSupport.needsInterWordSpace(after: agreed, before: String(late.dropFirst())) {
+                late.removeFirst()
+            }
+            let suffix = late.isEmpty ? "" : DictationSupport.pendingSuffix(for: late, after: editor.string)
+            if !suffix.isEmpty, let scroll = editor.enclosingScrollView as? InputScroll {
+                let imeCaret = editor.selectedRange()
+                adding = true
+                scroll.add(suffix, to: editor, keepCaretAt: imeCaret)
+                adding = false
+            }
+            agreed = editor.string
+            if value.wrappedValue != agreed {
+                value.wrappedValue = agreed
+            }
+        }
+
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? NSTextView else { return }
             (editor.enclosingScrollView as? InputScroll)?.arrangeEditor()
             editor.needsDisplay = true
-            if !editor.hasMarkedText() { value.wrappedValue = editor.string }
+            if !editor.hasMarkedText(), let ed = editor as? Editor {
+                finishEditing(ed)
+            }
         }
     }
 
@@ -467,10 +529,28 @@ struct MacMessageInput: NSViewRepresentable {
         editor.onAttachImageData = onAttachImageData
         editor.onEscapeIntercept = onEscapeIntercept
         editor.isEditable = enabled
-        if editor.string != text && !editor.hasMarkedText() {
-            scroll.restore(text, in: editor)
+        if !editor.hasMarkedText() {
+            let shown = editor.string
+            context.coordinator.agreed = text
+            if !shown.isEmpty, shown != text, text.hasPrefix(shown) {
+                context.coordinator.adding = true
+                scroll.add(String(text.dropFirst(shown.count)), to: editor)
+                context.coordinator.adding = false
+            } else if shown != text {
+                context.coordinator.adding = true
+                scroll.restore(text, in: editor)
+                context.coordinator.adding = false
+                editor.needsDisplay = true
+                if text.isEmpty { editor.undoManager?.removeAllActions(withTarget: editor) }
+            }
+        } else if text.isEmpty && !context.coordinator.agreed.isEmpty {
+            context.coordinator.adding = true
+            editor.unmarkText()
+            scroll.restore("", in: editor)
+            context.coordinator.adding = false
+            context.coordinator.agreed = ""
             editor.needsDisplay = true
-            if text.isEmpty { editor.undoManager?.removeAllActions(withTarget: editor) }
+            editor.undoManager?.removeAllActions(withTarget: editor)
         }
         if editor.pendingText != pendingText {
             editor.pendingText = pendingText

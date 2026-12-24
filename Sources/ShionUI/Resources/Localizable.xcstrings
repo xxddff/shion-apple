@@ -789,19 +789,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Downloading macOS on-device speech resources (first use only; audio stays on this Mac)…"
+            "value": "Downloading dictation files (over 1 GB, first use only)…"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS のオンデバイス音声認識データをダウンロードしています（初回のみ・音声はこの Mac から出ません）…"
+            "value": "音声入力のファイルをダウンロード中（初回のみ、1 GB 以上）…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在下载 macOS 本机语音识别资源（首次使用约需数百 MB，音频不出本机）…"
+            "value": "正在下载听写文件，一个多 GB，只下这一次…"
           }
         }
       }
