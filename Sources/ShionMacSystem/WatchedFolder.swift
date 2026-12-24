@@ -6,15 +6,17 @@ public struct WatchedFolder: Codable, Equatable, Sendable {
     var bookmark: Data
     /// 收过的，按从文件夹算起的路径，比如“第三周/讲义.pdf”。
     public internal(set) var files: [String: FolderFile] = [:]
-    /// 上一轮就没看到的。
-    var missing: Set<String> = []
+    /// 不见了的，和从什么时候起没看到。
+    var missing: [String: Int] = [:]
 }
 
 /// 收下的一份文件。
 public struct FolderFile: Codable, Equatable, Sendable {
     public let path: String, size: Int, sha256: String
     /// 从 1970 年算起的微秒。用整数，存成 JSON 再读回来才一点不差。
-    let written: Int, created: Int, touched: Int
+    let written: Int, created: Int
+    /// 盘给它的编号。改名、搬家不变，存盘常会换一个。
+    let number: UInt64
     public var modified: Date { Date(timeIntervalSince1970: Double(written) / 1_000_000) }
 }
 
@@ -36,6 +38,8 @@ struct Seen: Equatable, Sendable {
     var touched: Int
     /// 什么时候放进这个文件夹的。在同一个文件夹里改名不算。
     var placed: Int
+    /// 盘不给编号的是 0。
+    var number: UInt64 = 0
 }
 
 extension WatchedFolder {
@@ -47,22 +51,20 @@ extension WatchedFolder {
         var changes: [FolderChange] = [], waiting: [Seen] = [], busy = 0, again: Int?
         var lost = files.filter { path, _ in seen[path] == nil && !closed.contains(where: path.hasPrefix) }
 
-        for (path, new) in seen.filter({ files[$0.key]?.looksLike($0.value) != true || files[$0.key]?.touched != $0.value.touched }).sorted(by: { $0.key < $1.key }) {
+        // 空的不收，也不算没了
+        for (path, new) in seen.filter({ $0.value.size > 0 && files[$0.key]?.isSame(as: $0.value) != true }).sorted(by: { $0.key < $1.key }) {
             let old = files[path]
-            guard now - new.touched >= quiet else {
-                // 只动过、大小和时间没变的，多半是打开看了看，不算在等停笔里。可也得再读一遍：同一批里一样大的几份，可能互相顶了名字
-                if old?.looksLike(new) != true { busy += 1 }
-                waiting.append(new); again = max(again ?? 0, new.touched + quiet)
-                continue
-            }
+            // 盘的时钟要是差得远，怎么等也等不到停笔，就不等了
+            guard abs(now - new.touched) >= quiet else { waiting.append(new); busy += 1; again = max(again ?? 0, new.touched + quiet); continue }
 
-            // 新名字先看是不是搬来的：存盘、改名都不动创建时间。解压出来的几份常是同一个整秒，还可能一样大，得读了内容才认得准
-            let born = old == nil ? lost.values.filter { $0.created == new.created } : [], isShared = new.created % 1_000_000 == 0
-            var from = isShared ? nil : born.first { $0.looksLike(new) } ?? born.first
-            guard let sha = from?.looksLike(new) == true ? from?.sha256 : read(path) else { waiting.append(new); continue }
-            if isShared { from = born.first { $0.sha256 == sha } }
+            // 新名字先看是不是搬来的。编号和创建时间都一样，就是同一份；改了名又存过盘的换了编号，只剩创建时间可认。
+            // 整秒的不能这么认：解压出来的几份常是同一秒
+            let born = old == nil ? lost.values.filter { $0.created == new.created } : [], same = born.first { $0.number == new.number && new.number != 0 }
+            let from = same ?? (born.count == 1 && new.created % 1_000_000 != 0 ? born.first : nil)
+            guard let sha = same?.isSame(as: new) == true ? same?.sha256 : read(path) else { waiting.append(new); continue }
 
-            let file = FolderFile(path: path, size: new.size, sha256: sha, written: new.written, created: new.created, touched: new.touched)
+            // 日文的「が」有两种存法，解压出来的和自己打的常不一样，统一成一种
+            let file = FolderFile(path: path.precomposedStringWithCanonicalMapping, size: new.size, sha256: sha, written: new.written, created: new.created, number: new.number)
             files[path] = file
             if let from { files[from.path] = nil; lost[from.path] = nil; changes.append(.moved(from: from.path, file)) }
             guard let last = old ?? from else { changes.append(.added(file)); continue }
@@ -71,11 +73,12 @@ extension WatchedFolder {
             if last.sha256 != sha { changes.append(isAnother ? .replaced(file) : .changed(file)) }
         }
 
-        // 头一轮没看到的先记着：可能正好撞上存盘换文件的那一下，也可能是改了名、还在接着写
-        for (path, old) in lost.sorted(by: { $0.key < $1.key }) where missing.contains(path) && !waiting.contains(where: { $0.created == old.created }) {
+        // 没看到的先记着：可能正好撞上存盘换文件的那一下，也可能是改了名、还在接着写
+        for (path, old) in lost.sorted(by: { $0.key < $1.key }) where !waiting.contains(where: { $0.created == old.created }) {
+            guard let since = missing[path], now - since >= quiet else { continue }
             files[path] = nil; lost[path] = nil; changes.append(.gone(old))
         }
-        missing = Set(lost.keys)
+        missing = lost.mapValues { missing[$0.path] ?? now }
         if !missing.isEmpty { again = max(again ?? 0, now + quiet) }
         return (changes, busy, again)
     }
@@ -95,6 +98,6 @@ extension WatchedFolder {
 }
 
 private extension FolderFile {
-    /// 大小和改动时间都没变。
-    func looksLike(_ seen: Seen) -> Bool { size == seen.size && written == seen.written }
+    /// 还是那一份，内容也没变，不用再读。光看大小和时间不够：同一包解压出来的几份可能都一样，互相顶了名字就看不出来。
+    func isSame(as seen: Seen) -> Bool { size == seen.size && written == seen.written && number == seen.number }
 }

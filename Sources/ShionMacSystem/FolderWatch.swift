@@ -57,21 +57,24 @@ extension WatchedFolder {
                 do {
                     let root = try folder.locate()
                     // 先听着再扫，扫的时候改的才不会漏
-                    if stirrings?.path != root.path { stirrings = Stirrings(in: root.path, atMostEvery: quiet, bell) }
+                    if stirrings?.path != root.path { stirrings = Stirrings(in: root.path, atMostEvery: min(5, quiet / 4), bell) }
                     var look = Look()
                     try look.around(root)
                     let started = Date.now
                     var isCut = false
                     let (changes, busy, again) = folder.take(look.seen, closed: look.closed, now: started.micros, quiet: Int(quiet * 1e6)) { path in
                         // 头一回连上可能有几万份要读，隔几秒先交一次，中途退出也不用从头来
-                        if started.timeIntervalSinceNow < -5 { isCut = true }
+                        if Thread.current.isCancelled || started.timeIntervalSinceNow < -5 { isCut = true }
                         return isCut ? nil : look.read(path, in: root)
                     }
                     update.changes = changes; update.waiting = busy; update.leftOut = look.leftOut
                     wait = isCut ? 0 : again.map { Double($0) / 1e6 - Date.now.timeIntervalSince1970 }
                     // 网络盘上，别的电脑在子文件夹里改了什么，系统不来说一声，隔一阵自己看一遍
                     if try root.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal == false { wait = min(wait ?? .infinity, max(1, quiet * 5)) }
-                } catch { update.problem = Problem(FolderProblem(error)) }
+                } catch {
+                    update.problem = Problem(FolderProblem(error))
+                    stirrings = nil         // 盘插回来，还在老地方，也得重新听
+                }
                 update.folder = folder
                 if !update.changes.isEmpty || update != last { out.yield(update) }
                 update.changes = []; last = update
@@ -106,7 +109,7 @@ private struct Look {
             if values.isPackage == true { leftOut[path] = Problem(.isPackage) }
             else if values.isDirectory == true {
                 do { try around(item, path + "/") } catch { closed.append(path + "/"); leftOut[path] = Problem(FolderProblem(error)) }
-            } else if values.isRegularFile == true, values.fileSize != 0 { seen[path] = Seen(values) }
+            } else if values.isRegularFile == true { seen[path] = Seen(values) }
         }
     }
 
@@ -132,13 +135,13 @@ private struct Look {
 
 private extension Seen {
     static let keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .isRegularFileKey, .fileSizeKey, .contentModificationDateKey, .creationDateKey,
-                                            .attributeModificationDateKey, .addedToDirectoryDateKey]
+                                            .attributeModificationDateKey, .addedToDirectoryDateKey, .fileIdentifierKey]
 
     /// 有的盘不记创建时间，有的不记什么时候放进来的。
     init(_ values: URLResourceValues) {
         let written = values.contentModificationDate?.micros ?? 0
         self.init(size: values.fileSize ?? 0, written: written, created: values.creationDate?.micros ?? 0,
-                  touched: values.attributeModificationDate?.micros ?? written, placed: values.addedToDirectoryDate?.micros ?? written)
+                  touched: values.attributeModificationDate?.micros ?? written, placed: values.addedToDirectoryDate?.micros ?? written, number: values.fileIdentifier ?? 0)
     }
 }
 
@@ -166,7 +169,8 @@ private final class Stirrings {
         self.path = path; self.bell = bell
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(bell).toOpaque(), retain: nil, release: nil, copyDescription: nil)
         guard let stream = FSEventStreamCreate(nil, { _, bell, _, _, _, _ in Unmanaged<DispatchSemaphore>.fromOpaque(bell!).takeUnretainedValue().signal() }, &context,
-                                               [path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, FSEventStreamCreateFlags(kFSEventStreamCreateFlagWatchRoot)) else { return nil }
+                                               [path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency,
+                                               FSEventStreamCreateFlags(kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagNoDefer)) else { return nil }
         self.stream = stream
         FSEventStreamSetDispatchQueue(stream, queue)
         FSEventStreamStart(stream)

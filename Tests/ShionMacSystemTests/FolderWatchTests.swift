@@ -167,6 +167,17 @@ import Testing
         #expect(watch.folder.files["录像.mp4"]?.size == 10000)
     }
 
+    /// 刚存过，马上说得出有一份在等停笔，不是等满了才知道。
+    @Test func saysRightAwayThatOneIsWaiting() async throws {
+        defer { try? files.removeItem(at: base) }
+        var updates = try WatchedFolder(root).watch(quiet: .seconds(60)).makeAsyncIterator()
+        #expect(await updates.next()?.waiting == 0)
+        try write("一", to: "一.txt")
+        let saved = ContinuousClock.now
+        #expect(await updates.next()?.waiting == 1)
+        #expect(saved.duration(to: .now) < .seconds(10))
+    }
+
     /// 用户说“现在就收”，或者正要问她这份稿子：不等停笔。
     @Test func takesEverythingRightAwayWhenAsked() async throws {
         defer { try? files.removeItem(at: base) }
