@@ -26,6 +26,15 @@ func say(_ text: String) {
         Task {
             do {
                 let folder = try choose(), quiet = Double(argument("quiet") ?? "2")!
+                // 开了又停，看停得干不干净
+                if let times = argument("churn").flatMap(Int.init) {
+                    for _ in 0..<times {
+                        let watching = Task { for await _ in folder.watch(quiet: .seconds(quiet)) { break } }
+                        if times == 1 { try await Task.sleep(for: .seconds(1)); say("叫停"); watching.cancel() }
+                        await watching.value
+                    }
+                    say("开停 \(times) 次"); return
+                }
                 say("开始盯 \(folder.url?.path ?? "找不到")，以前收过 \(folder.files.count) 份")
                 for await update in folder.watch(quiet: .seconds(quiet)) {
                     let words = update.changes.prefix(8).map { change in

@@ -22,9 +22,6 @@ jobs:
           persist-credentials: false
       - name: 单元测试
         run: swift test --filter ShionMacSystemTests 2>&1 | grep -vE '^\[[0-9 ]+/|Test case passing'; exit ${PIPESTATUS[0]}
-      - name: 量事实
-        if: ${{ !cancelled() }}
-        run: bash try/facts.sh eject
       - name: 用正式的代码走一遍
         if: ${{ !cancelled() }}
         run: bash try/probe.sh

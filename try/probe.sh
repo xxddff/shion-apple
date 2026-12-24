@@ -4,7 +4,7 @@ set -uo pipefail; source "$(dirname "$0")/tools.sh"; source "$here/nets.sh"; bui
 
 place() {                                                                      # place <名字> <文件夹放在哪里>
   local n=$1 dir="$2/论文"; mkdir -p "$dir/第三章" && echo 一 > "$dir/第三章/一.txt"; touch -t 202612200900 "$dir/第三章/一.txt"
-  say "$n：$dir"
+  say "${n}：${dir}"
   echo "—— 对照：不经过面板，直接按路径读；问了就点不允许"; launch "$n-direct" --path "$dir"; prompts deny 5; show "$n-direct"; tcc "$n-direct"; quit "$n-direct"
   echo "—— 在系统的面板里选；问了也点不允许"; launch "$n-pick" --pick "$dir"; sleep 3; screencapture -x "$OUT/panel-$n.png"; osascript -e 'tell application "System Events" to key code 36'; prompts deny 5
   echo 二 > "$dir/二.txt"; sleep 6; show "$n-pick"; tcc "$n-pick"
@@ -44,7 +44,14 @@ open -a TextEdit "$dir/稿子.txt"; sleep 5; keys 'keystroke "more words "'; key
 open -a TextEdit "$dir/格式.rtf"; sleep 3; keys 'keystroke "more words "'; keys 'keystroke "s" using command down' 6
 open -a Preview "$dir/图.png"; sleep 5; keys 'keystroke "r" using command down' 2; keys 'keystroke "s" using command down' 2; screencapture -x "$OUT/preview.png"; sleep 4
 open -a Preview "$dir/页.pdf"; sleep 3; keys 'keystroke "r" using command down' 2; keys 'keystroke "s" using command down' 6
-marks; ls -la "$dir"; show real; pkill -x TextEdit; pkill -x Preview; quit real
+marks; ls -la "$dir"; show real; pkill -x TextEdit; pkill -x Preview
+if HOMEBREW_NO_AUTO_UPDATE=1 brew install -q --cask libreoffice > /dev/null 2>&1; then
+  echo "—— LibreOffice：开着 docx 打字、存、关"; soffice=/Applications/LibreOffice.app/Contents/MacOS/soffice; sudo xattr -dr com.apple.quarantine /Applications/LibreOffice.app
+  "$soffice" --headless --convert-to docx --outdir "$dir" "$dir/稿子.txt" > /dev/null 2>&1; sleep 6; marks | grep docx
+  open -a LibreOffice "$dir/稿子.docx"; sleep 20; screencapture -x "$OUT/office-open.png"; keys 'keystroke "more words "' 2; ls -a "$dir" | grep docx; keys 'keystroke "s" using command down' 3; screencapture -x "$OUT/office-save.png"; keys 'key code 36' 6; marks | grep docx; ls -a "$dir" | grep docx
+  screencapture -x "$OUT/office-after.png"; pkill -f LibreOffice; tail -4 "$W/real.log"
+fi
+quit real
 
 say "开销：一万个文件，先收一遍，再闲着，再连着动六十次"
 dir=$W/many; python3 - "$dir" <<'PY'
@@ -56,4 +63,9 @@ PY
 cost() { echo "  $1：$(ps -o cputime=,rss=,thcount= -p "$(pgrep -x Probe-many)" | awk '{print "处理器 "$1"，内存 "$2/1024" MB，线程 "$3}')"; }
 launch many --path "$dir" --quiet 1; sleep 12; show many; cost 收完; sleep 60; cost "闲了一分钟"
 for i in $(seq 60); do echo "$i" > "$dir/文件夹1/讲义1.pdf"; sleep 1.3; done; sleep 3; cost "又扫了几十遍"; tail -1 "$W/many.log"; vmmap --summary "$(pgrep -x Probe-many)" 2>/dev/null | grep -E 'Physical footprint'; quit many
+say "头一回连上，里面有三份各 9 GB 的（空洞文件，不占盘）"
+dir=$W/huge; mkdir -p "$dir"; for i in 1 2 3; do mkfile -n 9g "$dir/录像$i.mp4"; done; echo 小 > "$dir/小.txt"; launch huge --path "$dir"; sleep 45; show huge; ps -o rss= -p "$(pgrep -x Probe-huge)" | awk '{print "  内存 "$1/1024" MB"}'
+echo "—— 正在算的时候叫停"; quit huge; launch huge --path "$dir" --churn 1; sleep 4; show huge; for _ in 1 2; do echo "  处理器 $(ps -o cputime= -p "$(pgrep -x Probe-huge)")"; sleep 2; done; quit huge
+say "开了又停两百次"
+launch churn --path "$W/real" --churn 200; sleep 15; show churn; ps -o rss=,thcount= -p "$(pgrep -x Probe-churn)" | awk '{print "  内存 "$1/1024" MB，线程 "$2}'; quit churn
 cp "$W"/*.log "$OUT/"; exit 0

@@ -10,7 +10,7 @@ func note(_ line: String) {
 }
 func server() -> [Remote] { (try? JSONDecoder().decode([Remote].self, from: Data(contentsOf: URL.homeDirectory.appending(path: "server.json")))) ?? [] }
 func find(_ id: NSFileProviderItemIdentifier) -> Item? {
-    if id == .rootContainer { return Item(Remote(id: "root", name: "根", written: 0, version: 1)) }
+    if id == .rootContainer { return Item(Remote(id: "root", parent: nil, name: "根", text: nil, written: 0, created: nil, version: 1)) }
     return server().first { $0.id == id.rawValue }.map(Item.init)
 }
 
@@ -21,7 +21,7 @@ final class Item: NSObject, NSFileProviderItem {
     var parentItemIdentifier: NSFileProviderItemIdentifier { remote.parent.map { .init($0) } ?? .rootContainer }
     var filename: String { remote.name }
     var contentType: UTType { remote.text == nil ? .folder : .plainText }
-    var capabilities: NSFileProviderItemCapabilities { [.allowsReading, .allowsWriting, .allowsRenaming, .allowsReparenting, .allowsDeleting, .allowsEvicting, .allowsAddingSubItems, .allowsContentEnumerating] }
+    var capabilities: NSFileProviderItemCapabilities { [.allowsReading, .allowsWriting, .allowsRenaming, .allowsReparenting, .allowsDeleting, .allowsAddingSubItems, .allowsContentEnumerating] }
     var itemVersion: NSFileProviderItemVersion { .init(contentVersion: Data("\(remote.version)".utf8), metadataVersion: Data("\(remote.version)".utf8)) }
     var documentSize: NSNumber? { remote.text.map { NSNumber(value: $0.utf8.count) } }
     var contentModificationDate: Date? { Date(timeIntervalSince1970: remote.written) }
