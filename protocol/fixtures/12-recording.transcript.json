@@ -1,0 +1,34 @@
+{
+  "fileId": "1212121212121212121212121212121212121212121212121212121212121212",
+  "durationMs": 186000,
+  "transcript": {
+    "state": "done",
+    "untilMs": 186000
+  },
+  "segments": [
+    {
+      "startMs": 30000,
+      "endMs": 34000,
+      "side": "computer",
+      "text": "这次要交一份报告。"
+    },
+    {
+      "startMs": 32000,
+      "endMs": 35000,
+      "side": "microphone",
+      "text": "什么时候截止？"
+    },
+    {
+      "startMs": 90000,
+      "endMs": 94000,
+      "side": "computer",
+      "text": "下周三交报告。"
+    },
+    {
+      "startMs": 130000,
+      "endMs": 131000,
+      "side": "microphone",
+      "text": "知道了。"
+    }
+  ]
+}

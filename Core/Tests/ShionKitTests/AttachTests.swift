@@ -67,6 +67,32 @@ extension ShionTests {
         #expect(kept == [file.hash, copy.id].sorted())
     }
 
+    /// 带上自己录的一段：怎么录的一起说，重开 App 再发也还在。
+    @Test func askingWithARecording() async throws {
+        let info = RecordingInfo(startedAt: Date(timeIntervalSince1970: 1_798_000_000), sources: [.computer], sleeps: [.init(atMs: 60_000, ms: 600_000)]), sound = try note("录到的声音", "x.m4a")
+        var shion = await online()
+        shion.show(shion.newTalk(in: .main), in: .main)
+        #expect(await shion.shown(in: .main)?.attach(sound, name: "第三回.m4a", recording: info) == nil)
+        shion.shown(in: .main)!.draft.model = "m1"; shion.flush(); shion = await online()
+        let talk = try #require(shion.shown(in: .main)); talk.draft.text = "整理一下"; talk.send()
+        await until("送到了") { texts(talk).first == "问 整理一下 done" }
+        let file = try #require(try await Wire.decode(Ask.self, from: server.bodies[0]).files?.first)
+        #expect(file.recording == info)
+        #expect(file.mediaType == "audio/mp4" && file.name == "第三回.m4a" && file.readable == nil)
+
+        // 只录了一路的只取那一路，拖进来的普通音频取不分左右的
+        let one = Transcript(fileId: file.id, transcript: .init(state: .done), segments: [.init(startMs: 0, endMs: 900, side: .computer, text: "下周三交报告")])
+        await server.set { $0.transcripts = [file.id + "?computer": one, file.id + "?mixed": Transcript(fileId: file.id, transcript: .init(state: .running), segments: [])] }
+        #expect(try await shion.transcript(of: Attached(hash: file.id, name: "", mediaType: "audio/mp4", size: 1, recording: info)) == one)
+        #expect(try await shion.transcript(of: Attached(hash: file.id, name: "", mediaType: "audio/mp4", size: 1)).segments.isEmpty)
+    }
+
+    /// 录到第 60 秒合了十分钟盖子：第 90 秒说的话，是开始以后 11 分 30 秒说的。
+    @Test func clockTimeSkipsNothing() {
+        let info = RecordingInfo(startedAt: Date(timeIntervalSince1970: 0), sources: [.microphone], sleeps: [.init(atMs: 60_000, ms: 600_000), .init(atMs: 100_000, ms: 5000)])
+        #expect([0, 59_999, 60_000, 90_000, 100_000].map { Int((info.clock(at: $0).timeIntervalSince1970 * 1000).rounded()) } == [0, 59_999, 660_000, 690_000, 705_000])
+    }
+
     /// 编号是服务端给的，拼不出别处的路径；手上没有的去取，核过内容才放。
     @Test(arguments: ["../../../../etc/hosts", "", "..", String(repeating: "A", count: 64), String(repeating: "a", count: 63) + "/"])
     func idsThatAreNotHashes(_ id: String) async {
