@@ -34,7 +34,7 @@ public struct Tools: Sendable {
     public var newID: @Sendable () -> String
     public var now: @Sendable () -> Date
     /// 用户现在在哪个时区，IANA 的名字。出门在外也跟着变。
-    var timeZone: @Sendable () -> String = { TimeZone.current.identifier }
+    var timeZone: @Sendable () -> String? = { TimeZone.autoupdatingCurrent.name }
     /// 模型读不了的图，转一份放到第三个参数那里，回转成了哪一种；不用转、转不了的回空的。
     var convert: @Sendable (_ file: URL, _ mediaType: String, _ place: URL) -> ReadableImageMediaType? = Picture.convert
     public init(sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
@@ -42,6 +42,11 @@ public struct Tools: Sendable {
                 now: @escaping @Sendable () -> Date = { .now }) {
         self.sleep = sleep; self.newID = newID; self.now = now
     }
+}
+
+extension TimeZone {
+    /// 只知道差几小时、没有名字的（`GMT+09:00`）给空的：服务端认不得，还会把整句退回来。
+    var name: String? { identifier.wholeMatch(of: /[A-Za-z][\w+-]*(\/[\w+-]+)*/.asciiOnlyWordCharacters()) != nil && !identifier.hasPrefix("GMT+") && !identifier.hasPrefix("GMT-") ? identifier : nil }
 }
 
 /// 整个 App 一个：连接、讨论列表、正在看的那几段。
