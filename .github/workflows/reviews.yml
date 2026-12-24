@@ -12,8 +12,8 @@ permissions:
   statuses: write
 
 concurrency:
-  group: shion-reviews-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: shion-reviews-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+  queue: max
 
 jobs:
   reviews:
