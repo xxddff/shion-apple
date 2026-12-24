@@ -39,6 +39,7 @@ const server = http.createServer(async (request, response) => {
   if (name === 'pair') return reply(200, { deviceId: JSON.parse(body).deviceName, deviceToken: [JSON.parse(body).code, authorization, proxy].join('|') });
   const words = name.match(/^files\/([0-9a-f]{64})\/transcript(?:\?source=(\w+))?$/);
   if (words && request.method === 'GET' && authorization === `Bearer ${token}`) return reply(200, { fileId: words[1], transcript: { state: 'done' }, segments: [{ startMs: 0, endMs: 1, text: `要的是 ${words[2] ?? '全部'}` }] });
+  if (words && request.method === 'POST' && authorization === `Bearer ${token}`) return reply(202, { state: 'failed', problem: { code: JSON.parse(body).source, params: { requestId: JSON.parse(body).requestId } } });
   // 文件：按编号一段段接，回收到多少；GET 原样还回来
   const file = name.match(/^files\/([0-9a-f]{64})(\?from=(\d+)&size=(\d+))?$/);
   if (file) {
