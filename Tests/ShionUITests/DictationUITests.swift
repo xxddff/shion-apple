@@ -179,10 +179,16 @@ final class DictationUITests: XCTestCase {
         var visited = Set<ObjectIdentifier>()
 
         func walkView(_ view: NSView) {
-            if !view.isHiddenOrHasHiddenAncestor, let textField = view as? NSTextField {
-                let value = textField.stringValue
-                if !value.isEmpty {
-                    texts.append(value)
+            if !view.isHiddenOrHasHiddenAncestor {
+                if let textField = view as? NSTextField {
+                    let value = textField.stringValue
+                    if !value.isEmpty {
+                        texts.append(value)
+                    }
+                }
+                let viewLabel: String? = view.accessibilityLabel()
+                if let viewLabel, !viewLabel.isEmpty {
+                    texts.append(viewLabel)
                 }
             }
             for sub in view.subviews {
@@ -197,14 +203,17 @@ final class DictationUITests: XCTestCase {
             if let proto = node as? any NSAccessibilityProtocol {
                 let label = proto.accessibilityLabel() ?? ""
                 let title = proto.accessibilityTitle() ?? ""
-                let value = (proto.accessibilityValue() as? String) ?? ""
-                for candidate in [label, title, value] where !candidate.isEmpty {
+                let rawValue = proto.accessibilityValue()
+                let value = (rawValue as? String) ?? (rawValue as? NSAttributedString)?.string ?? ""
+                let help = proto.accessibilityHelp() ?? ""
+                for candidate in [label, title, value, help] where !candidate.isEmpty {
                     texts.append(candidate)
                 }
                 for list in [
                     proto.accessibilityChildren(),
                     proto.accessibilityVisibleChildren(),
-                    proto.accessibilityRows()
+                    proto.accessibilityRows(),
+                    proto.accessibilityContents()
                 ] {
                     if let children = list {
                         for child in children {
@@ -214,10 +223,33 @@ final class DictationUITests: XCTestCase {
                 }
             }
 
-            if let obj = node as? NSObject, let legacy = WindowPicture.legacyAXSnapshot(of: obj) {
-                texts.append(contentsOf: legacy.texts)
-                for child in legacy.children {
-                    walkAX(child)
+            if let obj = node as? NSObject {
+                if let legacy = WindowPicture.legacyAXSnapshot(of: obj) {
+                    texts.append(contentsOf: legacy.texts)
+                    for child in legacy.children {
+                        walkAX(child)
+                    }
+                }
+                if !(node is any NSAccessibilityProtocol) {
+                    for selName in ["accessibilityLabel", "accessibilityTitle", "accessibilityValue"] {
+                        let sel = NSSelectorFromString(selName)
+                        if obj.responds(to: sel), let raw = obj.perform(sel)?.takeUnretainedValue() {
+                            if let str = raw as? String, !str.isEmpty {
+                                texts.append(str)
+                            } else if let attr = raw as? NSAttributedString, !attr.string.isEmpty {
+                                texts.append(attr.string)
+                            }
+                        }
+                    }
+                    for selName in ["accessibilityChildren", "accessibilityVisibleChildren"] {
+                        let sel = NSSelectorFromString(selName)
+                        if obj.responds(to: sel),
+                           let children = obj.perform(sel)?.takeUnretainedValue() as? [AnyObject] {
+                            for child in children {
+                                walkAX(child)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1478,6 +1510,157 @@ final class DictationUITests: XCTestCase {
                 && quickTalk.draft.text == "下午三点评审"
         }
         XCTAssertEqual(quickEditor.selectedRange(), NSRange(location: 4, length: 0))
+    }
+
+    // MARK: - 9. Cross-Talk IME Marked Text & Undo Stack Isolation Onto Non-Empty Target Draft
+
+    func testSwitchingTalkDuringIMEMarkedTextToNonEmptyDraftIsolatesIMEAndUndo() async throws {
+        WindowPicture.activateApp()
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let tempFolder = FileManager.default.temporaryDirectory
+            .appending(path: "shion-ime-cross-talk-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempFolder) }
+
+        let server = UITestFakeServer(tokenPrefix: "ime-cross-talk")
+        await server.seed("talk-a", turns: 1, title: "讨论甲")
+        await server.seed("talk-b", turns: 1, title: "讨论乙")
+
+        let sharedKeys = UITestMemoryKeys()
+        let shion = M2SampleFixtures.makeMultiServerShion(
+            servers: [M2SampleFixtures.serverAURL: server],
+            keys: sharedKeys,
+            shelfFolder: tempFolder
+        )
+        defer { shion.stop() }
+
+        try await shion.pair(
+            address: M2SampleFixtures.serverAURL,
+            code: UITestFakeServer.validPairingCode,
+            deviceName: "IME Isolation Test Mac"
+        )
+        try await waitUntil(description: "Paired online with two seeded talks") {
+            shion.link == .online && shion.talks.count >= 2
+        }
+
+        let talkA = shion.talk("talk-a")
+        let talkB = shion.talk("talk-b")
+        talkA.draft.text = "上午"
+        talkB.draft.text = "给乙的草稿"
+        shion.show(talkA, in: .main)
+
+        try await waitUntil(description: "talk-a shown in main workspace") {
+            shion.shown(in: .main)?.id == talkA.id && talkA.lines.count == 2
+        }
+
+        let harness = FakeDictationHarness()
+        let rootView = ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
+            .environment(\.shionMakeDictation, harness.makeDictationHandler)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let (window, host) = try await makeMountedWindow(
+            rootView: rootView,
+            size: NSSize(width: 1080, height: 740),
+            scheme: .light
+        )
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        let searchRoot = window.contentView?.superview ?? host
+
+        try await waitUntil(description: "MacMessageInput.Editor mounts talkA initial draft") {
+            self.firstEditor(in: searchRoot)?.string == "上午"
+        }
+        let editorA = try XCTUnwrap(firstEditor(in: searchRoot))
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(editorA)
+        try await WindowPicture.settle(0.08)
+
+        // Start dictation on talkA and record a real undoable edit on talkA before IME composition
+        let clickedDictate = try await clickRealControl(identifiedBy: "shion.desk.composer.dictate", in: window)
+        XCTAssertTrue(clickedDictate)
+        try await waitUntil(description: "Dictation reaches .preparing on talkA") {
+            harness.latestDictation?.state == .preparing
+        }
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(editorA)
+        harness.yield(.listening, .settled("先沟通，"))
+        try await waitUntil(description: "First settled dictation appends to talkA and registers undo action") {
+            harness.latestDictation?.state == .listening
+                && talkA.draft.text == "上午先沟通，"
+                && self.firstEditor(in: searchRoot)?.string == "上午先沟通，"
+        }
+        XCTAssertTrue(editorA.undoManager?.canUndo == true, "Expected talkA undo stack to be non-empty before switching talks")
+
+        // Begin IME marked text composition on talkA and yield settled dictation while marked text is active
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(editorA)
+        let endOfA = (editorA.string as NSString).length
+        editorA.setSelectedRange(NSRange(location: endOfA, length: 0))
+        editorA.setMarkedText(
+            "jiu",
+            selectedRange: NSRange(location: 3, length: 0),
+            replacementRange: editorA.selectedRange()
+        )
+        XCTAssertTrue(editorA.hasMarkedText())
+        XCTAssertEqual(editorA.string, "上午先沟通，jiu")
+        XCTAssertEqual(talkA.draft.text, "上午先沟通，")
+
+        harness.yield(.settled("开会"))
+        try await waitUntil(description: "Settled dictation queues into talkA.draft.text while IME marked text remains active") {
+            talkA.draft.text == "上午先沟通，开会"
+        }
+        XCTAssertTrue(editorA.hasMarkedText())
+        XCTAssertEqual(editorA.string, "上午先沟通，jiu")
+        XCTAssertEqual(talkB.draft.text, "给乙的草稿")
+
+        // While editor.hasMarkedText() == true, switch to talkB (which already has non-empty draft "给乙的草稿")
+        shion.show(talkB, in: .main)
+        try await waitUntil(description: "Switching to talkB discards talkA IME marked text and loads talkB draft") {
+            guard let ed = self.firstEditor(in: searchRoot) else { return false }
+            return shion.shown(in: .main)?.id == talkB.id
+                && !ed.hasMarkedText()
+                && ed.string == "给乙的草稿"
+        }
+        try await WindowPicture.settle(0.12)
+
+        let editorB = try XCTUnwrap(firstEditor(in: searchRoot))
+        XCTAssertFalse(editorB.hasMarkedText(), "talkB editor must not retain talkA's marked text")
+        XCTAssertEqual(editorB.string, "给乙的草稿")
+        XCTAssertEqual(talkB.draft.text, "给乙的草稿")
+        XCTAssertFalse(editorB.undoManager?.canUndo == true, "talkA's ⌘Z undo history must not leak into talkB")
+
+        // Even if unmarkText() or undoManager?.undo() (⌘Z) is invoked on talkB, talkB's draft must stay untouched
+        editorB.unmarkText()
+        editorB.undoManager?.undo()
+        try await WindowPicture.settle(0.08)
+
+        XCTAssertFalse(editorB.hasMarkedText())
+        XCTAssertEqual(editorB.string, "给乙的草稿")
+        XCTAssertEqual(talkB.draft.text, "给乙的草稿")
+        XCTAssertEqual(talkA.draft.text, "上午先沟通，开会")
+
+        // Switching back to talkA preserves talkA's agreed draft + settled dictation words (without uncommitted "jiu")
+        shion.show(talkA, in: .main)
+        try await waitUntil(description: "Switching back to talkA restores talkA's agreed draft plus settled dictation") {
+            guard let ed = self.firstEditor(in: searchRoot) else { return false }
+            return shion.shown(in: .main)?.id == talkA.id
+                && !ed.hasMarkedText()
+                && ed.string == "上午先沟通，开会"
+        }
+        try await WindowPicture.settle(0.08)
+
+        let editorBackA = try XCTUnwrap(firstEditor(in: searchRoot))
+        XCTAssertFalse(editorBackA.hasMarkedText())
+        XCTAssertEqual(editorBackA.string, "上午先沟通，开会")
+        XCTAssertEqual(talkA.draft.text, "上午先沟通，开会")
+        XCTAssertEqual(talkB.draft.text, "给乙的草稿")
     }
 }
 #endif

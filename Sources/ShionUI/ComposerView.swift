@@ -253,6 +253,7 @@ public struct ComposerView: View {
 
         #if os(macOS)
         MacMessageInput(
+            talkID: talk.id,
             text: $talk.draft.text,
             placeholder: placeholder,
             compact: false,
@@ -494,13 +495,14 @@ public struct ComposerView: View {
         palette p: RebornPalette,
         language lang: ShionLanguage
     ) -> some View {
-        HStack(spacing: 9) {
+        let message = problem.localizedDescription(in: lang, models: shion.models)
+        return HStack(spacing: 9) {
             Circle()
                 .fill(p.accent)
                 .frame(width: 6.5, height: 6.5)
                 .accessibilityHidden(true)
 
-            Text(problem.localizedDescription(in: lang, models: shion.models))
+            Text(message)
                 .font(.system(size: 12.5, weight: .regular))
                 .foregroundStyle(p.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -531,6 +533,7 @@ public struct ComposerView: View {
         )
         .shionDebugFrameProbe("shion.desk.composer.dictationProblem")
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(message)
         .accessibilityIdentifier("shion.desk.composer.dictationProblem")
     }
 

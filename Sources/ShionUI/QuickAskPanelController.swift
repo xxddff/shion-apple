@@ -209,6 +209,7 @@ public struct QuickAskFloatingBarView: View {
                 ShionMark(size: 26)
 
                 MacMessageInput(
+                    talkID: talk.id,
                     text: $bindableTalk.draft.text,
                     placeholder: placeholder,
                     compact: true,
@@ -371,6 +372,7 @@ public struct QuickAskFloatingBarView: View {
             }
 
             if let dictationProblem = activeDictationProblem {
+                let dictationProblemText = dictationProblem.localizedDescription(in: activeLanguage, models: shion.models)
                 Rectangle()
                     .fill(p.hairline)
                     .frame(height: 1)
@@ -379,8 +381,9 @@ public struct QuickAskFloatingBarView: View {
                     Image(systemName: "exclamationmark.circle")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(p.accent)
+                        .accessibilityHidden(true)
 
-                    Text(dictationProblem.localizedDescription(in: activeLanguage, models: shion.models))
+                    Text(dictationProblemText)
                         .font(.system(size: 12))
                         .foregroundStyle(p.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -406,6 +409,7 @@ public struct QuickAskFloatingBarView: View {
                 .padding(.vertical, 8)
                 .shionDebugFrameProbe("shion.quick.dictationProblem")
                 .accessibilityElement(children: .contain)
+                .accessibilityLabel(dictationProblemText)
                 .accessibilityIdentifier("shion.quick.dictationProblem")
             }
 

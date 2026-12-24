@@ -5,6 +5,7 @@ import SwiftUI
 /// A plain native editor. The input method owns Return while composing Chinese
 /// or Japanese. Shift-Return inserts a newline, Return sends the edited draft.
 struct MacMessageInput: NSViewRepresentable {
+    var talkID: String = ""
     @Binding var text: String
     let placeholder: String
     let compact: Bool
@@ -425,13 +426,29 @@ struct MacMessageInput: NSViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         let measurements = Measurements()
+        let undoManager = UndoManager()
+        var talkID: String
         var value: Binding<String>
         var storage: NSTextStorage?
         var focus: Int?
         /// 输入框和草稿上一次对得上时的字。
         var agreed: String
         var adding = false
-        init(_ value: Binding<String>) { self.value = value; agreed = value.wrappedValue }
+        init(talkID: String, value: Binding<String>) {
+            self.talkID = talkID
+            self.value = value
+            self.agreed = value.wrappedValue
+        }
+
+        func undoManager(for view: NSTextView) -> UndoManager? {
+            undoManager
+        }
+
+        func clearUndoStack(for editor: Editor) {
+            editor.breakUndoCoalescing()
+            undoManager.removeAllActions()
+            editor.undoManager?.removeAllActions(withTarget: editor)
+        }
 
         func finishEditing(_ editor: Editor) {
             guard !adding, !editor.hasMarkedText() else { return }
@@ -465,7 +482,7 @@ struct MacMessageInput: NSViewRepresentable {
         }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator($text) }
+    func makeCoordinator() -> Coordinator { Coordinator(talkID: talkID, value: $text) }
 
     func makeNSView(context: Context) -> InputScroll {
         let scroll = InputScroll(frame: NSRect(x: 0, y: 0, width: 240, height: Self.minimumHeight))
@@ -520,7 +537,6 @@ struct MacMessageInput: NSViewRepresentable {
 
     func updateNSView(_ scroll: InputScroll, context: Context) {
         guard let editor = scroll.documentView as? Editor else { return }
-        context.coordinator.value = $text
         editor.hint = placeholder
         editor.setAccessibilityLabel(placeholder)
         editor.isFloating = compact
@@ -529,31 +545,49 @@ struct MacMessageInput: NSViewRepresentable {
         editor.onAttachImageData = onAttachImageData
         editor.onEscapeIntercept = onEscapeIntercept
         editor.isEditable = enabled
-        if !editor.hasMarkedText() {
-            let shown = editor.string
-            context.coordinator.agreed = text
-            if !shown.isEmpty, shown != text, text.hasPrefix(shown) {
-                context.coordinator.adding = true
-                scroll.add(String(text.dropFirst(shown.count)), to: editor)
-                context.coordinator.adding = false
-            } else if shown != text {
-                context.coordinator.adding = true
-                scroll.restore(text, in: editor)
-                context.coordinator.adding = false
-                editor.needsDisplay = true
-                if text.isEmpty { editor.undoManager?.removeAllActions(withTarget: editor) }
-            }
-        } else if text.isEmpty && !context.coordinator.agreed.isEmpty {
+        if context.coordinator.talkID != talkID {
             context.coordinator.adding = true
+            editor.inputContext?.discardMarkedText()
             editor.unmarkText()
-            scroll.restore("", in: editor)
+            context.coordinator.talkID = talkID
+            context.coordinator.value = $text
+            context.coordinator.agreed = text
+            if editor.pendingText != pendingText {
+                editor.pendingText = pendingText
+            }
+            scroll.restore(text, in: editor)
             context.coordinator.adding = false
-            context.coordinator.agreed = ""
             editor.needsDisplay = true
-            editor.undoManager?.removeAllActions(withTarget: editor)
-        }
-        if editor.pendingText != pendingText {
-            editor.pendingText = pendingText
+            context.coordinator.clearUndoStack(for: editor)
+        } else {
+            context.coordinator.value = $text
+            if !editor.hasMarkedText() {
+                let shown = editor.string
+                context.coordinator.agreed = text
+                if !shown.isEmpty, shown != text, text.hasPrefix(shown) {
+                    context.coordinator.adding = true
+                    scroll.add(String(text.dropFirst(shown.count)), to: editor)
+                    context.coordinator.adding = false
+                } else if shown != text {
+                    context.coordinator.adding = true
+                    scroll.restore(text, in: editor)
+                    context.coordinator.adding = false
+                    editor.needsDisplay = true
+                    if text.isEmpty { context.coordinator.clearUndoStack(for: editor) }
+                }
+            } else if text.isEmpty && !context.coordinator.agreed.isEmpty {
+                context.coordinator.adding = true
+                editor.inputContext?.discardMarkedText()
+                editor.unmarkText()
+                scroll.restore("", in: editor)
+                context.coordinator.adding = false
+                context.coordinator.agreed = ""
+                editor.needsDisplay = true
+                context.coordinator.clearUndoStack(for: editor)
+            }
+            if editor.pendingText != pendingText {
+                editor.pendingText = pendingText
+            }
         }
         scroll.needsLayout = true
         if context.coordinator.focus != focus && enabled {
@@ -567,7 +601,9 @@ struct MacMessageInput: NSViewRepresentable {
         guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
         let font = NSFont.systemFont(ofSize: compact ? 17 : 15)
         let editor = nsView.documentView as? Editor
-        let liveText = editor?.hasMarkedText() == true ? editor?.string ?? text : text
+        let liveText = (context.coordinator.talkID == talkID && editor?.hasMarkedText() == true)
+            ? (editor?.string ?? text)
+            : text
         let height = context.coordinator.measurements.height(of: liveText + pendingText, font: font, width: max(1, width))
         return CGSize(width: width, height: min(Self.maximumHeight, max(Self.minimumHeight, height + Self.padding * 2)))
     }
