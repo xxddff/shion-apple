@@ -7,7 +7,7 @@
 struct Mask {
     /// 垫在符号旁边的，掀开就没了。
     private static let pad: Unicode.Scalar = "\u{10FF80}"
-    /// 一整个公式、网址或 `<br>` 的两头。
+    /// 一整个公式、网址、小标或 `<br>` 的两头。
     static let start: Unicode.Scalar = "\u{10FF81}", end: Unicode.Scalar = "\u{10FF82}"
     /// 没写完：代码、公式没收尾，或者网址没来齐。
     static let open: Unicode.Scalar = "\u{10FF83}"
@@ -28,9 +28,9 @@ struct Mask {
         return String(out)
     }
 
-    static func cover(_ markdown: String, finished: Bool) -> String {
+    static func cover(_ markdown: String, finished: Bool, cites: Set<String> = []) -> String {
         // 遮住用的那些字，原文里真有的先换掉，不然分不清
-        var mask = Mask(s: markdown.unicodeScalars.filter { $0 != "\r" }.map { $0.value == 0 || $0.value >= 0x10FF00 ? "\u{FFFD}" : $0 }, finished: finished)
+        var mask = Mask(s: markdown.unicodeScalars.filter { $0 != "\r" }.map { $0.value == 0 || $0.value >= 0x10FF00 ? "\u{FFFD}" : $0 }, finished: finished, cites: cites)
         if !finished {
             // `&nbsp;` 写到一半，或者符号刚冒头，等后面的字来了再说
             if let and = mask.s.lastIndex(of: "&"), mask.s[(and + 1)...].allSatisfy({ $0.isWord || $0 == "#" }) { mask.s.removeSubrange(and...) }
@@ -45,7 +45,9 @@ struct Mask {
     /// 原文，和看到了哪里。
     private var s: [Unicode.Scalar], i = 0
     private var out: [Unicode.Scalar] = []
-    private let finished: Bool
+    private let finished: Bool, cites: Set<String>
+    /// 认出来的小标，在原文里的位置。
+    private var found: [Range<Int>] = []
     /// 这一行开头的引用、列表记号，在 out 里的位置。
     private var lead = 0..<0
     /// 上一行是正文或者表格，在几层引用里。这一行可能接着它。
@@ -55,7 +57,20 @@ struct Mask {
     /// 正在一张几列的表里；这一行像是表头，分隔行还没到。
     private var columns = 0, isHead = false
 
-    private init(s: [Unicode.Scalar], finished: Bool) { self.s = s; self.finished = finished }
+    private init(s: [Unicode.Scalar], finished: Bool, cites: Set<String>) { self.s = s; self.finished = finished; self.cites = cites }
+
+    static func relabel(_ markdown: String, _ labels: [String: String]) -> String {
+        let s = Array(markdown.unicodeScalars)
+        var mask = Mask(s: s, finished: true, cites: Set(labels.keys)), out = "", done = 0
+        while mask.i < s.count { mask.line() }
+        for range in mask.found {
+            out.unicodeScalars += s[done..<range.lowerBound]
+            out += labels[String(String.UnicodeScalarView(s[range].dropFirst(2).dropLast()))]!
+            done = range.upperBound
+        }
+        out.unicodeScalars += s[done...]
+        return out
+    }
 
     // MARK: 一行
 
@@ -140,7 +155,7 @@ struct Mask {
         if let last = bars.last, line[(last + 1)...].allSatisfy(\.isSpace) { bars.removeLast() }
         if bars.first == start { bars.removeFirst() }
         if columns > 0 { for bar in bars.dropFirst(columns - 1) { out[bar] = Self.hide("|") } }
-        else if isDelimiter { columns = bars.count + 1 }
+        else if isDelimiter, block < start { columns = bars.count + 1 }     // 上面有表头才算
         else { isHead = out[start...].first == "|" }
     }
 
@@ -151,13 +166,13 @@ struct Mask {
         case "`": code()
         case "\\", "$": if !math() { copy(s[i] == "\\" && i + 1 < s.count && s[i + 1].isMark ? 2 : 1) }
         case "*", "~": star()
-        case "[": bracket()
+        case "[": if !cite() { bracket() }
         // 一格里只有 `^`，会被当成和上面那格合并
         case "^": copy(); out.append(Self.pad)
         // 库在整行里找 `[x]`，后面再有一个，没做的也会算做完
         case "x", "X": if out.last == "[", out.count > lead.upperBound + 1 { out.append(Self.pad) }; copy()
         // HTML 当普通的字，不然它里面和后面几行都不解析了。`[文档](<网址>)` 是链接
-        case "<": if out.suffix(2) == ["]", "("] { copy() } else if !address(), !lineBreak() { hide() }
+        case "<": if lineBreak() {} else if out.suffix(2) == ["]", "("] { copy() } else if !address() { hide() }
         case "h", "w": if !address() { copy() }
         default: copy()
         }
@@ -196,6 +211,14 @@ struct Mask {
         if isWide, !before.isSpace { out.append(Self.pad) }
         copy(count)
         if isWide, !after.isSpace { out.append(Self.pad) }
+    }
+
+    private mutating func cite() -> Bool {
+        guard !cites.isEmpty, s[i...].starts(with: ["[", "^"]), let close = s[i...].firstIndex(of: "]") else { return false }
+        guard cites.contains(String(String.UnicodeScalarView(s[(i + 2)..<close]))) else { return false }
+        found.append(i..<(close + 1))
+        atom(to: close + 1)
+        return true
     }
 
     /// 链接写到一半：字还没完，先不给；字完了、网址还在来，先画成链接的样子。

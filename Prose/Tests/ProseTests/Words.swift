@@ -28,6 +28,7 @@ extension [Prose.Inline] {
                 line.words + (line.count == 1 && line[0] == .text(line.words) && url?.hasSuffix(line.words) == true ? "" : url ?? "") + (title ?? "")
             case .image(let line, let url, let title): line.words + (url ?? "") + (title ?? "")
             case .lineBreak: "\n"
+            case .cite(let mark): "[^\(mark)]"
             }
         }.joined()
     }

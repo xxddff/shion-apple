@@ -110,6 +110,24 @@ import Testing
         ])
     }
 
+    /// 给了出处的才是小标。没给的脚注、代码和公式里的，照原样；后面跟着括号也不会变成链接。
+    @Test func cites() {
+        func line(_ markdown: String) -> [Prose.Block] { Prose.parse(markdown, finished: true, cites: ["a", "b2"]) }
+        #expect(line("样本量定为 **48 例[^a]**。[^b2][^a](注)其余照旧[^c]") == [.paragraph([
+            .text("样本量定为 "), .strong([.text("48 例"), .cite("a")]), .text("。"), .cite("b2"), .cite("a"), .text("(注)其余照旧[^c]"),
+        ])])
+        #expect(line("写成 `[^a]`，$x[^a]$") == [.paragraph([.text("写成 "), .code("[^a]"), .text("，"), .math("x[^a]")])])
+        #expect(line("```\n[^a]\n```") == [.code(language: nil, "[^a]", closed: true)])
+        #expect(line("| 甲[^a] |\n|---|") == [.table(Prose.Table(columns: [.leading], header: [[.text("甲"), .cite("a")]], rows: []))])
+        #expect(tree("例[^a]") == [.paragraph([.text("例[^a]")])])
+    }
+
+    /// 复制原文时小标换个写法，别的一个字不动。
+    @Test func relabel() {
+        let text = "定为 48。[^a] `[^a]` $x[^a]$ \\* [^c]\r\n```\r\n[^a]\r\n```\r\n- 二[^b2]\u{10FF80}"
+        #expect(Prose.relabel(text, ["a": "[1]", "b2": "[2]"]) == "定为 48。[1] `[^a]` $x[^a]$ \\* [^c]\r\n```\r\n[^a]\r\n```\r\n- 二[2]\u{10FF80}")
+    }
+
     /// `<br>` 是换行。行尾写了又换行的，只算一次；段尾的不留空行；代码里的原样留着。
     @Test func breakTags() {
         #expect(line("地址：東京<br>\n电话：03 <br /> 上午<br><br>\n**注意<BR/>**田中さん<br>") == [
@@ -247,7 +265,7 @@ import Testing
     /// 一百万份随机的里翻出来的几种，写得很怪，也不能丢字、多字。
     @Test(arguments: [
         "[看[文档](https://example.com/a)和[注]几处](https://example.com/b)", "价格\n-:\n| 1 | 多的 |", "| a | b |\r\n|---|---|\r\n| 1 | 2 | 多的 |\r\n", "> <details>\\]\n   山田さん\n    ````\n<details>",
-        "> 引用\n> 2. ```\n> <details>田中さん", "正文\n2. ~~~\n\n[注]: 山田さん",
+        "> 引用\n> 2. ```\n> <details>田中さん", "正文\n2. ~~~\n\n[注]: 山田さん", "|---|---|\n| 组 |\n|---|\n| 甲 | 多的 |",
     ]) func oddOnes(text: String) {
         #expect(tree(text).words.letters == text.letters)
         #expect(tree(text).words.isDrawn(from: text))
