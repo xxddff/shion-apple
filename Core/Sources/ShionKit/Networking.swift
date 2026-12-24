@@ -33,8 +33,11 @@ extension ServerError {
         return .unreachable(Problem(reason, ["status": "\(status)"]))
     }
 
-    /// WebSocket 握手没成。URLSession 不给握手回应的正文，只能看状态码；401 是谁说的，HTTPServer 再去问。
-    static func handshake(_ status: Int) -> ServerError { status == 401 ? .unpaired(Problem(.unpaired)) : .notShion(status) }
+    /// WebSocket 握手没成。URLSession 不给正文，看不出 401 是 Shion 说的还是前面的代理说的，当成配对失效会把凭据丢掉。
+    /// 所以 Shion 自己说的，在 `WWW-Authenticate` 里写着 `realm="shion"`；没写的都不算。
+    static func handshake(_ status: Int, challenge: String?) -> ServerError {
+        status == 401 && challenge?.lowercased().contains(#"realm="shion""#) == true ? .unpaired(Problem(.unpaired)) : .notShion(status)
+    }
 
     static func unreachable(because error: (any Error)?) -> ServerError {
         guard let error else { return .unreachable(Problem(.connectionLost)) }

@@ -157,7 +157,7 @@ private final class Socket: Sendable {
             if let end = reply.firstRange(of: Array("\r\n\r\n".utf8)) {
                 let lines = String(decoding: reply[..<end.lowerBound], as: UTF8.self).split(separator: "\r\n")
                 let status = lines.first?.split(separator: " ").dropFirst().first.flatMap { Int($0) } ?? 0
-                guard status == 101 else { throw .handshake(status) }
+                guard status == 101 else { throw .handshake(status, challenge: lines.first { $0.lowercased().hasPrefix("www-authenticate:") }.map(String.init)) }
                 guard lines.contains(where: { $0.lowercased().hasPrefix("sec-websocket-accept:") && $0.hasSuffix(answer) }) else { throw .unreachable(Problem(.notShion)) }
                 return Array(reply[end.upperBound...])
             }

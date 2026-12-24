@@ -53,13 +53,15 @@ final class Mailbox: Sendable {
 
     /// 收到一整条。有人在等就交给他，没人等就留给下一次 receive。
     func arrive(_ message: Data) {
-        while let reader = state.withLock({ state -> Once<Data>? in
-            guard state.ended == nil else { return nil }
-            if state.readers.isEmpty { state.unread.append(message); return nil }
-            return state.readers.removeFirst()
-        }) {
-            // 他正好在这时取消了，就给下一个，消息不能丢
+        while true {
+            let reader = state.withLock { state -> Once<Data>? in
+                guard state.ended == nil else { return nil }
+                guard !state.readers.isEmpty else { state.unread.append(message); return nil }
+                return state.readers.removeFirst()
+            }
+            guard let reader else { return }
             if reader.finish(.success(message)) { return }
+            // 他正好在这时取消了。消息不能丢，再找下一个
         }
     }
 

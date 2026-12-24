@@ -304,7 +304,7 @@ public struct Tools: Sendable {
             for session in value.sessions { open[session.sessionId]?.listed() }
             if link != .online {
                 link = .online
-                Set(showing.values.map(\.id)).forEach { open[$0].map { subscribe($0) } }
+                for id in Set(showing.values.map(\.id)) { if let talk = open[id] { subscribe(talk) } }
                 open.values.forEach { $0.online() }
             }
         }

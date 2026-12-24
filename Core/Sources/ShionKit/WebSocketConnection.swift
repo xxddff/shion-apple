@@ -88,7 +88,7 @@ private final class Events: NSObject, URLSessionWebSocketDelegate {
 
     private static func refusal(_ task: URLSessionTask) -> ServerError? {
         guard let response = task.response as? HTTPURLResponse, response.statusCode != 101 else { return nil }
-        return .handshake(response.statusCode)
+        return .handshake(response.statusCode, challenge: response.value(forHTTPHeaderField: "WWW-Authenticate"))
     }
 
     static func reason(_ task: URLSessionTask, _ error: (any Error)?) -> ServerError {

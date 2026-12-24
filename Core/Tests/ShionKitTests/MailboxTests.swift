@@ -4,7 +4,8 @@ import Testing
 
 /// 等待和断线的规矩，不用网络就能测。
 @Suite struct MailboxTests {
-    @Test("只认先到的那个结果") func firstWins() async throws {
+    /// 只认先到的那个结果。
+    @Test func firstWins() async throws {
         let once = Once<Int>()
         #expect(once.finish(.success(1)))
         #expect(!once.finish(.success(2)))
@@ -12,7 +13,8 @@ import Testing
         #expect(try await once.value() == 1)
     }
 
-    @Test("断线之前收齐的，按次序取完才报错") func unreadSurvivesDrop() async throws {
+    /// 断线之前收齐的，按次序取完才报错。
+    @Test func unreadSurvivesDrop() async throws {
         let mail = Mailbox()
         for text in ["一", "二"] { mail.arrive(Data(text.utf8)) }
         mail.end(.unreachable(Problem(.connectionLost)))
@@ -23,7 +25,8 @@ import Testing
         #expect(await failure { try await mail.receive() } == .unreachable(Problem(.connectionLost)))
     }
 
-    @Test("自己关的，没取的也不要了") func closeDropsUnread() async {
+    /// 自己关的，没取的也不要了。
+    @Test func closeDropsUnread() async {
         let mail = Mailbox()
         mail.arrive(Data("一".utf8))
         mail.end(.unreachable(Problem(.connectionLost)))
@@ -31,14 +34,16 @@ import Testing
         #expect(await failure { try await mail.receive() } == .unreachable(Problem(.connectionLost)))
     }
 
-    @Test("断了以后不再开始新的事") func nothingStartsAfterEnd() async {
+    /// 断了以后不再开始新的事。
+    @Test func nothingStartsAfterEnd() async {
         let mail = Mailbox()
         mail.end(.unreachable(Problem(.connectionLost)))
         // 就算这件事自己办得成，也不能说成了
         #expect(await failure { try await mail.wait { (once: Once<Void>) in Issue.record("不该开始"); once.finish(.success(())) } } == .unreachable(Problem(.connectionLost)))
     }
 
-    @Test("先取消再等，也马上返回") func cancelledBeforeWaiting() async {
+    /// 先取消再等，也马上返回。
+    @Test func cancelledBeforeWaiting() async {
         let waiting = Task {
             while !Task.isCancelled { await Task.yield() }
             return await failure { try await Mailbox().receive() }
@@ -47,7 +52,8 @@ import Testing
         #expect(await waiting.value == .cancelled)
     }
 
-    @Test("取消和到达撞在一起，每条消息正好给一个人") func race() async {
+    /// 取消和到达撞在一起，每条消息正好给一个人。
+    @Test func race() async {
         for _ in 0..<300 {
             let mail = Mailbox(), sent = (0..<20).map { Data("\($0)".utf8) }
             let readers = sent.map { _ in Task { try? await mail.receive() } }
@@ -62,7 +68,8 @@ import Testing
         }
     }
 
-    @Test("断线和取消撞在一起，每次等待都只有一个结果") func endRace() async {
+    /// 断线和取消撞在一起，每次等待都只有一个结果。
+    @Test func endRace() async {
         for _ in 0..<300 {
             let mail = Mailbox()
             let waits = (0..<20).map { _ in Task { await failure { try await mail.wait(atMost: .milliseconds(1)) { (_: Once<Void>) in } } } }

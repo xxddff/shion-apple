@@ -13,7 +13,8 @@ import Testing
         return [first] + size + payload
     }
 
-    @Test("RFC 里的例子") func examples() throws {
+    /// RFC 里的例子。
+    @Test func examples() throws {
         #expect(clientFrame(.text, Self.hello, mask: [0x37, 0xFA, 0x21, 0x3D]) == [0x81, 0x85, 0x37, 0xFA, 0x21, 0x3D, 0x7F, 0x9F, 0x4D, 0x51, 0x58])
         var reader = FrameReader()
         #expect(try reader.take([0x81, 0x05] + Self.hello) == [.message(Data(Self.hello))])
@@ -22,7 +23,8 @@ import Testing
         #expect(try reader.take([0x80, 0x02, 0x6C, 0x6F]) == [.message(Data(Self.hello))])
     }
 
-    @Test("长度的三种写法", arguments: [0, 125, 126, 65535, 65536, 200_000]) func lengths(count: Int) throws {
+    /// 长度的三种写法。
+    @Test(arguments: [0, 125, 126, 65535, 65536, 200_000]) func lengths(count: Int) throws {
         let payload = [UInt8](repeating: 0x61, count: count)
         var reader = FrameReader()
         #expect(try reader.take(Self.frame(0x81, payload)) == [.message(Data(payload))])
@@ -30,7 +32,8 @@ import Testing
         #expect(sent == [0x81, Self.frame(0x81, payload)[1] | 0x80] + Self.frame(0x81, payload).dropFirst(2).prefix(sent.count - 6 - count) + [0, 0, 0, 0] + payload)
     }
 
-    @Test("不管从哪里断开，结果都一样") func anySplit() throws {
+    /// 不管从哪里断开，结果都一样。
+    @Test func anySplit() throws {
         let bytes = Array(Self.text.utf8)
         // 一条分成三片，中间插 ping 和 pong，后面再跟一条完整的和关闭
         let stream = Self.frame(0x01, bytes[..<4]) + Self.frame(0x89, [1]) + Self.frame(0x00, bytes[4..<11]) + Self.frame(0x8A, []) + Self.frame(0x80, bytes[11...])
@@ -43,7 +46,8 @@ import Testing
         }
     }
 
-    @Test("不合规的都报错", arguments: [
+    /// 不合规的都报错。
+    @Test(arguments: [
         ("二进制", [0x82, 0x01, 0x00]), ("加了掩码", [0x81, 0x85, 1, 2, 3, 4]), ("保留位", [0xC1, 0x00]), ("没见过的种类", [0x83, 0x00]),
         ("没有开头的后续", [0x80, 0x00]), ("上一条没完又来一条", [0x01, 0x00, 0x81, 0x00]), ("分开的 ping", [0x09, 0x00]), ("太长的 ping", [0x89, 126, 0, 200]),
         ("不是 UTF-8", [0x81, 0x01, 0xFF]), ("半个汉字就结束", [0x81, 0x02, 0xE6, 0x8A]), ("超过上限", [0x81, 0x65]), ("加起来超过上限", [0x01, 0x01, 0x61, 0x80, 0x64]),

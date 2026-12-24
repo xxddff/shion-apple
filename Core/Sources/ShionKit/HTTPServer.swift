@@ -42,22 +42,8 @@ public struct HTTPServer: Server {
 
     public func connect() async throws(ServerError) -> any Connection {
         let request = try request(to: "ws", socket: true)
-        do {
-            guard let openSocket else { return try await WebSocketConnection.open(request) }
-            return try await openSocket(request)
-        } catch .unpaired {
-            throw try await confirmed()
-        }
-    }
-
-    /// 握手回了 401，但 WebSocket 看不到正文，不知道是 Shion 说的，还是前面的代理说的；当成配对失效会把凭据丢掉。
-    /// 所以再发一个空的提问：服务端先认人，后看内容，认得就嫌它不对（400），不认得就回一份写明原因的 401。
-    private func confirmed() async throws(ServerError) -> ServerError {
-        do {
-            let _: Accepted = try await post(Data("{}".utf8), to: "sessions/pairing-check/inputs")
-        } catch .refused { return .notShion(401) }
-        catch { return error }
-        return .notShion(401)
+        guard let openSocket else { return try await WebSocketConnection.open(request) }
+        return try await openSocket(request)
     }
 
     // MARK: - 发请求

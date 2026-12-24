@@ -19,8 +19,9 @@ func soon<Value>(_ work: () async throws -> Value) async rethrows -> Value {
 extension NetworkTests {
     /// 发给假服务端的文字都是命令，有哪些看 server.mjs 里的 commands。
     /// 让对方断线的命令写 try?：对方断得快的话，这一句自己也会报错。
-    @Suite("WebSocket") struct WebSocket {
-        @Test("一来一回，也认得 ping", arguments: Client.usable) func echo(client: Client) async throws {
+    @Suite struct WebSocket {
+        /// 一来一回，也认得 ping。
+        @Test(arguments: Client.usable) func echo(client: Client) async throws {
             let connection = try await client.open()
             for text in ["你好📝", "", String(repeating: "长", count: 1000)] {
                 try await connection.send("say \(text)")
@@ -31,7 +32,8 @@ extension NetworkTests {
             connection.close()
         }
 
-        @Test("不指定怎么打开，用的就是系统自带的", .enabled(if: Client.hasSystem)) func usesSystemByDefault() async throws {
+        /// 不指定怎么打开，用的就是系统自带的。
+        @Test(.enabled(if: Client.hasSystem)) func usesSystemByDefault() async throws {
             let connection = try await HTTPServer(base: TestServer.url("ok"), token: TestServer.token).connect()
             #expect(connection is WebSocketConnection)
             try await connection.send("say 在")
@@ -39,7 +41,8 @@ extension NetworkTests {
             connection.close()
         }
 
-        @Test("2 MB 的一条，收到的还是一条", arguments: Client.whole) func big(client: Client) async throws {
+        /// 2 MB 的一条，收到的还是一条。
+        @Test(arguments: Client.whole) func big(client: Client) async throws {
             let connection = try await client.open()
             try await connection.send("big 700000")
             let message = try await connection.text()
@@ -50,14 +53,16 @@ extension NetworkTests {
             connection.close()
         }
 
-        @Test("一个字节一个字节来，汉字切在两片里，中间还插着 ping", arguments: Client.whole) func pieces(client: Client) async throws {
+        /// 一个字节一个字节来，汉字切在两片里，中间还插着 ping。
+        @Test(arguments: Client.whole) func pieces(client: Client) async throws {
             let connection = try await client.open(), text = "报名表📝要在周五之前交"
             try await connection.send("pieces \(text)")
             #expect(try await connection.text() == text)
             connection.close()
         }
 
-        @Test("断线：先前收齐的还能取，正在等的和后来的都马上报错", arguments: Client.usable) func drop(client: Client) async throws {
+        /// 断线：先前收齐的还能取，正在等的和后来的都马上报错。
+        @Test(arguments: Client.usable) func drop(client: Client) async throws {
             let connection = try await client.open()
             try await connection.send("mute")
             let pinging = Task { await failure { try await connection.ping() } }
@@ -68,14 +73,16 @@ extension NetworkTests {
             #expect(await soon { await failure { try await connection.send("say 还在吗") } }?.isUnreachable == true)
         }
 
-        @Test("服务端说了要关，就算 TCP 一直没断开，也算断线", arguments: Client.usable) func closedByServer(client: Client) async throws {
+        /// 服务端说了要关，就算 TCP 一直没断开，也算断线。
+        @Test(arguments: Client.usable) func closedByServer(client: Client) async throws {
             let connection = try await client.open()
             try? await connection.send("close")
             #expect(await soon { await failure { try await connection.receive() } }?.isUnreachable == true)
             #expect(await soon { await failure { try await connection.ping() } }?.isUnreachable == true)
         }
 
-        @Test("自己关：在等的马上报错，服务端看到的是正常关闭", arguments: Client.usable) func close(client: Client) async throws {
+        /// 自己关：在等的马上报错，服务端看到的是正常关闭。
+        @Test(arguments: Client.usable) func close(client: Client) async throws {
             let connection = try await client.open(), name = "\(client)", other = try await client.open()
             try await connection.send("name \(name)")
             try await connection.send("mute")
@@ -92,7 +99,8 @@ extension NetworkTests {
             other.close()
         }
 
-        @Test("没等到 pong 就报错，收消息不受影响", arguments: Client.usable) func missingPong(client: Client) async throws {
+        /// 没等到 pong 就报错，收消息不受影响。
+        @Test(arguments: Client.usable) func missingPong(client: Client) async throws {
             let connection = try await client.open(pongLimit: .milliseconds(500))
             try await connection.send("mute")
             #expect(await soon { await failure { try await connection.ping() } } == .timedOut)
@@ -101,36 +109,43 @@ extension NetworkTests {
             connection.close()
         }
 
-        @Test("二进制消息不收", arguments: Client.usable) func binary(client: Client) async throws {
+        /// 二进制消息不收。
+        @Test(arguments: Client.usable) func binary(client: Client) async throws {
             let connection = try await client.open()
             try? await connection.send("binary")
             #expect(await soon { await failure { try await connection.receive() } }?.isUnreachable == true)
             #expect(await soon { await failure { try await connection.ping() } }?.isUnreachable == true)
         }
 
-        @Test("握手时 401，要重新配对", arguments: Client.usable) func unpaired(client: Client) async {
-            #expect(await soon { await failure { try await client.open("401") } } == .unpaired(Problem(code: "problem-401", params: ["status": "401"])))
+        /// 握手时 401，要重新配对。
+        @Test(arguments: Client.usable) func unpaired(client: Client) async {
+            #expect(await soon { await failure { try await client.open("401") } } == .unpaired(Problem(.unpaired)))
             #expect(await soon { await failure { try await client.open(token: "过期的") } } == .unpaired(Problem(.unpaired)))
         }
 
-        @Test("代理拦下的 401，不管长什么样都不当成配对失效", arguments: Client.usable, ["html401", "ws401"]) func blockedByProxy(client: Client, scene: String) async {
+        /// 代理拦下的 401，不管长什么样都不当成配对失效。
+        @Test(arguments: Client.usable, ["html401", "proxy401", "empty401"]) func blockedByProxy(client: Client, scene: String) async {
             #expect(await soon { await failure { try await client.open(scene) } } == .unreachable(Problem(.signInRequired, ["status": "401"])))
         }
 
         // 302 指向的地方能连上，所以只要跟过去了，这里就不会报错
-        @Test("握手没成，都算没连上", arguments: Client.usable, ["200", "302", "307", "403", "404", "503", "cut"]) func refused(client: Client, scene: String) async {
+        /// 握手没成，都算没连上。
+        @Test(arguments: Client.usable, ["200", "302", "307", "403", "404", "503", "cut"]) func refused(client: Client, scene: String) async {
             #expect(await soon { await failure { try await client.open(scene) } }?.isUnreachable == true)
         }
 
-        @Test("答不对握手的，不是真的 WebSocket") func wrongAccept() async {
+        /// 答不对握手的，不是真的 WebSocket。
+        @Test func wrongAccept() async {
             #expect(await soon { await failure { try await Client.plain.open("liar") } }?.isUnreachable == true)
         }
 
-        @Test("握手没有回音就超时", arguments: Client.usable) func handshakeTimeout(client: Client) async {
+        /// 握手没有回音就超时。
+        @Test(arguments: Client.usable) func handshakeTimeout(client: Client) async {
             #expect(await soon { await failure { try await client.open("silent", timeout: 1) } } == .timedOut)
         }
 
-        @Test("取消 connect、receive、ping 都马上返回，后来的消息不丢", arguments: Client.usable) func cancel(client: Client) async throws {
+        /// 取消 connect、receive、ping 都马上返回，后来的消息不丢。
+        @Test(arguments: Client.usable) func cancel(client: Client) async throws {
             let connecting = Task { await failure { try await client.open("silent") } }
             let connection = try await client.open()
             try await connection.send("mute")
