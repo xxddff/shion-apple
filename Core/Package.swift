@@ -13,6 +13,6 @@ let package = Package(
         .target(name: "ShionProtocol"),
         .target(name: "ShionKit", dependencies: ["ShionProtocol"]),
         .testTarget(name: "ShionProtocolTests", dependencies: ["ShionProtocol"]),
-        .testTarget(name: "ShionKitTests", dependencies: ["ShionKit"], exclude: ["server.mjs"]),
+        .testTarget(name: "ShionKitTests", dependencies: ["ShionKit"], exclude: ["server.mjs", "live.mjs"]),
     ]
 )

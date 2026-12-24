@@ -17,16 +17,23 @@ struct Outgoing: Codable, Equatable, Sendable, Identifiable {
     let at: Date
     /// 说这句话时最后一行是哪行。没发成的留在原处，不跟着往下跑。空字串是开头第一句；没有就是那时还没看到前面的，放在最后。
     let after: String?
+    /// 不是一句新的话，是让服务端把那一句再答一次。
+    var again: Again?
+    struct Again: Codable, Equatable, Sendable {
+        let input: String
+        /// 重答定下的是哪次运行，有回音了才知道。
+        var newRun: String?
+    }
     var state = State.waiting
     var stopped = false
 
     /// 发的时候选的那些，都在原样的字节里。
     var ask: Ask? { try? Wire.decode(Ask.self, from: body) }
     /// 头一次要发了，定下字节：写的时候不知道分支的补上，要不要由它来新建讨论。发过的不能再动。
-    mutating func settle(branch: String, creates: Bool) {
-        guard state == .waiting, var ask else { return }
+    mutating func settle(branch: String, creates: Bool, isQuick: Bool) {
+        guard state == .waiting, again == nil, var ask else { return }
         if ask.branchId.isEmpty { ask.branchId = branch }
-        ask.create = creates ? true : nil
+        ask.create = creates ? true : nil; ask.origin = creates && isQuick ? .quick : nil
         if let body = try? Wire.encode(ask) { self.body = body }
     }
 }
@@ -39,17 +46,22 @@ struct TalkState: Sendable {
         case stop(StopTarget)
         case save               // 待发的变了，落盘
         case giveBack(Outgoing) // 放回输入框
+        case hold               // 等她答完再发
     }
 
     let session: String
+    /// 在随手问里起的。第一句话要告诉服务端。
+    let isQuick: Bool
     /// 空着就是还不知道：断着网打开旧讨论，要等目录或者快照来了才知道。
     private(set) var branch: String
     private(set) var feed = TalkFeed()
     private(set) var outbox: [Outgoing]
     /// 点了停、还没有回音的。断过线就在新快照到的时候再说一遍。
     private(set) var stops: [StopTarget]
-    /// 点停那一刻的样子。停下之前服务端还会送几个字来，不再往上画。
-    private var frozen: [String: Answered] = [:]
+    /// 再答一次没被答应，原因写在那一行上。
+    private var refusal: (input: String, problem: Problem)?
+    /// 点停那一刻的样子。停下之前服务端还会送几个字来，不再往上画。只管停的那一次：别处重答了，还是这一行，但要照新的画。
+    private var frozen: [String: Answer] = [:]
     /// 这次订阅之前就有回音的：快照里要是没有它们，就真的没有了。
     private var settledBefore = Set<String>()
     /// 服务端有这段讨论。本机新起的、第一句还没送到的，这里是假的。
@@ -57,8 +69,8 @@ struct TalkState: Sendable {
     /// 别处删了，或者没权限了。
     private(set) var removed = false
 
-    init(session: String, branch: String, isNew: Bool, outbox: [Outgoing] = [], stops: [StopTarget] = []) {
-        self.session = session; self.branch = branch; self.stops = stops; exists = !isNew
+    init(session: String, branch: String, isNew: Bool, isQuick: Bool = false, outbox: [Outgoing] = [], stops: [StopTarget] = []) {
+        self.session = session; self.branch = branch; self.isQuick = isQuick; self.stops = stops; exists = !isNew
         // 上次关掉时正在路上的，不知道到了没有
         self.outbox = outbox.map { var item = $0; if item.state == .sending { item.state = .unsure }; return item }
     }
@@ -69,7 +81,7 @@ struct TalkState: Sendable {
     // MARK: 说一句
 
     mutating func ask(_ item: Outgoing) -> [Effect] {
-        outbox.append(item)
+        outbox.append(item); refusal = nil
         return [.save, .send]
     }
 
@@ -81,12 +93,13 @@ struct TalkState: Sendable {
         return outbox.first { ($0.state == .waiting || $0.state == .unsure) && !$0.stopped }
     }
 
-    enum Reply: Equatable, Sendable { case accepted, refused(Problem), lost }
+    /// run：定下的是哪次运行。
+    enum Reply: Equatable, Sendable { case accepted(run: String? = nil), refused(Problem), lost }
 
     /// 取出该发的，记成在路上。前面的可能撤下了，也可能没被答应，所以由谁来新建讨论，轮到谁发才定。
     mutating func sendNext() -> Outgoing? {
         guard let item = next, let i = outbox.firstIndex(where: { $0.id == item.id }) else { return nil }
-        outbox[i].settle(branch: branch, creates: !exists)
+        outbox[i].settle(branch: branch, creates: !exists, isQuick: isQuick)
         outbox[i].state = .sending
         return outbox[i]
     }
@@ -98,22 +111,34 @@ struct TalkState: Sendable {
     mutating func replied(_ id: String, _ reply: Reply) -> [Effect] {
         guard let item = outbox.first(where: { $0.id == id }) else { return [] }
         // 停的回音先到，已经知道它到了：这边迟到的“没回音”“没答应”不能再改回去
-        guard item.state == .sending || reply == .accepted else { return [] }
+        if case .accepted = reply {} else if item.state != .sending { return [] }
         switch reply {
-        case .accepted: return arrived(id)
+        case .accepted(let run):
+            change(id) { $0.again?.newRun = run }
+            return arrived(id)
         case .refused(let problem):
+            if let again = item.again {
+                // 多半是手上的画面旧了，重订一次
+                outbox.removeAll { $0.id == id }
+                if !item.stopped { refusal = (again.input, problem) }
+                return [.save, .watch, .send]
+            }
             if item.stopped { return giveBack(item) + [.send] }
+            // 换了模型，可她还在用原来的答：不算没答应，答完再发
+            if problem.code == "model_busy" { change(id) { $0.state = .unsure }; return [.save, .hold] }
             change(id) { $0.state = .refused(problem) }
             return [.save, .send]
         case .lost:
             change(id) { $0.state = .unsure }
-            return [.save, .send]
+            // 停了的重答不再发。到没到，重订一次看新的整份就知道
+            return [.save] + (item.again != nil && item.stopped ? [.watch] : []) + [.send]
         }
     }
 
     /// 服务端收下了这一句。第一句收下，讨论也就建成了，可以订阅了。
     private mutating func arrived(_ id: String) -> [Effect] {
         change(id) { $0.state = .accepted }
+        putDown()
         let first = !exists; exists = true
         return [.save] + (first ? [.watch] : []) + [.send]
     }
@@ -137,13 +162,20 @@ struct TalkState: Sendable {
 
     /// 停一行。指着哪一行就停哪一行，别的排队的不动。
     mutating func stop(_ id: String) -> [Effect] {
+        if let item = outbox.first(where: { !$0.stopped && $0.again.map { $0.input == id || row(of: $0.input) == id } == true }) {
+            if item.state == .waiting { outbox.removeAll { $0.id == item.id }; return [.save] }
+            change(item.id) { $0.stopped = true }
+            // 停的只能是自己这一次：同一句可能又在别处重答了，不能看见哪次运行就停哪次
+            return (item.again?.newRun.map { stopping(.run, $0) } ?? stopping(.retry, item.id)) + [.save]
+        }
         if let line = feed.lines.last(where: { $0.id == id }) {
             switch line {
-            case .answer(let answer) where answer.phase == .running:
-                var now = Answered(answer); now.phase = .stopped
-                frozen[id] = now
+            case .answer(var answer) where answer.phase == .running:
+                answer.phase = .stopped; frozen[id] = answer
                 return stopping(.run, answer.runId) + [.save]
             case .input(let input) where Phase(input.phase).active:
+                // 重答的那次，按提问的编号停不到，要停回答那一行
+                if let answer = answer(to: id), answer.phase == .running { return stop(answer.answerId) }
                 return stopping(.input, id) + [.save]
             default: return []
             }
@@ -162,7 +194,9 @@ struct TalkState: Sendable {
     mutating func stopAnswered(_ target: StopTarget, never: Bool) -> [Effect] {
         guard stops.contains(target) else { return [] }
         stops.removeAll { $0 == target }
-        guard target.type == .input, let item = outbox.first(where: { $0.id == target.id }) else { return [.save] }
+        // 停的是重答：要么永远不会开始，要么正在停，都不用再等它了，结果以那一串里说的为准
+        if target.type != .input { outbox.removeAll { $0.id == target.id || $0.again?.newRun == target.id }; return [.save, .send] }
+        guard let item = outbox.first(where: { $0.id == target.id }) else { return [.save] }
         if never { return giveBack(item) + [.send] }
         return arrived(item.id)         // 停得到它，就是收到过了
     }
@@ -171,7 +205,24 @@ struct TalkState: Sendable {
     var stopTarget: String? {
         if let answer = feed.lines.last(where: { if case .answer(let a) = $0 { a.phase == .running && frozen[a.answerId] == nil } else { false } }) { return answer.id }
         if let input = feed.lines.last(where: { if case .input(let i) = $0 { Phase(i.phase).active } else { false } }) { return input.id }
-        return outbox.last { !$0.stopped && [.waiting, .sending, .unsure, .accepted].contains($0.state) }?.id
+        guard let item = outbox.last(where: { !$0.stopped && [.waiting, .sending, .unsure, .accepted].contains($0.state) }) else { return nil }
+        return item.again.map { row(of: $0.input) } ?? item.id
+    }
+
+    /// 可以再答一次的那一行：最后一句没答成，或者被停了，后面也没有别的话。
+    var retryTarget: String? {
+        guard outbox.isEmpty, let last = feed.lines.last, question(of: last) != nil else { return nil }
+        return switch last {
+        case .answer(let answer) where answer.phase == .failed || answer.phase == .stopped: answer.answerId
+        case .input(let input) where input.phase == .failed || input.phase == .stopped: input.inputId
+        default: nil
+        }
+    }
+
+    /// 再答一次要告诉服务端的是哪一句。
+    var again: Outgoing.Again? {
+        guard retryTarget != nil, let input = feed.lines.last.flatMap(question) else { return nil }
+        return Outgoing.Again(input: input)
     }
 
     /// 没发成的那句拿走：用户要改了重发，或者不要了。
@@ -218,18 +269,26 @@ struct TalkState: Sendable {
         var effects: [Effect] = []
         if let branch = feed.summary?.activeBranchId { effects = learn(branch); self.branch = branch }
         let before = outbox
-        for item in before {
-            let here = feed.lines.contains { $0.id == item.id }
-            // 有回音、整份里却没有的：被清掉了，或者在窗口上面
-            let cleared = fresh && item.state == .accepted && settledBefore.contains(item.id)
-            if here || cleared { outbox.removeAll { $0.id == item.id } }
-        }
-        frozen = frozen.filter { running($0.key) }
+        putDown(fresh: fresh)
+        frozen = frozen.filter { runningNow($0.key) == $0.value.runId }
         let asked = stops
-        stops = asked.filter { target in active(target) || outbox.contains { $0.id == target.id } }
+        stops = stops.filter { target in active(target) || outbox.contains { $0.id == target.id || $0.again?.newRun == target.id } }
         if fresh { effects += stops.filter { target in !effects.contains(.stop(target)) }.map { .stop($0) } }
         if outbox != before || stops != asked { effects.append(.save) }
         return effects + [.send]
+    }
+
+    /// 在那一串里出现了的，从待发里放下。
+    private mutating func putDown(fresh: Bool = false) {
+        for item in outbox {
+            // 重答的，要等回答换成了自己这一次；光是那句又排上了就放下的话，再也停不到它
+            let here = item.again.map { $0.newRun != nil && answer(to: $0.input)?.runId == $0.newRun } ?? feed.lines.contains { $0.id == item.id }
+            // 有回音、整份里却没有的：被清掉了，或者在窗口上面。重答的那句还排着，就接着等
+            let queued = item.again.map { active(StopTarget(type: .input, id: $0.input)) } ?? false
+            let cleared = fresh && item.state == .accepted && settledBefore.contains(item.id) && !queued
+            // 点过停的重答，等停有了回音再放下，不然连着停也一起忘了
+            if (here || cleared) && !stops.contains(StopTarget(type: .retry, id: item.id)) { outbox.removeAll { $0.id == item.id } }
+        }
     }
 
     // MARK: 画面
@@ -241,18 +300,31 @@ struct TalkState: Sendable {
 
     /// 界面只画这个：服务端说的，加上还没送到的。
     var rows: [Row] {
+        let again = Set(outbox.filter { !$0.stopped }.compactMap(\.again?.input))
+        /// 正在再答一次的，先当成在路上；没答应的，说明为什么。
+        func retried(_ phase: Phase, _ problem: Problem?, _ inputs: [String]) -> (Phase, Problem?) {
+            guard phase == .failed || phase == .stopped else { return (phase, problem) }
+            if inputs.contains(where: again.contains) { return (.sending, nil) }
+            if let refusal, inputs.contains(refusal.input) { return (phase, refusal.problem) }
+            return (phase, problem)
+        }
         var rows: [Row] = feed.lines.compactMap { line in
             switch line {
-            case .input(let input): .asked(Asked(input))
-            case .answer(let answer): .answered(frozen[answer.answerId] ?? Answered(answer))
-            case .unknown: nil
+            case .input(let input):
+                var asked = Asked(input); (asked.phase, asked.problem) = retried(asked.phase, asked.problem, [asked.id])
+                return .asked(asked)
+            case .answer(let answer):
+                if let frozen = frozen[answer.answerId] { return .answered(Answered(frozen)) }
+                var answered = Answered(answer); (answered.phase, answered.problem) = retried(answered.phase, answered.problem, answered.questions)
+                return .answered(answered)
+            case .unknown: return nil
             }
         }
         let known = Set(rows.map(\.id))
-        for item in outbox where !known.contains(item.id) {
+        for item in outbox where item.again == nil && !known.contains(item.id) {
             var asked = Asked(id: item.id, text: item.text, phase: item.stopped ? .stopped : .sending, at: item.at)
             if case .refused(let problem) = item.state {
-                asked.phase = .failed; asked.problem = problem
+                asked.phase = .failed; asked.problem = problem; asked.unsent = true
                 if let i = item.after == "" ? -1 : rows.lastIndex(where: { $0.id == item.after }) { rows.insert(.asked(asked), at: i + 1); continue }
             }
             rows.append(.asked(asked))
@@ -286,7 +358,20 @@ struct TalkState: Sendable {
             }
         }
     }
-    private func running(_ id: String) -> Bool {
-        if case .answer(let answer)? = feed.lines.last(where: { $0.id == id }) { answer.phase == .running } else { false }
+    /// 她还在答，或者还有排着的。
+    var isBusy: Bool { feed.lines.contains { switch $0 { case .input(let input): Phase(input.phase).active; case .answer(let answer): answer.phase == .running; case .unknown: false } } }
+    /// 一行是在答哪一句，或者它自己就是。她主动说的没有。
+    private func question(of line: ShionProtocol.Line) -> String? {
+        switch line { case .input(let input): input.inputId; case .answer(let answer): answer.inputIds.last; case .unknown: nil }
+    }
+    private func answer(to input: String) -> Answer? {
+        for case .answer(let answer) in feed.lines.reversed() where answer.inputIds.contains(input) { return answer }
+        return nil
+    }
+    /// 一句话没答成，画在回答那一行上；连回答都还没有的，画在它自己上。
+    private func row(of input: String) -> String { answer(to: input)?.answerId ?? input }
+    /// 这一行正在答的是哪次运行。
+    private func runningNow(_ id: String) -> String? {
+        if case .answer(let answer)? = feed.lines.last(where: { $0.id == id }), answer.phase == .running { answer.runId } else { nil }
     }
 }

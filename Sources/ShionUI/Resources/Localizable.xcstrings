@@ -2186,6 +2186,29 @@
         }
       }
     },
+    "problem.window_too_large": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This discussion is too large to open right now. Your other discussions still work."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この対話は大きすぎるため、いまは開けません。ほかの対話は使えます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这段讨论太大，现在打不开。别的讨论照常能用。"
+          }
+        }
+      }
+    },
     "quickask.close": {
       "extractionState": "manual",
       "localizations": {

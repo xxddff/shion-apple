@@ -1,5 +1,6 @@
 import Foundation
 import ShionProtocol
+import Synchronization
 @testable import ShionKit
 
 /// 内存里的服务端。只做协议要求的那几样，测试可以让它断线、丢回音、说听不懂的话。
@@ -7,10 +8,13 @@ actor FakeServer: Server {
     private(set) var lines: [String: [ShionProtocol.Line]] = [:]
     private(set) var heads: [String: SessionSummary] = [:]
     private(set) var bodies: [Data] = []                 // 收到的每一次发问，原样
+    private(set) var retries: [Data] = [], reads: [Read] = []
     private(set) var connects = 0, subscribes: [SubscribeSession] = []
+    private(set) var started = Set<String>()                 // 真开始过的重答
     private var cancelled = Set<String>(), live: FakeConnection?, watching: (sub: String, session: String, n: Int)?, index: (sub: String, n: Int)?
     private(set) var stuck = 0, held = 0                 // 卡在半路的连接、扣着没回的发问
     var dropsAsks = false                               // 发问没送到，那边也不知道
+    var windowLimit = Int.max, tooLarge = Set<String>()  // 一份最多几行，超了就关连接；怎么取都超的是哪几段
     var up = true, hangs = false, holds = false, slowReplies = false, deaf = false, losesReplies = false, answersAtOnce = true, version = 1, garbles = 0, refuses: Problem?, pageLimit = 50, revoked = false
 
     func set(_ change: @Sendable (isolated FakeServer) -> Void) { change(self) }
@@ -35,12 +39,13 @@ actor FakeServer: Server {
         if ask.branchId.isEmpty { throw .refused(status: 400, Problem(code: "invalid_request", params: [:])) }
         if let head = heads[session], head.activeBranchId != ask.branchId { throw .refused(status: 409, Problem(code: "branch_changed", params: [:])) }
         if let refuses { throw .refused(status: 409, refuses) }
+        if let head = heads[session], head.modelId != ask.modelId, lines[session]?.contains(where: { if case .answer(let a) = $0 { a.phase == .running } else { false } }) == true { throw .refused(status: 409, Problem(code: "model_busy", params: [:])) }
         let known = lines[session]?.contains { $0.id == ask.inputId } ?? false
         if !known {
             guard heads[session] != nil || ask.create == true else { throw .refused(status: 404, Problem(code: "unavailable", params: [:])) }
-            heads[session] = SessionSummary(sessionId: session, title: heads[session]?.title, activeBranchId: ask.branchId, origin: .user, modelId: ask.modelId, state: .running, unread: false, needsAction: false, updatedAt: .now)
+            heads[session] = SessionSummary(sessionId: session, title: heads[session]?.title, activeBranchId: ask.branchId, origin: .user, modelId: ask.modelId, state: .running, unread: false, needsAction: false, updatedAt: .wholeMillisecond)
             let stopped = cancelled.contains(ask.inputId)
-            lines[session, default: []].append(.input(Input(inputId: ask.inputId, text: ask.text, phase: stopped ? .stopped : .running, at: .now)))
+            lines[session, default: []].append(.input(Input(inputId: ask.inputId, text: ask.text, phase: stopped ? .stopped : .running, at: .wholeMillisecond)))
             pushIndex(.summary(heads[session]!)); push(session, lines[session]!.last!)
             if answersAtOnce, !stopped { begin(session, for: ask.inputId); say(session, "收到"); finish(session) }
         }
@@ -51,17 +56,69 @@ actor FakeServer: Server {
 
     func stop(_ stop: Stop, session: String) async throws(ServerError) -> StopResult {
         guard up else { throw .unreachable(Problem(.serverNotFound)) }
+        if stop.target.type == .retry, !started.contains(stop.target.id) {
+            cancelled.insert(stop.target.id)
+            return StopResult(requestId: stop.requestId, target: stop.target, stopApplied: true, outcome: .cancelledBeforeStart)
+        }
         if stop.target.type == .input, lines[session]?.contains(where: { $0.id == stop.target.id }) != true {
             cancelled.insert(stop.target.id)
             return StopResult(requestId: stop.requestId, target: stop.target, stopApplied: true, outcome: .cancelledBeforeStart)
         }
-        if stop.target.type == .input, let i = lines[session]?.firstIndex(where: { $0.id == stop.target.id }), case .input(var input)? = lines[session]?[i], input.phase == .queued || input.phase == .running,
+        // 停过的、答完的再停一次，什么都不动
+        if stop.target.type == .input, case .input(let input)? = lines[session]?.first(where: { $0.id == stop.target.id }), input.phase != .queued, input.phase != .running {
+            return StopResult(requestId: stop.requestId, target: stop.target, stopApplied: false, outcome: input.phase == .stopped ? .alreadyStopped : .alreadyFinished)
+        }
+        if stop.target.type == .input, let i = lines[session]?.firstIndex(where: { $0.id == stop.target.id }), case .input(var input)? = lines[session]?[i],
            !lines[session]!.contains(where: { if case .answer(let a) = $0 { a.inputIds.contains(input.inputId) } else { false } }) {
             input.phase = .stopped; lines[session]![i] = .input(input); push(session, .input(input))
             return StopResult(requestId: stop.requestId, target: stop.target, stopApplied: true, outcome: .withdrawn)
         }
         finish(session, .stopped)
         return StopResult(requestId: stop.requestId, target: stop.target, stopApplied: true, outcome: .stopping)
+    }
+
+    func retry(_ body: Data, session: String) async throws(ServerError) -> Accepted {
+        guard up else { throw .unreachable(Problem(.serverNotFound)) }
+        let known = retries.contains(body)
+        retries.append(body)
+        while slowReplies { try? await Task.sleep(for: .milliseconds(1)) }
+        guard let retry = try? Wire.decode(Retry.self, from: body) else { throw .unreachable(Problem(.notShion)) }
+        if let refuses { throw .refused(status: 409, refuses) }
+        if cancelled.contains(retry.requestId) { return Accepted(sessionId: session, branchId: retry.branchId, inputId: retry.inputId, phase: .stopped, deduplicated: false) }
+        if !known {
+            started.insert(retry.requestId)
+            for (i, line) in (lines[session] ?? []).enumerated() {
+                switch line {
+                case .input(var input) where input.inputId == retry.inputId: input.phase = .running; input.problem = nil; lines[session]![i] = .input(input); push(session, .input(input))
+                case .answer(var answer) where answer.inputIds == [retry.inputId]:
+                    answer.phase = .running; answer.runId += "+"; answer.problem = nil; answer.blocks = [.text(TextBlock(id: "b", text: ""))]
+                    lines[session]![i] = .answer(answer); push(session, .answer(answer))
+                default: break
+                }
+            }
+            if answersAtOnce { say(session, "重答"); finish(session) }
+        }
+        if losesReplies { throw .unreachable(Problem(.timedOut)) }
+        let run = (lines[session] ?? []).compactMap { if case .answer(let answer) = $0, answer.inputIds == [retry.inputId] { answer.runId } else { nil } }.last
+        return Accepted(sessionId: session, branchId: retry.branchId, inputId: retry.inputId, phase: .running, runId: run, deduplicated: known)
+    }
+
+    func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary {
+        guard up else { throw .unreachable(Problem(.serverNotFound)) }
+        reads.append(read)
+        guard let head = heads[session] else { throw .refused(status: 404, Problem(code: "unavailable", params: [:])) }
+        if read.seenThrough.milliseconds == head.updatedAt.milliseconds { change(session) { $0.unread = false } }
+        return heads[session]!
+    }
+
+    /// 改这段讨论的摘要，两个订阅都告诉。
+    func change(_ session: String, _ edit: @Sendable (inout SessionSummary) -> Void) {
+        guard var head = heads[session] else { return }
+        edit(&head); heads[session] = head
+        pushIndex(.summary(head))
+        guard var now = watching, now.session == session else { return }
+        now.n += 1; watching = now
+        send(.put(Put(sub: now.sub, n: now.n, item: .summary(head))))
     }
 
     func connect() async throws(ServerError) -> any Connection {
@@ -81,14 +138,14 @@ actor FakeServer: Server {
     // MARK: 测试里推着它走
 
     func seed(_ session: String, turns: Int) {
-        heads[session] = SessionSummary(sessionId: session, title: "旧讨论", activeBranchId: "b1", origin: .user, modelId: "m1", state: .idle, unread: false, needsAction: false, updatedAt: .now)
+        heads[session] = SessionSummary(sessionId: session, title: "旧讨论", activeBranchId: "b1", origin: .user, modelId: "m1", state: .idle, unread: false, needsAction: false, updatedAt: .wholeMillisecond)
         lines[session] = (0..<turns).flatMap { i -> [ShionProtocol.Line] in [
-            .input(Input(inputId: "\(session)-q\(i)", text: "第\(i)问", phase: .done, at: .now)),
-            .answer(Answer(answerId: "\(session)-a\(i)", runId: "r\(i)", inputIds: ["\(session)-q\(i)"], modelId: "m1", blocks: [.text(TextBlock(id: "b", text: "第\(i)答"))], phase: .done, at: .now))
+            .input(Input(inputId: "\(session)-q\(i)", text: "第\(i)问", phase: .done, at: .wholeMillisecond)),
+            .answer(Answer(answerId: "\(session)-a\(i)", runId: "r\(i)", inputIds: ["\(session)-q\(i)"], modelId: "m1", blocks: [.text(TextBlock(id: "b", text: "第\(i)答"))], phase: .done, at: .wholeMillisecond))
         ] }
     }
     func begin(_ session: String, for input: String) {
-        let answer = Answer(answerId: "a-" + input, runId: "r-" + input, inputIds: [input], modelId: "m1", blocks: [.text(TextBlock(id: "b", text: ""))], phase: .running, at: .now)
+        let answer = Answer(answerId: "a-" + input, runId: "r-" + input, inputIds: [input], modelId: "m1", blocks: [.text(TextBlock(id: "b", text: ""))], phase: .running, at: .wholeMillisecond)
         lines[session]?.append(.answer(answer)); push(session, .answer(answer))
     }
     func say(_ session: String, _ text: String) {
@@ -102,8 +159,8 @@ actor FakeServer: Server {
     func finish(_ session: String, _ phase: AnswerPhase = .done) {
         for (i, line) in (lines[session] ?? []).enumerated() {
             switch line {
-            case .answer(var answer) where answer.phase == .running: answer.phase = phase; lines[session]![i] = .answer(answer); push(session, .answer(answer))
-            case .input(var input) where input.phase == .running || input.phase == .queued: input.phase = phase == .done ? .done : .stopped; lines[session]![i] = .input(input); push(session, .input(input))
+            case .answer(var answer) where answer.phase == .running: answer.phase = phase; answer.problem = phase == .failed ? Problem(code: "provider_unavailable", params: [:]) : nil; lines[session]![i] = .answer(answer); push(session, .answer(answer))
+            case .input(var input) where input.phase == .running || input.phase == .queued: input.phase = phase == .done ? .done : phase == .failed ? .failed : .stopped; lines[session]![i] = .input(input); push(session, .input(input))
             default: break
             }
         }
@@ -134,6 +191,7 @@ actor FakeServer: Server {
             guard let all = lines[ask.sessionId], let head = heads[ask.sessionId] else { send(.gone(Gone(sub: ask.sub, n: 0, reason: .unavailable))); return }
             var from = max(0, all.count - 4)
             if let id = ask.from, let i = all.firstIndex(where: { $0.id == id }) { from = min(from, max(max(0, all.count - pageLimit), i - (ask.older ?? 0))) }
+            guard all.count - from <= windowLimit, !tooLarge.contains(ask.sessionId) else { live?.fail(Problem(.connectionLost, ["close": "1009"])); live = nil; index = nil; return }
             watching = (ask.sub, ask.sessionId, 0)
             send(.snapshot(Snapshot(sub: ask.sub, n: 0, value: .session(SessionView(summary: head, lines: Array(all[from...]), hasOlder: from > 0)))))
         case .unsubscribe(let ask): if watching?.sub == ask.sub { watching = nil }
@@ -161,7 +219,9 @@ final class FakeConnection: Connection {
     init(server: FakeServer) { self.server = server; (stream, input) = AsyncStream.makeStream(); reader = Reader(stream) }
     func deliver(_ data: Data) { input.yield(data) }
     func send(_ message: Data) async throws(ServerError) { await server.heard(message) }
-    func receive() async throws(ServerError) -> Data { guard let data = await reader.read() else { throw .unreachable(Problem(.connectionLost)) }; return data }
+    func receive() async throws(ServerError) -> Data { guard let data = await reader.read() else { throw .unreachable(why.withLock { $0 } ?? Problem(.connectionLost)) }; return data }
+    private let why = Mutex<Problem?>(nil)
+    func fail(_ problem: Problem) { why.withLock { $0 = problem }; close() }
     func ping() async throws(ServerError) {}
     func close() { input.finish() }
 }
@@ -171,4 +231,10 @@ final class MemoryKeys: Keys, @unchecked Sendable {
     init(_ access: Access?) { self.access = access }
     func load() throws -> Access? { lock.withLock { access } }
     func save(_ access: Access?) throws { lock.withLock { self.access = access } }
+}
+
+extension Date {
+    /// 线上的时间只到毫秒，服务端自己记的也是，所以比的是毫秒数。
+    var milliseconds: Int { Int((timeIntervalSince1970 * 1000).rounded()) }
+    static var wholeMillisecond: Date { Date(timeIntervalSince1970: Double(Date.now.milliseconds) / 1000) }
 }

@@ -40,6 +40,14 @@ public struct HTTPServer: Server {
         try await post(stop, to: "sessions/\(Self.escaped(session))/stop")
     }
 
+    public func retry(_ body: Data, session: String) async throws(ServerError) -> Accepted {
+        try await post(body, to: "sessions/\(Self.escaped(session))/retry")
+    }
+
+    public func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary {
+        try await post(read, to: "sessions/\(Self.escaped(session))/read")
+    }
+
     public func connect() async throws(ServerError) -> any Connection {
         let request = try request(to: "ws", socket: true)
         guard let openSocket else { return try await WebSocketConnection.open(request) }

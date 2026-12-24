@@ -5,6 +5,15 @@ import FoundationNetworking
 import Testing
 @testable import ShionKit
 
+/// 测试写盘的地方，跑完一起删。
+enum Scratch {
+    static let root: URL = {
+        atexit { try? FileManager.default.removeItem(at: Scratch.root) }
+        return FileManager.default.temporaryDirectory.appending(path: "shion-tests-\(ProcessInfo.processInfo.processIdentifier)")
+    }()
+    static func folder() -> URL { root.appending(path: UUID().uuidString) }
+}
+
 /// 要真服务端的测试都放在这一组里：组开始时启动一个 server.mjs，跑完就关。
 @Suite(.enabled(if: TestServer.node != nil, "没找到 node，跳过要真服务端的测试"), TestServer(), .timeLimit(.minutes(1)))
 enum NetworkTests {}
