@@ -19,7 +19,7 @@ enum Screen {
         try stream.addStreamOutput(frames, type: .screen, sampleHandlerQueue: nil)
         try await stream.startCapture()
         // 窗口刚好关了、缩起来了，就不会再来画面，等 5 秒算没拍成
-        let late = Task { try await Task.sleep(for: .seconds(5)); frames.pictures.continuation.finish(throwing: CancellationError()) }
+        let end = frames.pictures.continuation, late = Task { try await Task.sleep(for: .seconds(5)); end.finish(throwing: CancellationError()) }
         let first: Result<Data?, any Error>
         do { first = .success(try await frames.pictures.stream.first { _ in true }) } catch { first = .failure(error) }
         late.cancel(); try? await stream.stopCapture()
