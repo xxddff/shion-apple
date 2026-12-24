@@ -694,6 +694,23 @@ import Testing
         #expect(shion.newTalk(in: .main).draft.text == "又写了一句", "没带过去的还在")
     }
 
+    /// 带过去时那边写不进磁盘：原稿留着，不能两头都没有。
+    @Test func looseWordsStayWhenTheOtherSideCannotBeWritten() async throws {
+        let server = FakeServer(), keys = MemoryKeys(nil), address = "https://a.example"
+        func open() -> Shion { let shion = make([address: server], keys: keys); shion.start(); return shion }
+        let shion = open()
+        for place in Shion.Place.allCases { shion.newTalk(in: place).draft.text = "没配对时写的" }
+        shion.flush()
+        let there = folder.appending(path: Shion.folder(for: URL(string: address)!))
+        try FileManager.default.createDirectory(at: there, withIntermediateDirectories: true)
+        try Data().write(to: there.appending(path: "notes"))        // 该是文件夹的地方是个文件
+        await pair(shion, address)
+        #expect(shion.shown(in: .main)?.draft.text == "没配对时写的")
+        shion.unpair()
+        let again = open()
+        for place in Shion.Place.allCases { #expect(again.newTalk(in: place).draft.text == "没配对时写的") }
+    }
+
     /// 写给 A 的话没有回音，换到 B 之后绝不能发给 B；配回 A 接着送。地址只差一点点也一样。
     @Test(arguments: ["https://shion.example/team_a", "https://shion.example/team/A", "http://shion.example/team/a", "https://shion.example:8443/team/a", "https://b.example/team/a"])
     func unsentWordsStayWithTheirServer(_ other: String) async {

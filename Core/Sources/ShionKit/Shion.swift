@@ -225,8 +225,13 @@ public struct Tools: Sendable {
         let talk = newTalk(in: place)
         guard talk.draft.isEmpty else { return nil }
         talk.draft = note.draft
-        save(talk.id)
-        keep { try loose.write(Talk.Note?.none, to: "notes/" + id); try loose.write(String?.none, to: "new-" + place.rawValue) }
+        do {
+            try shelf.write(talk.note, to: "notes/" + talk.id)
+            try shelf.write(talk.id, to: "new-" + place.rawValue)
+            // 那边找得回来了，才删这边的
+            try loose.write(Talk.Note?.none, to: "notes/" + id)
+            try loose.write(String?.none, to: "new-" + place.rawValue)
+        } catch { trouble = Problem(.disk) }
         return talk
     }
 
