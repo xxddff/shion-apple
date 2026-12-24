@@ -6,7 +6,7 @@ qwipe() { for _ in $(seq 20); do qx frame shion.quick.removeAttachment.0 | grep 
 qsay() { qx chips; echo "  输入框里：「$(qx value role:AXTextArea)」"; }
 qmenu() { qclick shion.quick.attach 1; full "$1"; qx menus; hand key 53; sleep 0.5; }          # 点开加号，截图、念出每一项、收起
 pick() { # pick <第几项，从 0 起，不算分隔线>：点开加号，用鼠标点那一项
-  qclick shion.quick.attach 1; "$tools/ax" item "$pid" "$1" > "$T/item"; read -r ix iy < "$T/item"; hand click "$ix" "$iy"; sleep "${2:-1}"
+  qclick shion.quick.attach 1; "$tools/ax" item "$pid" "$1" > "$T/item"; read -r ix iy _ < "$T/item"; hand click "$ix" "$iy"; sleep "${2:-1}"
 }
 textedit() { open -a TextEdit "$things/会议记录.txt"; sleep 3; in_front=$(front); }
 over() { osascript -l JavaScript shots/windows.js | awk -F' \\| ' '$2 !~ /Window Server|Dock/ {print "  层"$1, $2, $5, $6}' | head -"${1:-8}"; }
