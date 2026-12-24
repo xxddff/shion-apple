@@ -166,6 +166,35 @@ private struct Desk {
         #expect(desk.look(at: nine + day + 4 * minute) == ["没 丁.pdf", "没 丙.pdf"].sorted())
     }
 
+    /// 一批扫描图常常一样大，又是同一包解压出来的，从外面看一模一样。
+    @Test func twinsFromOneArchiveKeepTheirOwnContents() {
+        for _ in 1...20 {
+            var desk = Desk()
+            for name in ["一", "二", "三"] { desk.save("\(name).png", name, at: nine - day) }
+            _ = desk.look(at: nine)
+            desk.disk["三.png"] = nil
+            for name in ["一", "二"] { desk.rename("\(name).png", to: "扫描/\(name).png", at: nine) }
+            desk.put("扫描/四.png", (Seen(size: 3, written: nine - day, created: nine - day, touched: 0, placed: 0), "四"), at: nine)
+            #expect(desk.look(at: nine + 2 * minute).sorted() == ["搬 一.png → 扫描/一.png", "搬 二.png → 扫描/二.png", "新 扫描/四.png"].sorted())
+            #expect(desk.folder.files.filter { $0.key != "三.png" }.mapValues(\.sha256) == desk.disk.mapValues { "sha:" + $0.text })
+        }
+    }
+
+    /// 批量改名，前一份的名字让后一份占了。大小、时间都一样，只有“动过”的时间露馅。
+    @Test func twinsThatTookEachOthersNames() {
+        var desk = Desk()
+        for name in ["一", "二", "三"] { desk.save("\(name).png", name, at: nine - day) }
+        _ = desk.look(at: nine)
+        for (old, new) in [("一", "零"), ("二", "一"), ("三", "二")] { desk.rename("\(old).png", to: "\(new).png", at: nine) }
+        #expect(Set(desk.look(at: nine + 2 * minute)) == ["新 零.png", "改 一.png 二", "改 二.png 三"])
+        #expect(desk.look(at: nine + 4 * minute) == ["没 三.png"])
+        // 只是打开看了看：内容没变，也不说它在等停笔
+        desk.disk["一.png"]!.0.touched = nine + day
+        #expect(desk.look(at: nine + day) == [] && desk.busy == 0 && desk.reads == [])
+        #expect(desk.look(at: desk.again!) == [] && desk.reads == ["一.png"])
+        #expect(desk.look(at: nine + 2 * day) == [] && desk.reads == [] && desk.again == nil)
+    }
+
     @Test func aCopyIsAnotherFile() {
         var desk = Desk.withDraft()
         desk.put("稿子 副本.docx", desk.disk["稿子.docx"]!, at: nine)
@@ -224,8 +253,9 @@ private struct Desk {
             for step in 0..<60 {
                 now += dice.roll(200) * second + 1
                 let path = names[dice.roll(4)], other = names[dice.roll(4)]
-                switch dice.roll(8) {
+                switch dice.roll(9) {
                 case 0, 1: desk.save(path, "第 \(step) 步", at: now)
+                case 8: desk.put(path, (Seen(size: 3, written: nine, created: nine, touched: 0, placed: 0), "一样大 \(step)"), at: now)
                 case 2: desk.save(path, "第 \(step) 步", at: now, created: now)
                 case 3 where desk.disk[path] != nil && path != other: desk.rename(path, to: other, at: now)
                 case 4 where path != other: desk.disk[path].map { desk.put(other, $0, at: now) }

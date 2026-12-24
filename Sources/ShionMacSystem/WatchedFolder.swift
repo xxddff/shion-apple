@@ -14,7 +14,7 @@ public struct WatchedFolder: Codable, Equatable, Sendable {
 public struct FolderFile: Codable, Equatable, Sendable {
     public let path: String, size: Int, sha256: String
     /// 从 1970 年算起的微秒。用整数，存成 JSON 再读回来才一点不差。
-    let written: Int, created: Int
+    let written: Int, created: Int, touched: Int
     public var modified: Date { Date(timeIntervalSince1970: Double(written) / 1_000_000) }
 }
 
@@ -47,16 +47,22 @@ extension WatchedFolder {
         var changes: [FolderChange] = [], waiting: [Seen] = [], busy = 0, again: Int?
         var lost = files.filter { path, _ in seen[path] == nil && !closed.contains(where: path.hasPrefix) }
 
-        for (path, new) in seen.filter({ files[$0.key]?.looksLike($0.value) != true }).sorted(by: { $0.key < $1.key }) {
+        for (path, new) in seen.filter({ files[$0.key]?.looksLike($0.value) != true || files[$0.key]?.touched != $0.value.touched }).sorted(by: { $0.key < $1.key }) {
             let old = files[path]
-            guard now - new.touched >= quiet else { waiting.append(new); busy += 1; again = max(again ?? 0, new.touched + quiet); continue }
+            guard now - new.touched >= quiet else {
+                // 只动过、大小和时间没变的，多半是打开看了看，不算在等停笔里。可也得再读一遍：同一批里一样大的几份，可能互相顶了名字
+                if old?.looksLike(new) != true { busy += 1 }
+                waiting.append(new); again = max(again ?? 0, new.touched + quiet)
+                continue
+            }
 
-            // 新名字先看是不是搬来的：存盘、改名都不动创建时间。解压出来的几份常是同一个整秒，光凭它会认错
-            let from = old == nil ? lost.values.first { $0.created == new.created && $0.looksLike(new) }
-                ?? lost.values.first { $0.created == new.created && new.created % 1_000_000 != 0 } : nil
+            // 新名字先看是不是搬来的：存盘、改名都不动创建时间。解压出来的几份常是同一个整秒，还可能一样大，得读了内容才认得准
+            let born = old == nil ? lost.values.filter { $0.created == new.created } : [], isShared = new.created % 1_000_000 == 0
+            var from = isShared ? nil : born.first { $0.looksLike(new) } ?? born.first
             guard let sha = from?.looksLike(new) == true ? from?.sha256 : read(path) else { waiting.append(new); continue }
+            if isShared { from = born.first { $0.sha256 == sha } }
 
-            let file = FolderFile(path: path, size: new.size, sha256: sha, written: new.written, created: new.created)
+            let file = FolderFile(path: path, size: new.size, sha256: sha, written: new.written, created: new.created, touched: new.touched)
             files[path] = file
             if let from { files[from.path] = nil; lost[from.path] = nil; changes.append(.moved(from: from.path, file)) }
             guard let last = old ?? from else { changes.append(.added(file)); continue }
@@ -89,6 +95,6 @@ extension WatchedFolder {
 }
 
 private extension FolderFile {
-    /// 大小和改动时间都没变，就当内容没变，不用再读。
+    /// 大小和改动时间都没变。
     func looksLike(_ seen: Seen) -> Bool { size == seen.size && written == seen.written }
 }

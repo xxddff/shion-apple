@@ -70,6 +70,28 @@ import Testing
         #expect(await watch.next(1) == ["换 稿子.txt"])
     }
 
+    /// 同一包解压出来的，一样大、同一秒。对调了名字，或者换了地方，内容都不能记串。
+    @Test func twinsAreNotMixedUp() async throws {
+        defer { try? files.removeItem(at: base) }
+        let packed = Date(timeIntervalSince1970: 1_700_000_000), one = root.appending(path: "一.png"), two = root.appending(path: "二.png")
+        for name in ["一", "二"] {
+            try write(name, to: name + ".png")
+            try files.setAttributes([.creationDate: packed, .modificationDate: packed], ofItemAtPath: root.appending(path: name + ".png").path)
+        }
+        let watch = Watch(try WatchedFolder(root))
+        #expect(await watch.next(2) == ["新 一.png", "新 二.png"])
+        let sha = watch.folder.files.mapValues(\.sha256)
+
+        #expect(renamex_np(one.path, two.path, UInt32(RENAME_SWAP)) == 0)
+        #expect(await watch.next(2) == ["改 一.png", "改 二.png"])
+        #expect(watch.folder.files["二.png"]?.sha256 == sha["一.png"] && watch.folder.files["一.png"]?.sha256 == sha["二.png"])
+
+        try files.createDirectory(at: root.appending(path: "扫描"), withIntermediateDirectories: true)
+        for file in [one, two] { try files.moveItem(at: file, to: root.appending(path: "扫描/" + file.lastPathComponent)) }
+        #expect(await watch.next(2) == ["搬 一.png → 扫描/一.png", "搬 二.png → 扫描/二.png"])
+        #expect(watch.folder.files["扫描/二.png"]?.sha256 == sha["一.png"])
+    }
+
     @Test func catchesUpAndFollowsTheFolderItself() async throws {
         defer { try? files.removeItem(at: base) }
         try write("一", to: "一.txt"); try write("二", to: "二.txt")

@@ -1,41 +1,16 @@
 name: Try folder
-on:
-  push:
-    branches: [claude/try-folder]
-permissions:
-  contents: read
-concurrency:
-  group: try-folder
-  cancel-in-progress: true
-env:
-  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+on: { push: { branches: [claude/try-folder] } }
+permissions: { contents: read }
+concurrency: { group: try-folder, cancel-in-progress: true }
 jobs:
   try:
-    name: 盯住一个文件夹
+    name: 碰真文件夹的测试连跑八遍
     runs-on: xcode-27
     timeout-minutes: 25
-    env:
-      OUT: ${{ github.workspace }}/out
+    env: { DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer }
     steps:
       - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: 合上最新的 reborn 再测
-        run: git -c user.name=try -c user.email=try@example.com merge --no-edit origin/reborn && git log --oneline -2
-      - name: 我的测试
-        run: swift test --filter ShionMacSystemTests 2>&1 | grep -E '✘|Test run with [1-9]|error:'; exit ${PIPESTATUS[0]}
-      - name: 界面那条截图测试，带我的文件和不带各跑两遍
-        if: ${{ !cancelled() }}
-        run: |
-          look() { date +%T; swift test --filter testCapture01And02UnpairedEmptyDesk 2>&1 | grep -E 'error: -|Executed 1 test' | cut -c1-330 | sort -u; }
-          echo "—— 带我的文件"; look; look
-          git rm -q Sources/ShionMacSystem/WatchedFolder.swift Sources/ShionMacSystem/FolderWatch.swift Tests/ShionMacSystemTests/WatchedFolderTests.swift Tests/ShionMacSystemTests/FolderWatchTests.swift
-          git diff --stat origin/reborn -- Sources Tests Core Apps Package.swift | tail -3
-          echo "—— 和 reborn 一模一样"; look; look
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: folder
-          path: out
-          retention-days: 7
+        with: { persist-credentials: false }
+      - run: |
+          sw_vers -productVersion
+          for i in $(seq 8); do swift test --filter ShionMacSystemTests 2>&1 | grep -E '✘|Test run with [1-9]|error:' | cut -c1-400; done
