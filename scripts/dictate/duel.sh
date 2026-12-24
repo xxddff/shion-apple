@@ -1,9 +1,8 @@
 #!/bin/bash
-# 两版一起听同一长段：三种语言轮着来，一句两三秒，停一秒半到两秒半。崩了就重新打开，一分钟没动静就关掉重来。看各崩几次、丢几句。
+# 两版一起听同一长段：三种语言轮着来，一句两三秒，停一秒半到两秒半。看各崩几次、丢几句。
 # 用法：duel.sh <小 App 在哪> <日志放哪> <几秒>
 set -uo pipefail
 out=$(cd "$1" && pwd); mkdir -p "$2"; shots=$(cd "$2" && pwd); here=$(cd "$(dirname "$0")" && pwd); folder=$(mktemp -d); count=$(($3 * 10 / 45))
-. "$here/press.sh"
 for i in $(seq "$count"); do
   case $((i % 3)) in
     1) printf '%s\0' Tingting "$folder/$i.wav" "第${i}件事是订会议室。" ;;
@@ -23,22 +22,8 @@ with wave.open(f"{folder}/all.wav", "wb") as out:
 PY
 long=$(cat "$folder/long")
 echo "$count 句，$long 秒"
-press old & open -n -W "$out/Old.app" --args --mic 1 --in zh_CN --quiet
-finish=$((SECONDS + long + 12))
-keep() {
-  local app=$1 n=0 log opened lines last now
-  while [ $((finish - SECONDS)) -gt 20 ]; do
-    n=$((n + 1)); log="$shots/duel-$app-$n.txt"; lines=0; last=$SECONDS
-    open -n -W --stdout "$log" --stderr "${log%.txt}.err" "$out/$app.app" --args --mic $((finish - SECONDS)) --quiet --in zh_CN,ja_JP,en_US & opened=$!
-    while kill -0 $opened 2> /dev/null; do
-      sleep 2; now=$(cat "$log" 2> /dev/null | wc -l)
-      [ "$now" = "$lines" ] || { lines=$now; last=$SECONDS; }
-      [ $((SECONDS - last)) -lt 60 ] || { echo "$app 第 $n 次开的，一分钟没动静，关掉"; pkill -f "$out/$app.app/Contents/MacOS/Hear"; sleep 3; }
-    done
-    [ $((finish - SECONDS)) -le 20 ] || echo "$app 第 $n 次开的，提早没了，最后写的：$(tail -1 "$log")"
-  done
-}
-keep Hear & keep Old & sleep 5; afplay "$folder/all.wav" & 
+. "$here/together.sh"
+together duel "$folder/all.wav" "$long" &
 for _ in $(seq $((long / 300))); do sleep 300; echo "$SECONDS 秒：$(ps -Ao pcpu,rss,comm | grep -E 'MacOS/Hear|XPCServices/localspeechrecognition' | awk '{n = split($3, p, "/"); printf "%s %d%% %d MB  ", p[n], $1, $2 / 1024}')"; done
 wait
 python3 -I - "$shots" "$count" <<'PY'
@@ -50,7 +35,8 @@ for app in ("Hear", "Old"):
     logs = [open(p, encoding="utf-8").read() for p in sorted(glob.glob(f"{shots}/duel-{app}-*.txt"), key=lambda p: int(p.split("-")[-1][:-4]))]
     said = [s for log in logs for s in re.findall("定了「(.*?)」", log)]; whole = "".join(said)
     lost = [i for i in range(1, n + 1) if not re.search(key[i % 3](i), whole)]
-    print(f"{app}：开了 {len(logs)} 次，好好收尾的 {sum('连起来 ' in log for log in logs)} 次，定了 {len(said)} 段；{n} 句里没对上号的 {len(lost)} 句", lost[:60])
+    twice = [i for i in range(1, n + 1) if len(re.findall(key[i % 3](i), whole)) > 1]
+    print(f"{app}：开了 {len(logs)} 次，好好收尾的 {sum('连起来 ' in log for log in logs)} 次，定了 {len(said)} 段，一共 {len(whole)} 个字；{n} 句里没对上号的 {len(lost)} 句", lost[:60], "，出现两次以上的", twice)
     print("  中间一段：", "".join(said[len(said) // 2:len(said) // 2 + 30])[:900])
 PY
 sleep 5; python3 -I "$here/crash.py" "$shots"

@@ -62,6 +62,7 @@ func table(_ path: String) throws -> [[String]] {
             case "live": try await live(URL(filePath: a[0]), kind: Kind(rawValue: a[1])!, locales: a[2], words: a.count > 3 ? a[3].split(separator: ",").map(String.init) : [], style: a.count > 4 ? a[4] : "long", pause: a.count > 5 ? Double(a[5]) : nil, edge: a.count > 6)
             case "storm": try await Storm.storm(URL(filePath: a[0]), from: UInt64(a[1])!, seconds: Double(a[2])!, pace: Double(a[3])!)
             case "again": try await Storm.again(URL(filePath: a[0]), UInt64(a[1])!, a[2], pace: Double(a[3])!)
+            case "readings": try await Storm.readings(URL(filePath: a[0]), pace: Double(a[1])!)
             case "input": use(a[0], as: kAudioHardwarePropertyDefaultInputDevice)
             case "output": use(a[0], as: kAudioHardwarePropertyDefaultOutputDevice)
             default: say("不认识", command)

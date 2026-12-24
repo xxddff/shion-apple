@@ -21,7 +21,7 @@ jobs:
       - name: 编译
         run: |
           swift build --package-path scripts/dictate
-          git fetch -q --depth=1 origin 7202fc07122ff6396bf145b935485596254d7561 && git worktree add ../old FETCH_HEAD
+          git fetch -q --depth=1 origin 502c6ce8516bf4ed02d175c94b7d04ece3cc675a && git worktree add ../old FETCH_HEAD
           swift build --package-path ../old/scripts/dictate --product Hear
           bash scripts/dictate/pack.sh "$(swift build --package-path scripts/dictate --show-bin-path)" out "$(swift build --package-path ../old/scripts/dictate --show-bin-path)"
       - uses: actions/upload-artifact@v6
@@ -45,7 +45,7 @@ jobs:
     needs: mac27
     if: always()
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v6
         with:
@@ -56,24 +56,37 @@ jobs:
           path: out
       - name: 备好声音、识别资源和假麦克风
         run: |
-          tar -xzf out/out.tgz -C out; mkdir -p sound
+          tar -xzf out/out.tgz -C out; mkdir -p sound clips noise shots
           for locale in zh_CN ja_JP en_US; do LIMIT=200 out/probe assets dictation $locale | grep -E '下载|status 后'; done
-          while IFS=$'\t' read -r id locale voice text; do say -v "$voice" -o "sound/$id.wav" --data-format=LEI16@16000 "$text"; done < scripts/dictate/short.tsv
-          python3 -I scripts/dictate/human.py human
-          for f in human/*.raw.wav; do afconvert -f WAVE -d LEI16@16000 -c 1 "$f" "${f%.raw.wav}.wav"; done
-          python3 -I scripts/dictate/join.py human sound
+          while IFS=$'\t' read -r id locale voice text; do say -v "$voice" -o "clips/$id.wav" --data-format=LEI16@16000 "$text"; done < <(cat scripts/dictate/short.tsv scripts/dictate/sentences.tsv)
+          python3 -I scripts/dictate/human.py human; python3 -I scripts/dictate/noise.py noise-raw
+          for f in human/*.raw.wav; do n=$(basename "$f" .raw.wav); afconvert -f WAVE -d LEI16@16000 -c 1 "$f" "human/$n.wav"; cp "human/$n.wav" clips/; done
+          for f in noise-raw/*.raw.wav; do afconvert -f WAVE -d LEI16@16000 -c 1 "$f" "noise/$(basename "$f" .raw.wav).wav"; done
+          ls clips | wc -l; ls noise | wc -l
           say -v Tingting -o sound/gaps.wav --data-format=LEI16@16000 "第一句说预算。[[slnc 1000]]第二句说日程。[[slnc 1200]]第三句说会议室。[[slnc 1400]]第四句说机票。[[slnc 1600]]第五句说酒店。[[slnc 1800]]第六句说晚饭。[[slnc 2000]]第七句说完了。"
           HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask blackhole-2ch > /dev/null 2>&1 || true
           sudo killall coreaudiod || true; sleep 3
           out/probe input BlackHole; out/probe output BlackHole
-      - name: 真的听写，从麦克风到字
+      - name: 一百段声音和杂音，识别每一次给的结果原样记下来
         if: always()
-        timeout-minutes: 10
-        run: bash scripts/dictate/app.sh out shots quick
-      - name: 现在的和从前会崩的那版，一起听半小时
+        timeout-minutes: 25
+        run: |
+          for what in clips noise; do
+            LIMIT=3000 out/probe readings $what 3 > shots/readings-$what.txt 2>&1 || echo "没跑完，退出码 $?"
+            echo "$what：$(grep -c '^段' shots/readings-$what.txt) 段，结果 $(grep -c '^来' shots/readings-$what.txt) 次，$SECONDS 秒"; grep -E '^(卡住了|出错)' shots/readings-$what.txt || true
+          done
+      - name: 刚开就停、真人的声音走麦克风、不是说话的声音
+        if: always()
+        timeout-minutes: 30
+        run: bash scripts/dictate/again.sh out shots
+      - name: 现在的和上一版，一起听半小时
         if: always()
         timeout-minutes: 40
         run: bash scripts/dictate/duel.sh out shots 1800
+      - name: 忘了关、没人说话、麦克风没了
+        if: always()
+        timeout-minutes: 6
+        run: bash scripts/dictate/again.sh out shots last
       - uses: actions/upload-artifact@v6
         if: always()
         with:

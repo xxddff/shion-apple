@@ -6,11 +6,6 @@ out=$(cd "$1" && pwd); mkdir -p "$2"; shots=$(cd "$2" && pwd)
 sudo log stream --info --debug --style compact --predicate 'subsystem == "com.apple.TCC"' > "$shots/tcc.log" 2>&1 & sleep 2
 
 . "$(dirname "$0")/press.sh"
-run() {                                                             # run <App> <输出名> <参数…>
-  local app=$1 name=$2; shift 2
-  open -n -W --stdout "$shots/$name.txt" --stderr "$shots/$name.err" "$out/$app.app" --args "$@"
-  sed "s/^/[${name}] /" "$shots/$name.txt"; [ ! -s "$shots/$name.err" ] || sed "s/^/[${name}!] /" "$shots/$name.err" | head -5
-}
 asked() {                                                           # 这个包名的 App 问过哪几项，弹过几次框
   local mine; mine=$(grep -E "org.example.$1([^a-z]|$)" "$shots/tcc.log")
   for s in $(echo "$mine" | grep 'Handling access request to' | grep -oE 'kTCCService[A-Za-z]+' | sort -u); do

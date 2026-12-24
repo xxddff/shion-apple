@@ -20,7 +20,7 @@ import Speech
 
     func finish() { microphone.close() }
 
-    private nonisolated static func listen(to microphone: Microphone, in languages: [Locale], tell: @Sendable (Hearing) -> Void) async throws {
+    @concurrent private nonisolated static func listen(to microphone: Microphone, in languages: [Locale], tell: @Sendable (Hearing) -> Void) async throws {
         try await microphone.ask()
         var locales: [Locale] = []
         for language in languages {
@@ -52,14 +52,19 @@ import Speech
     ///
     /// 系统自己要到最后才定，用户就一直改不了刚说的那几句。叫它中途定（`finalize(through:)`）又不行：已经收下、还没认出来的
     /// 那一小段会不见；几种语言一起听时，macOS 26 的识别还会崩，整个 App 跟着没。所以一句换一个，后一个从前一句说完的地方重新听起。
-    private nonisolated static func sentence(in locales: [Locale], from start: Double, of microphone: Microphone, _ settling: inout Settling, _ tell: (Hearing) -> Void) async throws -> Double? {
+    @concurrent private nonisolated static func sentence(in locales: [Locale], from start: Double, of microphone: Microphone, _ settling: inout Settling, _ tell: (Hearing) -> Void) async throws -> Double? {
         let voices = locales.map(Self.transcriber), (events, event) = AsyncStream.makeStream(of: Event.self)
         let analyzer = SpeechAnalyzer(modules: voices, options: .init(priority: .userInitiated, modelRetention: .lingering))
         try await analyzer.start(inputSequence: microphone.sound(from: start))
         async let heardAll: Void = {
             defer { event.finish() }
             try await withThrowingDiscardingTaskGroup { group in
-                for (i, voice) in voices.enumerated() { group.addTask { for try await result in voice.results { event.yield(.reading(Reading(result), from: i)) } } }
+                for (i, voice) in voices.enumerated() {
+                    group.addTask {
+                        do { for try await result in voice.results { event.yield(.reading(Reading(result), from: i)) } }
+                        catch { microphone.close(); throw error }       // 声音断了，等着声音的那几个才会结束
+                    }
+                }
                 group.addTask { try? await analyzer.finalizeAndFinishThroughEndOfInput() }      // 声音给完了，就都定下来
             }
         }()
@@ -68,7 +73,7 @@ import Speech
             switch one {
             case .reading(let reading, let i) where cut == nil || reading.isFinal:
                 if let heard = settling.take(reading, from: i) { tell(heard) }
-                guard cut == nil, !reading.isFinal else { break }
+                guard cut == nil else { break }
                 end = max(end, reading.end)
                 pause?.cancel()
                 pause = Task { [end] in
@@ -81,7 +86,7 @@ import Speech
         }
         pause?.cancel()
         try await heardAll                      // 中途出错就到此为止：画着的那几个字由 `Dictation` 留下
-        if let heard = settling.settle(before: cut ?? .infinity) { tell(heard) }
+        tell(settling.settle(before: cut ?? .infinity) ?? .pending(""))
         return cut
     }
 
@@ -93,9 +98,12 @@ import Speech
 
 private extension Reading {
     init(_ result: DictationTranscriber.Result) {
+        var end = result.range.start.seconds
         let words = result.text.runs.map { run in
-            let time = run.audioTimeRange ?? result.range
-            return Word(text: String(result.text[run.range].characters), start: time.start.seconds, end: time.end.seconds, sure: run.transcriptionConfidence)
+            // 没有时间的，跟在前一个字后面
+            let time = run.audioTimeRange.flatMap { $0.start.isNumeric && $0.end.isNumeric ? $0 : nil }, start = time?.start.seconds ?? end
+            end = time?.end.seconds ?? end
+            return Word(text: String(result.text[run.range].characters), start: start, end: end, sure: run.transcriptionConfidence)
         }
         self.init(words: words, start: result.range.start.seconds, end: result.range.end.seconds, isFinal: result.isFinal)
     }

@@ -34,6 +34,26 @@ import Speech
             say("子进程完了", child.terminationStatus)
             return
         }
+        // 刚开就停，来回很多次，看最后麦克风是不是真的关着；再开着看一眼，说明这样看是看得出来的
+        if let times = value("--toggle").flatMap(Int.init) {
+            let waits = [0, 5, 20, 50, 100, 200, 350, 600, 1000, 1800], dictation = Dictation()
+            for i in 0..<times {
+                dictation.start(in: locales) { _ in }
+                try? await Task.sleep(for: .milliseconds(waits[i % waits.count]))
+                let was = dictation.state
+                dictation.stop()
+                if i % 3 != 0 { dictation.stop() }      // 三次里两次不等它收尾，马上再开
+                let start = ContinuousClock.now
+                while dictation.state != .off { try? await Task.sleep(for: .milliseconds(10)) }
+                say("第 \(i + 1) 次，开了 \(waits[i % waits.count]) 毫秒，停的时候 \(was)，收尾用了", String(format: "%.2f", (ContinuousClock.now - start) / .seconds(1)), dictation.problem.map { "\($0.code) \($0.params)" } ?? "")
+            }
+            for _ in 0..<6 { try? await Task.sleep(for: .milliseconds(500)); say("停完以后，麦克风\(inputIsRunning() ? "开着" : "关着")") }
+            dictation.start(in: locales) { _ in }
+            try? await Task.sleep(for: .seconds(3)); say("再开一次，\(dictation.state)，麦克风\(inputIsRunning() ? "开着" : "关着")")
+            dictation.stop()
+            try? await Task.sleep(for: .seconds(2)); say("停了，\(dictation.state)，麦克风\(inputIsRunning() ? "开着" : "关着")")
+            return
+        }
         // 只认文件，不碰麦克风
         if let path = value("--file") {
             for kind in ["dictation", "speech"] {

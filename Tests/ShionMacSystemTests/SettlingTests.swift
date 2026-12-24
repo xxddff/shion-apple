@@ -16,6 +16,22 @@ import Testing
         #expect(settling.settle() == nil)
     }
 
+    /// 前半句没再说，起点往后挪了；或者最后把整句又说了一遍。不丢字，也不重字。
+    @Test mutating func aNewReadingOnlyReplacesWhatItCovers() {
+        _ = settling.take(Reading(words: [Word(text: "明天", start: 0, end: 1.2, sure: 0.8), Word(text: "下", start: 1.2, end: 2.5, sure: 0.8)], start: 0, end: 2.5), from: 0)
+        #expect(settling.take(heard("下午", 1.2, 3), from: 0) == .pending("明天下午"))
+        #expect(settling.take(heard("开会", 3, 4), from: 0) == .pending("明天下午开会"))
+        #expect(settling.take(heard("明天下午开会。", 0, 4, final: true), from: 0) == .pending("明天下午开会。"))
+        #expect(settling.settle() == .settled("明天下午开会。"))
+    }
+
+    /// 标点不占时间，换语言的地方也跟着前一个字。
+    @Test mutating func punctuationStaysWithTheWordBefore() {
+        _ = settling.take(Reading(words: [Word(text: "必要ありません", start: 0, end: 2, sure: 0.9), Word(text: "。", start: 2, end: 2, sure: nil)], start: 0, end: 2, isFinal: true), from: 1)
+        _ = settling.take(heard("Thanks", 2, 4, sure: 0.9, final: true), from: 2)
+        #expect(settling.settle() == .settled("必要ありません。Thanks", language: 1))
+    }
+
     /// 停了以后又开口：那几个字下一句会从头重新听，这一句里的不要，不然就重了。
     @Test mutating func wordsPastTheCutBelongToTheNextSentence() {
         _ = settling.take(heard("预算定下来", 0, 2, final: true), from: 0)
@@ -96,6 +112,16 @@ import Testing
         _ = settling.take(heard("to the north", 3, 6, final: true), from: 0)
         _ = settling.take(heard("To the north", 3, 6, sure: 0.72, final: true), from: 2)
         #expect(settling.settle() == .settled("To the north", language: 2))
+    }
+
+    /// 没什么把握，可听到字的只有这一种，或者都没把握：画出来过的不能悄悄没了，留最像的那种。
+    @Test(arguments: [0, 0.12, 0.19]) mutating func unsureWordsAreKept(sure: Double) {
+        #expect(settling.take(heard("把灯关一下", 0, 8, sure: sure, final: true), from: 0) == .pending("把灯关一下"))
+        #expect(settling.settle() == .settled("把灯关一下"))
+        #expect(settling.take(heard("好", 10, 11), from: 0) == .pending("，好"))
+        _ = settling.take(heard("好", 10, 14, sure: sure, final: true), from: 0)
+        _ = settling.take(heard("ほう", 10, 14, sure: sure / 2 - 0.1, final: true), from: 1)
+        #expect(settling.settle() == .settled("，好"))
     }
 
     /// 断在真停下来的地方，不断在一个字中间的小缺口。
