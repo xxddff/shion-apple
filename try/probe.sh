@@ -1,5 +1,5 @@
 #!/bin/bash
-# 用正式的代码走一遍真的情形。用法：probe.sh <哪几题…>：places disk net netdown real office many huge churn
+# 用正式的代码走一遍真的情形。用法：probe.sh <哪几题…>：places disk net netdown real office vscode many huge churn
 set -uo pipefail; source "$(dirname "$0")/tools.sh"; source "$here/nets.sh"; build; watch_tcc
 
 place() {                                                                      # place <名字> <文件夹放在哪里>
@@ -48,6 +48,12 @@ office() {
   sudo xattr -dr com.apple.quarantine /Applications/LibreOffice.app; dir=$W/office; mkdir -p "$dir"
   $L/MacOS/soffice --headless --accept='socket,host=127.0.0.1,port=2002;urp;' > /dev/null 2>&1 & launch office --path "$dir"
   $L/Resources/python "$here/office.py" "$dir" 2>&1; marks; show office; pkill -f LibreOffice; quit office
+}
+vscode() {
+  say "VS Code 真的开、改、存"; HOMEBREW_NO_AUTO_UPDATE=1 brew install -q --cask visual-studio-code > /dev/null 2>&1; local V="/Applications/Visual Studio Code.app"; [ -d "$V" ] || return
+  sudo xattr -dr com.apple.quarantine "$V"; dir=$W/vscode; mkdir -p "$dir"; echo 第一稿 > "$dir/稿子.tex"; sleep 2; marks; launch vscode --path "$dir"
+  "$V/Contents/Resources/app/bin/code" --skip-welcome --skip-release-notes --disable-workspace-trust --disable-telemetry "$dir/稿子.tex" > /dev/null 2>&1; sleep 15
+  keys 'keystroke "more words "' 1; keys 'keystroke "s" using command down' 6; screencapture -x "$OUT/vscode.png"; marks; cat "$dir/稿子.tex"; show vscode; pkill -f "Visual Studio Code"; quit vscode
 }
 many() {
   say "开销：一万个文件，先收一遍，再闲着，再连着动六十次"; dir=$W/many

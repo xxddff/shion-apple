@@ -1,8 +1,8 @@
-"""把要防的错误一处处放回正式代码，看碰真文件夹的那几条测试拦不拦得住。在 Mac 上跑，改完都恢复。"""
-import re, subprocess, time
+"""把要防的错误一处处放回去，看碰真文件夹的那几条测试拦不拦得住。在 Mac 上跑，只改另抄的一份。"""
+import os, re, shutil, subprocess, time
 from pathlib import Path
 
-SOURCE = Path("Sources/ShionMacSystem/FolderWatch.swift")
+HERE, WORK = Path.cwd(), Path(os.environ["RUNNER_TEMP"]) / "mutant"
 MUTATIONS = [
     ("文件夹搬走了还听老地方", "if stirrings?.path != root.path {", "if stirrings == nil {"),
     ("搬走以后书签不换新的", "if isStale, let fresh", "if false, let fresh"),
@@ -15,20 +15,34 @@ MUTATIONS = [
     ("停没停笔看改动时间", "touched: values.attributeModificationDate?.micros ?? written", "touched: written"),
     ("分不出换了一份", "placed: values.addedToDirectoryDate?.micros ?? written", "placed: written"),
     ("记不住创建时间", "created: values.creationDate?.micros ?? 0", "created: written"),
-    ("不听动静", "FSEventStreamStart(stream)", "_ = stream"),
-    ("找不到文件夹当成空的", "try look.around(root)", "try? look.around(root)"),
-    ("只算头一块", "hash.update(data: part)", "hash.update(data: part.prefix(4))"),
+    ("不听动静", "        FSEventStreamStart(stream)\n", ""),
+    ("读不了的文件夹当成空的", "try look.around(root)", "try? look.around(root)"),
+    ("读不了就不再试", "wait: Double? = max(1, quiet / 2)", "wait: Double?"),
+    ("等着的不报数", "update.waiting = busy; ", ""),
+    ("只算头一块的开头", "hash.update(data: part)", "hash.update(data: part.prefix(4))"),
 ]
-text, survived = SOURCE.read_text(), []
-try:
-    for name, old, new in MUTATIONS:
-        assert text.count(old) == 1, (name, text.count(old))
-        time.sleep(1.5); SOURCE.write_text(text.replace(old, new))
-        try: run = subprocess.run(["swift", "test", "--filter", "FolderWatchTests"], capture_output=True, text=True, timeout=240); out, code = run.stdout + run.stderr, run.returncode
-        except subprocess.TimeoutExpired as late: out, code = (late.stdout or b"").decode() + "Test run started 超时", 1
-        failed = sorted(set(re.findall(r"✘ Test (\w+)\(", out)))
-        verdict = "编不过 ！！" if "Test run started" not in out else "拦住" if code else "没拦住 ！！"
-        if verdict != "拦住": survived.append(name)
-        print(f"{verdict}  {name}：{'、'.join(failed) or out[-200:] if code else ''}", flush=True)
-finally: SOURCE.write_text(text)
+(WORK / "Sources/ShionMacSystem").mkdir(parents=True, exist_ok=True); (WORK / "Tests/T").mkdir(parents=True, exist_ok=True)
+(WORK / "Package.swift").write_text(f'''// swift-tools-version: 6.4
+import PackageDescription
+let package = Package(name: "Mutant", platforms: [.macOS(.v26)], dependencies: [.package(name: "ShionCore", path: "{HERE}/Core")], targets: [
+    .target(name: "ShionMacSystem", dependencies: [.product(name: "ShionKit", package: "ShionCore")]), .testTarget(name: "T", dependencies: ["ShionMacSystem"]),
+])''')
+shutil.copy(HERE / "Sources/ShionMacSystem/WatchedFolder.swift", WORK / "Sources/ShionMacSystem")
+shutil.copy(HERE / "Tests/ShionMacSystemTests/FolderWatchTests.swift", WORK / "Tests/T")
+text, target, survived = (HERE / "Sources/ShionMacSystem/FolderWatch.swift").read_text(), WORK / "Sources/ShionMacSystem/FolderWatch.swift", []
+
+def test(code):
+    time.sleep(1.2); target.write_text(code)
+    try: run = subprocess.run(["swift", "test", "--package-path", WORK], capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired: return "卡住了", True
+    out = run.stdout + run.stderr
+    if "Test run started" not in out: return "编不过：" + out[-400:], None
+    return "、".join(sorted(set(re.findall(r"✘ Test (\w+)\(", out)))), run.returncode != 0
+
+print("原样：", test(text), flush=True)
+for name, old, new in MUTATIONS:
+    assert text.count(old) == 1, (name, text.count(old))
+    words, caught = test(text.replace(old, new))
+    if not caught: survived.append(name)
+    print("拦住" if caught else "没拦住 ！！", f"{name}：{words}", flush=True)
 print("没拦住的：", survived or "没有")

@@ -18,8 +18,9 @@ host() { : > "$W/host.log"; open -n /Applications/Cloud.app --args "$W/host.log"
 fetched() { echo "  真的下载过：$(cut -d' ' -f2- "$box/fetched.log" 2>/dev/null | grep 下载 | tr '\n' '；')"; }
 remote 甲的内容 $((now - 80000)) 1
 host add; root=$(sed -n 's/^加好了：//p' "$W/host.log"); dir=$root/论文
+say "新的云盘要用户在访达里点一下才启用"; open "$root"; sleep 4; screencapture -x "$OUT/cloud-1.png"; osascript -l JavaScript "$here/press.js" Finder 'Enable|Turn On|Sync|Allow' 2>&1 | tail -30; sleep 4; screencapture -x "$OUT/cloud-2.png"; prompts allow 3
 say "用户在访达里点开这个文件夹"; host list "$root"; host list "$dir"; fetched
-[ -n "$(grep 甲 "$W/host.log")" ] || { grep -iE 'cloud|deny|error' "$OUT/cloud-system.log" | tail -30 | cut -c1-300; host remove; exit 0; }
+[ -n "$(grep 甲 "$W/host.log")" ] || { grep -E '‼️|❌' "$OUT/cloud-system.log" | tail -6 | cut -c1-300; host remove; exit 0; }
 say "用正式的代码盯着它：不该有下载"
 launch cloud --path "$dir"; prompts allow 6; show cloud; tcc cloud; host list "$dir"; fetched
 say "用户自己打开了甲和没有创建时间的那份"; host read "$dir/甲.txt" "$dir/没有创建时间.txt"; sleep 6; show cloud; host list "$dir"; fetched
