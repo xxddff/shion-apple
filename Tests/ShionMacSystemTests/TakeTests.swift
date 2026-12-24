@@ -38,6 +38,8 @@ import Testing
         #expect(throws: TakeError(.clipboardEmpty)) { try Clipboard.read(board) }
         put([.string: Data()])
         #expect(throws: TakeError(.clipboardEmpty)) { try Clipboard.read(board) }
+        put([.fileURL: Data()])
+        #expect(throws: TakeError(.clipboardEmpty)) { try Clipboard.read(board) }
     }
 
     private func put(_ values: KeyValuePairs<NSPasteboard.PasteboardType, Data>) {
@@ -61,7 +63,7 @@ import Testing
         }
     }
     private let page: [(Browser.Question, String)] = [(.address, "https://example.org/a?b=1"), (.title, "山田の来信")]
-    private let selection = Browser.Question.run("String(getSelection()).trim()"), body = Browser.Question.run("document.body.innerText")
+    private let selection = Browser.Question.run(Browser.selection), body = Browser.Question.run(Browser.body)
 
     /// 界面靠这个告诉用户带了多少。
     @Test func tellsSelectionWholePageAndBareAddressApart() throws {
@@ -159,8 +161,7 @@ import Testing
         let service = SelectionService { got.append($0) }, board = NSPasteboard.withUniqueName()
         for text in ["选中的一段：山田さん", ""] {
             board.clearContents(); board.setString(text, forType: .string)
-            var error: NSString = ""
-            service.askShion(board, userData: "", error: &error)
+            service.askShion(board, userData: nil, error: nil)
         }
         #expect(got.map(\.content) == [.selection("选中的一段：山田さん")])
     }

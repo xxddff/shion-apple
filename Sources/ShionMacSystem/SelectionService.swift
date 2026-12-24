@@ -7,7 +7,7 @@ import AppKit
     init(take: @escaping (Taken) -> Void) { self.take = take }
 
     /// 名字要和 Info.plist 里的 NSMessage 一样。
-    @objc func askShion(_ board: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+    @objc func askShion(_ board: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>?) {
         guard let text = board.string(forType: .string), !text.isEmpty else { return }
         take(Taken(content: .selection(text), app: ThisMac.appsBehind.first?.localizedName))
     }
