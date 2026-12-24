@@ -1,0 +1,91 @@
+name: Try dictate
+on:
+  push:
+    branches: [claude/try-dictate]
+permissions:
+  contents: read
+concurrency:
+  group: try-dictate
+  cancel-in-progress: true
+jobs:
+  build:
+    name: 编试验程序
+    runs-on: xcode-27
+    timeout-minutes: 10
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 编译
+        run: |
+          mkdir -p out
+          swiftc -swift-version 6 -parse-as-library -O -target arm64-apple-macos26.0 scripts/dictate/probe.swift -o out/probe
+          sdk=$(xcrun --show-sdk-path)
+          cp "$sdk"/System/Library/Frameworks/Speech.framework/Modules/Speech.swiftmodule/arm64e-apple-macos.swiftinterface out/Speech.swiftinterface
+      - uses: actions/upload-artifact@v6
+        with:
+          name: probe
+          path: out
+          retention-days: 7
+
+  hear:
+    name: 认字（${{ matrix.os }}）
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27, macos-26]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: probe
+          path: out
+      - name: 这台机器
+        run: |
+          sw_vers; sysctl hw.model hw.memsize machdep.cpu.brand_string; csrutil status
+          system_profiler SPAudioDataType || true
+          say -v '?' | grep -E 'zh_|ja_|en_US' || true
+          sudo du -sk /System/Library/AssetsV2/* 2>/dev/null | sort -rn | head -40
+          chmod +x out/probe; out/probe env
+      - name: 下载识别资源
+        run: |
+          for locale in zh_CN ja_JP en_US; do for kind in dictation speech; do
+            df -k / | tail -1
+            out/probe assets $kind $locale
+          done; done
+          df -k / | tail -1
+          sudo du -sk /System/Library/AssetsV2/* 2>/dev/null | sort -rn | head -40
+      - name: 念出来，再认
+        run: |
+          mkdir -p sound
+          while IFS=$'\t' read -r id locale voice text; do say -v "$voice" -o "sound/$id.wav" --data-format=LEI16@22050 "$text" || echo "没有 $voice"; done < scripts/dictate/sentences.tsv
+          ls -l sound
+          out/probe files sound scripts/dictate/sentences.tsv
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: sound-${{ matrix.os }}
+          path: sound
+          retention-days: 7
+
+  mic:
+    name: 假麦克风
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - name: 有没有声音设备，装得上假的吗
+        run: |
+          system_profiler SPAudioDataType || true
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask blackhole-2ch || true
+          ls /Library/Audio/Plug-Ins/HAL || true
+          sudo killall coreaudiod || true
+          sleep 3
+          system_profiler SPAudioDataType || true
+          say -a '?' || true

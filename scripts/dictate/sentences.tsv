@@ -1,0 +1,20 @@
+zh1	zh_CN	Tingting	明天下午三点和田中开会，讨论一下预算。
+zh2	zh_CN	Tingting	会议改到十二月二十四号，地点在三楼的会议室。
+zh3	zh_CN	Tingting	帮我把这份文件翻译成日文，然后发给山田。
+zh4	zh_CN	Tingting	这个 bug 是上次 deploy 之后出现的，先 revert 再说。
+zh5	zh_CN	Tingting	我想用 Python 写一个脚本，把 CSV 转成 JSON。
+zh6	zh_CN	Tingting	今年的销售额是一千二百五十万，比去年增长了百分之十五。
+zh7	zh_CN	Tingting	你觉得哪个方案更好？为什么？
+ja1	ja_JP	Kyoko	明日の午後三時に田中さんと打ち合わせがあります。
+ja2	ja_JP	Kyoko	山田さんに十二月二十四日の資料を送ってください。
+ja3	ja_JP	Kyoko	今年の売上は千二百五十万円で、去年より十五パーセント増えました。
+ja4	ja_JP	Kyoko	Python でスクリプトを書いて、CSV を JSON に変換したいです。
+ja5	ja_JP	Kyoko	この pull request を review してから、merge してください。
+ja6	ja_JP	Kyoko	どちらの案がいいと思いますか？理由も教えてください。
+ja7	ja_JP	Kyoko	新しい API の使い方がよくわからないので、GitHub で調べてみます。
+en1	en_US	Samantha	Let's meet with Tanaka tomorrow at three p.m. to go over the budget.
+en2	en_US	Samantha	The deadline is December twenty-fourth, and Yamada will send the slides.
+en3	en_US	Samantha	Revenue was twelve point five million dollars, up fifteen percent from last year.
+en4	en_US	Samantha	Can you convert this CSV file to JSON with a Python script?
+en5	en_US	Samantha	Which option do you think is better, and why?
+en6	en_US	Samantha	The train leaves Shinjuku at seven thirty. I'll text you the address.
