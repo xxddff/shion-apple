@@ -32,7 +32,7 @@ _MODIFIERS = {
 def for_path(path):
     if path.startswith("docs/") or path in (".gitignore", "LICENSE") or ("/" not in path and path.endswith(".md")):
         return set()
-    if path.startswith("scripts/tests/"):
+    if path.startswith("scripts/tests/") or path == "scripts/install_mac.sh":
         return set()
     if path == "scripts/codegen_swift.py":
         return {"protocol"}
