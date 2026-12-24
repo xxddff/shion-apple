@@ -330,17 +330,17 @@ jobs:
             sleep 3
           done
 
-          # Retry hdiutil verify to handle transient macOS 15 XProtect/Spotlight scan locks immediately after DMG creation
-          for attempt in 1 2 3 4 5; do
+          # Right after the image is made, XProtect or Spotlight can hold it for a while ("Resource temporarily unavailable").
+          for attempt in $(seq 12); do
             if hdiutil verify "${{ runner.temp }}/release-macos/ShionReborn.dmg"; then
               break
             fi
-            if [ "$attempt" -eq 5 ]; then
-              echo "ERROR: hdiutil verify failed after 5 attempts" >&2
+            if [ "$attempt" -eq 12 ]; then
+              echo "ERROR: hdiutil verify failed after 12 attempts" >&2
               exit 1
             fi
             echo "Retrying hdiutil verify after transient file lock (attempt $attempt)..."
-            sleep 2
+            sleep 5
           done
 
           MOUNT_POINT="$RUNNER_TEMP/shion-dmg-verify"
