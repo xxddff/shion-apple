@@ -61,9 +61,15 @@ import UniformTypeIdentifiers
         #expect(try look().image.width == 4096 && look().image.height == 1024)
     }
 
+    /// 会动的给第一帧，不会动的也转，字不能糊。
+    @Test(arguments: [1, 3]) func gifs(frames: Int) throws {
+        #expect(Picture.convert(try save((0..<frames).map { _ in try picture(40, 30) }, .gif), "image/gif", to: copy) == .imagePng)
+        #expect(try look().image.width == 40 && isRed(look().image, 0.25, 0.25))
+    }
+
     /// 模型读得了的不用转。好几页的、不是图的不转，也不留下半份。
     @Test func leftAlone() throws {
-        for (type, kind) in [(UTType.png, "image/png"), (.jpeg, "image/jpeg"), (.gif, "image/gif")] { #expect(Picture.convert(try save([picture(40, 30)], type), kind, to: copy) == nil) }
+        for (type, kind) in [(UTType.png, "image/png"), (.jpeg, "image/jpeg")] { #expect(Picture.convert(try save([picture(40, 30)], type), kind, to: copy) == nil) }
         #expect(Picture.convert(try save([picture(40, 30), picture(40, 30)], .tiff), "image/tiff", to: copy) == nil)
         try Data("不是图".utf8).write(to: folder.appending(path: "假的.heic"))
         #expect(Picture.convert(folder.appending(path: "假的.heic"), "image/heic", to: copy) == nil)
