@@ -105,11 +105,11 @@ import Testing
 
         try mode(0, locked); try files.removeItem(at: root.appending(path: "二.txt"))
         #expect(await watch.next(1) == ["没 二.txt"])
-        #expect(watch.last?.leftOut["锁着"]?.code == "folder_denied")
+        #expect(watch.last?.leftOut["锁着"]?.code == "read_denied")
 
         try write("四", to: "四.txt"); try mode(0, root.path)
         await watch.until { watch.last?.problem != nil }
-        #expect(watch.last?.problem?.code == "folder_denied")
+        #expect(watch.last?.problem?.code == "read_denied")
         try mode(0o700, root.path); try mode(0o700, locked)
         #expect(await watch.next(1) == ["新 四.txt"])
         #expect(watch.last?.problem == nil && watch.folder.files.keys.sorted() == ["四.txt", "锁着/一.txt"])

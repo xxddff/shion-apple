@@ -18,7 +18,7 @@ public struct FolderUpdate: Equatable, Sendable {
 /// `rawValue` 就是 `Problem.code`。
 public enum FolderProblem: String, CaseIterable, Sendable {
     case missing = "folder_missing"             // 找不到文件夹：硬盘没接上，网络盘断了，或者删了
-    case denied = "folder_denied"               // 系统不让读
+    case denied = "read_denied"                 // 系统不让读，可能是整个文件夹，也可能是里面的一份
     case notDownloaded = "not_downloaded"       // 还在云端，没下载到这台 Mac
     case isPackage = "is_package"               // 看着是一份文件，其实是文件夹，比如 .rtfd
 }
