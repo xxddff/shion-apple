@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import CoreGraphics
 import Darwin
 import Foundation
 import Prose
@@ -1755,6 +1756,845 @@ final class CitationUITests: XCTestCase {
             XCTAssertTrue(payload.contains("计划招募 ４８ 人。"), "Expected quote in copied payload: \(payload)")
             XCTAssertFalse(payload.contains("younger.txt"), "Must not alias cited name to 'younger.txt' in copied payload: \(payload)")
             XCTAssertFalse(payload.contains("[^p1]"), "Raw mark [^p1] must not leak into copied payload: \(payload)")
+        }
+    }
+
+    // MARK: - Inline Citation Badge Lookup, Popover Window Lookup & Real Mouse Click Helpers
+
+    private func findOpenCitationPopoverWindow(
+        answerID: String,
+        number: Int,
+        rootWindow: NSWindow
+    ) -> NSWindow? {
+        let detailID = "shion.talk.sourceDetail.\(answerID).\(number)"
+        let candidates = associatedWindows(for: rootWindow, popoversFirst: true)
+            .filter { $0 !== rootWindow && $0.isVisible }
+
+        func windowContainsIdentifier(_ candidate: NSWindow, targetID: String) -> Bool {
+            guard let searchRoot = candidate.contentView?.superview ?? candidate.contentView else {
+                return false
+            }
+
+            func checkView(_ view: NSView) -> Bool {
+                #if DEBUG
+                if let probe = view as? ShionDebugFrameProbeNSView,
+                   probe.probeID == targetID,
+                   !view.isHiddenOrHasHiddenAncestor {
+                    return true
+                }
+                #endif
+                if matchesAccessibilityIdentifier(view.identifier?.rawValue, targetID: targetID)
+                    || matchesAccessibilityIdentifier(view.accessibilityIdentifier(), targetID: targetID) {
+                    return true
+                }
+                return view.subviews.contains(where: checkView)
+            }
+
+            if checkView(searchRoot) {
+                return true
+            }
+
+            var visited = Set<ObjectIdentifier>()
+            func checkAX(_ node: AnyObject) -> Bool {
+                guard visited.insert(ObjectIdentifier(node)).inserted else { return false }
+                if let proto = node as? any NSAccessibilityProtocol {
+                    if matchesAccessibilityIdentifier(proto.accessibilityIdentifier(), targetID: targetID) {
+                        return true
+                    }
+                    for list in [
+                        proto.accessibilityChildren(),
+                        proto.accessibilityVisibleChildren(),
+                        proto.accessibilityRows()
+                    ] {
+                        if let children = list, children.contains(where: { checkAX($0 as AnyObject) }) {
+                            return true
+                        }
+                    }
+                }
+                if let obj = node as? NSObject, let legacy = WindowPicture.legacyAXSnapshot(of: obj) {
+                    if matchesAccessibilityIdentifier(legacy.identifier, targetID: targetID) {
+                        return true
+                    }
+                    if legacy.children.contains(where: checkAX) {
+                        return true
+                    }
+                }
+                if let view = node as? NSView {
+                    return view.subviews.contains { checkAX($0) }
+                }
+                return false
+            }
+
+            return checkAX(candidate) || checkAX(searchRoot)
+        }
+
+        if let exact = candidates.first(where: { windowContainsIdentifier($0, targetID: detailID) }) {
+            return exact
+        }
+
+        let summary = collectAccessibilitySummary(rootWindow: rootWindow)
+        if summary.screenFrame(for: detailID) != nil {
+            return candidates.first {
+                NSStringFromClass(type(of: $0)).localizedCaseInsensitiveContains("Popover")
+            } ?? candidates.first
+        }
+        return nil
+    }
+
+    private func findInlineCitationBadgeWindowRects(
+        number: Int,
+        badgeText: String,
+        in window: NSWindow,
+        proseSearchRectInWindow: NSRect
+    ) async throws -> [NSRect] {
+        let expectedURL = CitationSupport.inlineCitationURL(number: number)
+        var discovered: [NSRect] = []
+
+        func isValidBadgeWindowRect(_ rect: NSRect) -> Bool {
+            rect.width >= 5
+                && rect.width <= 120
+                && rect.height >= 5
+                && rect.height <= 60
+                && proseSearchRectInWindow.contains(NSPoint(x: rect.midX, y: rect.midY))
+        }
+
+        func appendIfDistinct(_ rect: NSRect) {
+            guard isValidBadgeWindowRect(rect) else { return }
+            let alreadyPresent = discovered.contains {
+                hypot($0.midX - rect.midX, $0.midY - rect.midY) <= 2.0
+            }
+            if !alreadyPresent {
+                discovered.append(rect)
+            }
+        }
+
+        func legacyAXURL(of object: NSObject) -> URL? {
+            let namesSel = NSSelectorFromString("accessibilityAttributeNames")
+            let valueSel = NSSelectorFromString("accessibilityAttributeValue:")
+            guard object.responds(to: namesSel), object.responds(to: valueSel),
+                  let rawNames = object.perform(namesSel)?.takeUnretainedValue() as? [String],
+                  rawNames.contains(NSAccessibility.Attribute.url.rawValue),
+                  let rawVal = object.perform(valueSel, with: NSAccessibility.Attribute.url.rawValue)?.takeUnretainedValue()
+            else {
+                return nil
+            }
+            if let url = rawVal as? URL { return url }
+            if let nsurl = rawVal as? NSURL { return nsurl as URL }
+            if let str = rawVal as? String { return URL(string: str) }
+            return nil
+        }
+
+        func legacyAXBounds(of object: NSObject, for range: NSRange) -> NSRect? {
+            let paramNamesSel = NSSelectorFromString("accessibilityParameterizedAttributeNames")
+            let paramValueSel = NSSelectorFromString("accessibilityAttributeValue:forParameter:")
+            let boundsKey = "AXBoundsForRange"
+            guard object.responds(to: paramNamesSel), object.responds(to: paramValueSel),
+                  let paramNames = object.perform(paramNamesSel)?.takeUnretainedValue() as? [String],
+                  paramNames.contains(boundsKey),
+                  let rawVal = object.perform(paramValueSel, with: boundsKey, with: NSValue(range: range))?.takeUnretainedValue() as? NSValue
+            else {
+                return nil
+            }
+            return rawVal.rectValue
+        }
+
+        let searchRoot = window.contentView?.superview ?? window.contentView
+
+        // 1. Accessibility AXLink & AXBoundsForRange discovery
+        var visited = Set<ObjectIdentifier>()
+        var rangeFallbackRects: [NSRect] = []
+
+        func walkAX(_ node: AnyObject) {
+            guard visited.insert(ObjectIdentifier(node)).inserted else { return }
+
+            if let proto = node as? any NSAccessibilityProtocol {
+                let role = proto.accessibilityRole()
+                let texts = [
+                    proto.accessibilityLabel(),
+                    proto.accessibilityTitle(),
+                    proto.accessibilityValue() as? String
+                ].compactMap { $0 }
+
+                if role == .link, texts.contains(where: { $0.contains(badgeText) }) {
+                    let screenFrame = proto.accessibilityFrame()
+                    if screenFrame.width > 0, screenFrame.height > 0 {
+                        appendIfDistinct(window.convertFromScreen(screenFrame))
+                    }
+                }
+
+                for list in [
+                    proto.accessibilityChildren(),
+                    proto.accessibilityVisibleChildren(),
+                    proto.accessibilityRows()
+                ] {
+                    if let children = list {
+                        for child in children {
+                            walkAX(child as AnyObject)
+                        }
+                    }
+                }
+            }
+
+            if let obj = node as? NSObject, let legacy = WindowPicture.legacyAXSnapshot(of: obj) {
+                let urlMatch = (legacyAXURL(of: obj) == expectedURL)
+                let linkTextMatch = (legacy.role == NSAccessibility.Role.link.rawValue)
+                    && legacy.texts.contains(where: { $0.contains(badgeText) })
+                if (urlMatch || linkTextMatch), legacy.frame.width > 0, legacy.frame.height > 0 {
+                    appendIfDistinct(window.convertFromScreen(legacy.frame))
+                } else if let hostText = legacy.texts.first(where: { $0.contains(badgeText) }) {
+                    let nsRange = (hostText as NSString).range(of: badgeText)
+                    if nsRange.location != NSNotFound,
+                       let rangeScreenRect = legacyAXBounds(of: obj, for: nsRange),
+                       rangeScreenRect.width > 0,
+                       rangeScreenRect.height > 0 {
+                        rangeFallbackRects.append(window.convertFromScreen(rangeScreenRect))
+                    }
+                }
+
+                for child in legacy.children {
+                    walkAX(child)
+                }
+            }
+
+            if let view = node as? NSView {
+                for sub in view.subviews {
+                    walkAX(sub)
+                }
+            }
+        }
+
+        walkAX(window)
+        if let searchRoot {
+            walkAX(searchRoot)
+        }
+        for rect in rangeFallbackRects {
+            appendIfDistinct(rect)
+        }
+
+        // 2. Non-editable NSTextView character-range rect discovery (if selectable prose mounts NSTextView)
+        func walkViews(_ view: NSView) {
+            if let textView = view as? NSTextView,
+               !textView.isEditable,
+               !textView.isHiddenOrHasHiddenAncestor {
+                let nsRange = (textView.string as NSString).range(of: badgeText)
+                if nsRange.location != NSNotFound {
+                    let screenRect = textView.firstRect(forCharacterRange: nsRange, actualRange: nil)
+                    if screenRect.width > 0, screenRect.height > 0 {
+                        appendIfDistinct(window.convertFromScreen(screenRect))
+                    }
+                }
+            }
+            for sub in view.subviews {
+                walkViews(sub)
+            }
+        }
+        if let searchRoot {
+            walkViews(searchRoot)
+        }
+
+        // 3. WindowServer @2x rendered russet-accent pixel cluster inside proseSearchRectInWindow
+        let shot = try await WindowPicture.capture(window: window)
+        let pxW = shot.width
+        let pxH = shot.height
+        let winW = max(1.0, window.frame.width)
+        let winH = max(1.0, window.frame.height)
+        let scaleX = CGFloat(pxW) / winW
+        let scaleY = CGFloat(pxH) / winH
+
+        let x0 = max(0, min(pxW - 1, Int((proseSearchRectInWindow.minX * scaleX).rounded())))
+        let x1 = max(x0 + 1, min(pxW, Int((proseSearchRectInWindow.maxX * scaleX).rounded())))
+        let y0 = max(0, min(pxH - 1, Int(((winH - proseSearchRectInWindow.maxY) * scaleY).rounded())))
+        let y1 = max(y0 + 1, min(pxH, Int(((winH - proseSearchRectInWindow.minY) * scaleY).rounded())))
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        if let ctx = CGContext(
+            data: nil,
+            width: pxW,
+            height: pxH,
+            bitsPerComponent: 8,
+            bytesPerRow: pxW * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) {
+            ctx.draw(shot, in: CGRect(x: 0, y: 0, width: pxW, height: pxH))
+            if let rawData = ctx.data {
+                let rawBuffer = rawData.assumingMemoryBound(to: UInt8.self)
+                var minPxX = Int.max
+                var maxPxX = Int.min
+                var minPxY = Int.max
+                var maxPxY = Int.min
+                var accentPixelCount = 0
+
+                for py in y0..<y1 {
+                    for px in x0..<x1 {
+                        let offset = (py * pxW + px) * 4
+                        let r = Double(rawBuffer[offset]) / 255.0
+                        let g = Double(rawBuffer[offset + 1]) / 255.0
+                        let b = Double(rawBuffer[offset + 2]) / 255.0
+                        // Verified inline badge uses RebornPalette.accent (#A34828 in Light mode: R-B ≈ 0.48, R-G ≈ 0.36)
+                        if r > 0.35, (r - b) > 0.18, (r - g) > 0.11 {
+                            accentPixelCount += 1
+                            if px < minPxX { minPxX = px }
+                            if px > maxPxX { maxPxX = px }
+                            if py < minPxY { minPxY = py }
+                            if py > maxPxY { maxPxY = py }
+                        }
+                    }
+                }
+
+                if accentPixelCount >= 12, minPxX <= maxPxX, minPxY <= maxPxY {
+                    let pixelRectInWindow = NSRect(
+                        x: CGFloat(minPxX) / scaleX,
+                        y: winH - (CGFloat(maxPxY + 1) / scaleY),
+                        width: CGFloat(maxPxX - minPxX + 1) / scaleX,
+                        height: CGFloat(maxPxY - minPxY + 1) / scaleY
+                    )
+                    appendIfDistinct(pixelRectInWindow)
+                }
+            }
+        }
+
+        return discovered
+    }
+
+    private func sendRealMouseClick(at windowPoint: NSPoint, in window: NSWindow) async throws {
+        WindowPicture.activateApp()
+        window.makeKeyAndOrderFront(nil)
+        try await WindowPicture.settle(0.1)
+
+        Self.syntheticMouseEventCounter &+= 1
+        let eventNum = Self.syntheticMouseEventCounter
+        let now = ProcessInfo.processInfo.systemUptime
+
+        if let moved = NSEvent.mouseEvent(
+            with: .mouseMoved,
+            location: windowPoint,
+            modifierFlags: [],
+            timestamp: now,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 0,
+            pressure: 0.0
+        ) {
+            NSApp.postEvent(moved, atStart: false)
+        }
+
+        let down = try XCTUnwrap(
+            NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: windowPoint,
+                modifierFlags: [],
+                timestamp: now + 0.01,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: eventNum,
+                clickCount: 1,
+                pressure: 1.0
+            )
+        )
+        let up = try XCTUnwrap(
+            NSEvent.mouseEvent(
+                with: .leftMouseUp,
+                location: windowPoint,
+                modifierFlags: [],
+                timestamp: now + 0.035,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: eventNum,
+                clickCount: 1,
+                pressure: 0.0
+            )
+        )
+
+        NSApp.postEvent(down, atStart: false)
+        NSApp.postEvent(up, atStart: false)
+        try await WindowPicture.settle(0.28)
+    }
+
+    // MARK: - Test 4: Narrow 780x720 Window Multi-Citation Flow Layout Keeps Composer Send Button Inside Window & Hugs Short Pill Width
+
+    func testNarrow780WindowWithCitationsKeepsSendButtonInsideWindow() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let shelfFolder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shion-citation-narrow-780-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: shelfFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: shelfFolder) }
+
+        let fileBytes = Data(Self.fixture09FileText.utf8)
+        let t0 = Date(timeIntervalSince1970: 1_798_111_500)
+        let t1 = Date(timeIntervalSince1970: 1_798_111_505)
+
+        let citedSources: [(mark: String, name: String, quote: String, found: Bool, page: Int?, startMs: Int?, endMs: Int?)] = [
+            ("n1", "计划.txt", "计划招募 ４８ 人。", true, nil, nil, nil),
+            ("n2", "抄件.txt", "报名周四截止。", false, nil, nil, nil),
+            ("n3", "2026年度春季实验招募与时间节点执行细则汇编_修订终稿_v3.pdf", "第三章第十二条招募规模上限。", true, 12, nil, nil),
+            ("n4", "跨部门联合评审会议纪要与风险核对清单_附录B_完整版.docx", "各组按原定节点提交名单。", true, nil, nil, nil),
+            ("n5", "研讨录音_第一场_上午主会场发言完整转写对轨.m4a", "现场确认周三十七点截止。", true, nil, 754_000, 761_000),
+            ("n6", "预算科目与名额分配对照表_财务复核留档.xlsx", "总名额四十八席。", true, nil, nil, nil),
+            ("n7", "备注.md", "补充核对说明。", true, nil, nil, nil),
+            ("n8", "补充说明与报名截止日期顺延条件核验报告_2026Q2.pdf", "逾期通道自动关闭。", true, 4, nil, nil)
+        ]
+
+        let answerProse = "综合八份归档材料的逐项核对：总规模[^n1]与初稿传闻[^n2]、执行细则[^n3]、会议纪要[^n4]、现场录音[^n5]、名额对照表[^n6]、备注[^n7]及核验报告[^n8]均已对齐。"
+        let sessionLines: [ShionProtocol.Line] = [
+            .input(
+                Input(
+                    inputId: "Q-NARROW",
+                    text: "汇总八份归档材料的核对出处。",
+                    files: [],
+                    phase: .done,
+                    at: t0
+                )
+            ),
+            .answer(
+                Answer(
+                    answerId: "A-NARROW",
+                    runId: "R-NARROW",
+                    inputIds: ["Q-NARROW"],
+                    modelId: "local",
+                    blocks: [
+                        .text(
+                            TextBlock(
+                                id: "T-NARROW-1",
+                                text: answerProse,
+                                cites: citedSources.map { spec in
+                                    Cite(
+                                        mark: spec.mark,
+                                        fileId: Self.fixture09FileHash,
+                                        name: spec.name,
+                                        quote: spec.quote,
+                                        found: spec.found,
+                                        page: spec.page,
+                                        startMs: spec.startMs,
+                                        endMs: spec.endMs
+                                    )
+                                }
+                            )
+                        )
+                    ],
+                    phase: .done,
+                    at: t1
+                )
+            )
+        ]
+
+        let testServer = Citation09TestServer(
+            sessionID: "S-NARROW-780",
+            title: "窄窗多出处流式排布核对",
+            hasOlder: false,
+            fileHash: Self.fixture09FileHash,
+            fileBytes: fileBytes,
+            initiallyFileAvailable: true,
+            sessionLines: sessionLines
+        )
+        let fastTools = Tools(
+            sleep: { wait in
+                if wait == .seconds(20) {
+                    try? await Task.sleep(for: .seconds(3600))
+                } else {
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+        )
+        let shion = Shion(
+            keys: PairedCitationKeys(address: M2SampleFixtures.serverURL),
+            shelf: Shelf(folder: shelfFolder),
+            tools: fastTools
+        ) { _ in
+            testServer
+        }
+        defer { shion.stop() }
+
+        shion.start()
+        try await waitUntil(description: "Shion connects and loads S-NARROW-780") {
+            shion.link == .online && shion.talks.contains(where: { $0.id == "S-NARROW-780" })
+        }
+
+        let talk = shion.talk("S-NARROW-780")
+        shion.show(talk, in: .main)
+        try await waitUntil(description: "S-NARROW-780 loads Q-NARROW and A-NARROW") {
+            talk.lines.count == 2
+        }
+
+        let rootView = ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let narrowSize = NSSize(width: 780, height: 720)
+        let (window, host) = try await makeMountedWindow(
+            rootView: rootView,
+            size: narrowSize,
+            scheme: .light
+        )
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+
+        try await waitUntil(description: "Narrow 780x720 window mounts all 8 citation pills and composer send button") {
+            let ax = self.collectAccessibilitySummary(rootWindow: window)
+            return (1...8).allSatisfy { ax.screenFrame(for: "shion.talk.source.A-NARROW.\($0)") != nil }
+                && ax.screenFrame(for: "shion.desk.composer.send") != nil
+        }
+
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        try await WindowPicture.settle(0.15)
+
+        let ax = collectAccessibilitySummary(rootWindow: window)
+        let layoutWidth = window.contentLayoutRect.width
+        XCTAssertEqual(layoutWidth, 780, accuracy: 2.0, "Expected 780pt narrow window layout width")
+
+        // 1. Composer send button must remain completely inside the 780pt window (never pushed off-screen right)
+        let sendRect = try XCTUnwrap(
+            ax.windowFrame(for: "shion.desk.composer.send", in: window),
+            "Missing composer send button 'shion.desk.composer.send' in 780x720 window"
+        )
+        XCTAssertGreaterThan(sendRect.width, 20, "Composer send button width too small: \(sendRect)")
+        XCTAssertGreaterThan(sendRect.height, 20, "Composer send button height too small: \(sendRect)")
+        XCTAssertGreaterThanOrEqual(
+            sendRect.minX,
+            0,
+            "Composer send button minX (\(sendRect.minX)) fell outside left edge of 780pt window"
+        )
+        XCTAssertLessThanOrEqual(
+            sendRect.maxX,
+            min(780.0, layoutWidth) + 0.5,
+            "Composer send button maxX (\(sendRect.maxX)) overflowed right edge of 780pt window (contentLayoutRect.width=\(layoutWidth))"
+        )
+        XCTAssertGreaterThanOrEqual(sendRect.minY, 0)
+        XCTAssertLessThanOrEqual(sendRect.maxY, window.frame.height)
+
+        // 2. Short pill `[1] 计划.txt` must hug intrinsic text width (< 140pt) rather than stretching greedily to 210pt+
+        let shortPill1Rect = try XCTUnwrap(
+            ax.windowFrame(for: "shion.talk.source.A-NARROW.1", in: window),
+            "Missing short citation pill 'shion.talk.source.A-NARROW.1'"
+        )
+        XCTAssertGreaterThan(shortPill1Rect.width, 40)
+        XCTAssertLessThan(
+            shortPill1Rect.width,
+            140,
+            "Short citation pill '计划.txt' must hug intrinsic width (< 140pt) instead of stretching greedily: \(shortPill1Rect)"
+        )
+
+        let shortPill7Rect = try XCTUnwrap(
+            ax.windowFrame(for: "shion.talk.source.A-NARROW.7", in: window),
+            "Missing short citation pill 'shion.talk.source.A-NARROW.7'"
+        )
+        XCTAssertLessThan(
+            shortPill7Rect.width,
+            140,
+            "Short citation pill '备注.md' must hug intrinsic width (< 140pt): \(shortPill7Rect)"
+        )
+
+        // 3. Long pill `[3]` must be wider than short pill `[1]` yet capped cleanly within widestItem (300pt), and all 8 pills must wrap inside 780pt
+        let longPill3Rect = try XCTUnwrap(
+            ax.windowFrame(for: "shion.talk.source.A-NARROW.3", in: window),
+            "Missing long citation pill 'shion.talk.source.A-NARROW.3'"
+        )
+        XCTAssertGreaterThan(longPill3Rect.width, shortPill1Rect.width + 60)
+        XCTAssertLessThanOrEqual(longPill3Rect.width, 304)
+
+        var pillMidYs: [CGFloat] = []
+        for idx in 1...8 {
+            let rect = try XCTUnwrap(ax.windowFrame(for: "shion.talk.source.A-NARROW.\(idx)", in: window))
+            XCTAssertGreaterThanOrEqual(rect.minX, 0)
+            XCTAssertLessThanOrEqual(
+                rect.maxX,
+                layoutWidth + 0.5,
+                "Citation pill A-NARROW.\(idx) (\(rect)) overflowed 780pt window width (\(layoutWidth))"
+            )
+            pillMidYs.append(rect.midY)
+        }
+        if let topRowY = pillMidYs.max(), let bottomRowY = pillMidYs.min() {
+            XCTAssertGreaterThan(
+                topRowY - bottomRowY,
+                20,
+                "8 citation pills in a 780pt window must wrap across multiple rows instead of forcing one wide row"
+            )
+        }
+    }
+
+    // MARK: - Test 5: Inline Prose Citation Badge Click Anchors Popover to Badge Midline (Not Bottom Strip) & Escape Closes
+
+    func testInlineProseCitationBadgeClickAnchorsPopoverMidlineToBadgeAndEscapeCloses() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let shelfFolder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shion-citation-inline-spot-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: shelfFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: shelfFolder) }
+
+        let fileBytes = Data(Self.fixture09FileText.utf8)
+        let t0 = Date(timeIntervalSince1970: 1_798_111_600)
+        let t1 = Date(timeIntervalSince1970: 1_798_111_605)
+
+        // Paragraph 1 near the top places `[^m1]` (`[1]`) ~21 CJK characters from the left margin so `[1]` sits near
+        // the horizontal center of the prose column (~250pt right of the bottom strip's first pill), followed by 5
+        // multi-line paragraphs pushing `AnswerCitationsStripView` >= 220pt lower while keeping both visible in 1080x760.
+        let multiParagraphMarkdown = """
+        第一部分核对结论确认本批次计划招募四十八人[^m1]，总体名额保持不变。
+
+        第二部分梳理各实验分组的报名资格与初审材料清单，要求所有申请表在提交前完成院系签章与原始编号登记，避免重复录入或漏报。
+
+        第三部分说明跨校区协调与场次排期安排，主会场与两个分会场均按同一时间窗口开放签到核验，现场同步保留纸质签到册备查。
+
+        第四部分汇总设备调试与录音转写归档规范，每场研讨结束后由记录员在两小时内封存原始音频哈希并上传至受控资料库统一留档。
+
+        第五部分明确候补递补顺位与弃权确认流程，若正选名单出现空缺则严格按初审复核编号依次递补，不再临时增设额外现场补录名额。
+
+        第六部分规定最终公示与异议复核窗口，全部核对记录与原件摘录均须在周三截止前完成双人交叉复核并签字归档。
+        """
+
+        let sessionLines: [ShionProtocol.Line] = [
+            .input(
+                Input(
+                    inputId: "Q-INLINE",
+                    text: "请说明本批次招募规模与后续各阶段执行细则。",
+                    files: [],
+                    phase: .done,
+                    at: t0
+                )
+            ),
+            .answer(
+                Answer(
+                    answerId: "A-INLINE",
+                    runId: "R-INLINE",
+                    inputIds: ["Q-INLINE"],
+                    modelId: "local",
+                    blocks: [
+                        .text(
+                            TextBlock(
+                                id: "T-INLINE-1",
+                                text: multiParagraphMarkdown,
+                                cites: [
+                                    Cite(
+                                        mark: "m1",
+                                        fileId: Self.fixture09FileHash,
+                                        name: "计划.txt",
+                                        quote: "计划招募 ４８ 人。",
+                                        found: true,
+                                        page: 3
+                                    )
+                                ]
+                            )
+                        )
+                    ],
+                    phase: .done,
+                    at: t1
+                )
+            )
+        ]
+
+        let testServer = Citation09TestServer(
+            sessionID: "S-INLINE-SPOT",
+            title: "正文小标就近弹出与 Esc 收起",
+            hasOlder: false,
+            fileHash: Self.fixture09FileHash,
+            fileBytes: fileBytes,
+            initiallyFileAvailable: true,
+            sessionLines: sessionLines
+        )
+        let fastTools = Tools(
+            sleep: { wait in
+                if wait == .seconds(20) {
+                    try? await Task.sleep(for: .seconds(3600))
+                } else {
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+        )
+        let shion = Shion(
+            keys: PairedCitationKeys(address: M2SampleFixtures.serverURL),
+            shelf: Shelf(folder: shelfFolder),
+            tools: fastTools
+        ) { _ in
+            testServer
+        }
+        defer { shion.stop() }
+
+        shion.start()
+        try await waitUntil(description: "Shion connects and loads S-INLINE-SPOT") {
+            shion.link == .online && shion.talks.contains(where: { $0.id == "S-INLINE-SPOT" })
+        }
+
+        let talk = shion.talk("S-INLINE-SPOT")
+        shion.show(talk, in: .main)
+        try await waitUntil(description: "S-INLINE-SPOT loads Q-INLINE and A-INLINE") {
+            talk.lines.count == 2
+        }
+
+        let rootView = ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let (window, host) = try await makeMountedWindow(
+            rootView: rootView,
+            size: NSSize(width: 1080, height: 760),
+            scheme: .light
+        )
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        window.makeKeyAndOrderFront(nil)
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+
+        try await waitUntil(description: "S-INLINE-SPOT mounts bottom citation pill shion.talk.source.A-INLINE.1") {
+            let ax = self.collectAccessibilitySummary(rootWindow: window)
+            return ax.screenFrame(for: "shion.talk.source.A-INLINE.1") != nil
+                && ax.screenFrame(for: "shion.talk.copy.A-INLINE") != nil
+        }
+
+        // Allow `.onGeometryChange` on ConversationLineRow to settle `citationClick.origin`
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        try await WindowPicture.settle(0.2)
+
+        let axBeforeClick = collectAccessibilitySummary(rootWindow: window)
+        let stripPillWindowRect = try XCTUnwrap(
+            axBeforeClick.windowFrame(for: "shion.talk.source.A-INLINE.1", in: window),
+            "Missing bottom strip pill 'shion.talk.source.A-INLINE.1' in window"
+        )
+        let stripPillScreenRect = try XCTUnwrap(
+            axBeforeClick.screenFrame(for: "shion.talk.source.A-INLINE.1"),
+            "Missing bottom strip pill screen frame"
+        )
+        let upperProseMaxY: CGFloat = if let askedRect = axBeforeClick.windowFrame(for: "shion.talk.asked.Q-INLINE", in: window) {
+            min(window.contentLayoutRect.maxY - 16, askedRect.minY - 40)
+        } else {
+            window.contentLayoutRect.maxY - 24
+        }
+        let proseSearchRectInWindow = NSRect(
+            x: max(0, stripPillWindowRect.minX + 60),
+            y: stripPillWindowRect.maxY + 180,
+            width: max(120, window.frame.width - (stripPillWindowRect.minX + 80)),
+            height: max(60, upperProseMaxY - (stripPillWindowRect.maxY + 180))
+        )
+
+        let badgeCandidateRects = try await findInlineCitationBadgeWindowRects(
+            number: 1,
+            badgeText: "[1]",
+            in: window,
+            proseSearchRectInWindow: proseSearchRectInWindow
+        )
+        var clickedBadgeRectInWindow = try XCTUnwrap(
+            badgeCandidateRects.first,
+            "Expected to locate inline '[1]' citation badge in paragraph 1 inside \(proseSearchRectInWindow)"
+        )
+
+        // Verify bottom AnswerCitationsStripView sits >= 220pt below paragraph 1's inline `[1]` badge
+        XCTAssertGreaterThanOrEqual(
+            clickedBadgeRectInWindow.minY - stripPillWindowRect.maxY,
+            220,
+            "Bottom citation strip (\(stripPillWindowRect)) must be >= 220pt lower than inline '[1]' badge (\(clickedBadgeRectInWindow))"
+        )
+
+        // Deliver a real mouse click at the center of the inline `[1]` badge so `NSApp.currentEvent` carries the mouse click
+        try await sendRealMouseClick(
+            at: NSPoint(x: clickedBadgeRectInWindow.midX, y: clickedBadgeRectInWindow.midY),
+            in: window
+        )
+
+        if findOpenCitationPopoverWindow(answerID: "A-INLINE", number: 1, rootWindow: window) == nil {
+            if badgeCandidateRects.count > 1 {
+                let fallbackRect = badgeCandidateRects[1]
+                clickedBadgeRectInWindow = fallbackRect
+                try await sendRealMouseClick(
+                    at: NSPoint(x: fallbackRect.midX, y: fallbackRect.midY),
+                    in: window
+                )
+            } else {
+                // Account for `attr.baselineOffset = 2.5` on superscript inline citation runs
+                try await sendRealMouseClick(
+                    at: NSPoint(x: clickedBadgeRectInWindow.midX, y: clickedBadgeRectInWindow.midY - 2.5),
+                    in: window
+                )
+            }
+        }
+
+        // 1. Wait for the popover child window hosting `shion.talk.sourceDetail.A-INLINE.1` to appear
+        try await waitUntil(description: "Inline citation popover child window appears for A-INLINE.1") {
+            self.findOpenCitationPopoverWindow(answerID: "A-INLINE", number: 1, rootWindow: window) != nil
+                && self.collectAccessibilitySummary(rootWindow: window)
+                    .screenFrame(for: "shion.talk.sourceDetail.A-INLINE.1") != nil
+        }
+
+        let popoverWindow = try XCTUnwrap(
+            findOpenCitationPopoverWindow(answerID: "A-INLINE", number: 1, rootWindow: window),
+            "Expected visible child popover NSWindow for inline citation [1]"
+        )
+        let badgeScreenRect = window.convertToScreen(clickedBadgeRectInWindow)
+
+        // 2. Popover horizontal midline must align with clicked inline badge (and NOT bottom strip pill ~250pt to the left),
+        //    and popover must be vertically adjacent to the inline badge (NOT >= 220pt down at AnswerCitationsStripView)
+        XCTAssertLessThanOrEqual(
+            abs(popoverWindow.frame.midX - badgeScreenRect.midX),
+            48,
+            "Popover midX (\(popoverWindow.frame.midX)) must align with clicked inline badge midX (\(badgeScreenRect.midX)), not bottom strip pill midX (\(stripPillScreenRect.midX))"
+        )
+        let verticalDistanceToBadge = min(
+            abs(popoverWindow.frame.maxY - badgeScreenRect.minY),
+            abs(popoverWindow.frame.minY - badgeScreenRect.maxY)
+        )
+        XCTAssertLessThanOrEqual(
+            verticalDistanceToBadge,
+            60,
+            "Popover frame (\(popoverWindow.frame)) must attach vertically adjacent to inline badge (\(badgeScreenRect)), not bottom citation strip (\(stripPillScreenRect))"
+        )
+
+        // 3. Send Escape (.keyDown keyCode: 53) and verify ClosesOnEscape dismisses the popover cleanly
+        let keyTargetWindow = NSApp.keyWindow ?? popoverWindow
+        let escTimestamp = ProcessInfo.processInfo.systemUptime
+        let escDown = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: escTimestamp,
+                windowNumber: keyTargetWindow.windowNumber,
+                context: nil,
+                characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false,
+                keyCode: 53
+            )
+        )
+        let escUp = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyUp,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: escTimestamp + 0.02,
+                windowNumber: keyTargetWindow.windowNumber,
+                context: nil,
+                characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false,
+                keyCode: 53
+            )
+        )
+        NSApp.postEvent(escDown, atStart: false)
+        NSApp.postEvent(escUp, atStart: false)
+        try await WindowPicture.settle(0.25)
+
+        try await waitUntil(description: "Escape key closes inline citation popover cleanly") {
+            self.findOpenCitationPopoverWindow(answerID: "A-INLINE", number: 1, rootWindow: window) == nil
+                && self.collectAccessibilitySummary(rootWindow: window)
+                    .screenFrame(for: "shion.talk.sourceDetail.A-INLINE.1") == nil
         }
     }
 }
