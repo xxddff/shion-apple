@@ -27,7 +27,7 @@ extension WatchedFolder {
     /// 用户在系统的面板里选的那个。
     public init(_ url: URL) throws { self.init(bookmark: try url.bookmarkData()) }
 
-    /// 上次看到它在哪里。只读书签里记着的，不碰磁盘，拔掉的盘也说得出名字。
+    /// 上次看到它在哪里，里面的文件从这里找。只读书签里记着的，不碰磁盘，拔掉的盘也说得出名字。
     public var url: URL? { URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: bookmark)?.path.map { URL(filePath: $0, directoryHint: .isDirectory) } }
 
     /// 开始盯：先补上 App 没开着时的变化，以后停笔 `quiet` 收一版。不再取下一条（退出循环、取消 Task）就停。
@@ -81,13 +81,14 @@ extension WatchedFolder {
         }
     }
 
-    /// 改过名、搬过家的也找得到，顺手把书签换成新的。
+    /// 找到它现在在哪里。改过名、搬过家的，顺手把书签换成新的。
     private mutating func locate() throws -> URL {
         var isStale = false
         let url = try URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &isStale)
         // 扔进废纸篓的也找得到，那就是不要了
         if url.pathComponents.contains(where: { $0.hasPrefix(".Trash") }) { throw CocoaError(.fileNoSuchFile) }
-        if isStale, let fresh = try? url.bookmarkData() { bookmark = fresh }
+        // 盘换个地方挂上的时候，系统不说书签旧了
+        if isStale || url.path != self.url?.path, let fresh = try? url.bookmarkData() { bookmark = fresh }
         return url
     }
 }

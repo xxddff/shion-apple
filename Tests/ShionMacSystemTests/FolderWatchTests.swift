@@ -26,6 +26,11 @@ import Testing
         let first = try #require(watch.folder.files["第三章/稿子.txt"])
         #expect(first.size == 9 && first.sha256 == "0beb181d05904bfd4cf96cf4f52b94dd574e56252e74aa50b554cfd79cd0c931")
         #expect(abs(first.modified.timeIntervalSinceNow) < 60)
+        #expect(watch.folder.url?.lastPathComponent == "论文")
+        // 没有变化就不出声
+        let heard = watch.heard
+        try await Task.sleep(for: .seconds(2))
+        #expect(watch.heard == heard)
 
         for i in 1...4 { try write("改到第 \(i) 遍", to: "第三章/稿子.txt"); try await Task.sleep(for: .milliseconds(100)) }
         #expect(await watch.next(1) == ["改 第三章/稿子.txt"])
@@ -92,7 +97,7 @@ import Testing
     @Test func whatCannotBeOpenedIsNotGone() async throws {
         let locked = root.path + "/锁着"
         func mode(_ mode: Int, _ path: String) throws { try files.setAttributes([.posixPermissions: mode], ofItemAtPath: path) }
-        defer { try? mode(0o700, root.path); try? mode(0o700, locked); try? files.removeItem(at: base) }
+        defer { try? mode(0o700, base.path); try? mode(0o700, root.path); try? mode(0o700, locked); try? files.removeItem(at: base) }
         try write("一", to: "锁着/一.txt"); try write("二", to: "二.txt"); try write("三", to: "笔记.rtfd/TXT.rtf")
         let watch = Watch(try WatchedFolder(root))
         #expect(await watch.next(2) == ["新 二.txt", "新 锁着/一.txt"])
@@ -108,6 +113,12 @@ import Testing
         try mode(0o700, root.path); try mode(0o700, locked)
         #expect(await watch.next(1) == ["新 四.txt"])
         #expect(watch.last?.problem == nil && watch.folder.files.keys.sorted() == ["四.txt", "锁着/一.txt"])
+
+        // 上一层不让进，后来又放开了：没有谁来说一声，要自己再试
+        try write("五", to: "五.txt"); try mode(0, base.path)
+        await watch.until { watch.last?.problem != nil }
+        try mode(0o700, base.path)
+        #expect(await watch.next(1) == ["新 五.txt"])
     }
 
     @Test func aFolderInTheTrashIsNotEmpty() async throws {
@@ -154,13 +165,13 @@ import Testing
 
 /// 盯着，把收到的变化攒起来。
 @MainActor private final class Watch {
-    private(set) var last: FolderUpdate?, folder: WatchedFolder
+    private(set) var last: FolderUpdate?, folder: WatchedFolder, heard = 0
     private var changes: [FolderChange] = [], task: Task<Void, Never>?
 
     init(_ folder: WatchedFolder) {
         self.folder = folder
         task = Task { [weak self] in
-            for await update in folder.watch(quiet: .milliseconds(500)) { self?.last = update; self?.folder = update.folder; self?.changes += update.changes }
+            for await update in folder.watch(quiet: .milliseconds(500)) { self?.last = update; self?.folder = update.folder; self?.changes += update.changes; self?.heard += 1 }
         }
     }
     deinit { task?.cancel() }

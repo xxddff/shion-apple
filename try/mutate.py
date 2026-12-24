@@ -5,7 +5,7 @@ from pathlib import Path
 HERE, WORK = Path.cwd(), Path(os.environ["RUNNER_TEMP"]) / "mutant"
 MUTATIONS = [
     ("文件夹搬走了还听老地方", "if stirrings?.path != root.path {", "if stirrings == nil {"),
-    ("搬走以后书签不换新的", "if isStale, let fresh", "if false, let fresh"),
+    ("搬走以后书签不换新的", "if isStale || url.path != self.url?.path, let fresh", "if false, let fresh"),
     ("废纸篓里的接着看", '$0.hasPrefix(".Trash")', '$0.hasPrefix(".没有")'),
     ("藏着的也收", "options: .skipsHiddenFiles", "options: []"),
     ("临时文件也收", "where !WatchedFolder.skips(item.lastPathComponent, beside: names)", "where names.count >= 0"),

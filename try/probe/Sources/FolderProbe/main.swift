@@ -46,7 +46,7 @@ func say(_ text: String) {
                         case .gone(let file): "没 \(file.path)"
                         }
                     }
-                    say("变化 \(update.changes.count)：\(words)；一共 \(update.folder.files.count) 份；没收 \(update.leftOut.mapValues(\.code))；整个的毛病 \(update.problem?.code ?? "无")")
+                    say("变化 \(update.changes.count)：\(words)；一共 \(update.folder.files.count) 份；没收 \(update.leftOut.mapValues(\.code))；整个的毛病 \(update.problem?.code ?? "无")；在 \(update.folder.url?.path ?? "？")")
                     try? JSONEncoder().encode(update.folder).write(to: state, options: .atomic)
                 }
             } catch { say("没开成：\((error as NSError).domain) \((error as NSError).code) \(((error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError).map { "\($0.domain) \($0.code)" } ?? "")") }
