@@ -2675,19 +2675,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The server and this app are different versions. The server is probably out of date. Update it, then try again."
+            "value": "The server didn’t understand this request. If you just updated the app, update the server too."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "サーバーとこの App のバージョンが合っていません。サーバーが古い可能性があります。更新してから、もう一度お試しください。"
+            "value": "サーバーがこのリクエストを理解できませんでした。App を更新したばかりなら、サーバーも更新してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "服务端和这个 App 的版本对不上，多半是服务端旧了。更新服务端后再试。"
+            "value": "服务端看不懂这次请求。刚更新过 App 的话，请把服务端也更新一下。"
           }
         }
       }
