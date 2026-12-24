@@ -11,7 +11,7 @@ jobs:
   build:
     name: 编试验程序
     runs-on: xcode-27
-    timeout-minutes: 10
+    timeout-minutes: 12
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -20,10 +20,8 @@ jobs:
           persist-credentials: false
       - name: 编译
         run: |
-          mkdir -p out
-          swiftc -swift-version 6 -parse-as-library -O -target arm64-apple-macos26.0 scripts/dictate/probe.swift -o out/probe
-          sdk=$(xcrun --show-sdk-path)
-          cp "$sdk"/System/Library/Frameworks/Speech.framework/Modules/Speech.swiftmodule/arm64e-apple-macos.swiftinterface out/Speech.swiftinterface
+          swift build --package-path scripts/dictate
+          bash scripts/dictate/pack.sh "$(swift build --package-path scripts/dictate --show-bin-path)" out
       - uses: actions/upload-artifact@v6
         with:
           name: probe
@@ -32,6 +30,70 @@ jobs:
 
   hear:
     name: 认字（${{ matrix.os }}）
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27, macos-26]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: probe
+          path: out
+      - name: 这台机器
+        run: |
+          tar -xzf out/out.tgz -C out
+          out/probe env
+      - name: 断着网要识别资源
+        timeout-minutes: 4
+        continue-on-error: true
+        run: bash scripts/dictate/offline.sh out/probe assets dictation ja_JP
+      - name: 下载识别资源
+        run: |
+          for locale in en_US zh_CN ja_JP; do
+            df -k / | tail -1 | awk '{print "空", $4}'
+            LIMIT=200 out/probe assets dictation $locale || log show --last 4m --info --predicate 'process == "mobileassetd" OR subsystem CONTAINS "speech" OR subsystem CONTAINS "UnifiedAsset"' --style compact | tail -60 | cut -c1-400
+          done
+          df -k / | tail -1 | awk '{print "空", $4}'
+          LIMIT=60 out/probe assets speech en_US || true
+          out/probe env | grep installed
+      - name: 合成的声音
+        run: |
+          mkdir -p sound
+          while IFS=$'\t' read -r id locale voice text; do say -v "$voice" -o "sound/$id.wav" --data-format=LEI16@16000 "$text"; done < scripts/dictate/sentences.tsv
+          LIMIT=600 out/probe files sound scripts/dictate/sentences.tsv dictation,speech
+      - name: 真人的声音
+        run: |
+          python3 -I scripts/dictate/human.py human
+          for f in human/*.raw.wav; do afconvert -f WAVE -d LEI16@16000 -c 1 "$f" "${f%.raw.wav}.wav"; done
+          LIMIT=600 out/probe files human human/table.tsv dictation,speech
+      - name: 三种语言一起听
+        run: |
+          LIMIT=600 out/probe mix sound scripts/dictate/sentences.tsv dictation zh_CN,ja_JP,en_US
+          LIMIT=600 out/probe mix human human/table.tsv dictation zh_CN,ja_JP,en_US
+      - name: 按真的快慢一点点喂
+        run: |
+          say -v Tingting -o sound/long.wav --data-format=LEI16@16000 "明天下午三点和田中开会。 [[slnc 1500]] 我想先把预算定下来，然后再给山田写邮件。 [[slnc 4000]] 对了，上次说的那个方案你觉得怎么样？"
+          say -v Samantha -o sound/longen.wav --data-format=LEI16@16000 "Let's meet with Tanaka tomorrow at three. [[slnc 1500]] I want to settle the budget first, and then write to Yamada. [[slnc 4000]] By the way, what do you think of the last plan?"
+          say -v Kyoko -o sound/longja.wav --data-format=LEI16@16000 "明日の三時に田中さんと会います。 [[slnc 1500]] まず予算を決めてから、山田さんにメールを書きます。 [[slnc 4000]] ところで、この前の案はどう思いますか？"
+          for f in long:zh_CN longja:ja_JP longen:en_US; do echo "== $f"; LIMIT=120 out/probe live "sound/${f%%:*}.wav" dictation "${f##*:}"; done
+          echo "== 告诉它几个词"
+          for id in zh4 zh5; do for words in "" "bug,deploy,revert,Python,CSV,JSON,GitHub,API"; do echo "-- $id [$words]"; LIMIT=60 out/probe live "sound/$id.wav" dictation zh_CN "$words" | grep -E '连起来|出错'; done; done
+          for id in mix00208 mix00229 mix00238 mix00272 mix00347 mix00392; do for words in "" "parents,chemistry,history,major,computer engineering,department,expensive,in between,western,eastern,Hong Kong,basketball,deadline,stress"; do echo "-- $id [$words]"; LIMIT=60 out/probe live "human/$id.wav" dictation zh_CN "$words" | grep -E '连起来|出错'; done; done
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: sound-${{ matrix.os }}
+          path: sound
+          retention-days: 7
+
+  app:
+    name: 权限和麦克风（${{ matrix.os }}）
     needs: build
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -47,45 +109,18 @@ jobs:
         with:
           name: probe
           path: out
-      - name: 这台机器
+      - name: 装一个假麦克风
         run: |
-          sw_vers; sysctl hw.model hw.memsize machdep.cpu.brand_string; csrutil status
-          system_profiler SPAudioDataType || true
-          say -v '?' | grep -E 'zh_|ja_|en_US' || true
-          sudo du -sk /System/Library/AssetsV2/* 2>/dev/null | sort -rn | head -40
-          chmod +x out/probe; out/probe env
-      - name: 下载识别资源
-        run: |
-          for locale in zh_CN ja_JP en_US; do for kind in dictation speech; do
-            df -k / | tail -1
-            out/probe assets $kind $locale
-          done; done
-          df -k / | tail -1
-          sudo du -sk /System/Library/AssetsV2/* 2>/dev/null | sort -rn | head -40
-      - name: 念出来，再认
-        run: |
-          mkdir -p sound
-          while IFS=$'\t' read -r id locale voice text; do say -v "$voice" -o "sound/$id.wav" --data-format=LEI16@22050 "$text" || echo "没有 $voice"; done < scripts/dictate/sentences.tsv
-          ls -l sound
-          out/probe files sound scripts/dictate/sentences.tsv
+          tar -xzf out/out.tgz -C out
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask blackhole-2ch > /dev/null 2>&1 || true
+          sudo killall coreaudiod || true
+          sleep 3
+          out/probe input BlackHole
+      - name: 用 open 打开小 App，看系统问了什么
+        run: bash scripts/dictate/app.sh out shots
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: sound-${{ matrix.os }}
-          path: sound
+          name: app-${{ matrix.os }}
+          path: shots
           retention-days: 7
-
-  mic:
-    name: 假麦克风
-    runs-on: xcode-27
-    timeout-minutes: 15
-    steps:
-      - name: 有没有声音设备，装得上假的吗
-        run: |
-          system_profiler SPAudioDataType || true
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask blackhole-2ch || true
-          ls /Library/Audio/Plug-Ins/HAL || true
-          sudo killall coreaudiod || true
-          sleep 3
-          system_profiler SPAudioDataType || true
-          say -a '?' || true
