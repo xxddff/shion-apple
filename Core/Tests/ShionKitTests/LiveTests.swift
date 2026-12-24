@@ -108,7 +108,7 @@ import Testing
         var dice = Seeded(state: seed)
         try live.start(speed: 400); defer { live.stop() }
         var mac = live.mac(); try await paired(mac)
-        var brought: [String: String] = [:]     // 哪句话带了哪份文件
+        var brought: [String: String] = [:], codes: [String: String] = [:]     // 哪句话带了哪份文件；是短文本的，里面写着什么暗号
         var asked: [String: [String]] = [:], returned = Set<String>(), talks: [String] = [], restarts = 0, searches: [String: Int] = [:]
         for step in 0..<60 {
             let shion = mac.shion
@@ -121,14 +121,19 @@ import Testing
                 returned.formUnion(names(talk.draft))       // 撤下来还给输入框的，这里要改写掉，先记着
                 talk.draft.files = []
                 if Live.asksWithFiles, Int.random(in: 0..<4, using: &dice) == 0 {
-                    let size = Int.random(in: 0...3_000_000, using: &dice), name = "第\(step)份.bin"
-                    #expect(await talk.attach(Data(repeating: UInt8(step), count: size), name: name, mediaType: "application/octet-stream") == nil)
-                    if Bool.random(using: &dice) { text = "" }          // 只有文件，不会有回答
-                    brought[text.isEmpty ? "〔\(name)〕" : text] = name + " \(size)"
+                    // 短文本她读得到；二进制的、超过 64 KiB 的只存着
+                    let isText = Bool.random(using: &dice), code = "暗号 \(1000 + step)"
+                    let data = isText ? Data((code + String(repeating: "，凑字数", count: Int.random(in: 0...8000, using: &dice))).utf8) : Data(repeating: UInt8(step), count: Int.random(in: 0...3_000_000, using: &dice))
+                    let name = "第\(step)份" + (isText ? ".txt" : ".bin")
+                    #expect(await talk.attach(data, name: name, mediaType: isText ? "text/plain" : "application/octet-stream") == nil)
+                    if Bool.random(using: &dice) { text = "" }          // 只有文件，读得到才有回答
+                    let question = text.isEmpty ? "〔\(name)〕" : text
+                    brought[question] = name + " \(data.count)"
+                    if isText, data.count <= 64 << 10 { codes[question] = code }
                 }
                 talk.draft.text = text; talk.send(steering: Int.random(in: 0..<4, using: &dice) == 0)
                 guard talk.draft.isEmpty else { Issue.record("没发出去：\(String(describing: talk.sendProblem))"); break }
-                asked[talk.id, default: []].append(text.isEmpty ? "〔第\(step)份.bin〕" : text); if !talks.contains(talk.id) { talks.append(talk.id) }
+                asked[talk.id, default: []].append(text.isEmpty ? brought.keys.first { $0.hasPrefix("〔第\(step)份.") }! : text); if !talks.contains(talk.id) { talks.append(talk.id) }
             case 45..<60: mac.cut()
             case 60..<68: if let talk = shion.shown(in: .main), let line = talk.stopTarget { talk.stop(line) }
             case 68..<76: if let talk = shion.shown(in: .main), let line = talk.retryTarget { talk.retry(line) }
@@ -169,14 +174,20 @@ import Testing
             for line in talk.lines { if case .asked(let asked) = line.content { #expect(asked.files.map { "\($0.name) \($0.size)" } == (brought[name(asked.text, asked.files)].map { [$0] } ?? []), "文件不对：\(asked.text)") } }
             #expect(asked[id]!.allSatisfy { questions.contains($0) || given.contains($0) }, "有话不见了：\(asked[id]!.filter { !questions.contains($0) && !given.contains($0) })")
             for line in talk.lines { if case .answered(let answered) = line.content { for case .search(let search) in answered.blocks.map(\.kind) { searches["\(search.state)", default: 0] += 1 } } }
-            // 答完的，内容一个字不少
+            // 读没读到说得对：答完的，短文本都读到了，别的都没有。旧一点的服务端一份也不读
+            for line in talk.lines {
+                guard case .asked(let asked) = line.content, asked.phase == .done, let file = asked.files.first else { continue }
+                #expect(file.unread == !(Live.readsText && codes[name(asked.text, asked.files)] != nil), "读没读到说错了：\(asked.text) \(file)")
+            }
+            // 答完的，内容一个字不少；读到的，暗号也在
             for (one, next) in zip(talk.lines, talk.lines.dropFirst()) {
-                guard case .asked(let asked) = one.content, case .answered(let answered) = next.content, answered.phase == .done, answered.questions == [asked.id], case .text(let text)? = answered.blocks.last?.kind,
-                      let n = asked.text.firstMatch(of: /数到 (\d+)/).flatMap({ Int($0.1) }) else { continue }
-                #expect(text == count(to: n) || count(to: n).hasPrefix(text), "答的不对：\(asked.text) → \(text.prefix(60))")
+                guard case .asked(let asked) = one.content, case .answered(let answered) = next.content, answered.phase == .done, answered.questions == [asked.id], case .text(let text)? = answered.blocks.last?.kind else { continue }
+                let n = asked.text.firstMatch(of: /数到 (\d+)/).flatMap { Int($0.1) }, code = Live.readsText ? codes[name(asked.text, asked.files)] : nil
+                let whole = (n.map(count) ?? "收到：") + (code.map { " " + $0 } ?? "")
+                #expect(text == whole || code == nil && whole.hasPrefix(text), "答的不对：\(asked.text) → \(text.prefix(60))…\(text.suffix(20))")
             }
         }
-        print("种子 \(seed)：带文件 \(brought.count)（只有文件的 \(brought.keys.count { $0.hasPrefix("〔") })），\(talks.count) 段，\(asked.values.map(\.count).reduce(0, +)) 句，服务端被杀 \(restarts) 次，查询 \(searches.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: "、"))")
+        print("种子 \(seed)：带文件 \(brought.count)（只有文件的 \(brought.keys.count { $0.hasPrefix("〔") })，读得到的 \(codes.count)），\(talks.count) 段，\(asked.values.map(\.count).reduce(0, +)) 句，服务端被杀 \(restarts) 次，查询 \(searches.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: "、"))")
     }
 }
 
@@ -185,6 +196,7 @@ import Testing
     nonisolated static var isReady: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"] != nil }
     nonisolated static var takesFiles: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].map { FileManager.default.fileExists(atPath: $0 + "/src/files.ts") } ?? false }
     nonisolated static var asksWithFiles: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].flatMap { try? String(contentsOfFile: $0 + "/protocol/shion-protocol.schema.json", encoding: .utf8) }?.contains("\"InputFile\"") ?? false }
+    nonisolated static var readsText: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"].map { FileManager.default.fileExists(atPath: $0 + "/src/file-context.ts") } ?? false }
     /// 服务端没起来的时候送不过去，过会儿再叫一次，和 App 里一样。
     nonisolated static func carry(_ file: URL, as id: String, to server: HTTPServer, _ tools: Tools) async throws(ServerError) {
         for left in (0..<30).reversed() {
