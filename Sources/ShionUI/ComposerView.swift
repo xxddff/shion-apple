@@ -23,7 +23,13 @@ public struct ComposerView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
+    private struct PendingRecordingDiscard: Equatable {
+        let offset: Int
+        let fileID: String
+    }
+
     @State private var showSendProblemHint = false
+    @State private var pendingRecordingDiscard: PendingRecordingDiscard?
     private let attachmentStage = AttachmentStage.shared
 
     public init(
@@ -99,6 +105,16 @@ public struct ComposerView: View {
         return nil
     }
 
+    private func resolvedPendingRecordingDiscardIndex(in files: [Attached]) -> Int? {
+        guard let pending = pendingRecordingDiscard else { return nil }
+        if files.indices.contains(pending.offset),
+           files[pending.offset].id == pending.fileID,
+           files[pending.offset].recording != nil {
+            return pending.offset
+        }
+        return files.firstIndex { $0.id == pending.fileID && $0.recording != nil }
+    }
+
     public var body: some View {
         let lang = activeLanguage
         let p = palette
@@ -107,6 +123,10 @@ public struct ComposerView: View {
         VStack(alignment: .leading, spacing: 10) {
             if !talk.draft.files.isEmpty || isPreparingAttachments {
                 draftAttachmentStrip(palette: p, language: lang)
+            }
+
+            if resolvedPendingRecordingDiscardIndex(in: talk.draft.files) != nil {
+                draftRecordingDiscardConfirmationRow(palette: p)
             }
 
             composerInputField(palette: p)
@@ -137,6 +157,13 @@ public struct ComposerView: View {
         }
         .onChange(of: talk.id) { _, _ in
             showSendProblemHint = false
+            pendingRecordingDiscard = nil
+        }
+        .onChange(of: talk.draft.files) { _, newFiles in
+            if pendingRecordingDiscard != nil,
+               resolvedPendingRecordingDiscardIndex(in: newFiles) == nil {
+                pendingRecordingDiscard = nil
+            }
         }
         .onChange(of: talk.model) { _, _ in
             if talk.sendProblem == nil {
@@ -273,7 +300,14 @@ public struct ComposerView: View {
             .accessibilityIdentifier("shion.desk.composer.attachment.\(offset)")
 
             Button {
-                if talk.draft.files.indices.contains(offset) {
+                guard talk.draft.files.indices.contains(offset) else { return }
+                let targetFile = talk.draft.files[offset]
+                if targetFile.recording != nil {
+                    pendingRecordingDiscard = PendingRecordingDiscard(
+                        offset: offset,
+                        fileID: targetFile.id
+                    )
+                } else {
                     talk.draft.files.remove(at: offset)
                 }
             } label: {
@@ -294,7 +328,101 @@ public struct ComposerView: View {
         .padding(.trailing, 5)
         .padding(.vertical, 5)
         .background(p.userBubble, in: chipShape)
-        .overlay(chipShape.strokeBorder(p.hairline, lineWidth: 1))
+        .overlay(
+            chipShape.strokeBorder(
+                resolvedPendingRecordingDiscardIndex(in: talk.draft.files) == offset
+                    ? p.accent.opacity(0.65)
+                    : p.hairline,
+                lineWidth: 1
+            )
+        )
+    }
+
+    private func draftRecordingDiscardConfirmationRow(palette p: RebornPalette) -> some View {
+        let rowShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(p.accent)
+                    .accessibilityHidden(true)
+
+                Text(tr("desk.record.discard_confirm_prompt"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(p.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 6)
+
+                draftRecordingDiscardConfirmButtons(palette: p)
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 7) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(p.accent)
+                        .accessibilityHidden(true)
+
+                    Text(tr("desk.record.discard_confirm_prompt"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(p.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    draftRecordingDiscardConfirmButtons(palette: p)
+                }
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(p.userBubble, in: rowShape)
+        .overlay(rowShape.strokeBorder(p.hairline, lineWidth: borderWidth))
+        .shionDebugFrameProbe("shion.desk.composer.discardRecording")
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shion.desk.composer.discardRecording")
+    }
+
+    private func draftRecordingDiscardConfirmButtons(palette p: RebornPalette) -> some View {
+        HStack(spacing: 7) {
+            Button {
+                pendingRecordingDiscard = nil
+            } label: {
+                Text(tr("desk.record.consent_cancel"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(p.inkSecondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .background(p.paper, in: Capsule())
+                    .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
+            }
+            .buttonStyle(.plain)
+            .shionDebugFrameProbe("shion.desk.composer.discardRecording.cancel")
+            .accessibilityIdentifier("shion.desk.composer.discardRecording.cancel")
+
+            Button {
+                if let index = resolvedPendingRecordingDiscardIndex(in: talk.draft.files) {
+                    talk.draft.files.remove(at: index)
+                }
+                pendingRecordingDiscard = nil
+            } label: {
+                Text(tr("desk.record.discard_confirm_action"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(p.onAccent)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .background(p.accent, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .shionDebugFrameProbe("shion.desk.composer.discardRecording.confirm")
+            .accessibilityIdentifier("shion.desk.composer.discardRecording.confirm")
+        }
     }
 
     @ViewBuilder

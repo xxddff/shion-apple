@@ -108,6 +108,78 @@ final class RebornLocalizationTests: XCTestCase {
         XCTAssertEqual(ShionL10n.string("desk.welcome.heading", language: .en), "What shall we work through today?")
         XCTAssertEqual(ShionL10n.string("desk.welcome.heading", language: .ja), "今日は何を一緒に整理しましょうか？")
 
+        // Verify all 31 M3 recording & transcript localization keys across en, ja, and zh-Hans
+        let expectedRecordingAndTranscriptTranslations: [String: (en: String, ja: String, zhHans: String)] = [
+            "desk.record.consent_body": (
+                "Shion records from this Mac without joining your call. Please make sure others know before recording.",
+                "Shion は会議に参加せずこの Mac の音声を録音します。相手の了承を得てから始めてください。",
+                "Shion 不进入会议，仅在本机录制麦克风与电脑声音。涉及他人发言时，请先问过对方。"
+            ),
+            "desk.record.consent_cancel": ("Cancel", "キャンセル", "取消"),
+            "desk.record.consent_confirm": ("Got It, Start Recording", "了解して録音を開始", "知道了，开始录"),
+            "desk.record.consent_title": (
+                "Ask before recording others",
+                "録音の前に相手の同意を得てください",
+                "开始录音前请先征得对方同意"
+            ),
+            "desk.record.copy_transcript": ("Copy Transcript", "全文をコピー", "复制全文"),
+            "desk.record.discard": ("Discard", "破棄", "丢弃"),
+            "desk.record.discard_confirm_action": ("Discard Recording", "録音を破棄", "确认丢弃"),
+            "desk.record.discard_confirm_prompt": (
+                "Discard this recording? It cannot be recovered.",
+                "この録音を破棄しますか？元に戻せません。",
+                "确定丢弃这段录音吗？丢弃后无法找回。"
+            ),
+            "desk.record.finish_to_draft": ("Finish into Draft", "完了して下書きへ", "录好了，放进草稿"),
+            "desk.record.menu_active": ("Recording ({0})…", "録音中（{0}）…", "正在录音（{0}）…"),
+            "desk.record.menu_start": ("Record Audio…", "音声を録音…", "录音…"),
+            "desk.record.name_prefix": ("Recording", "録音", "录音"),
+            "desk.record.no_sound": ("No sound", "音が入っていません", "没有声音"),
+            "desk.record.open_settings": ("Open System Settings", "システム設定を開く", "打开系统设置"),
+            "desk.record.recovered_attach": ("Add to Draft", "下書きに入れる", "放入草稿"),
+            "desk.record.recovered_title": (
+                "Recovered unfinished recording ({0})",
+                "中断された録音を復元しました（{0}）",
+                "找回上次未保存的录音（{0}）"
+            ),
+            "desk.record.source_computer": ("Computer Sound", "コンピュータ音声", "电脑声音"),
+            "desk.record.source_mic": ("Microphone", "マイク", "麦克风"),
+            "desk.record.status_recording": ("Recording", "録音中", "正在录音"),
+            "talk.audio.hide_transcript": ("Hide Transcript", "文字起こしを隠す", "收起转写稿"),
+            "talk.audio.read_until": ("Read through {0}", "{0} まで読み取り済み", "本次读到 {0}"),
+            "talk.audio.show_transcript": ("View Transcript", "文字起こしを表示", "查看转写稿"),
+            "talk.audio.side_computer": ("Computer", "コンピュータ", "电脑"),
+            "talk.audio.side_mic": ("Mic", "マイク", "麦克风"),
+            "talk.audio.transcript_done": ("Transcribed", "文字起こし済み", "已转写"),
+            "talk.audio.transcript_empty": (
+                "No speech recognized in this recording.",
+                "この録音から音声は検出されませんでした。",
+                "这段录音没有识别到说话内容。"
+            ),
+            "talk.audio.transcript_loading": ("Loading transcript…", "文字起こしを読み込み中…", "正在载入转写稿…"),
+            "talk.audio.transcript_queued": ("Queued for transcription…", "文字起こし待機中…", "排队转写中…"),
+            "talk.audio.transcript_retry_load": ("Retry", "再試行", "重试"),
+            "talk.audio.transcript_running": ("Transcribing…", "文字起こし中…", "正在转写…"),
+            "talk.audio.transcript_running_until": (
+                "Transcribing ({0})…",
+                "文字起こし中（{0}）…",
+                "正在转写（已到 {0}）…"
+            )
+        ]
+        XCTAssertEqual(expectedRecordingAndTranscriptTranslations.count, 31)
+        for (key, expected) in expectedRecordingAndTranscriptTranslations {
+            XCTAssertEqual(ShionL10n.string(key, language: .en), expected.en, "EN mismatch for \(key)")
+            XCTAssertEqual(ShionL10n.string(key, language: .ja), expected.ja, "JA mismatch for \(key)")
+            XCTAssertEqual(ShionL10n.string(key, language: .zhHans), expected.zhHans, "zh-Hans mismatch for \(key)")
+        }
+        XCTAssertEqual(ShionL10n.format("talk.audio.read_until", "01:34", language: .zhHans), "本次读到 01:34")
+        XCTAssertEqual(ShionL10n.format("talk.audio.read_until", "01:34", language: .en), "Read through 01:34")
+        XCTAssertEqual(ShionL10n.format("talk.audio.read_until", "01:34", language: .ja), "01:34 まで読み取り済み")
+        XCTAssertEqual(
+            ShionL10n.format("talk.audio.transcript_running_until", "00:40", language: .zhHans),
+            "正在转写（已到 00:40）…"
+        )
+
         // Verify every literal localization key referenced in ShionUI and ShionMacApp exists in the catalog
         let catalogKeys = Set(stringsDict.keys)
         let sourceDirs = [
@@ -264,8 +336,11 @@ final class RebornLocalizationTests: XCTestCase {
             }
 
             // Verify all server Problem.code strings translate cleanly in en, zh-Hans, and ja (both with and without params)
+            let recorderCodes = RecorderProblem.allCases.map(\.rawValue)
+            XCTAssertFalse(recorderCodes.isEmpty)
             let macCodes = TakeError.Reason.allCases.map(\.rawValue) + FolderProblem.allCases.map(\.rawValue) + DictationProblem.allCases.map(\.rawValue)
-                + RecorderProblem.allCases.map(\.rawValue)
+                + recorderCodes
+            XCTAssertTrue(Set(recorderCodes).isSubset(of: Set(macCodes)))
             for serverCode in Self.allServerProblemCodes + macCodes {
                 let text = Problem(code: serverCode, params: sampleParams).localizedDescription(in: lang)
                 let genericFallback = ShionL10n.format("problem.generic", serverCode, language: lang)
