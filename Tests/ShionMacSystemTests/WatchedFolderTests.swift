@@ -205,6 +205,10 @@ private struct Desk {
         _ = desk.look(at: nine)
         for name in ["一", "二"] { desk.rename("\(name).png", to: "扫描/\(name).png", at: nine) }
         #expect(desk.look(at: nine + 2 * minute) == ["新 扫描/一.png", "新 扫描/二.png"] && desk.reads.count == 2)
+        // 从别处换进来一份，大小和改动时间碰巧一样，创建时间不一样
+        desk.put("扫描/一.png", (Seen(size: 3, written: nine - day, created: nine - 2 * day, touched: 0, placed: 0), "三"), at: nine + day)
+        desk.disk["扫描/一.png"]!.0.number = 0
+        #expect(desk.look(at: nine + day + 2 * minute).contains("换 扫描/一.png 三"))
     }
 
     /// 打开看看、加个标签、iCloud 腾空间把它移回云端，都只动了“状态”，不是新的一版，也不用再读。

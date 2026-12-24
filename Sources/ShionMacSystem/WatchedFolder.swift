@@ -99,5 +99,5 @@ extension WatchedFolder {
 
 private extension FolderFile {
     /// 还是那一份，内容也没变，不用再读。光看大小和时间不够：同一包解压出来的几份可能都一样，互相顶了名字就看不出来。
-    func isSame(as seen: Seen) -> Bool { size == seen.size && written == seen.written && number == seen.number }
+    func isSame(as seen: Seen) -> Bool { size == seen.size && written == seen.written && created == seen.created && number == seen.number }
 }
