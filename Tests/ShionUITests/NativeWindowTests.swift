@@ -81,6 +81,7 @@ final class NativeWindowTests: XCTestCase {
         func recordView(_ view: NSView) {
             let winRect = view.convert(view.bounds, to: nil)
             let screenRect = window.convertToScreen(winRect)
+            #if DEBUG
             if let probe = view as? ShionDebugFrameProbeNSView,
                !probe.probeID.isEmpty,
                !view.isHiddenOrHasHiddenAncestor,
@@ -93,6 +94,13 @@ final class NativeWindowTests: XCTestCase {
                       !screenRect.isEmpty {
                 summary.framesByIdentifier[rawID] = screenRect
             }
+            #else
+            if let rawID = view.identifier?.rawValue,
+               !rawID.isEmpty,
+               !screenRect.isEmpty {
+                summary.framesByIdentifier[rawID] = screenRect
+            }
+            #endif
             let axIDOpt: String? = view.accessibilityIdentifier()
             let axID = axIDOpt ?? ""
             if !axID.isEmpty, !screenRect.isEmpty {
@@ -318,7 +326,12 @@ final class NativeWindowTests: XCTestCase {
             }
 
             func findIdentifiedWrapperButton(in view: NSView) -> NSButton? {
-                if !(view is ShionDebugFrameProbeNSView),
+                #if DEBUG
+                let isDebugProbe = (view is ShionDebugFrameProbeNSView)
+                #else
+                let isDebugProbe = false
+                #endif
+                if !isDebugProbe,
                    (matchesAccessibilityIdentifier(view.identifier?.rawValue, targetID: targetID)
                     || matchesAccessibilityIdentifier(view.accessibilityIdentifier(), targetID: targetID)),
                    let inner = allButtons(in: view).first(where: { $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor }) {
@@ -428,6 +441,7 @@ final class NativeWindowTests: XCTestCase {
             return true
         }
 
+        #if DEBUG
         // Finally, locate a DEBUG geometry probe attached directly to the real SwiftUI button label and
         // dispatch a real hit-tested mouse click through NSApplication -> NSWindow -> NSHostingView.
         func findDebugProbe(in view: NSView) -> ShionDebugFrameProbeNSView? {
@@ -504,6 +518,7 @@ final class NativeWindowTests: XCTestCase {
             try await WindowPicture.settle(0.25)
             return true
         }
+        #endif
 
         return false
     }

@@ -622,9 +622,6 @@ public struct ConversationView: View {
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    @State private var expandedSearchGroupIDs: Set<String> = []
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
