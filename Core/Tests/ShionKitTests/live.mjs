@@ -14,14 +14,18 @@ const fake = fauxProvider({ provider: 'sample', models: [{ id: 'local', name: '�
 const search = existsSync(`${dir}/src/demo-search.ts`) ? await at('src/demo-search.ts') : null;
 const answer = (context) => {
   const last = context.messages.findLast((m) => m.role === 'user');
-  const text = typeof last.content === 'string' ? last.content : last.content.filter((p) => p.type === 'text').map((p) => p.text).join('');
+  const parts = typeof last.content === 'string' ? [last.content] : last.content.filter((p) => p.type === 'text').map((p) => p.text);
+  // 带来的文件跟在用户的话后面，每份一段 JSON。读得到的，把里面的暗号念出来
+  const isFile = (part) => part.startsWith('{"attachment"');
+  const text = parts.filter((part) => !isFile(part)).join('');
+  const codes = parts.filter(isFile).map((part) => JSON.parse(part).text?.match(/暗号 (\d+)/)?.[1]).filter(Boolean);
   if (search && /先查/.test(text) && context.messages.at(-1).role === 'user') {
     const queries = search.sampleQueries.slice(0, 1 + (text.length % 2));
     return fauxAssistantMessage([fauxText('先查一下。'), ...queries.map((query) => fauxToolCall('demo_search', { query }))], { stopReason: 'toolUse' });
   }
   const count = text.match(/数到 (\d+)/);
   if (/答不出来/.test(text)) return fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'offline failure' });
-  return fauxAssistantMessage(count ? Array.from({ length: +count[1] }, (_, i) => `${i + 1}📝`).join(' ') : `收到：${text}`);
+  return fauxAssistantMessage((count ? Array.from({ length: +count[1] }, (_, i) => `${i + 1}📝`).join(' ') : `收到：${text}`) + codes.map((code) => ` 暗号 ${code}`).join(''));
 };
 fake.setResponses(Array.from({ length: 100_000 }, () => answer));
 models.setProvider(fake.provider);
