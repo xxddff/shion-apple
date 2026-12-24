@@ -20,7 +20,7 @@ enum Kind: String, CaseIterable {
         switch self {
         case .dictation:
             let module = DictationTranscriber(locale: locale, contentHints: style == "short" ? [.shortForm] : [], transcriptionOptions: [.punctuation],
-                                              reportingOptions: !live ? [] : style == "long" ? [.volatileResults] : [.volatileResults, .frequentFinalization], attributeOptions: [.transcriptionConfidence])
+                                              reportingOptions: !live ? [] : style == "long" || style == "vad" ? [.volatileResults] : [.volatileResults, .frequentFinalization], attributeOptions: [.transcriptionConfidence])
             return (module, Listener { var all: [Heard] = []; for try await r in module.results { all.append(heard(r.text, r.isFinal, r.range, start)); each(all.last!) }; return all })
         case .speech:
             let module = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: live ? [.volatileResults, .fastResults] : [], attributeOptions: [.transcriptionConfidence])
@@ -59,7 +59,8 @@ func table(_ path: String) throws -> [[String]] {
             case "files": try await files(folder: URL(filePath: a[0]), a[1], kinds: a[2])
             case "mix": try await mix(folder: URL(filePath: a[0]), a[1], kind: Kind(rawValue: a[2])!, locales: a[3], live: a.count > 4)
             case "live": try await live(URL(filePath: a[0]), kind: Kind(rawValue: a[1])!, locales: a[2], words: a.count > 3 ? a[3].split(separator: ",").map(String.init) : [], style: a.count > 4 ? a[4] : "long", pause: a.count > 5 ? Double(a[5]) : nil, edge: a.count > 6)
-            case "input": input(a[0])
+            case "input": use(a[0], as: kAudioHardwarePropertyDefaultInputDevice)
+            case "output": use(a[0], as: kAudioHardwarePropertyDefaultOutputDevice)
             default: say("不认识", command)
             }
         } catch { say(describe(error)) }
@@ -163,6 +164,11 @@ func table(_ path: String) throws -> [[String]] {
             }
             modules.append(module); listeners.append(listener)
         }
+        if style == "vad" {
+            let detector = SpeechDetector(detectionOptions: .init(sensitivityLevel: .medium), reportResults: true)
+            modules.append(detector)
+            listeners.append(Listener { for try await r in detector.results { say(show(seconds(since: start)), "有人说话", r.speechDetected, "[\(show(r.range.start.seconds))–\(show(r.range.end.seconds))]") }; return [] })
+        }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules) else { say("没有格式"); return }
         let analyzer = SpeechAnalyzer(modules: modules)
         if !words.isEmpty {
@@ -210,8 +216,8 @@ func table(_ path: String) throws -> [[String]] {
         say(show(seconds(since: start)), "收尾完了")
     }
 
-    /// 把系统默认的麦克风换成名字里带这几个字的那个。
-    static func input(_ name: String) {
+    /// 把系统默认的麦克风或者喇叭换成名字里带这几个字的那个。
+    static func use(_ name: String, as role: AudioObjectPropertySelector) {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         let system = AudioObjectID(kAudioObjectSystemObject)
         var size: UInt32 = 0
@@ -224,9 +230,8 @@ func table(_ path: String) throws -> [[String]] {
             AudioObjectGetPropertyData(device, &address, 0, nil, &length, &title)
             let text = title?.takeRetainedValue() as String? ?? ""
             guard text.contains(name) else { continue }
-            address.mSelector = kAudioHardwarePropertyDefaultInputDevice
-            say("默认麦克风换成", text, AudioObjectSetPropertyData(system, &address, 0, nil, UInt32(MemoryLayout<AudioObjectID>.size), &device))
-            say("系统说现在是", AVCaptureDevice.default(for: .audio)?.localizedName ?? "没有")
+            address.mSelector = role
+            say("默认的换成", text, AudioObjectSetPropertyData(system, &address, 0, nil, UInt32(MemoryLayout<AudioObjectID>.size), &device))
         }
     }
 }

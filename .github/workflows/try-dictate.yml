@@ -11,7 +11,7 @@ jobs:
   mac27:
     name: 编；macOS 27 上的几件
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -30,30 +30,20 @@ jobs:
       - name: 测试
         if: always()
         run: swift test --filter ShionMacSystemTests 2>&1 | grep -vE '^\[[0-9]+/[0-9]+\]'
-      - name: 这台机器
+      - name: 正式版也编得过
         if: always()
-        run: tar -xzf out/out.tgz -C out && out/probe env
-      - name: 识别资源为什么下不来
-        if: always()
-        timeout-minutes: 9
-        run: bash scripts/dictate/assets27.sh out/probe
+        run: swift build -c release --target ShionMacSystem 2>&1 | grep -E 'warning|error|Compiling|complete'
       - name: 权限
         if: always()
         timeout-minutes: 5
-        run: bash scripts/dictate/app.sh out shots short
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: app-27
-          path: shots
-          retention-days: 7
+        run: tar -xzf out/out.tgz -C out && bash scripts/dictate/app.sh out shots short
 
   mac26:
     name: macOS 26 上认字和麦克风
     needs: mac27
     if: always()
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
         with:
@@ -62,46 +52,31 @@ jobs:
         with:
           name: probe
           path: out
-      - name: 这台机器
-        run: tar -xzf out/out.tgz -C out && out/probe env
-      - name: 断网
-        if: always()
-        timeout-minutes: 8
-        run: bash scripts/dictate/offline.sh out/probe
-      - name: 备好声音和识别资源
-        if: always()
+      - name: 备好声音、识别资源和假麦克风
         run: |
-          mkdir -p sound
+          tar -xzf out/out.tgz -C out; mkdir -p sound
           for locale in zh_CN ja_JP en_US; do LIMIT=200 out/probe assets dictation $locale | grep -E '下载|status 后'; done
-          say -v Tingting -o sound/long.wav --data-format=LEI16@16000 "明天下午三点和田中开会。 [[slnc 1500]] 我想先把预算定下来，然后再给山田写邮件。 [[slnc 2500]] 对了，上次说的那个方案你觉得怎么样？"
-          say -v Samantha -o sound/longen.wav --data-format=LEI16@16000 "Let's meet with Tanaka tomorrow at three. [[slnc 1500]] I want to settle the budget first, and then write to Yamada. [[slnc 2500]] By the way, what do you think of the last plan?"
-          say -v Kyoko -o sound/longja.wav --data-format=LEI16@16000 "明日の三時に田中さんと会います。 [[slnc 1500]] まず予算を決めてから、山田さんにメールを書きます。 [[slnc 2500]] ところで、この前の案はどう思いますか？"
+          while IFS=$'\t' read -r id locale voice text; do say -v "$voice" -o "sound/$id.wav" --data-format=LEI16@16000 "$text"; done < scripts/dictate/short.tsv
           python3 -I scripts/dictate/human.py human
           for f in human/*.raw.wav; do afconvert -f WAVE -d LEI16@16000 -c 1 "$f" "${f%.raw.wav}.wav"; done
           python3 -I scripts/dictate/join.py human sound
-      - name: 麦克风从头到尾
-        if: always()
-        timeout-minutes: 12
-        run: |
           HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask blackhole-2ch > /dev/null 2>&1 || true
           sudo killall coreaudiod || true; sleep 3
-          out/probe input BlackHole
-          bash scripts/dictate/app.sh out shots
-      - name: 什么时候定下来，合成的声音
+          out/probe input BlackHole; out/probe output BlackHole
+      - name: 真的听写，从麦克风到字
+        if: always()
+        timeout-minutes: 20
+        run: bash scripts/dictate/app.sh out shots
+      - name: 每次结果什么时候来，系统自己觉得有没有人说话
         if: always()
         run: |
-          for f in long:zh_CN longja:ja_JP longen:en_US; do for how in "often" "short" "long 1.0" "long 1.0 edge"; do echo "== $f ${how}"; LIMIT=120 out/probe live "sound/${f%%:*}.wav" dictation "${f##*:}" "" $how | grep -vE '	没定	' ; done; done
-      - name: 什么时候定下来，真人的声音
-        if: always()
-        run: |
-          for f in human-zh:zh_CN human-ja:ja_JP human-en:en_US; do for how in "long" "often" "long 1.0" "long 1.0 edge"; do echo "== $f ${how}"; LIMIT=120 out/probe live "sound/${f%%:*}.wav" dictation "${f##*:}" "" $how | grep -vE '	没定	' ; done; done
-      - name: 三种语言一起听，停一下就定
-        if: always()
-        run: |
-          for f in long longja longen human-zh human-ja human-en human-all; do echo "== $f"; LIMIT=120 out/probe live "sound/$f.wav" dictation zh_CN,ja_JP,en_US "" long 1.0 edge | grep -vE '	没定	'; done
+          for f in human-zh:zh_CN human-ja:ja_JP human-en:en_US; do echo "== $f"; LIMIT=120 out/probe live "sound/${f%%:*}.wav" dictation "${f##*:}"; done
+          for f in human-zh:zh_CN human-ja:ja_JP; do echo "== vad $f"; LIMIT=120 out/probe live "sound/${f%%:*}.wav" dictation "${f##*:}" "" vad; done
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: app-26
-          path: shots
+          path: |
+            shots
+            sound
           retention-days: 7

@@ -1,7 +1,8 @@
 // 试验用的小 App：自己的包名，用 open 打开，看系统问哪几项权限；再用真的那份听写去听麦克风。
 import AppKit
 @preconcurrency import AVFoundation
-import ShionMacSystem
+import CoreAudio
+@testable import ShionMacSystem
 import ShionKit
 import Speech
 
@@ -18,8 +19,12 @@ import Speech
 
     @MainActor static func run(_ a: [String]) async {
         func value(_ key: String) -> String? { a.firstIndex(of: key).map { a[$0 + 1] } }
-        let locale = Locale(identifier: value("--in") ?? "en_US")
+        let locales = (value("--in") ?? "en_US").split(separator: ",").map { Locale(identifier: String($0)) }, locale = locales[0]
         say("开", a.dropFirst().joined(separator: " "), "麦克风权限", AVCaptureDevice.authorizationStatus(for: .audio).rawValue)
+        if let list = value("--compare") {
+            do { try await compare(list.split(separator: ",").map(String.init), seconds: Double(value("--seconds") ?? "60")!) } catch { say("出错", error as NSError) }
+            return
+        }
         // 只认文件，不碰麦克风
         if let path = value("--file") {
             for kind in ["dictation", "speech"] {
@@ -52,18 +57,37 @@ import Speech
         }
         let dictation = Dictation(), seconds = Double(value("--mic") ?? "10")!
         var last = ""
-        dictation.start(in: locale) { say("定了「\($0)」") }
+        var whole = ""
+        dictation.start(in: locales) { words in whole += words; say("定了「\(words)」", dictation.language?.identifier ?? "") }
         var stopAt: ContinuousClock.Instant?
+        let quiet = a.contains("--quiet")
+        // 还没开始听就不要了，过几秒看麦克风有没有自己打开
+        if let wait = value("--cancel").flatMap(Double.init) {
+            try? await Task.sleep(for: .seconds(wait)); say("状态 \(dictation.state)，不要了"); dictation.stop()
+            for _ in 0..<4 { try? await Task.sleep(for: .seconds(2)); say("状态 \(dictation.state)，麦克风\(inputIsRunning() ? "开着" : "关着")") }
+            return
+        }
         while true {
             let now = "\(dictation.state) 「\(dictation.pending)」 \(dictation.problem.map { "\($0.code) \($0.params)" } ?? "")"
-            if now != last { say(now); last = now }
-            if dictation.state == .listening, stopAt == nil { stopAt = .now + .seconds(seconds) }
+            if now != last, !quiet || !dictation.state.isListening { say(now) }
+            last = now
+            if dictation.state == .listening, stopAt == nil { stopAt = .now + .seconds(seconds); say("开始听") }
             if let at = stopAt, ContinuousClock.now >= at, dictation.state == .listening { say("点了停"); dictation.stop() }
             if dictation.state == .off { break }
             try? await Task.sleep(for: .milliseconds(20))
         }
         recorder?.stop()
-        say("做完了")
+        say("连起来", whole)
+    }
+
+    /// 系统默认的麦克风有没有谁在用。
+    static func inputIsRunning() -> Bool {
+        func ask<Value>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: Value) -> Value {
+            var value = value, size = UInt32(MemoryLayout<Value>.size), address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value)
+            return value
+        }
+        return ask(ask(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0)), kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) != 0
     }
 
     /// 同时有另一路在录。
@@ -76,3 +100,5 @@ import Speech
         return engine
     }
 }
+
+extension Dictation.State { var isListening: Bool { self == .listening } }

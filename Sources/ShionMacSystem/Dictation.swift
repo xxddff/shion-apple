@@ -19,30 +19,32 @@ import ShionKit
     public private(set) var pending = ""
     /// 没开成、断了，或者一直没听到声音。再开一次就清掉。
     public private(set) var problem: Problem?
+    /// 最近一段听出来的是哪种语言。
+    public private(set) var language: Locale?
 
     @ObservationIgnored private let tools: Tools
-    @ObservationIgnored private let recognize: (Locale) -> any Recognizer
+    @ObservationIgnored private let recognize: ([Locale]) -> any Recognizer
     @ObservationIgnored private var recognizer: (any Recognizer)?
     @ObservationIgnored private var hear: (String) -> Void = { _ in }
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var silence: Task<Void, Never>?
 
-    public convenience init() { self.init(tools: Tools()) { SystemRecognizer(language: $0, sound: Microphone()) } }
-    init(tools: Tools, recognize: @escaping (Locale) -> any Recognizer) { self.tools = tools; self.recognize = recognize }
+    public convenience init() { self.init(tools: Tools()) { SystemRecognizer(languages: $0, sound: Microphone()) } }
+    init(tools: Tools, recognize: @escaping ([Locale]) -> any Recognizer) { self.tools = tools; self.recognize = recognize }
 
-    /// 开始听。`hear` 每次收到一段定了的字：只给一次，以后不改，按次序接上就行。
-    public func start(in language: Locale, hear: @escaping (String) -> Void) {
+    /// 开始听。给几种语言就几种一起听，每停一下留最有把握的那种，用户不用选。
+    /// `hear` 每次收到一段定了的字：只给一次，以后不改，按次序接上就行。
+    public func start(in languages: [Locale], hear: @escaping (String) -> Void) {
         guard state == .off else { return }
-        let recognizer = recognize(language)
+        // 上次说的那种排最前面：第一段还没定的时候，先画它听到的
+        let languages = languages.filter { $0 == language } + languages.filter { $0 != language }
+        let recognizer = recognize(languages)
         self.recognizer = recognizer; self.hear = hear
         state = .preparing; problem = nil
         work = Task {
             var problem: Problem?
             do {
-                for try await step in recognizer.steps {
-                    guard !Task.isCancelled else { return }
-                    take(step)
-                }
+                for try await step in recognizer.steps where !Task.isCancelled { take(step, languages) }
             } catch { problem = Problem(error) }
             if !Task.isCancelled { end(problem) }       // 取消了就是早已收过场，别碰后来开的那一次
         }
@@ -57,12 +59,12 @@ import ShionKit
         }
     }
 
-    private func take(_ step: Heard) {
+    private func take(_ step: Heard, _ languages: [Locale]) {
         switch step {
         case .downloading: state = .downloading
         case .listening: state = .listening; waitForWords(heardAny: false)
         case .pending(let words): pending = words; waitForWords()
-        case .settled(let words): pending = ""; hear(words); waitForWords()
+        case .settled(let words, let i): pending = ""; language = languages[i]; hear(words); waitForWords()
         }
     }
 
@@ -101,17 +103,19 @@ extension Problem {
     }
 }
 
-/// 听到哪一步了。
-enum Heard: Equatable, Sendable {
-    case downloading, listening
-    /// 还会变的，和已经定了的。
-    case pending(String), settled(String)
-}
-
 /// 把声音变成字，一次听写一个。App 里是系统的识别，测试里是假的。
 @MainActor protocol Recognizer {
     /// 听完了就结束，听不成就抛错。不要了就停止读它。
     var steps: AsyncThrowingStream<Heard, any Error> { get }
     /// 不听了，剩下的定完，`steps` 就结束。
     func finish()
+}
+
+/// 听到哪一步了。
+enum Heard: Equatable, Sendable {
+    case downloading, listening
+    /// 还会变的。
+    case pending(String)
+    /// 定了的，和它是第几种语言。
+    case settled(String, language: Int = 0)
 }

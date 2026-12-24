@@ -3,13 +3,14 @@ import ShionKit
 import Testing
 @testable import ShionMacSystem
 
-/// 听写自己的规矩，识别是假的。真的识别见 `SystemRecognizerTests`。
+/// 听写自己的规矩，识别是假的。
 @MainActor @Suite struct DictationTests {
     private let desk = Desk()
+    private let zh = Locale(identifier: "zh-Hans"), ja = Locale(identifier: "ja"), en = Locale(identifier: "en")
 
     @Test func wordsArePendingUntilSettled() async throws {
         let dictation = desk.dictation
-        dictation.start(in: Locale(identifier: "zh-Hans")) { desk.heard.append($0) }
+        dictation.start(in: [zh]) { desk.heard.append($0) }
         #expect(dictation.state == .preparing)
         desk.say(.downloading)
         try await until { dictation.state == .downloading }
@@ -31,7 +32,7 @@ import Testing
     /// 收尾卡住时再点一次、识别中途出错，没定的那几个字都要留下。
     @Test(arguments: [true, false]) func unsettledWordsAreKept(stuck: Bool) async throws {
         let dictation = desk.dictation
-        dictation.start(in: Locale(identifier: "ja")) { desk.heard.append($0) }
+        dictation.start(in: [ja]) { desk.heard.append($0) }
         desk.say(.listening, .settled("資料は"), .pending("明日"))
         try await until { dictation.pending == "明日" }
         if stuck { dictation.stop(); dictation.stop() } else { desk.recognizers[0].out.finish(throwing: NSError(domain: "SFSpeechErrorDomain", code: 7)) }
@@ -42,7 +43,7 @@ import Testing
 
     @Test func stopsByItselfWhenNobodySpeaks() async throws {
         let dictation = desk.dictation
-        dictation.start(in: Locale(identifier: "en")) { desk.heard.append($0) }
+        dictation.start(in: [en]) { desk.heard.append($0) }
         desk.say(.listening)
         try await until { desk.naps.count == 1 }
         desk.say(.pending("so"))
@@ -59,32 +60,44 @@ import Testing
 
     @Test func saysSoWhenNothingWasHeard() async throws {
         let dictation = desk.dictation
-        dictation.start(in: Locale(identifier: "en")) { desk.heard.append($0) }
+        dictation.start(in: [en]) { desk.heard.append($0) }
         desk.say(.listening)
         try await until { desk.naps.count == 1 }
         desk.wake(0)
         try await until { dictation.state == .off }
         #expect(dictation.problem?.code == "dictation_nothing_heard" && desk.heard.isEmpty)
-        dictation.start(in: Locale(identifier: "en")) { _ in }
+        dictation.start(in: [en]) { _ in }
         #expect(dictation.problem == nil)
     }
 
-    /// 还没开始听就不要了，马上又开一次：前一次剩下的字、出的错，都碰不到后一次。
+    /// 还没开始听就不要了，马上又开一次：前一次剩下的字、收的场，都碰不到后一次。
     @Test func anAbandonedOneCannotTouchTheNext() async throws {
         let dictation = desk.dictation
-        dictation.start(in: Locale(identifier: "zh-Hans")) { desk.heard.append("旧的" + $0) }
+        dictation.start(in: [zh]) { desk.heard.append("旧的" + $0) }
         desk.say(.downloading)
         try await until { dictation.state == .downloading }
         desk.say(.listening, .pending("迟到的"))              // 已经在路上了
         dictation.stop()
         #expect(dictation.state == .off)
-        dictation.start(in: Locale(identifier: "zh-Hans")) { desk.heard.append($0) }
-        desk.recognizers[0].out.finish(throwing: DictationProblem.downloadFailed)
+        dictation.start(in: [zh]) { desk.heard.append($0) }
+        try await until { desk.recognizers[0].dropped }     // 前一次真的放手了，麦克风也就关了
+        await settle()
+        #expect(dictation.state == .preparing && dictation.pending.isEmpty && dictation.problem == nil && desk.heard.isEmpty)
         desk.say(.listening, .settled("新的"))
         try await until { desk.heard == ["新的"] }
-        await settle()
-        #expect(dictation.state == .listening && dictation.pending.isEmpty && dictation.problem == nil)
-        #expect(desk.recognizers[0].dropped)
+    }
+
+    /// 上次说的是日文，下次开始时日文排最前面：第一句还没定，就先画对了。
+    @Test func remembersWhichLanguageWasSpoken() async throws {
+        let dictation = desk.dictation
+        dictation.start(in: [zh, ja, en]) { desk.heard.append($0) }
+        desk.say(.listening, .settled("資料は", language: 1))
+        try await until { dictation.language == ja }
+        dictation.stop(); dictation.stop()
+        dictation.start(in: [zh, ja, en]) { desk.heard.append($0) }
+        #expect(desk.asked == [[zh, ja, en], [ja, zh, en]])
+        desk.say(.listening, .settled("好", language: 1))    // 第几种，按排过的次序数
+        try await until { dictation.language == zh }
     }
 
     private func until(_ met: () -> Bool) async throws {
@@ -105,11 +118,11 @@ import Testing
         }
         func finish() { finished = true }
     }
-    private(set) var recognizers: [FakeRecognizer] = [], naps: [Duration] = []
+    private(set) var recognizers: [FakeRecognizer] = [], asked: [[Locale]] = [], naps: [Duration] = []
     var heard: [String] = []
     private var sleepers: [CheckedContinuation<Void, Never>] = []
-    private(set) lazy var dictation = Dictation(tools: Tools(sleep: { [weak self] in await self?.nap($0) })) { [unowned self] _ in
-        recognizers.append(FakeRecognizer())
+    private(set) lazy var dictation = Dictation(tools: Tools(sleep: { [weak self] in await self?.nap($0) })) { [unowned self] languages in
+        asked.append(languages); recognizers.append(FakeRecognizer())
         return recognizers.last!
     }
 
