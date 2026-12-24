@@ -1,0 +1,64 @@
+name: Try class
+on:
+  push:
+    branches: [claude/try-class]
+permissions:
+  contents: read
+concurrency:
+  group: try-class
+  cancel-in-progress: true
+jobs:
+  mac27:
+    name: 编；macOS 27 上边写边读
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 编译
+        run: |
+          swift build -c release -Xswiftc -enable-testing --package-path scripts/class 2>&1 | grep -E 'error|warning: |Compiling|Build' | tail -40; test ${PIPESTATUS[0]} = 0
+          mkdir -p out; cp "$(swift build -c release -Xswiftc -enable-testing --package-path scripts/class --show-bin-path)/tool" out/
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tool
+          path: out
+          retention-days: 7
+      - name: 照录音的写法写三小时，边写边读
+        if: always()
+        timeout-minutes: 12
+        run: out/tool grow grow.m4a 3; ls -la grow.m4a
+  mac26:
+    name: macOS 26 上听课
+    needs: mac27
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: tool
+          path: out
+      - name: 备好声音
+        run: |
+          chmod +x out/tool; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers
+          python3 scripts/class/material.py material 720
+      - name: 照录音的写法写三小时，边写边读
+        timeout-minutes: 12
+        if: always()
+        run: out/tool grow grow.m4a 3; ls -la grow.m4a
+      - name: 三种语言各听一遍
+        timeout-minutes: 90
+        if: always()
+        run: bash scripts/class/engine.sh out/tool result
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: result
+          path: result
+          retention-days: 14
