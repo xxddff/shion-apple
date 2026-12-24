@@ -70,6 +70,13 @@ def running():
     return next((run for run in runs if run["status"] != "completed"), None)
 
 
+def start():
+    """开一台。用主干上的那份脚本，手上改到一半的不算。"""
+    git("fetch", "-q", "origin", "reborn")
+    base = os.environ.get("WARM_BASE") or "FETCH_HEAD"
+    git("push", "-q", "-f", "origin", f"{commit(git('rev-parse', base + '^{tree}'), f'开一台 Mac {time.time():.0f}')}:refs/heads/warm/on")
+
+
 def ask(name, pictures):
     try:
         name = ci_plan.swift_match(name)
@@ -80,21 +87,20 @@ def ask(name, pictures):
         print(f"没带上的新文件，要带就先 git add：{'、'.join(missed[:5])}{' 等' if len(missed) > 5 else ''}")
     stamp, began, told = str(int(time.time() * 1000)), time.time(), ""
     git("push", "-q", "origin", f"{snapshot({'filter': name, 'pictures': bool(pictures)})}:refs/warm/in/{stamp}")
-    if not running():
-        # 一直用主干上的那份来开，手上改到一半的脚本不算
-        git("fetch", "-q", "origin", "reborn")
-        base = os.environ.get("WARM_BASE") or "FETCH_HEAD"
-        git("push", "-q", "-f", "origin", f"{commit(git('rev-parse', base + '^{tree}'), '开一台 Mac')}:refs/heads/warm/on")
-    while not (done := git("ls-remote", "origin", f"refs/warm/out/{stamp}", check=False)):
+    looked = opened = 0
+    while not git("ls-remote", "origin", f"refs/warm/out/{stamp}", check=False):
         if time.time() - began > 45 * 60:
             raise SystemExit("等了四十五分钟还没有结果。")
-        if time.time() - began > 20:
-            run = running()
-            now = "在做" if run and run["status"] == "in_progress" else "Mac 还在排队" if run else "没有开着的 Mac"
+        if time.time() - looked > 15:
+            run, looked = running(), time.time()
+            # 推过去的时候它可能正好在关，所以每次看都算
+            if not run and time.time() - opened > 60:
+                start()
+                opened = time.time()
+            now = "在做" if run and run["status"] == "in_progress" else "Mac 还在排队" if run else "没有开着的 Mac，开一台"
             if now != told:
                 print(f"{now}……", flush=True)
                 told = now
-            time.sleep(8)
         time.sleep(3)
     git("fetch", "-q", "--depth", "1", "origin", f"refs/warm/out/{stamp}")
     answer = json.loads(git("log", "-1", "--format=%B", "FETCH_HEAD"))
