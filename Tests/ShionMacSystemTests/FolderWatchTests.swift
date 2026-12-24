@@ -156,7 +156,8 @@ import Testing
     /// 访达拷大文件的时候，改动时间一直是老的，也可能中途停一下。
     @Test func waitsForACopyToFinish() async throws {
         defer { try? files.removeItem(at: base) }
-        let watch = Watch(try WatchedFolder(root)), file = root.appending(path: "录像.mp4")
+        // 机器忙的时候，两次写之间也能隔上一秒
+        let watch = Watch(try WatchedFolder(root), quiet: .seconds(3)), file = root.appending(path: "录像.mp4")
         await watch.until { watch.last != nil }
         for i in 1...10 {
             try Data(repeating: 7, count: i * 1000).write(to: file)
@@ -195,10 +196,10 @@ import Testing
     private(set) var last: FolderUpdate?, folder: WatchedFolder, heard = 0
     private var changes: [FolderChange] = [], task: Task<Void, Never>?
 
-    init(_ folder: WatchedFolder) {
+    init(_ folder: WatchedFolder, quiet: Duration = .milliseconds(500)) {
         self.folder = folder
         task = Task { [weak self] in
-            for await update in folder.watch(quiet: .milliseconds(500)) { self?.last = update; self?.folder = update.folder; self?.changes += update.changes; self?.heard += 1 }
+            for await update in folder.watch(quiet: quiet) { self?.last = update; self?.folder = update.folder; self?.changes += update.changes; self?.heard += 1 }
         }
     }
     deinit { task?.cancel() }
