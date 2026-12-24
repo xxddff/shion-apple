@@ -35,7 +35,9 @@ func compare(_ locales: [String], seconds: Double) async throws {
         print(String(format: "好了，用了 %.0f 秒", (ContinuousClock.now - start) / .seconds(1)))
     }
     guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules) else { print("这几种凑不出同一种声音格式"); return }
-    let analyzer = SpeechAnalyzer(modules: modules), sound = try await microphone.open(as: format)
+    let analyzer = SpeechAnalyzer(modules: modules)
+    try await microphone.open(as: format)
+    let sound = microphone.sound(from: 0)
     print("说吧，说完一句停一秒。\(Int(seconds)) 秒以后自己结束。\n")
     let settle = Task {
         var pause: Task<Void, Never>?

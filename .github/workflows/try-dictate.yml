@@ -60,12 +60,16 @@ jobs:
           python3 -I scripts/dictate/human.py human
           for f in human/*.raw.wav; do afconvert -f WAVE -d LEI16@16000 -c 1 "$f" "${f%.raw.wav}.wav"; done
           python3 -I scripts/dictate/join.py human sound
+          say -v Tingting -o sound/gaps.wav --data-format=LEI16@16000 "第一句说预算。[[slnc 1000]]第二句说日程。[[slnc 1200]]第三句说会议室。[[slnc 1400]]第四句说机票。[[slnc 1600]]第五句说酒店。[[slnc 1800]]第六句说晚饭。[[slnc 2000]]第七句说完了。"
           HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask blackhole-2ch > /dev/null 2>&1 || true
           sudo killall coreaudiod || true; sleep 3
           out/probe input BlackHole; out/probe output BlackHole
+      - name: 叫系统中途定一次，会不会丢字
+        if: always()
+        run: for how in "long" "long 1.5 edge" "long 1.5"; do echo "== ${how}"; LIMIT=60 out/probe live sound/gaps.wav dictation zh_CN "" $how | grep -E '定下来|	定了	|连起来'; done
       - name: 真的听写，从麦克风到字
         if: always()
-        timeout-minutes: 18
+        timeout-minutes: 20
         run: bash scripts/dictate/app.sh out shots
       - uses: actions/upload-artifact@v6
         if: always()

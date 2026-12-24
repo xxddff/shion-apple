@@ -38,6 +38,8 @@ echo "== 还没开始听就不要了"; run Hear cancel --cancel 0.03 --in $three
 echo "== 只听中文，同时有另一路在录"; speak 4 & load 9 & run Hear both --mic 17 --in zh_CN --record "$shots/record.caf"
 afinfo "$shots/record.caf" | grep -E 'duration'
 afconvert -f WAVE -d LEI16@16000 -c 1 "$shots/record.caf" "$shots/record.wav" && run Hear recorded --file "$shots/record.wav" --in zh_CN
+echo "== 停一秒到两秒就接着说，每句开头的字还在不在"
+for how in zh_CN $three; do ( sleep 3; afplay sound/gaps.wav ) & run Hear "gaps-${how%%,*}${how##*_}" --mic 24 --in $how --quiet; done
 echo "== 三种语言轮着说，不告诉它是哪种"
 ( sleep 4; say -v Tingting "明天下午三点和田中开会。 [[slnc 2000]] 我想先把预算定下来，然后再给山田写邮件。"; sleep 1.8; say -v Kyoko "明日の三時に田中さんと会います。 [[slnc 2000]] まず予算を決めてから、山田さんにメールを書きます。"; sleep 1.8; say -v Samantha "By the way, what do you think of the last plan? [[slnc 2000]] I want to settle the budget first." ) &
 load 12 & run Hear turns --mic 40 --in $three --quiet
