@@ -10,7 +10,7 @@ actor FakeServer: Server {
     private(set) var connects = 0, subscribes: [SubscribeSession] = []
     private var cancelled = Set<String>(), live: FakeConnection?, watching: (sub: String, session: String, n: Int)?, index: (sub: String, n: Int)?
     private(set) var stuck = 0, held = 0                 // 卡在半路的连接、扣着没回的发问
-    var up = true, hangs = false, holds = false, deaf = false, losesReplies = false, answersAtOnce = true, version = 1, garbles = 0, refuses: Problem?, pageLimit = 50, revoked = false
+    var up = true, hangs = false, holds = false, slowReplies = false, deaf = false, losesReplies = false, answersAtOnce = true, version = 1, garbles = 0, refuses: Problem?, pageLimit = 50, revoked = false
 
     func set(_ change: @Sendable (isolated FakeServer) -> Void) { change(self) }
 
@@ -42,6 +42,7 @@ actor FakeServer: Server {
             pushIndex(.summary(heads[session]!)); push(session, lines[session]!.last!)
             if answersAtOnce, !stopped { begin(session, for: ask.inputId); say(session, "收到"); finish(session) }
         }
+        while slowReplies { try? await Task.sleep(for: .milliseconds(1)) }       // 画面先到，回音晚到
         if losesReplies { throw .unreachable(Problem(.timedOut)) }
         return Accepted(sessionId: session, branchId: ask.branchId, inputId: ask.inputId, phase: .running, deduplicated: known)
     }

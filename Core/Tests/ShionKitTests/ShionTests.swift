@@ -246,6 +246,20 @@ import Testing
         #expect(await asks().map(\.create) == [true, true, true])
     }
 
+    /// 前一句在画面里都答完了，回音才到：排在后面的那句要马上接着发，不能一直停在“发送中”。
+    @Test func lateReplyDoesNotHoldUpTheNextQuestion() async {
+        let shion = await online(), talk = shion.newTalk(in: .main)
+        shion.show(talk, in: .main); talk.draft.model = "m1"; talk.draft.text = "先建起来"; talk.send()
+        await until("答完") { texts(talk).last == "答 收到 done" }
+        await server.set { $0.slowReplies = true }
+        talk.draft.text = "回音慢的"; talk.send()
+        await until("画面先到") { texts(talk).suffix(2) == ["问 回音慢的 done", "答 收到 done"] }
+        talk.draft.text = "后一句"; talk.send()
+        #expect(texts(talk).last == "问 后一句 sending")
+        await server.set { $0.slowReplies = false }
+        await until("接着发") { texts(talk).suffix(2) == ["问 后一句 done", "答 收到 done"] }
+    }
+
     @Test func lostReplyIsNotAskedTwice() async {
         await server.set { $0.losesReplies = true }
         let shion = await online(), talk = shion.newTalk(in: .main)

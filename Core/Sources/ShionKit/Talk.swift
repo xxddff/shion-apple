@@ -207,6 +207,7 @@ import ShionProtocol
             } else {
                 lost = 0; sending = nil
                 perform(state.replied(item.id, reply))
+                pump()          // 画面里先出现过的，回音不再引出什么，后面排着的要自己接上
                 shion.rest(self)
             }
         }
