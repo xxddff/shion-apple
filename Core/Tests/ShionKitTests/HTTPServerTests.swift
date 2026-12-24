@@ -73,7 +73,7 @@ extension NetworkTests {
         }
 
         /// 回应不是 Shion 给的，按状态码说原因。
-        @Test(arguments: [("html401", LocalProblem.signInRequired), ("other401", .signInRequired), ("html403", .signInRequired), ("html404", .notShion), ("html200", .notShion), ("html502", .serverFault), ("429", .serverFault)])
+        @Test(arguments: [("html401", LocalProblem.signInRequired), ("other401", .signInRequired), ("html403", .signInRequired), ("html404", .notShion), ("html200", .notShion), ("html501", .notShion), ("html502", .serverFault), ("429", .serverFault)])
         func notFromShion(scene: String, reason: LocalProblem) async {
             #expect(await failure { try await server(scene).ask(Data(), session: "S1") } == .unreachable(Problem(reason, ["status": String(scene.suffix(3))])))
         }

@@ -35,9 +35,9 @@ import Testing
         await server.set { $0.answersAtOnce = false }
         let talk = shion.newTalk(in: .main)
         shion.show(talk, in: .main)
-        #expect(talk.sendProblem?.code == "model_missing")
-        talk.draft.model = "m1"; talk.draft.text = "  帮我准备报名材料 "
-        talk.send()
+        // 第一天：没选过模型，也问得出去
+        #expect(talk.model == "m1" && talk.sendProblem == nil)
+        talk.draft.text = "  帮我准备报名材料 "; talk.send()
         #expect(texts(talk) == ["问 帮我准备报名材料 sending"] && talk.draft.text.isEmpty && talk.stopTarget == talk.lines[0].id)
         await until("在那一串里出现") { texts(talk) == ["问 帮我准备报名材料 running"] }
         let id = talk.lines[0].id
@@ -148,9 +148,113 @@ import Testing
     }
 
     @Test(arguments: [("shion.example", "https://shion.example"), (" http://192.0.2.7:8787/shion \n", "http://192.0.2.7:8787/shion"),
-                      ("HTTPS://shion.example:8443", "HTTPS://shion.example:8443"), ("", nil), ("https://", nil), ("ftp://shion.example", nil)])
+                      ("HTTPS://shion.example:8443", "HTTPS://shion.example:8443"), ("", nil), ("https://", nil), ("ftp://shion.example", nil),
+                      // 没写开头的，近处的当成 http
+                      ("127.0.0.1:8790", "http://127.0.0.1:8790"), ("localhost:8790/", "http://localhost:8790/"), ("Mac-mini.local", "http://Mac-mini.local"), ("nas:8790", "http://nas:8790"),
+                      ("192.168.1.5:8790", "http://192.168.1.5:8790"), ("172.20.0.3", "http://172.20.0.3"), ("100.101.2.3:8790", "http://100.101.2.3:8790"), ("[::1]:8790", "http://[::1]:8790"),
+                      ("https://192.168.1.5", "https://192.168.1.5"), ("172.40.0.3", "https://172.40.0.3"), ("203.0.113.7", "https://203.0.113.7"), ("10.example.com", "https://10.example.com"), ("[2001:db8::1]", "https://[2001:db8::1]"),
+                      // 看着近，系统会连到外面去的
+                      ("010.0.0.1:8790", "https://010.0.0.1:8790"), ("134744072", "https://134744072"), ("0x08080808", "https://0x08080808"), ("nas..local", "https://nas..local")])
     func typedAddress(_ typed: String, _ address: String?) {
         #expect(Access.address(from: typed)?.absoluteString == address)
+    }
+
+    /// 从没选过模型：用服务端列的第一个能用的；选过一次就一直用选的那个，用不了也不偷偷换。一个能用的也没有，说得出为什么。
+    @Test func theFirstModelOnTheFirstDay() async {
+        await server.set { $0.offers = [("m1", false), ("m2", true), ("m3", true)] }
+        let shion = await online(), talk = shion.newTalk(in: .main)
+        shion.show(talk, in: .main)
+        #expect(talk.model == "m2" && talk.sendProblem == nil)
+        talk.draft.model = "m3"; talk.draft.text = "用这个"; talk.send(); await until("答完") { texts(talk).last == "答 收到 done" }
+        #expect(shion.newTalk(in: .main).model == "m3")
+        await server.set { $0.offers = [("m1", true), ("m3", false)] }; await server.drop(); await until("又连上") { await server.connects == 2 && shion.models.count == 2 }
+        #expect(shion.newTalk(in: .main).model == "m3" && shion.newTalk(in: .main).sendProblem?.code == "account_unavailable")
+
+        // 模型全撤掉了：以前选过、草稿里正选着的，都发不出去，写的字留着
+        await server.set { $0.offers = [] }; await server.drop(); await until("又连上") { await server.connects == 3 && shion.link == .online }
+        for model in [nil, "m3"] {
+            let talk = shion.newTalk(in: .main); shion.show(talk, in: .main); talk.draft.model = model; talk.draft.text = "还没发的"; talk.send()
+            #expect(talk.sendProblem?.code == "no_models" && talk.draft.text == "还没发的" && talk.lines.isEmpty)
+        }
+        #expect(talk.sendProblem?.code == "no_models")
+
+        for (offers, code) in [([("m1", false)], "account_unavailable"), ([], "no_models")] as [([(String, Bool)], String)] {
+            await server.set { $0.offers = offers }
+            let shion = Shion(keys: keys, shelf: Shelf(folder: nil)) { [server] _ in server }       // 什么都没选过的另一台
+            shion.start(); await until("连上") { shion.link == .online }
+            #expect(shion.newTalk(in: .main).sendProblem?.code == code)
+        }
+    }
+
+    /// 配对时没连上，说的是连不上，不说“断了，正在重连”；上次没存成凭据的警告，这次存成了就收掉。
+    @Test func pairingAgainClearsTheWarning() async throws {
+        let keys = MemoryKeys(nil), shion = Shion(keys: keys, shelf: Shelf(folder: folder)) { [server] _ in server }
+        await server.set { $0.hangs = true }
+        await #expect(throws: ServerError.unreachable(Problem(.serverNotFound))) { try await shion.pair(address: URL(string: "http://a.example")!, code: "对的码", deviceName: "测试") }
+        await server.set { $0.hangs = false }
+        keys.broken = true; try await shion.pair(address: URL(string: "http://a.example")!, code: "对的码", deviceName: "测试")
+        #expect(shion.trouble == Problem(.keychain))
+        keys.broken = false; try await shion.pair(address: URL(string: "http://a.example")!, code: "对的码", deviceName: "测试")
+        #expect(try shion.trouble == nil && keys.load()?.token == "t1")
+    }
+
+    /// 换了一版，系统问能不能读钥匙串：窗口照样出来，说清在等什么；答应了就连上，拒绝了就说要重新配对。
+    @Test(arguments: [true, false]) func theWindowDoesNotWaitForTheKeychain(allowed: Bool) async {
+        let gate = DispatchSemaphore(value: 0), shion = make()
+        keys.gate = gate; keys.broken = !allowed
+        shion.launch(); shion.launch()
+        #expect(shion.link == .connecting && shion.trouble == nil)
+        await until("说清在等什么") { shion.trouble == Problem(.keychainAsking) }
+        gate.signal()
+        if allowed { await until("连上") { shion.link == .online }; #expect(shion.trouble == nil); #expect(await server.connects == 1) }
+        else { await until("说要重新配对") { shion.trouble == Problem(.keychain) }; #expect(shion.link == .unpaired()) }
+    }
+
+    /// 系统还在问的时候就打开的讨论：答完以后发得出去。写了字的字都在，哪怕刚敲下、还没来得及存。
+    @Test(arguments: [true, false]) func talksOpenedWhileTheKeychainAsks(typed: Bool) async {
+        let gate = DispatchSemaphore(value: 0), keys = keys
+        let tools = Tools(sleep: { wait in try? await Task.sleep(for: [.seconds(20), .milliseconds(500)].contains(wait) ? .seconds(3600) : .milliseconds(2)) })
+        let shion = Shion(keys: keys, shelf: Shelf(folder: folder), tools: tools) { [server] _ in server }
+        func open(_ place: Shion.Place) -> Talk {       // 界面就是这么取的
+            let talk = shion.shown(in: place) ?? (place == .quick ? shion.quickTalk() : shion.newTalk(in: place))
+            shion.show(talk, in: place)
+            return talk
+        }
+        keys.gate = gate; shion.launch()
+        for place in Shion.Place.allCases { let talk = open(place); if typed { talk.draft.text = "写给\(place)" } }
+        gate.signal(); await until("连上") { shion.link == .online }
+        for place in Shion.Place.allCases {
+            let talk = open(place)
+            #expect(talk.draft.text == (typed ? "写给\(place)" : ""))
+            talk.draft.text = "写给\(place)"; talk.send()
+            await until("答完") { texts(talk) == ["问 写给\(place) done", "答 收到 done"] }
+        }
+    }
+
+    /// 没答之前就重新配了一台：迟到的旧凭据不能把新的顶掉；等待的提示马上收掉，之后也不再冒出来，更不能盖掉“没存成”的警告。
+    @Test(arguments: [true, false], [true, false]) func pairingWhileTheKeychainAsks(told: Bool, saved: Bool) async throws {
+        let gate = DispatchSemaphore(value: 0), late = Mutex(told), keys = keys
+        // told：重新配对的时候，等待的提示已经在屏幕上了；不然就是配完了它才到点
+        let tools = Tools(sleep: { wait in if wait == .seconds(20) { try? await Task.sleep(for: .seconds(3600)) }; while wait == .seconds(1), !late.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(1)) } })
+        let shion = Shion(keys: keys, shelf: Shelf(folder: folder), tools: tools) { [server] _ in server }
+        keys.gate = gate; shion.launch()
+        if told { await until("说清在等什么") { shion.trouble == Problem(.keychainAsking) } }
+        keys.broken = !saved
+        try await shion.pair(address: URL(string: "http://new.example")!, code: "对的码", deviceName: "测试")
+        let right = saved ? nil : Problem(.keychain)
+        #expect(shion.trouble == right)
+        await until("连上新的") { shion.link == .online }
+        late.withLock { $0 = true }; try await Task.sleep(for: .milliseconds(50)); #expect(shion.trouble == right)
+        gate.signal(); try await Task.sleep(for: .milliseconds(100))
+        #expect(shion.serverAddress?.absoluteString == "http://new.example" && shion.link == .online && shion.trouble == right)
+    }
+
+    /// 没配过对的，照旧是没配对；样例不受影响。
+    @Test func launchingWithNothingPaired() async throws {
+        let fresh = Shion(keys: MemoryKeys(nil), shelf: Shelf(folder: nil)) { [server] _ in server }
+        fresh.launch(); await until("没配对") { fresh.link == .unpaired() }
+        let sample = try Shion.replay(#"{"step":"receive","frame":{"type":"snapshot","sub":"x","n":0}}"#); let shown = sample.link
+        sample.launch(); #expect(sample.link == shown)
     }
 
     @Test func newTalksKeepTheLastModelAndEffort() async {
