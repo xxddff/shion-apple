@@ -66,7 +66,8 @@ jobs:
           out/probe input BlackHole; out/probe output BlackHole
       - name: 叫系统中途定一次，会不会丢字
         if: always()
-        run: for how in "long" "long 1.5 edge" "long 1.5"; do echo "== ${how}"; LIMIT=60 out/probe live sound/gaps.wav dictation zh_CN "" $how | grep -E '定下来|	定了	|连起来'; done
+        run: |
+          for how in "long" "long 1.5 edge" "long 1.5"; do echo "== ${how}"; LIMIT=60 out/probe live sound/gaps.wav dictation zh_CN "" $how | grep -E '定下来|定了|连起来'; done
       - name: 真的听写，从麦克风到字
         if: always()
         timeout-minutes: 20
