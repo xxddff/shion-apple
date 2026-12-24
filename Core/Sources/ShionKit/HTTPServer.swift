@@ -77,6 +77,10 @@ public struct HTTPServer: Server {
         try await load(try request(to: "files/\(Self.escaped(file))/transcript" + (source.map { "?source=" + Self.escaped($0) } ?? "")))
     }
 
+    public func transcribe(_ file: String, _ request: TranscriptRequest) async throws(ServerError) -> TranscriptStatus {
+        try await post(request, to: "files/\(Self.escaped(file))/transcript")
+    }
+
     public func connect() async throws(ServerError) -> any Connection {
         let request = try request(to: "ws", socket: true)
         guard let openSocket else { return try await WebSocketConnection.open(request) }

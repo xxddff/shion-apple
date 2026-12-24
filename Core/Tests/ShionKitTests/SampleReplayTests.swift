@@ -74,6 +74,23 @@ import Testing
         #expect(cards.count > 5 && cards.allSatisfy { $0.recording?.sources == [.computer, .microphone] })
     }
 
+    /// 搜到的、打开读过的、没查成的分得开；读过的取得回当时那一版，没引用的也一样。
+    @Test func pagesSheOpened() throws {
+        let jsonl = try String(contentsOf: Self.folder.appending(path: "14-web-pages.jsonl"), encoding: .utf8), shion = try Shion.replay(jsonl)
+        let answer = try #require(shion.shown(in: .main)?.lines.compactMap { if case .answered(let answer) = $0.content { answer } else { nil } }.first)
+        let searches = answer.blocks.compactMap { if case .search(let search) = $0.kind { search } else { nil } }
+        #expect(searches.map(\.url?.absoluteString) == [nil, "https://library.example.org/calendar", "https://library.example.org/events", nil])
+        #expect(searches.map(\.opened?.name) == [nil, "示例图书馆开放时间", "活动通知", nil] && searches.map(\.problem?.code) == [nil, nil, nil, "search_rate_limited"])
+        let cite = try #require(answer.blocks.last?.cites.first), page = try #require(searches[1].opened)
+        #expect(cite.link == searches[1].url && cite.fileId == page.fileId)
+        #expect(Attached(page) == Attached(hash: page.fileId, name: "示例图书馆开放时间.txt", mediaType: "text/plain", size: 0))
+    }
+
+    /// 点得开的只有网页。
+    @Test(arguments: ["file:///etc/hosts", "javascript:alert(1)", "shion://x", "https://", "不是地址", "HTTPS://a.example/一?q=二"]) func onlyWebAddresses(_ text: String) {
+        #expect((Cite(mark: "a", fileId: "f", name: "n", quote: "q", found: true, url: text).link != nil) == text.hasPrefix("HTTPS://a"))
+    }
+
     /// 样例里的 resubscribe：缺了一帧就要求重订，之后旧的那一串不再往下拼。
     @Test func aMissingFrameAsksAgain() throws {
         var state = TalkState(session: "S1", branch: "B1", isNew: false)

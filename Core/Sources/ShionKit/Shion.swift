@@ -266,6 +266,14 @@ extension TimeZone {
         return try await server.transcript(file.hash, source: sources == nil ? "mixed" : sources?.count == 1 ? sources?.first?.raw : nil)
     }
 
+    /// 用户点了“转写”或“重新转写”。只补没有的，转好了的、正在转的不会再收一次费；之后的进度照旧从 `Attached.transcript` 看。
+    /// 上次是 `transcription_uncertain` 的，点之前先提醒可能重复收费。
+    @discardableResult public func transcribe(_ file: Attached) async throws(ServerError) -> TranscriptStatus {
+        guard let server else { throw .unreachable(Problem(.notPaired)) }
+        let source: TranscriptSource = switch file.recording?.sources { case nil: .mixed; case [.microphone]: .microphone; case [.computer]: .computer; default: .both }
+        return try await server.transcribe(file.hash, TranscriptRequest(requestId: tools.newID(), source: source))
+    }
+
     /// 没配对时写的字放这里，不和哪台服务端的混在一起。服务端的文件夹名都以 http 开头，不会重。
     private static let loose = "unpaired"
 
@@ -359,6 +367,7 @@ extension TimeZone {
         func send(_ part: Data, of file: String, from: Int, size: Int) async throws(ServerError) -> UploadState { throw .unreachable(Problem(.serverNotFound)) }
         func fetch(_ file: String, to place: URL) async throws(ServerError) { throw .unreachable(Problem(.serverNotFound)) }
         func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript { throw .unreachable(Problem(.serverNotFound)) }
+        func transcribe(_ file: String, _ request: TranscriptRequest) async throws(ServerError) -> TranscriptStatus { throw .unreachable(Problem(.serverNotFound)) }
         func connect() async throws(ServerError) -> any Connection { throw .unreachable(Problem(.serverNotFound)) }
     }
 

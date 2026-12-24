@@ -639,6 +639,7 @@ private final class OneShotIndexThenDropConnection: Connection, @unchecked Senda
 /// 界面测试里的假服务端都不转写，不用各写一遍。只在测试里有，App 里的一个也不能漏。
 extension Server {
     func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript { throw .unreachable(Problem(.serverNotFound)) }
+    func transcribe(_ file: String, _ request: TranscriptRequest) async throws(ServerError) -> TranscriptStatus { throw .unreachable(Problem(.serverNotFound)) }
 }
 
 actor UITestFakeServer: Server {

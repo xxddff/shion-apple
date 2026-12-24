@@ -16,6 +16,7 @@ public protocol Server: Sendable {
     func fetch(_ file: String, to place: URL) async throws(ServerError)
     /// 一份录音转出来的字。source：只要哪一路，`mixed` 是不分左右的。
     func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript
+    func transcribe(_ file: String, _ request: TranscriptRequest) async throws(ServerError) -> TranscriptStatus
     func connect() async throws(ServerError) -> any Connection
 }
 

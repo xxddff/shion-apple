@@ -12,6 +12,8 @@ public typealias RecordingInfo = ShionProtocol.RecordingInfo
 public typealias Transcript = ShionProtocol.Transcript
 /// 转写到哪一步。`failed` 才有 `problem`。
 public typealias TranscriptStatus = ShionProtocol.TranscriptStatus
+/// 她打开过的一个网页，和是几时读到的。
+public typealias OpenedPage = ShionProtocol.OpenedPage
 
 /// 一句提问或一段回答走到哪一步。
 public enum Phase: Equatable, Sendable {
@@ -53,6 +55,11 @@ public struct Attached: Codable, Equatable, Sendable, Identifiable {
     var readable: ReadableImage?
     /// 本机要留着的几份。
     var kept: [String] { [hash] + (readable.map { [$0.id] } ?? []) }
+}
+
+extension Attached {
+    /// 打开过的网页，当时读到的文字。标题里常带点，不加后缀会被当成别的文件。
+    public init(_ page: OpenedPage) { self.init(hash: page.fileId, name: page.name + ".txt", mediaType: "text/plain", size: 0) }
 }
 
 extension RecordingInfo {
@@ -107,11 +114,29 @@ private extension Cite {
     func isSamePlace(as other: Cite) -> Bool { var other = other; other.mark = mark; return self == other }
 }
 
-/// 用什么查了什么。查到了不等于打开看过。
+/// 用什么查了什么，或者打开了哪个网页。查到了不等于打开看过，`opened` 有了才算读过。
 public struct Search: Equatable, Sendable {
     /// `stopped`：停的时候还没查完。`failed` 之后她照样可能接着答。
     public enum State: Equatable, Sendable { case running, done, failed, stopped, unknown }
     public var query: String, tool: String, state: State
+    /// 有的，是打开这个网页，不是搜索。
+    public var url: URL?
+    /// 读到的那一版，她没引用也看得到。交给 `Attached(_:)` 再用 `Shion.file(_:)` 打开，网页后来改了、没了也还在。
+    public var opened: OpenedPage?
+    /// 为什么没查成。
+    public var problem: Problem?
+}
+
+extension Cite {
+    /// 出处在哪个网页上。原件是当时读到的那一版，这里是现在的网页，两个分开给。
+    public var link: URL? { url.flatMap(URL.init(web:)) }
+}
+extension URL {
+    /// 只认 http 和 https。别的写法点下去会打开别的程序。
+    init?(web text: String) {
+        guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased()), url.host()?.isEmpty == false else { return nil }
+        self = url
+    }
 }
 
 /// 讨论列表里的一行。
@@ -218,7 +243,7 @@ extension Block {
 extension Search {
     init(_ data: SearchData) {
         let state: State = switch data.state { case .running: .running; case .done: .done; case .failed: .failed; case .stopped: .stopped; case .unknown: .unknown }
-        self.init(query: data.query, tool: data.tool, state: state)
+        self.init(query: data.query, tool: data.tool, state: state, url: data.url.flatMap(URL.init(web:)), opened: data.opened, problem: data.problem)
     }
 }
 extension Phase {

@@ -93,6 +93,12 @@ extension NetworkTests {
             #expect(got.fileId == id && got.segments.map(\.text) == ["要的是 \(source ?? "全部")"])
         }
 
+        @Test func transcribing() async throws {
+            let server = HTTPServer(base: TestServer.url("ok"), token: TestServer.token)
+            let got = try await server.transcribe(String(repeating: "c", count: 64), TranscriptRequest(requestId: "R1", source: .both))
+            #expect(got == TranscriptStatus(state: .failed, problem: Problem(code: "both", params: ["requestId": "R1"])))
+        }
+
         /// 拿回来的不是那一份，或者根本放不进去：原来在那里的东西一样都不动。
         @Test func whatIsAlreadyThereStays() async throws {
             let folder = Scratch.folder(), place = folder.appending(path: "讲义.pdf"), good = Data("原来那份".utf8)
@@ -128,6 +134,7 @@ private actor Liar: Server {
     func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary { throw .cancelled }
     func fetch(_ file: String, to place: URL) async throws(ServerError) { throw .cancelled }
     func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript { throw .cancelled }
+    func transcribe(_ file: String, _ request: TranscriptRequest) async throws(ServerError) -> TranscriptStatus { throw .cancelled }
     func connect() async throws(ServerError) -> any Connection { throw .cancelled }
 }
 private actor Told { var all: [Int] = []; func add(_ n: Int) { all.append(n) } }
@@ -167,5 +174,6 @@ private actor Shaky: Server {
     func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary { throw .cancelled }
     func fetch(_ file: String, to place: URL) async throws(ServerError) { throw .cancelled }
     func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript { throw .cancelled }
+    func transcribe(_ file: String, _ request: TranscriptRequest) async throws(ServerError) -> TranscriptStatus { throw .cancelled }
     func connect() async throws(ServerError) -> any Connection { throw .cancelled }
 }

@@ -143,6 +143,11 @@ actor FakeServer: Server {
         guard let one = transcripts[file + "?" + (source ?? "")] else { throw .refused(status: 404, Problem(code: "transcript_missing", params: [:])) }
         return one
     }
+    private(set) var transcribed: [(file: String, request: TranscriptRequest)] = []
+    func transcribe(_ file: String, _ request: TranscriptRequest) async throws(ServerError) -> TranscriptStatus {
+        transcribed.append((file, request))
+        return TranscriptStatus(state: .queued)
+    }
     var slowFetch = false
     private(set) var fetching = 0
     func fetch(_ file: String, to place: URL) async throws(ServerError) {
