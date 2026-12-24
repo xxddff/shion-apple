@@ -5,13 +5,19 @@ const [, , dir, home, port, speed = '60'] = process.argv;
 const at = (path) => import(pathToFileURL(`${dir}/${path}`));
 const { start } = await at('src/server.ts');
 const { Devices } = await at('src/devices.ts');
-const { createModels, fauxAssistantMessage, fauxProvider } = await at('node_modules/@earendil-works/pi-ai/dist/index.js');
+const { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } = await at('node_modules/@earendil-works/pi-ai/dist/index.js');
 
 const models = createModels();
 const fake = fauxProvider({ provider: 'sample', models: [{ id: 'local', name: '离线' }, { id: 'other', name: '另一个' }], tokensPerSecond: +speed, tokenSize: { min: 1, max: 2 } });
+// 本机固定的几条查询，不联网。旧一点的服务端没有，就不查。
+const search = await at('src/demo-search.ts').catch(() => null);
 const answer = (context) => {
   const last = context.messages.findLast((m) => m.role === 'user');
   const text = typeof last.content === 'string' ? last.content : last.content.filter((p) => p.type === 'text').map((p) => p.text).join('');
+  if (search && /先查/.test(text) && context.messages.at(-1).role === 'user') {
+    const queries = search.sampleQueries.slice(0, 1 + (text.length % 2));
+    return fauxAssistantMessage([fauxText('先查一下。'), ...queries.map((query) => fauxToolCall('demo_search', { query }))], { stopReason: 'toolUse' });
+  }
   const count = text.match(/数到 (\d+)/);
   if (/答不出来/.test(text)) return fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'offline failure' });
   return fauxAssistantMessage(count ? Array.from({ length: +count[1] }, (_, i) => `${i + 1}📝`).join(' ') : `收到：${text}`);
@@ -19,7 +25,7 @@ const answer = (context) => {
 fake.setResponses(Array.from({ length: 100_000 }, () => answer));
 models.setProvider(fake.provider);
 const selections = ['local', 'other'].map((id) => ({ id, provider: 'sample', modelId: id, account: 'demo', billing: 'offline' }));
-const service = await start({ home, models, selections, port: +port });
+const service = await start({ home, models, registry: search?.demoRegistry(120), selections, port: +port });
 const devices = new Devices(home);
 console.log(`好了 ${service.port} ${devices.issueCode()}`);
 devices.close();
