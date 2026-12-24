@@ -55,6 +55,8 @@
 			<string>askShion</string>
 			<key>NSPortName</key>
 			<string>Shion Reborn</string>
+			<key>NSRequiredContext</key>
+			<dict/>
 			<key>NSSendTypes</key>
 			<array>
 				<string>NSStringPboardType</string>

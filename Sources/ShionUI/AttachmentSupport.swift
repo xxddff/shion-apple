@@ -1,4 +1,6 @@
+import Combine
 import Foundation
+import ImageIO
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -410,11 +412,22 @@ public enum AttachmentSupport {
     #if os(macOS)
     @MainActor
     public static func localThumbnail(for file: Attached, in shion: Shion) -> NSImage? {
-        guard isImageMediaType(file.mediaType), let url = shion.local(file) else {
-            return nil
-        }
-        return NSImage(contentsOf: url)
+        guard isImageMediaType(file.mediaType), let url = shion.local(file) else { return nil }
+        if let made = thumbnails.object(forKey: file.hash as NSString) { return made }
+        // 画多小就解多小：原图可能有几千万像素
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 256
+              ] as CFDictionary) else { return nil }
+        let made = NSImage(cgImage: image, size: .zero)
+        thumbnails.setObject(made, forKey: file.hash as NSString)
+        return made
     }
+
+    /// 按内容的编号存着。同一份只读一遍，不然每打一个字都要重读、重解一遍原图。
+    @MainActor private static let thumbnails = NSCache<NSString, NSImage>()
 
     @MainActor
     static func presentFilePicker(
@@ -486,3 +499,52 @@ public enum AttachmentSupport {
         return await awaitOrderedDroppedFileURLs(count: count, from: stream)
     }
 }
+
+#if os(macOS)
+/// 主窗和速问共用的加号菜单。
+///
+/// 最前面的浏览器、剪贴板里是哪一种，要问系统才知道，变了也没有通知。指针移上来、窗口到前面、菜单打开时各看一次。
+/// 不能在 body 里问：打开菜单时 body 不会重算，看到的是旧的；打字时反而每个字都要数一遍屏幕上的窗口。
+struct AttachMenu<Title: View>: View {
+    let language: ShionLanguage
+    let choose: @MainActor () -> Void
+    let capture: @MainActor (ThisMac.Source) -> Void
+    @ViewBuilder let title: () -> Title
+
+    @State private var browser: String?
+    @State private var clip: ThisMac.Clip?
+
+    var body: some View {
+        Menu {
+            Button(action: choose) { Label(tr("desk.composer.attach_files"), systemImage: "doc.badge.plus") }
+            Divider()
+            Button { capture(.window) } label: { Label(tr("desk.capture.window"), systemImage: "macwindow") }
+            Button { capture(.page) } label: { Label(pageLabel, systemImage: "globe") }
+            Button { capture(.clipboard) } label: { Label(clipLabel, systemImage: "doc.on.clipboard") }
+                .disabled(clip == nil)
+            Divider()
+            Text(tr("desk.capture.region_hint"))
+        } label: {
+            title()
+        }
+        .onAppear(perform: look)
+        .onHover { if $0 { look() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in look() }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in look() }
+    }
+
+    private func look() { browser = ThisMac.browser; clip = ThisMac.clipboard }
+    private func tr(_ key: String) -> String { ShionL10n.string(key, language: language) }
+    private var pageLabel: String {
+        browser.map { ShionL10n.format("desk.capture.page_in", $0, language: language) } ?? tr("desk.capture.page")
+    }
+    private var clipLabel: String {
+        switch clip {
+        case .files: tr("desk.capture.clipboard_files")
+        case .image: tr("desk.capture.clipboard_image")
+        case .text: tr("desk.capture.clipboard_text")
+        case nil: tr("desk.capture.clipboard")
+        }
+    }
+}
+#endif

@@ -1738,40 +1738,45 @@ final class AttachmentCaptureUITests: XCTestCase {
             reopenedWhileWaiting.draft.files.removeAll()
         }
 
-        // Case 2: Start 4-item drop on firstID, immediately switch to secondID and drop all local strong references to firstID;
-        // finish callbacks out-of-order while viewing secondID, wait for Shion.rest to deallocate firstID, then re-open via shion.talk(firstID)!
+        // Case 2: Start 4-item drop on firstID, immediately switch to secondID while retaining `oldFirst`
+        // (simulating SwiftUI views that have not deallocated yet); finish callbacks out-of-order while viewing secondID,
+        // wait for `onSettled` (`Shion.rest` saves `notes/<firstID>.json` and evicts `oldFirst` from `open[]`),
+        // and verify re-opening via `shion.talk(firstID)` returns a fresh `Talk !== oldFirst` with all 3 ordered files!
         var lateCallbacks: [Int: @Sendable (URL?) -> Void] = [:]
-        weak var weakBackgroundTalk: Talk?
-        do {
-            let first = shion.talk(firstID)
-            weakBackgroundTalk = first
-            shion.show(first, in: .main)
-            first.draft.text = "后台收齐后按编号重新打开"
+        var lateDropSettled = false
+        let oldFirst = shion.talk(firstID)
+        try await withExtendedLifetime(oldFirst) {
+            shion.show(oldFirst, in: .main)
+            oldFirst.draft.text = "后台收齐后按编号重新打开"
             XCTAssertTrue(
-                stage.acceptDroppedLoaders(count: 4, into: first) { index, report in
+                stage.acceptDroppedLoaders(
+                    count: 4,
+                    into: oldFirst,
+                    onSettled: {
+                        lateDropSettled = true
+                    }
+                ) { index, report in
                     lateCallbacks[index] = report
                 }
             )
-            XCTAssertEqual(first.attaching, 1)
+            XCTAssertEqual(oldFirst.attaching, 1)
             shion.show(shion.talk(secondID), in: .main)
-        }
 
-        XCTAssertNotNil(
-            weakBackgroundTalk,
-            "Shion must keep unwatched Talk alive in open[] while talk.preparing (attaching > 0) is active"
-        )
-        lateCallbacks[3]?(urlC)
-        lateCallbacks[1]?(nil)
-        lateCallbacks[2]?(urlB)
-        lateCallbacks[0]?(urlA)
+            lateCallbacks[3]?(urlC)
+            lateCallbacks[1]?(nil)
+            lateCallbacks[2]?(urlB)
+            lateCallbacks[0]?(urlA)
 
-        try await waitUntil(description: "Background drop completes, saves draft to shelf, and Shion.rest releases Talk") {
-            weakBackgroundTalk == nil
-        }
-        XCTAssertTrue(shion.talk(secondID).draft.files.isEmpty)
+            try await waitUntil(description: "Background drop completes and invokes onSettled") {
+                lateDropSettled && oldFirst.attaching == 0
+            }
+            XCTAssertTrue(shion.talk(secondID).draft.files.isEmpty)
 
-        do {
             let reopenedAfterRest = shion.talk(firstID)
+            XCTAssertTrue(
+                reopenedAfterRest !== oldFirst,
+                "Shion.rest must evict unwatched Talk from open[] after preparing completes even while an outer view still retains oldFirst"
+            )
             shion.show(reopenedAfterRest, in: .main)
             XCTAssertEqual(
                 reopenedAfterRest.draft.files.map(\.name),

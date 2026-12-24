@@ -278,9 +278,7 @@ public struct ConversationLineRow: View {
         palette p: RebornPalette
     ) -> some View {
         #if os(macOS)
-        if AttachmentSupport.isImageMediaType(file.mediaType),
-           let localURL = shion.local(file),
-           let nsImage = NSImage(contentsOf: localURL) {
+        if let nsImage = AttachmentSupport.localThumbnail(for: file, in: shion) {
             let thumbSize: CGFloat = compact ? 34 : 42
             let thumbShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
             Image(nsImage: nsImage)

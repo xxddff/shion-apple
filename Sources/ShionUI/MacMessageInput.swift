@@ -186,6 +186,12 @@ struct MacMessageInput: NSViewRepresentable {
             return false
         }
 
+        /// 剪贴板里只有图的时候，纯文字的输入框会把“粘贴”变灰，⌘V 也就没反应。
+        override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+            if item.action == #selector(paste(_:)), canAcceptAttachmentDrop(from: .general) { return true }
+            return super.validateUserInterfaceItem(item)
+        }
+
         override func paste(_ sender: Any?) {
             guard isEditable else {
                 super.paste(sender)

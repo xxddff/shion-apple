@@ -513,49 +513,7 @@ public struct ComposerView: View {
         language lang: ShionLanguage
     ) -> some View {
         #if os(macOS)
-        let pageLabel = ThisMac.browser.map {
-            ShionL10n.format("desk.capture.page_in", $0, language: lang)
-        } ?? tr("desk.capture.page")
-        let clipKind = ThisMac.clipboard
-        let clipLabel: String = switch clipKind {
-        case .files: tr("desk.capture.clipboard_files")
-        case .image: tr("desk.capture.clipboard_image")
-        case .text: tr("desk.capture.clipboard_text")
-        case nil: tr("desk.capture.clipboard")
-        }
-
-        Menu {
-            Button {
-                presentAttachFilesPanel()
-            } label: {
-                Label(tr("desk.composer.attach_files"), systemImage: "doc.badge.plus")
-            }
-
-            Divider()
-
-            Button {
-                captureFromMac(.window)
-            } label: {
-                Label(tr("desk.capture.window"), systemImage: "macwindow")
-            }
-
-            Button {
-                captureFromMac(.page)
-            } label: {
-                Label(pageLabel, systemImage: "globe")
-            }
-
-            Button {
-                captureFromMac(.clipboard)
-            } label: {
-                Label(clipLabel, systemImage: "doc.on.clipboard")
-            }
-            .disabled(clipKind == nil)
-
-            Divider()
-
-            Text(tr("desk.capture.region_hint"))
-        } label: {
+        AttachMenu(language: lang, choose: presentAttachFilesPanel, capture: captureFromMac) {
             Image(systemName: "plus")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(p.inkSecondary)
