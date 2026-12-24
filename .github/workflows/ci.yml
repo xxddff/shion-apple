@@ -172,6 +172,22 @@ jobs:
           SWIFT_FILTER: ${{ needs.plan.outputs.swift_filter }}
           CAPTURE_SCREENSHOTS: ${{ needs.plan.outputs.screenshots }}
         run: bash scripts/test_swift.sh
+      # 测试进程偶尔整个崩掉，日志里只有一个信号。系统写报告要几秒
+      - name: Collect crash reports
+        if: failure()
+        run: |
+          sleep 10
+          mkdir -p "$RUNNER_TEMP/crashes"
+          find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name '*.ips' -exec cp {} "$RUNNER_TEMP/crashes/" \; || true
+          ls -l "$RUNNER_TEMP/crashes"
+      - name: Upload crash reports
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: shion-crash-reports
+          path: ${{ runner.temp }}/crashes
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Upload Mac screenshots
         if: always() && needs.plan.outputs.screenshots == 'true'
         uses: actions/upload-artifact@v6

@@ -4,7 +4,7 @@ import Testing
 @testable import ShionMacSystem
 
 /// 用自己的剪贴板试，不碰用户正在用的那个。
-@Suite struct ClipboardTests {
+@MainActor @Suite struct ClipboardTests {
     let board = NSPasteboard.withUniqueName()
 
     /// 从“访达”复制一个文件，剪贴板里还有文件名和图标。
