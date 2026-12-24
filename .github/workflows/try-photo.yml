@@ -1,0 +1,20 @@
+name: Try photo
+on: { push: { branches: [claude/try-photo] } }
+permissions: { contents: read }
+concurrency: { group: try-photo, cancel-in-progress: true }
+jobs:
+  photo:
+    name: HEIC 转不转得了
+    runs-on: xcode-27
+    timeout-minutes: 10
+    env: { DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - run: |
+          sw_vers; mkdir -p out; xcrun swiftc -O photo.swift -o photo && ./photo out || true
+          for f in out/*.heic; do sips -s format jpeg "$f" --out "$f.jpg" 2>&1 | tail -1; ls -l "$f.jpg"; done
+          ls /System/Library/Desktop\ Pictures | head; f=$(find /System/Library /Library -name '*.heic' -size +100k 2>/dev/null | head -1); echo "系统自带的：$f"; [ -n "$f" ] && sips -s format jpeg "$f" --out out/system.jpg && sips -g pixelWidth -g pixelHeight out/system.jpg
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with: { name: photo, path: out, retention-days: 3 }
