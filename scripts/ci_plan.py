@@ -33,9 +33,9 @@ def for_path(path):
         return {"protocol"}
     if path.startswith("protocol/"):
         return {"protocol", "core", "swift", "mac"}
-    if path.startswith("Core/Tests/"):
+    if path.startswith(("Core/Tests/", "Prose/Tests/")):
         return {"core"}
-    if path.startswith("Core/"):
+    if path.startswith(("Core/", "Prose/")):
         return {"core", "swift", "mac"}
     if path.startswith("Apps/ShionMac/") or path in ("scripts/mac_archs.sh", "Apps/Entitlements/ShionMac.entitlements"):
         return {"mac"}

@@ -2094,6 +2094,98 @@
         }
       }
     },
+    "problem.browser_denied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shion isn’t allowed to ask {app}. Turn it on in System Settings > Privacy & Security > Automation."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shion から {app} への問い合わせが許可されていません。「システム設定 > プライバシーとセキュリティ > オートメーション」で許可してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统没让 Shion 问 {app}。请到「系统设置 > 隐私与安全性 > 自动化」里打开。"
+          }
+        }
+      }
+    },
+    "problem.browser_missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No open browser was found."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開いているブラウザが見つかりません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没看到开着的浏览器。"
+          }
+        }
+      }
+    },
+    "problem.browser_silent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} didn’t respond. Try again in a moment."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} から応答がありません。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} 没有回应，稍后再试。"
+          }
+        }
+      }
+    },
+    "problem.browser_unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} doesn’t let other apps read the current page. Select the text and copy it instead."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} は表示中のページをほかのアプリに渡せません。テキストを選んでコピーしてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} 不让别的 App 问它打开了哪一页。可以选中文字复制过来。"
+          }
+        }
+      }
+    },
     "problem.certificate_untrusted": {
       "extractionState": "manual",
       "localizations": {
@@ -2113,6 +2205,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "这个地址的安全证书不受信任。"
+          }
+        }
+      }
+    },
+    "problem.clipboard_empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There’s nothing on the clipboard to attach."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クリップボードに追加できるものがありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板里没有能带上的东西。"
           }
         }
       }
@@ -2182,6 +2297,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "请先写下内容再发送。"
+          }
+        }
+      }
+    },
+    "problem.fallback.file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the selected file"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択したファイル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选文件"
           }
         }
       }
@@ -2669,6 +2807,52 @@
         }
       }
     },
+    "problem.page_changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} switched pages while Shion was reading. Try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み取り中に {app} のページが切り替わりました。もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刚才 {app} 换了一页，再点一次。"
+          }
+        }
+      }
+    },
+    "problem.page_missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} doesn’t have a web page open."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} で Web ページが開かれていません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} 里没有打开网页。"
+          }
+        }
+      }
+    },
     "problem.pairing_code_invalid": {
       "extractionState": "manual",
       "localizations": {
@@ -2876,6 +3060,29 @@
         }
       }
     },
+    "problem.storage_full": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server’s disk is full. Free up some space, then send again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーのディスクがいっぱいです。空きを作ってから、もう一度送信してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务端的磁盘满了，腾出空间后再发。"
+          }
+        }
+      }
+    },
     "problem.talk_removed": {
       "extractionState": "manual",
       "localizations": {
@@ -3010,6 +3217,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "当前所选模型不支持这一档思考强度。"
+          }
+        }
+      }
+    },
+    "problem.window_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t capture that window. Try picking it again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このウインドウを撮影できませんでした。もう一度選んでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个窗口没拍成，再选一次试试。"
           }
         }
       }
@@ -3424,6 +3654,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "未命名讨论"
+          }
+        }
+      }
+    },
+    "talk.action.copied_answer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピー済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制"
+          }
+        }
+      }
+    },
+    "talk.action.copy_answer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制"
           }
         }
       }
@@ -3871,19 +4147,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Thinking…"
+            "value": "Answering…"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "整理中…"
+            "value": "回答中…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在梳理…"
+            "value": "正在回答…"
           }
         }
       }

@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ShionKit
+import ShionMacSystem
 @testable import ShionUI
 
 final class RebornLocalizationTests: XCTestCase {
@@ -24,6 +25,7 @@ final class RebornLocalizationTests: XCTestCase {
         "request_id_conflict",
         "retry_unavailable",
         "session_exists",
+        "storage_full",
         "unavailable",
         "unsupported_effort"
     ]
@@ -231,6 +233,7 @@ final class RebornLocalizationTests: XCTestCase {
             "status": "502",
             "account": "研究组",
             "modelId": "anthropic/claude-sonnet-4-6",
+            "app": "Safari",
             "name": "讲义 第3回.pdf"
         ]
 
@@ -250,7 +253,7 @@ final class RebornLocalizationTests: XCTestCase {
             }
 
             // Verify all server Problem.code strings translate cleanly in en, zh-Hans, and ja (both with and without params)
-            for serverCode in Self.allServerProblemCodes {
+            for serverCode in Self.allServerProblemCodes + TakeError.Reason.allCases.map(\.rawValue) {
                 let text = Problem(code: serverCode, params: sampleParams).localizedDescription(in: lang)
                 let genericFallback = ShionL10n.format("problem.generic", serverCode, language: lang)
                 XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -296,6 +299,11 @@ final class RebornLocalizationTests: XCTestCase {
                 ShionL10n.effortDisplayName("xhigh", in: lang),
                 ShionL10n.effortDisplayName("max", in: lang),
                 "xhigh and max must have distinct localized labels in \(lang)"
+            )
+            XCTAssertEqual(
+                ShionL10n.string("talk.phase.running", language: lang),
+                ShionL10n.string("sidebar.busy", language: lang),
+                "Running status copy must stay unified between sidebar and answer rows in \(lang)"
             )
         }
     }
