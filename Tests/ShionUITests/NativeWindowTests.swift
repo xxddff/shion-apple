@@ -474,18 +474,15 @@ final class NativeWindowTests: XCTestCase {
                 "Missing real NSSplitView inside NavigationSplitView for \(scenario.label)"
             )
 
-            // Guard against the 1393pt / 2818pt vertical stretch bug: on macOS 26/27 with .fullSizeContentView
-            // and unified Liquid Glass toolbar, NSSplitView spans either contentLayoutRect (683pt) or full host height (735pt),
-            // and must never shrink below contentLayoutRect or stretch past the window host height.
-            XCTAssertGreaterThanOrEqual(
-                splitView.frame.height,
-                window.contentLayoutRect.height - 2.0,
-                "\(scenario.label): NSSplitView height (\(splitView.frame.height)) shrank below contentLayoutRect (\(window.contentLayoutRect.height))"
-            )
-            XCTAssertLessThanOrEqual(
-                splitView.frame.height,
-                host.bounds.height + 2.0,
-                "\(scenario.label): NSSplitView height (\(splitView.frame.height)) stretched past window host height (\(host.bounds.height))"
+            // Guard against the 1393pt / 2818pt vertical stretch bug: convert splitView.bounds into host coordinates
+            // and verify it matches either full host height (fullSizeContentView) or contentLayoutRect, while top & bottom
+            // sidebar controls stay strictly within the toolbar-excluded contentLayoutRect.
+            let splitInHost = host.convert(splitView.bounds, from: splitView)
+            let matchesFullHost = abs(splitInHost.height - host.bounds.height) <= 2.0
+            let matchesLayoutRect = abs(splitInHost.height - window.contentLayoutRect.height) <= 2.0
+            XCTAssertTrue(
+                matchesFullHost || matchesLayoutRect,
+                "\(scenario.label): NSSplitView height in host (\(splitInHost.height)) matches neither host (\(host.bounds.height)) nor contentLayoutRect (\(window.contentLayoutRect.height))"
             )
 
             let sidebarColumn = try XCTUnwrap(
@@ -503,7 +500,7 @@ final class NativeWindowTests: XCTestCase {
             )
 
             let ax = collectAccessibilitySummary(window: window, rootView: searchRoot)
-            let visibleWindowBounds = window.frame.insetBy(dx: -3, dy: -3)
+            let toolbarExcludedScreenBounds = window.convertToScreen(window.contentLayoutRect).insetBy(dx: -3, dy: -3)
 
             for requiredID in ["shion.sidebar.newDiscussion", "shion.sidebar.pairingStatus"] {
                 let buttonFrame = try XCTUnwrap(
@@ -514,8 +511,8 @@ final class NativeWindowTests: XCTestCase {
                 XCTAssertGreaterThan(buttonFrame.width, 20, "\(scenario.label): '\(requiredID)' has zero/tiny width")
                 XCTAssertGreaterThan(buttonFrame.height, 12, "\(scenario.label): '\(requiredID)' has zero/tiny height")
                 XCTAssertTrue(
-                    visibleWindowBounds.contains(buttonFrame),
-                    "\(scenario.label): '\(requiredID)' frame \(buttonFrame) pushed outside visible window bounds \(window.frame)"
+                    toolbarExcludedScreenBounds.contains(buttonFrame),
+                    "\(scenario.label): '\(requiredID)' frame \(buttonFrame) fell outside toolbar-excluded contentLayoutRect \(toolbarExcludedScreenBounds)"
                 )
             }
         }
@@ -677,7 +674,20 @@ final class NativeWindowTests: XCTestCase {
                 block.kind == .unknown(type: "future.card", fallback: expectedFallback)
             }
         }
-        XCTAssertTrue(hasUnknownExtensionBlock, "Replay fixture must decode future.card into Block.Kind.unknown")
+        XCTAssertTrue(
+            hasUnknownExtensionBlock,
+            "Replay fixture must decode future.card into Block.Kind.unknown"
+        )
+
+        // Verify linear-time Markdown image scrubbing against unclosed streaming Wikipedia image URLs (zero ReDoS backtracking)
+        let wikiPrefix = "参见示意图 ![architecture](https://upload.wikimedia.org/wikipedia/commons/thumb/a/a7/React-icon.svg/"
+        let start = CFAbsoluteTimeGetCurrent()
+        for step in 1...25 {
+            let chunk = wikiPrefix + String(repeating: "1024px-Long_Segment_Name_", count: step)
+            _ = ShionTypography.scrubExternalMarkdownImages(chunk, language: .zhHans)
+        }
+        let elapsed = CFAbsoluteTimeGetCurrent() - start
+        XCTAssertLessThan(elapsed, 0.25, "Streaming partial image URLs must never trigger catastrophic regex backtracking")
 
         let view = ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
             .environment(\.shionLanguage, .zhHans)

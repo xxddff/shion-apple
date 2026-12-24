@@ -551,7 +551,13 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         palette p: RebornPalette
     ) -> some View {
         Button {
-            talk.draft.text = tr(promptKey)
+            let suggestion = tr(promptKey)
+            let trimmed = talk.draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                talk.draft.text = suggestion
+            } else if !trimmed.hasPrefix(suggestion) {
+                talk.draft.text = suggestion + "\n\n" + talk.draft.text
+            }
             composerFocusCounter &+= 1
         } label: {
             HStack(spacing: 6) {
@@ -597,7 +603,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             items.append(
                 StatusBannerItem(
                     id: "banner-trouble-\(trouble.code)",
-                    message: trouble.localizedDescription(in: lang),
+                    message: trouble.localizedDescription(in: lang, models: shion.models),
                     actionTitle: needsPairing ? tr("desk.open_pairing") : nil,
                     actionKind: needsPairing ? .openPairing : nil,
                     actionIdentifier: needsPairing ? "shion.desk.bannerOpenPairing" : nil
@@ -620,7 +626,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             items.append(
                 StatusBannerItem(
                     id: "banner-offline-\(problem.code)",
-                    message: problem.localizedDescription(in: lang),
+                    message: problem.localizedDescription(in: lang, models: shion.models),
                     actionTitle: tr("pairing.reconnect_button"),
                     actionKind: .reconnect,
                     actionIdentifier: "shion.desk.bannerReconnect"
@@ -630,7 +636,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             items.append(
                 StatusBannerItem(
                     id: "banner-unpaired-\(problem.code)",
-                    message: problem.localizedDescription(in: lang),
+                    message: problem.localizedDescription(in: lang, models: shion.models),
                     actionTitle: tr("desk.open_pairing"),
                     actionKind: .openPairing,
                     actionIdentifier: "shion.desk.bannerOpenPairing"

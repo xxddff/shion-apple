@@ -78,29 +78,17 @@ public struct ConversationLineRow: View {
         let bubbleShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
         return VStack(alignment: .leading, spacing: compact ? 6 : 8) {
-            HStack(alignment: .top, spacing: compact ? 9 : 11) {
-                Circle()
-                    .fill(p.accent.opacity(0.18))
-                    .frame(width: compact ? 22 : 26, height: compact ? 22 : 26)
-                    .overlay(
-                        Text(verbatim: "S")
-                            .font(.system(size: compact ? 10.5 : 12, weight: .semibold))
-                            .foregroundStyle(p.accent)
-                    )
-                    .accessibilityLabel(tr("talk.you_label"))
-
-                Text(verbatim: asked.text)
-                    .font(.system(size: compact ? 14 : 15, weight: .regular))
-                    .lineSpacing(compact ? 4 : 5)
-                    .foregroundStyle(p.inkPrimary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, compact ? 12 : 16)
-            .padding(.vertical, compact ? 10 : 13)
-            .background(p.userBubble, in: bubbleShape)
-            .overlay(bubbleShape.strokeBorder(p.hairline, lineWidth: borderWidth))
+            Text(verbatim: asked.text)
+                .font(.system(size: compact ? 14 : 15, weight: .regular))
+                .lineSpacing(compact ? 4 : 5)
+                .foregroundStyle(p.inkPrimary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, compact ? 12 : 16)
+                .padding(.vertical, compact ? 10 : 13)
+                .background(p.userBubble, in: bubbleShape)
+                .overlay(bubbleShape.strokeBorder(p.hairline, lineWidth: borderWidth))
 
             if asked.phase != .done {
                 askedPhaseFooter(asked, palette: p, language: lang)
@@ -115,6 +103,13 @@ public struct ConversationLineRow: View {
         palette p: RebornPalette,
         language lang: ShionLanguage
     ) -> some View {
+        let hasAnswerRow = talk.lines.contains {
+            if case .answered(let answered) = $0.content {
+                return answered.questions.contains(asked.id)
+            }
+            return false
+        }
+
         switch asked.phase {
         case .sending:
             HStack(spacing: 6) {
@@ -154,12 +149,6 @@ public struct ConversationLineRow: View {
             .padding(.horizontal, 6)
 
         case .running:
-            let hasAnswerRow = talk.lines.contains {
-                if case .answered(let answered) = $0.content {
-                    return answered.questions.contains(asked.id)
-                }
-                return false
-            }
             if !hasAnswerRow {
                 HStack(spacing: 6) {
                     Circle()
@@ -174,57 +163,61 @@ public struct ConversationLineRow: View {
             }
 
         case .stopped:
-            HStack(spacing: 10) {
-                Text(tr("talk.phase.stopped"))
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(p.inkMuted)
+            if !hasAnswerRow {
+                HStack(spacing: 10) {
+                    Text(tr("talk.phase.stopped"))
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(p.inkMuted)
 
-                if talk.retryTarget == asked.id {
-                    inPlaceRetryButton(lineID: asked.id, titleKey: "talk.action.retry_answer", palette: p)
+                    if talk.retryTarget == asked.id {
+                        inPlaceRetryButton(lineID: asked.id, titleKey: "talk.action.retry_answer", palette: p)
+                    }
                 }
+                .padding(.horizontal, 6)
             }
-            .padding(.horizontal, 6)
 
         case .failed:
-            let message = asked.problem?.localizedDescription(in: lang) ?? tr("talk.phase.failed")
+            if asked.unsent || !hasAnswerRow {
+                let message = asked.problem?.localizedDescription(in: lang, models: shion.models) ?? tr("talk.phase.failed")
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "exclamationmark.circle")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(p.accent)
-                        .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "exclamationmark.circle")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(p.accent)
+                            .accessibilityHidden(true)
 
-                    Text(message)
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(p.accent)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if asked.unsent {
-                    HStack(spacing: 8) {
-                        inPlaceRetryButton(lineID: asked.id, titleKey: "talk.action.retry", palette: p)
-
-                        Button {
-                            talk.takeBack(asked.id)
-                        } label: {
-                            Text(tr("talk.action.take_back"))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(p.inkSecondary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4.5)
-                                .background(p.composerCard, in: Capsule())
-                                .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(talk.removed)
-                        .accessibilityIdentifier("shion.talk.takeBack.\(asked.id)")
+                        Text(message)
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(p.accent)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                } else if talk.retryTarget == asked.id {
-                    inPlaceRetryButton(lineID: asked.id, titleKey: "talk.action.retry_answer", palette: p)
+
+                    if asked.unsent {
+                        HStack(spacing: 8) {
+                            inPlaceRetryButton(lineID: asked.id, titleKey: "talk.action.retry", palette: p)
+
+                            Button {
+                                talk.takeBack(asked.id)
+                            } label: {
+                                Text(tr("talk.action.take_back"))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(p.inkSecondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4.5)
+                                    .background(p.composerCard, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(talk.removed)
+                            .accessibilityIdentifier("shion.talk.takeBack.\(asked.id)")
+                        }
+                    } else if talk.retryTarget == asked.id {
+                        inPlaceRetryButton(lineID: asked.id, titleKey: "talk.action.retry_answer", palette: p)
+                    }
                 }
+                .padding(.horizontal, 6)
             }
-            .padding(.horizontal, 6)
 
         case .done, .unknown:
             EmptyView()
@@ -334,7 +327,7 @@ public struct ConversationLineRow: View {
 
             if let problem = answered.problem {
                 answeredProblemCard(
-                    message: problem.localizedDescription(in: lang),
+                    message: problem.localizedDescription(in: lang, models: shion.models),
                     palette: p
                 )
             } else if answered.phase == .failed {
@@ -812,7 +805,7 @@ public struct ConversationView: View {
                 .foregroundStyle(p.accent)
                 .accessibilityHidden(true)
 
-            Text(problem.localizedDescription(in: lang))
+            Text(problem.localizedDescription(in: lang, models: shion.models))
                 .font(.system(size: 12.5, weight: .regular))
                 .foregroundStyle(p.inkPrimary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1144,7 +1137,8 @@ struct HostWindowKeyProbe: NSViewRepresentable {
 
         private func computeIsFrontmostKey() -> Bool {
             guard let win = window else { return false }
-            return NSApp.isActive
+            let isNonActivatingPanel = (win as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
+            return (NSApp.isActive || isNonActivatingPanel)
                 && win.isVisible
                 && win.isKeyWindow
                 && win.attachedSheet == nil

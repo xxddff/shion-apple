@@ -214,19 +214,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reply or refine this draft…"
+            "value": "Ask a follow-up…"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "続けて返信、または下書きを調整…"
+            "value": "続けて質問…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "继续追问，或调整这封回信的分寸…"
+            "value": "接着问…"
           }
         }
       }
@@ -434,29 +434,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "配对服务端…"
-          }
-        }
-      }
-    },
-    "desk.staged_banner": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Discussions aren’t ready yet. Your draft stays here."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "対話の画面はまだ準備中です。下書きはここに残ります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "讨论页还没做好，草稿先留在这里。"
           }
         }
       }
@@ -881,19 +858,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pair with your Shion server to sync discussions and memory."
+            "value": "Pair with your Shion server to sync discussions."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shion サーバーとペアリングすると対話と記憶が同期されます。"
+            "value": "Shion サーバーとペアリングすると対話を同期できます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "配对你的 Shion 服务端后即可同步讨论与长期记忆。"
+            "value": "配对你的 Shion 服务端后即可同步讨论。"
           }
         }
       }
@@ -2048,144 +2025,6 @@
         }
       }
     },
-    "preview.turn.assistant_intro": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A warm, clear reply works best when we separate schedule flexibility from the manuscript deadline so the organizer can confirm in one glance."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "穏やかで明快な印象を保つには、「発表順の調整余地」と「原稿提出の締切日」を分けて伝えるのが最も自然です。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可以保持温和而明确的语气，把「议程微调的弹性」与「手稿定稿的节点」分开回应，让对方一眼看清需要配合的时间。"
-          }
-        }
-      }
-    },
-    "preview.turn.assistant_outro": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "If you’d like, I can draft the full message in either a formal academic tone or a concise collegial note."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ご希望に合わせて、改まった学術書簡の文体か、簡潔な連絡メールの文体で本文を仕上げます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "如果你愿意，我可以按正式学术信函或简短工作邮件两种分寸直接拟好正文。"
-          }
-        }
-      }
-    },
-    "preview.turn.assistant_point1": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Session order: Swapping slots within the morning panel remains open through Friday noon, after which the printed program locks."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "発表順序：今週金曜の正午まで同セッション内での順番変更が可能です。確定後に最終プログラムを更新いたします。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "报告顺序：本周五中午前仍可与同组讲者对调时段，确认后我们将统一更新最终议程单。"
-          }
-        }
-      }
-    },
-    "preview.turn.assistant_point2": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Manuscript deadline: Full drafts are due by October 18 so discussants have two quiet weeks to read carefully."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "原稿締切：コメンテーターの閲読期間を二週間確保するため、10月18日までのご提出をお願いしております。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "手稿截止：全文初稿请于 10 月 18 日前提交，以便为评议人预留两周充裕的研读时间。"
-          }
-        }
-      }
-    },
-    "preview.turn.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autumn Seminar Reply"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "秋期研究会の返信整理"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "秋季研讨会回信整理"
-          }
-        }
-      }
-    },
-    "preview.turn.user": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Help me organize this reply: a speaker asked whether the autumn seminar talk order can still be adjusted and wants to confirm the manuscript deadline."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この返信を整理してください。秋期研究会の発表順がまだ調整可能かという質問と、原稿提出の締切日の確認への返答です。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "帮我整理这封回信：对方询问秋季研讨会是否还能调整报告顺序，同时想确认手稿提交的截止日期。"
-          }
-        }
-      }
-    },
     "problem.account_unavailable": {
       "extractionState": "manual",
       "localizations": {
@@ -2366,6 +2205,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "请先写下内容再发送。"
+          }
+        }
+      }
+    },
+    "problem.fallback.model": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the selected model"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択したモデル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选模型"
           }
         }
       }
@@ -3543,52 +3405,6 @@
         }
       }
     },
-    "talk.loading.fetching": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading this discussion…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この対話を読み込んでいます…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在载入这段讨论…"
-          }
-        }
-      }
-    },
-    "talk.loading.offline_hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Offline right now—earlier messages will appear once reconnected, and anything you send now will wait safely in queue."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "現在オフラインです。再接続後にこの対話の履歴を読み込みます。今送信した内容は接続後に届けられます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前未连上服务端，重连后会载入这段讨论；现在写下的话会在连上后发出。"
-          }
-        }
-      }
-    },
     "talk.effort.default": {
       "extractionState": "manual",
       "localizations": {
@@ -3654,6 +3470,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "轻量"
+          }
+        }
+      }
+    },
+    "talk.effort.max": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Max"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最大"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最高"
           }
         }
       }
@@ -3733,19 +3572,65 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Max"
+            "value": "Extra High"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "最大"
+            "value": "さらに深い"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "极深"
+          }
+        }
+      }
+    },
+    "talk.loading.fetching": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading this discussion…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この対話を読み込んでいます…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在载入这段讨论…"
+          }
+        }
+      }
+    },
+    "talk.loading.offline_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline right now—earlier messages will appear once reconnected, and anything you send now will wait safely in queue."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在オフラインです。再接続後にこの対話の履歴を読み込みます。今送信した内容は接続後に届けられます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前未连上服务端，重连后会载入这段讨论；现在写下的话会在连上后发出。"
           }
         }
       }

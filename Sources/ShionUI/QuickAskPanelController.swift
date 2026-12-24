@@ -299,7 +299,7 @@ public struct QuickAskFloatingBarView: View {
                     Text(
                         isUnpaired
                             ? tr("desk.unpaired_banner")
-                            : (activeSendProblem?.localizedDescription(in: activeLanguage) ?? "")
+                            : (activeSendProblem?.localizedDescription(in: activeLanguage, models: shion.models) ?? "")
                     )
                     .font(.system(size: 12))
                     .foregroundStyle(p.inkSecondary)
@@ -356,7 +356,7 @@ public struct QuickAskFloatingBarView: View {
                             geo.size.height
                         } action: { oldHeight, measured in
                             linesContentHeight = measured
-                            if isQuickPinnedToBottom && (talk.stopTarget != nil || measured > oldHeight) {
+                            if isQuickPinnedToBottom && measured > oldHeight {
                                 proxy.scrollTo("shion.quick.streamBottom", anchor: .bottom)
                             }
                         }
@@ -737,7 +737,6 @@ public final class QuickAskPanelController {
             )
         }
 
-        NSApp.activate(ignoringOtherApps: true)
         p.makeKeyAndOrderFront(nil)
         isVisible = true
         state.focusTrigger &+= 1
@@ -801,7 +800,7 @@ public final class QuickAskPanelController {
         let rect = NSRect(x: 0, y: 0, width: 628, height: Self.minimumBarHeight)
         let p = QuickAskVibrancyPanel(
             contentRect: rect,
-            styleMask: [.titled, .closable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )

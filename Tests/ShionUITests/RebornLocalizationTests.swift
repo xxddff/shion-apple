@@ -244,26 +244,52 @@ final class RebornLocalizationTests: XCTestCase {
                 XCTAssertFalse(text.contains("{") || text.contains("}"), "LocalProblem '\(local.rawValue)' has unfilled placeholder in \(lang): \(text)")
             }
 
-            // Verify all server Problem.code strings translate cleanly in en, zh-Hans, and ja
+            // Verify all server Problem.code strings translate cleanly in en, zh-Hans, and ja (both with and without params)
             for serverCode in Self.allServerProblemCodes {
                 let text = Problem(code: serverCode, params: sampleParams).localizedDescription(in: lang)
                 let genericFallback = ShionL10n.format("problem.generic", serverCode, language: lang)
                 XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 XCTAssertNotEqual(text, genericFallback, "Server Problem '\(serverCode)' fell back to generic in \(lang)")
                 XCTAssertFalse(text.contains("{") || text.contains("}"), "Server Problem '\(serverCode)' has unfilled placeholder in \(lang): \(text)")
+
+                let withoutParams = Problem(code: serverCode, params: [:]).localizedDescription(in: lang)
+                XCTAssertFalse(withoutParams.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                XCTAssertFalse(withoutParams.contains("{") || withoutParams.contains("}"), "Missing params leaked raw placeholder for '\(serverCode)' in \(lang): \(withoutParams)")
             }
+
+            // Verify modelId resolves to human-readable Model.name when catalog is provided
+            let sampleModel = Model(
+                id: "anthropic/claude-sonnet-4-6",
+                name: "Claude Sonnet 4.6",
+                provider: "Anthropic",
+                account: "研究组",
+                efforts: ["low", "medium", "high"],
+                available: true,
+                problem: nil
+            )
+            let namedProviderProblem = Problem(
+                code: "provider_unavailable",
+                params: ["modelId": "anthropic/claude-sonnet-4-6"]
+            ).localizedDescription(in: lang, models: [sampleModel])
+            XCTAssertTrue(namedProviderProblem.contains("Claude Sonnet 4.6"))
+            XCTAssertFalse(namedProviderProblem.contains("anthropic/claude-sonnet-4-6"))
 
             // Verify unknown future problem code falls back cleanly to problem.generic with zero unfilled placeholders
             let unknown = Problem(code: "future_unknown_code", params: [:]).localizedDescription(in: lang)
             XCTAssertEqual(unknown, ShionL10n.format("problem.generic", "future_unknown_code", language: lang))
             XCTAssertFalse(unknown.contains("{") || unknown.contains("}"))
 
-            // Verify effort localization labels
-            for effort in [nil, "off", "minimal", "low", "medium", "high", "xhigh"] {
+            // Verify effort localization labels (and ensure xhigh and max have distinct labels)
+            for effort in [nil, "off", "minimal", "low", "medium", "high", "xhigh", "max"] {
                 let label = ShionL10n.effortDisplayName(effort, in: lang)
                 XCTAssertFalse(label.isEmpty)
                 XCTAssertFalse(label.hasPrefix("talk.effort."))
             }
+            XCTAssertNotEqual(
+                ShionL10n.effortDisplayName("xhigh", in: lang),
+                ShionL10n.effortDisplayName("max", in: lang),
+                "xhigh and max must have distinct localized labels in \(lang)"
+            )
         }
     }
 

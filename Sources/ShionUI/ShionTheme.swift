@@ -247,7 +247,7 @@ public enum ShionTheme {
     /// or reference-style `![alt][ref]`), replacing them with an inert plain-text marker before parsing.
     public static func scrubExternalMarkdownImages(_ raw: String, language: ShionLanguage = .zhHans) -> String {
         guard raw.contains("![") else { return raw }
-        let inlinePattern = #"!\[([^\]]*)\]\((?:[^()\s]+|\([^\)]*\))+(?:\s+"[^"]*")?\)"#
+        let inlinePattern = #"!\[([^\]]*)\]\((?:[^()\s]|\([^\s()]*\))+(?:\s+"[^"]*")?\)"#
         let refPattern = #"!\[([^\]]*)\]\[[^\]]*\]"#
         var current = raw
 

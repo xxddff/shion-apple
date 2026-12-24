@@ -152,7 +152,7 @@ public struct ComposerView: View {
                 .frame(width: 6.5, height: 6.5)
                 .accessibilityHidden(true)
 
-            Text(problem.localizedDescription(in: lang))
+            Text(problem.localizedDescription(in: lang, models: shion.models))
                 .font(.system(size: 12.5, weight: .regular))
                 .foregroundStyle(p.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -179,32 +179,71 @@ public struct ComposerView: View {
         .accessibilityIdentifier("shion.desk.composer.problem")
     }
 
-    // MARK: - Bottom Control Row
+    // MARK: - Bottom Control Row (Adaptive Across Wide & 780x540 Narrow Windows)
 
     private func bottomControlRow(palette p: RebornPalette, language lang: ShionLanguage) -> some View {
-        HStack(spacing: 8) {
-            withoutMemoryTogglePill(palette: p)
+        ViewThatFits(in: .horizontal) {
+            bottomControlRowContent(
+                palette: p,
+                language: lang,
+                showQuickAskHint: true,
+                compactMemoryIcon: false,
+                compressibleModelPill: false
+            )
+            bottomControlRowContent(
+                palette: p,
+                language: lang,
+                showQuickAskHint: false,
+                compactMemoryIcon: false,
+                compressibleModelPill: false
+            )
+            bottomControlRowContent(
+                palette: p,
+                language: lang,
+                showQuickAskHint: false,
+                compactMemoryIcon: true,
+                compressibleModelPill: true
+            )
+        }
+    }
 
-            if let onQuickAsk {
+    private func bottomControlRowContent(
+        palette p: RebornPalette,
+        language lang: ShionLanguage,
+        showQuickAskHint: Bool,
+        compactMemoryIcon: Bool,
+        compressibleModelPill: Bool
+    ) -> some View {
+        HStack(spacing: compactMemoryIcon ? 6 : 8) {
+            withoutMemoryTogglePill(palette: p, iconOnly: compactMemoryIcon)
+
+            if showQuickAskHint, let onQuickAsk {
                 Button(action: onQuickAsk) {
                     Text(tr("quickask.shortcut_hint"))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(p.inkMuted)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 8.5)
                         .padding(.vertical, 5)
                         .background(p.paper, in: Capsule())
                         .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
                 }
                 .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: compactMemoryIcon ? 6 : 8)
 
             if let model = selectedModel, !model.efforts.isEmpty {
                 effortPickerPill(for: model, palette: p, language: lang)
             }
 
-            modelPickerPill(palette: p, language: lang)
+            modelPickerPill(
+                palette: p,
+                language: lang,
+                allowCompression: compressibleModelPill
+            )
 
             actionControls(palette: p)
         }
@@ -212,7 +251,7 @@ public struct ComposerView: View {
 
     // MARK: - Per-Turn Without-Memory Toggle Pill
 
-    private func withoutMemoryTogglePill(palette p: RebornPalette) -> some View {
+    private func withoutMemoryTogglePill(palette p: RebornPalette, iconOnly: Bool = false) -> some View {
         let isActive = talk.draft.withoutMemory
         let fill = isActive ? p.accent.opacity(0.14) : p.paper
         let stroke = isActive ? p.accent : p.hairline
@@ -222,23 +261,37 @@ public struct ComposerView: View {
             guard !talk.removed else { return }
             talk.draft.withoutMemory.toggle()
         } label: {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(isActive ? p.accent : p.inkMuted.opacity(0.55))
-                    .frame(width: 6, height: 6)
-                    .accessibilityHidden(true)
+            if iconOnly {
+                HStack(spacing: 4) {
+                    Image(systemName: isActive ? "eye.slash.fill" : "eye.slash")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(fg)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(fill, in: Capsule())
+                .overlay(Capsule().strokeBorder(stroke, lineWidth: borderWidth))
+            } else {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(isActive ? p.accent : p.inkMuted.opacity(0.55))
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
 
-                Text(tr("desk.composer.without_memory"))
-                    .font(.system(size: 12.0, weight: isActive ? .semibold : .medium))
-                    .foregroundStyle(fg)
-                    .lineLimit(1)
+                    Text(tr("desk.composer.without_memory"))
+                        .font(.system(size: 12.0, weight: isActive ? .semibold : .medium))
+                        .foregroundStyle(fg)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5.5)
+                .background(fill, in: Capsule())
+                .overlay(Capsule().strokeBorder(stroke, lineWidth: borderWidth))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5.5)
-            .background(fill, in: Capsule())
-            .overlay(Capsule().strokeBorder(stroke, lineWidth: borderWidth))
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
         .disabled(talk.removed)
         .help(tr("desk.composer.without_memory_help"))
         .accessibilityLabel(tr("desk.composer.without_memory"))
@@ -309,7 +362,11 @@ public struct ComposerView: View {
     // MARK: - AppKit-Safe Model Picker Pill (Explicit Account Identity, Never "Auto")
 
     @ViewBuilder
-    private func modelPickerPill(palette p: RebornPalette, language lang: ShionLanguage) -> some View {
+    private func modelPickerPill(
+        palette p: RebornPalette,
+        language lang: ShionLanguage,
+        allowCompression: Bool = false
+    ) -> some View {
         if shion.models.isEmpty {
             let staticTitle = talk.model ?? (
                 shion.link == .online
@@ -327,6 +384,7 @@ public struct ComposerView: View {
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(p.inkMuted.opacity(hasExplicitModel ? 1.0 : 0.7))
             }
+            .fixedSize(horizontal: !allowCompression, vertical: false)
             .padding(.horizontal, 10)
             .padding(.vertical, 5.5)
             .background(p.paper.opacity(hasExplicitModel ? 1.0 : 0.74), in: Capsule())
@@ -356,12 +414,14 @@ public struct ComposerView: View {
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(isModelProblem ? p.accent : (currentId == nil ? p.inkMuted : p.inkSecondary))
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
             .disabled(talk.removed)
-            .fixedSize(horizontal: true, vertical: false)
+            .fixedSize(horizontal: !allowCompression, vertical: false)
+            .frame(minWidth: allowCompression ? 84 : nil)
             .padding(.leading, 10)
             .padding(.trailing, 22)
             .padding(.vertical, 5.5)
@@ -410,7 +470,7 @@ public struct ComposerView: View {
             ? "\(model.name) — \(model.provider)"
             : "\(model.name) — \(model.provider) · \(trimmedAccount)"
         if !model.available {
-            let reason = model.problem?.localizedDescription(in: lang)
+            let reason = model.problem?.localizedDescription(in: lang, models: shion.models)
                 ?? ShionL10n.string("desk.composer.model_unavailable_tag", language: lang)
             label += " (\(reason))"
         }
@@ -457,12 +517,14 @@ public struct ComposerView: View {
                     .font(.system(size: 12.0, weight: .semibold))
                     .foregroundStyle(p.onAccent)
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.leading, 11)
                     .padding(.trailing, 8)
                     .frame(height: 30)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
             .help(tr("desk.composer.steer_help"))
             .accessibilityLabel(tr("desk.composer.steer"))
             .accessibilityIdentifier("shion.desk.composer.steer")
