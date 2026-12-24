@@ -2439,6 +2439,52 @@
         }
       }
     },
+    "problem.audio_too_large": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This recording is too long to transcribe. Try splitting it into shorter parts."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声が長すぎて、文字にできませんでした。短く分けてお試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这段录音太长，转不了。拆短一点再试。"
+          }
+        }
+      }
+    },
+    "problem.audio_unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This kind of audio can’t be transcribed. Try M4A, MP3 or WAV."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この形式の音声は文字にできません。M4A、MP3、WAV でお試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这种音频转不了。换成 M4A、MP3 或 WAV 再试。"
+          }
+        }
+      }
+    },
     "problem.body_too_large": {
       "extractionState": "manual",
       "localizations": {
@@ -3746,6 +3792,98 @@
           "stringUnit": {
             "state": "translated",
             "value": "服务端一直没有回应。"
+          }
+        }
+      }
+    },
+    "problem.transcript_missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This recording hasn’t been transcribed yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この録音はまだ文字になっていません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这份录音还没有转写。"
+          }
+        }
+      }
+    },
+    "problem.transcription_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t transcribe this. You can try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字にできませんでした。もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没转成文字，可以再试一次。"
+          }
+        }
+      }
+    },
+    "problem.transcription_unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcription isn’t set up on the server yet. The recording is saved."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーで文字起こしがまだ設定されていません。録音は保存されています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务端还没开通转写。录音已经存好了。"
+          }
+        }
+      }
+    },
+    "problem.transcription_uncertain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It’s unclear whether transcription finished. Trying again may be charged again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字起こしが終わったか確認できませんでした。やり直すと、もう一度料金がかかることがあります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不知道转成了没有。重新转写可能会再收一次费。"
           }
         }
       }

@@ -73,6 +73,10 @@ public struct HTTPServer: Server {
         do { try Depot.put(at: place) { try FileManager.default.moveItem(at: got, to: $0) } } catch { throw .unreachable(Problem(.disk)) }
     }
 
+    public func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript {
+        try await load(try request(to: "files/\(Self.escaped(file))/transcript" + (source.map { "?source=" + Self.escaped($0) } ?? "")))
+    }
+
     public func connect() async throws(ServerError) -> any Connection {
         let request = try request(to: "ws", socket: true)
         guard let openSocket else { return try await WebSocketConnection.open(request) }
@@ -91,6 +95,10 @@ public struct HTTPServer: Server {
         request.httpMethod = "POST"
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return try await load(request)
+    }
+
+    private func load<Answer: Decodable>(_ request: URLRequest) async throws(ServerError) -> Answer {
         let data: Data, response: URLResponse
         do { (data, response) = try await Self.session.data(for: request) } catch { throw .unreachable(because: error) }
         return try Self.answer(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
