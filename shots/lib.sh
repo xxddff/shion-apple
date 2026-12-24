@@ -5,6 +5,7 @@ name=ShionReborn; app=/Applications/ShionReborn.app; data="$HOME/Library/Applica
 hand() { "$tools/hand" "$@"; }
 ax() { "$tools/ax" "$1" "$pid" "${@:2}"; }
 board() { "$tools/board" "$@"; }
+ms() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000'; }              # 现在是第几毫秒
 say() { echo; echo "=== $(date +%T) $*"; }
 sys() { osascript -e "tell application \"System Events\" to $1" 2>&1; }
 in_app() { osascript -e "tell application \"System Events\" to tell process \"$name\" to $1" 2>&1; }
