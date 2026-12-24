@@ -58,7 +58,7 @@ func table(_ path: String) throws -> [[String]] {
             case "assets": try await assets(Kind(rawValue: a[0])!, Locale(identifier: a[1]))
             case "files": try await files(folder: URL(filePath: a[0]), a[1], kinds: a[2])
             case "mix": try await mix(folder: URL(filePath: a[0]), a[1], kind: Kind(rawValue: a[2])!, locales: a[3], live: a.count > 4)
-            case "live": try await live(URL(filePath: a[0]), kind: Kind(rawValue: a[1])!, locales: a[2], words: a.count > 3 ? a[3].split(separator: ",").map(String.init) : [], style: a.count > 4 ? a[4] : "long", pause: a.count > 5 ? Double(a[5]) : nil)
+            case "live": try await live(URL(filePath: a[0]), kind: Kind(rawValue: a[1])!, locales: a[2], words: a.count > 3 ? a[3].split(separator: ",").map(String.init) : [], style: a.count > 4 ? a[4] : "long", pause: a.count > 5 ? Double(a[5]) : nil, edge: a.count > 6)
             case "input": input(a[0])
             default: say("不认识", command)
             }
@@ -72,7 +72,10 @@ func table(_ path: String) throws -> [[String]] {
             say(kind, "installed", await kind.installed.map(\.identifier).sorted().joined(separator: " "))
         }
         say("maximumReservedLocales", AssetInventory.maximumReservedLocales, "reserved", await AssetInventory.reservedLocales.map(\.identifier))
-        for id in ["zh-Hans", "zh_Hans_JP", "ja_JP", "en_JP", "en_CN", "zh-Hant"] { say("dictation", id, "→", await Kind.dictation.same(as: Locale(identifier: id))?.identifier ?? "没有") }
+        for id in ["zh-Hans", "zh_Hans_JP", "ja", "en", "en_JP", "en_CN", "zh-Hant"] {
+            let full = Locale.Language(identifier: id).maximalIdentifier
+            say("dictation", id, "→", await Kind.dictation.same(as: Locale(identifier: id))?.identifier ?? "没有", "补全成", full, "→", await Kind.dictation.same(as: Locale(identifier: full))?.identifier ?? "没有")
+        }
         say("input", AVCaptureDevice.default(for: .audio)?.localizedName ?? "没有麦克风", AVCaptureDevice.authorizationStatus(for: .audio).rawValue)
     }
 
@@ -147,8 +150,9 @@ func table(_ path: String) throws -> [[String]] {
         }
     }
 
-    /// 按真的快慢一点点喂，看每一次结果什么时候来。`pause`：这么多秒没有变化，就叫它把前面的定下来。
-    static func live(_ path: URL, kind: Kind, locales: String, words: [String], style: String, pause: Double?) async throws {
+    /// 按真的快慢一点点喂，看每一次结果什么时候来。`pause`：这么多秒没有变化，就叫它把前面的定下来；
+    /// `edge`：只定到认出来的最后一个字，不是定到已经收下的声音为止。
+    static func live(_ path: URL, kind: Kind, locales: String, words: [String], style: String, pause: Double?, edge: Bool) async throws {
         let start = ContinuousClock.now
         let (changes, changed) = AsyncStream.makeStream(of: Heard.self)
         var modules: [any SpeechModule] = [], listeners: [Listener] = []
@@ -192,8 +196,8 @@ func table(_ path: String) throws -> [[String]] {
                 timer = Task {
                     try? await Task.sleep(for: .seconds(pause))
                     guard !Task.isCancelled else { return }
-                    say(show(seconds(since: start)), "停了一下，叫它定下来")
-                    do { try await analyzer.finalize(through: nil) } catch { say(describe(error)) }
+                    say(show(seconds(since: start)), "停了一下，叫它定下来", show(h.to))
+                    do { try await analyzer.finalize(through: edge ? CMTime(seconds: h.to, preferredTimescale: 16000) : nil) } catch { say(describe(error)) }
                 }
             }
         }

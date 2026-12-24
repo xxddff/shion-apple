@@ -75,10 +75,11 @@ import Testing
         dictation.start(in: Locale(identifier: "zh-Hans")) { desk.heard.append("旧的" + $0) }
         desk.say(.downloading)
         try await until { dictation.state == .downloading }
+        desk.say(.listening, .pending("迟到的"))              // 已经在路上了
         dictation.stop()
         #expect(dictation.state == .off)
         dictation.start(in: Locale(identifier: "zh-Hans")) { desk.heard.append($0) }
-        desk.recognizers[0].out.yield(.pending("迟到的")); desk.recognizers[0].out.finish(throwing: DictationProblem.downloadFailed)
+        desk.recognizers[0].out.finish(throwing: DictationProblem.downloadFailed)
         desk.say(.listening, .settled("新的"))
         try await until { desk.heard == ["新的"] }
         await settle()

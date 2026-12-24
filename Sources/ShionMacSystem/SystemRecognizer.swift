@@ -23,15 +23,17 @@ import Speech
     private nonisolated static func listen(to sound: any Sound, in language: Locale, tell: @Sendable (Heard) -> Void) async throws {
         try await sound.ask()
         if SpeechTranscriber.isAvailable, let locale = await SpeechTranscriber.supportedLocale(equivalentTo: language) {
+            if await !SpeechTranscriber.installedLocales.contains(locale) { tell(.downloading) }
             try await listen(to: sound, with: SpeechTranscriber(locale: locale, preset: .progressiveTranscription), \.text, tell)
         } else if let locale = await DictationTranscriber.supportedLocale(equivalentTo: language) {
+            if await !DictationTranscriber.installedLocales.contains(locale) { tell(.downloading) }
             try await listen(to: sound, with: DictationTranscriber(locale: locale, preset: .progressiveLongDictation), \.text, tell)
         } else { throw DictationProblem.languageUnsupported }
     }
 
     private nonisolated static func listen<Module: SpeechModule>(to sound: any Sound, with module: Module, _ text: KeyPath<Module.Result, AttributedString>, _ tell: @Sendable (Heard) -> Void) async throws {
+        // 装好了的也要问一次：每个 App 要自己登记用哪几种语言
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
-            tell(.downloading)
             do { try await request.downloadAndInstall() } catch { throw DictationProblem.downloadFailed }
         }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else { throw DictationProblem.failed }
@@ -43,9 +45,13 @@ import Speech
             if let end = try await analyzer.analyzeSequence(inputs) { try await analyzer.finalizeAndFinish(through: end) }
             else { await analyzer.cancelAndFinishNow() }
         }()
+        var pause: Task<Void, Never>?
         for try await result in module.results {
-            let words = String(result[keyPath: text].characters)
+            pause?.cancel()
+            let words = String(result[keyPath: text].characters), end = result.range.end
             tell(result.isFinal ? .settled(words) : .pending(words))
+            // 系统要等到最后才定，用户就一直改不了刚说的那几句。所以停一下就叫它把认出来的定下来
+            if !result.isFinal { pause = Task { try? await Task.sleep(for: .seconds(1)); if !Task.isCancelled { try? await analyzer.finalize(through: end) } } }
         }
         try await analyzed
     }

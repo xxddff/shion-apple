@@ -47,6 +47,9 @@ import Speech
         // 真的听写
         var recorder: AVAudioEngine?
         if let path = value("--record") { do { recorder = try record(to: path) } catch { say("录音没开成", error) } }
+        for name in [AVCaptureSession.runtimeErrorNotification, AVCaptureSession.didStopRunningNotification, AVCaptureDevice.wasDisconnectedNotification, AVCaptureDevice.wasConnectedNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { say("  通知", $0.name.rawValue, ($0.object as? AVCaptureDevice)?.localizedName ?? "", $0.userInfo?[AVCaptureSessionErrorKey] ?? "") }
+        }
         let dictation = Dictation(), seconds = Double(value("--mic") ?? "10")!
         var last = ""
         dictation.start(in: locale) { say("定了「\($0)」") }
