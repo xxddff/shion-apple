@@ -23,6 +23,7 @@ disk() {
   echo "—— 推出（不强制）"; time diskutil eject /Volumes/DiskA; sleep 3; show disk
   echo "—— 挂到别处改一份、挪走一份，当成在别的电脑上动过"; mkdir -p "$W/elsewhere"; hdiutil attach -quiet -mountpoint "$W/elsewhere" "$W/DiskA.dmg"; echo 改过 > "$W/elsewhere/论文/二.txt"; mv "$W/elsewhere/论文/三.txt" "$W/elsewhere/"; hdiutil detach -quiet "$W/elsewhere"
   echo "—— 再插上"; hdiutil attach -quiet "$W/DiskA.dmg"; sleep 10; show disk
+  echo "—— 插回老地方以后再存一份，听不听得到（$(date +%T) 存的）"; echo 四 > /Volumes/DiskA/论文/四.txt; sleep 5; show disk | tail -2
   echo "—— 硬拔"; hdiutil detach -force /Volumes/DiskA; sleep 3; show disk; quit disk
 }
 net() {
@@ -62,8 +63,8 @@ for d in range(100):
     os.makedirs(f"{sys.argv[1]}/文件夹{d}", exist_ok=True)
     for i in range(100): open(f"{sys.argv[1]}/文件夹{d}/讲义{i}.pdf", "w").write(f"{d} {i}" * 500)' "$dir"
   cost() { echo "  ${1}：$(ps -o cputime=,rss= -p "$(pgrep -x Probe-many)" | awk '{print "处理器 "$1"，内存 "$2/1024" MB"}')"; }
-  launch many --path "$dir" --quiet 1; sleep 12; show many | cut -c1-120; cost 收完; sleep 60; cost "闲了一分钟"
-  for i in $(seq 60); do echo "$i" > "$dir/文件夹1/讲义1.pdf"; sleep 1.3; done; sleep 3; cost "又扫了几十遍"; vmmap --summary "$(pgrep -x Probe-many)" 2>/dev/null | grep -E 'Physical footprint'; quit many
+  launch many --path "$dir" --quiet 120; sleep 135; show many | cut -c1-120; cost 收完; sleep 60; cost "闲了一分钟"
+  for i in $(seq 60); do echo "$i" > "$dir/文件夹1/讲义1.pdf"; sleep 1.3; done; sleep 3; show many | cut -c1-120 | tail -2; cost "连着动了八十秒"; vmmap --summary "$(pgrep -x Probe-many)" 2>/dev/null | grep -E 'Physical footprint'; quit many
 }
 huge() {
   say "头一回连上，里面有三份各 9 GB 的（空洞文件，不占盘）"; dir=$W/huge; mkdir -p "$dir"; for i in 1 2 3; do mkfile -n 9g "$dir/录像$i.mp4"; done; echo 小 > "$dir/小.txt"; sleep 2

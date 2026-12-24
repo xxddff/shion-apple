@@ -12,21 +12,26 @@ private struct Desk {
     var disk: [String: (Seen, text: String)] = [:]
     var closed: [String] = []
     var reads: [String] = [], again: Int?, busy = 0
+    /// 盘上发到几号了。
+    private var number: UInt64 = 0
 
     /// 原地写，或者先写在旁边、写完马上换上来：created 给新的就是后一种。
     mutating func save(_ path: String, _ text: String, at now: Int, created: Int? = nil) {
         let old = disk[path]?.0
+        number += 1
         disk[path] = (Seen(size: text.utf8.count, written: now, created: created ?? old?.created ?? now, touched: now,
-                           placed: created == nil ? old?.placed ?? now : now + second), text)
+                           placed: created == nil ? old?.placed ?? now : now + second, number: created == nil ? old?.number ?? number : number), text)
     }
     /// 从别处拿来：什么时候写的不变，什么时候放进来的变。
     mutating func put(_ path: String, _ file: (Seen, text: String), at now: Int) {
-        disk[path] = file; disk[path]!.0.touched = now; disk[path]!.0.placed = now
+        number += 1
+        disk[path] = file; disk[path]!.0.touched = now; disk[path]!.0.placed = now; disk[path]!.0.number = number
     }
     /// 在同一个文件夹里改名，不算重新放进来。
     mutating func rename(_ path: String, to new: String, at now: Int) {
         let file = disk.removeValue(forKey: path)!, folder = { ($0 as String).split(separator: "/").dropLast() }
         put(new, file, at: now)
+        disk[new]!.0.number = file.0.number
         if folder(path) == folder(new) { disk[new]!.0.placed = file.0.placed }
     }
 
@@ -166,21 +171,24 @@ private struct Desk {
         #expect(desk.look(at: nine + day + 4 * minute) == ["没 丁.pdf", "没 丙.pdf"].sorted())
     }
 
-    /// 一批扫描图常常一样大，又是同一包解压出来的，从外面看一模一样。
-    @Test func twinsFromOneArchiveKeepTheirOwnContents() {
+    /// 一批扫描图常常一样大，又是同一包解压出来的，从外面看一模一样。时间是整秒的、带零头的都有。
+    @Test(arguments: [nine - day, born]) func twinsFromOneArchiveKeepTheirOwnContents(packed: Int) {
         for _ in 1...20 {
             var desk = Desk()
-            for name in ["一", "二", "三"] { desk.save("\(name).png", name, at: nine - day) }
+            for name in ["一", "二", "三"] { desk.save("\(name).png", name, at: packed) }
             _ = desk.look(at: nine)
             desk.disk["三.png"] = nil
             for name in ["一", "二"] { desk.rename("\(name).png", to: "扫描/\(name).png", at: nine) }
-            desk.put("扫描/四.png", (Seen(size: 3, written: nine - day, created: nine - day, touched: 0, placed: 0), "四"), at: nine)
-            #expect(desk.look(at: nine + 2 * minute).sorted() == ["搬 一.png → 扫描/一.png", "搬 二.png → 扫描/二.png", "新 扫描/四.png"].sorted())
+            desk.put("扫描/四.png", (Seen(size: 3, written: packed, created: packed, touched: 0, placed: 0), "四"), at: nine)
+            let changes = desk.look(at: nine + 2 * minute)
+            #expect(changes.prefix(2) == ["搬 一.png → 扫描/一.png", "搬 二.png → 扫描/二.png"] && desk.reads == ["扫描/四.png"])
+            // 整秒的不拿创建时间认，所以四是新的，不是三改了名
+            #expect(changes.contains("新 扫描/四.png") == (packed % second == 0))
             #expect(desk.folder.files.filter { $0.key != "三.png" }.mapValues(\.sha256) == desk.disk.mapValues { "sha:" + $0.text })
         }
     }
 
-    /// 批量改名，前一份的名字让后一份占了。大小、时间都一样，只有“动过”的时间露馅。
+    /// 批量改名，前一份的名字让后一份占了。大小、时间都一样，只有编号露馅。
     @Test func twinsThatTookEachOthersNames() {
         var desk = Desk()
         for name in ["一", "二", "三"] { desk.save("\(name).png", name, at: nine - day) }
@@ -188,11 +196,39 @@ private struct Desk {
         for (old, new) in [("一", "零"), ("二", "一"), ("三", "二")] { desk.rename("\(old).png", to: "\(new).png", at: nine) }
         #expect(Set(desk.look(at: nine + 2 * minute)) == ["新 零.png", "改 一.png 二", "改 二.png 三"])
         #expect(desk.look(at: nine + 4 * minute) == ["没 三.png"])
-        // 只是打开看了看：内容没变，也不说它在等停笔
-        desk.disk["一.png"]!.0.touched = nine + day
-        #expect(desk.look(at: nine + day) == [] && desk.busy == 0 && desk.reads == [])
-        #expect(desk.look(at: desk.again!) == [] && desk.reads == ["一.png"])
-        #expect(desk.look(at: nine + 2 * day) == [] && desk.reads == [] && desk.again == nil)
+    }
+
+    /// 打开看看、加个标签、iCloud 腾空间把它移回云端，都只动了“状态”，不是新的一版，也不用再读。
+    @Test func onlyLookingAtItChangesNothing() {
+        var desk = Desk.withDraft()
+        desk.disk["稿子.docx"]!.0.touched = nine + day
+        #expect(desk.look(at: nine + day) == [] && desk.busy == 0 && desk.again == nil && desk.reads == [])
+    }
+
+    @Test func anEmptiedFileIsNeitherAVersionNorGone() {
+        var desk = Desk.withDraft()
+        desk.save("稿子.docx", "", at: nine); desk.save("刚建的.docx", "", at: nine)
+        for i in 1...3 { #expect(desk.look(at: nine + i * 2 * minute) == [] && desk.busy == 0) }
+        desk.save("稿子.docx", "重新写", at: nine + day)
+        #expect(desk.look(at: nine + day + 2 * minute) == ["改 稿子.docx 重新写"])
+    }
+
+    /// 相机的卡、网络盘，时钟可能差好几个小时。
+    @Test func aClockFarAheadDoesNotHoldEverythingUp() {
+        var desk = Desk()
+        desk.save("相机.jpg", "相机", at: nine + 9 * 60 * minute); desk.save("稿子.docx", "稿子", at: nine)
+        #expect(desk.look(at: nine + minute) == ["新 相机.jpg"] && desk.again == nine + 2 * minute)
+        #expect(desk.look(at: nine + 2 * minute) == ["新 稿子.docx"])
+    }
+
+    /// 日文的浊音有两种存法，看着一样。换了存法还是同一份，交出去的总是同一种。
+    @Test func namesAreAlwaysSpelledTheSameWay() {
+        var desk = Desk()
+        let apart = "ガイド.pdf".decomposedStringWithCanonicalMapping, whole = "ガイド.pdf".precomposedStringWithCanonicalMapping
+        desk.save(apart, "第一版", at: born)
+        _ = desk.look(at: nine)
+        #expect(desk.reads.first.map { Array($0.utf8) } == Array(apart.utf8))
+        #expect(desk.folder.files[whole].map { Array($0.path.utf8) } == Array(whole.utf8))
     }
 
     @Test func aCopyIsAnotherFile() {
@@ -212,7 +248,8 @@ private struct Desk {
         desk.disk["稿子.docx"] = file
         #expect(desk.look(at: nine + 2 * minute) == [] && desk.again == nil)
         desk.disk = [:]
-        #expect(desk.look(at: nine + day) == [])
+        // 刚看过一眼又看一眼，不算：软件可能删了旧的，正在写新的
+        for i in 0...3 { #expect(desk.look(at: nine + day + i * second) == []) }
         #expect(desk.look(at: nine + day + 2 * minute) == ["没 稿子.docx"] && desk.again == nil && desk.folder.files.isEmpty)
     }
 

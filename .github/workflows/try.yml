@@ -4,13 +4,28 @@ permissions: { contents: read }
 concurrency: { group: try-folder, cancel-in-progress: true }
 jobs:
   try:
-    name: 碰真文件夹的测试连跑八遍
+    name: 改用编号认以后再走一遍
     runs-on: xcode-27
     timeout-minutes: 25
-    env: { DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer }
+    env: { DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer, OUT: "${{ github.workspace }}/out" }
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
-      - run: |
-          sw_vers -productVersion
-          for i in $(seq 8); do swift test --filter ShionMacSystemTests 2>&1 | grep -E '✘|Test run with [1-9]|error:' | cut -c1-400; done
+      - name: 测试连跑五遍
+        run: |
+          mkdir -p "$OUT"
+          for i in $(seq 5); do swift test --filter ShionMacSystemTests 2>&1 | grep -E '✘|Test run with [1-9]|error:' | cut -c1-400; done
+      - name: 默认的两分钟，先放着跑
+        if: ${{ !cancelled() }}
+        run: bash try/probe.sh slow
+      - name: 云盘
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: bash try/cloud/cloud.sh
+      - name: 外接盘和开销
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: bash try/probe.sh disk many slowend
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with: { name: folder, path: out, retention-days: 7 }
