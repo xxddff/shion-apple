@@ -29,10 +29,9 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, 
         session.startRunning()
     }
 
-    /// 从第 `time` 秒起的声音，还没录到的随录随给，直到 `close()`。这之前的不留了，上一次要的那一串也到此为止。
+    /// 从第 `time` 秒起的声音，还没录到的随录随给，直到 `cut` 或者 `close`。这之前的不留了。
     func sound(from time: Double) -> AsyncStream<AnalyzerInput> {
         queue.sync {
-            feed?.finish()
             pieces.removeAll { $0.start < time }
             let (sound, feed) = AsyncStream.makeStream(of: AnalyzerInput.self)
             pieces.forEach { feed.yield($0.sound) }
@@ -41,9 +40,10 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, 
         }
     }
 
-    /// 第 `time` 秒以后最安静的一刻。在那里断开，切不到字。
-    func quietest(after time: Double) -> Double {
+    /// 这一句给到现在为止，断在第 `time` 秒以后最安静的一刻：切不到字。下一句从那里要起。
+    func cut(after time: Double) -> Double {
         queue.sync {
+            feed?.finish(); feed = nil
             let later = pieces.filter { $0.start >= time }
             return later.map(\.loudness).quietest.map { later[$0].start } ?? time
         }

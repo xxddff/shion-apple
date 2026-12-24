@@ -35,6 +35,7 @@ three=zh_CN,ja_JP,en_US
 echo "== 听麦克风，第一次"; press first & run Hear first --mic 2 --in zh_CN; asked hear
 [ "${3:-}" = short ] && exit 0
 echo "== 还没开始听就不要了"; run Hear cancel --cancel 0.03 --in $three
+echo "== 让子进程去听，权限算谁的"; speak 7 & press spawn & run HardMic spawn --spawn --in zh_CN; asked hardmic
 echo "== 只听中文，同时有另一路在录"; speak 4 & load 9 & run Hear both --mic 17 --in zh_CN --record "$shots/record.caf"
 afinfo "$shots/record.caf" | grep -E 'duration'
 afconvert -f WAVE -d LEI16@16000 -c 1 "$shots/record.caf" "$shots/record.wav" && run Hear recorded --file "$shots/record.wav" --in zh_CN
@@ -50,4 +51,4 @@ echo "== 短句，两秒半一句"; ( sleep 3; afplay sound/short.wav ) & run He
 echo "== 说完就忘了关"; speak 4 & run Hear forgot --mic 80 --in $three --quiet
 echo "== 一直没人说话"; run Hear silent --mic 80 --in $three
 echo "== 听到一半麦克风没了"; speak 4 & ( sleep 8; sudo mv /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver "$shots/"; sudo killall coreaudiod ) & run Hear gone --mic 14 --in $three --quiet
-sleep 3; python3 -I "$(dirname "$0")/crash.py"
+sleep 3; python3 -I "$(dirname "$0")/crash.py" "$shots"

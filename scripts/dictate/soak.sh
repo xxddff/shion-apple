@@ -21,11 +21,12 @@ python3 -I - "$shots" "$i" <<'PY'
 import re, sys
 shots, n = sys.argv[1], int(sys.argv[2])
 for name, turns in (("soak3", (1, 2, 0)), ("soak1", (1,))):
-    log = open(f"{shots}/{name}.txt", encoding="utf-8").read(); whole = log.split("连起来 ")[-1] if "连起来 " in log else ""
+    log = open(f"{shots}/{name}.txt", encoding="utf-8").read(); whole = "".join(re.findall("定了「(.*?)」", log))
     said = [i for i in range(1, n + 1) if i % 3 in turns]
-    key = {1: lambda i: rf"第{i}件", 2: lambda i: rf"(?<!\d){i}(?:番|個|回)", 0: lambda i: rf"(?i)number {i}(?!\d)"}
+    small = lambda i, words: f"(?:{i}|{words.split()[i - 1]})" if i < 10 else str(i)       # 一位数常写成字
+    key = {1: lambda i: rf"第{small(i, '一 二 三 四 五 六 七 八 九')}[件届]", 2: lambda i: rf"(?<!\d){i}(?:番|個|回)", 0: lambda i: rf"(?i)number {small(i, 'one two three four five six seven eight nine')}(?!\d)"}
     lost = [i for i in said if not re.search(key[i % 3](i), whole)]
-    print(name, "跑完了" if whole else "没跑完", "定了", log.count("定了「"), "段；该听到", len(said), "句，没对上号的", len(lost), lost[:30])
+    print(name, "跑完了" if "连起来 " in log else "没跑完", "定了", log.count("定了「"), "段；该听到", len(said), "句，没对上号的", len(lost), lost[:30])
     print("  开头", whole[:300]); print("  结尾", whole[-200:])
 PY
-python3 -I "$here/crash.py"
+sleep 5; python3 -I "$here/crash.py" "$shots"

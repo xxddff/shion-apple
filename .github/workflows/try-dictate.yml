@@ -43,7 +43,7 @@ jobs:
     needs: mac27
     if: always()
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
@@ -72,6 +72,10 @@ jobs:
         if: always()
         timeout-minutes: 14
         run: bash scripts/dictate/soak.sh out shots 600
+      - name: 哪种用法会让系统的识别崩
+        if: always()
+        timeout-minutes: 28
+        run: bash scripts/dictate/storm.sh out shots 1080
       - uses: actions/upload-artifact@v6
         if: always()
         with:

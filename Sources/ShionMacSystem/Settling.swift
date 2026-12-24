@@ -17,7 +17,7 @@ struct Settling {
     init(commas: [String]) { self.commas = commas; open = commas.map { _ in nil }; done = commas.map { _ in [] } }
 
     /// 第 `i` 种语言来了一次结果。
-    mutating func take(_ reading: Reading, from i: Int) -> Heard? {
+    mutating func take(_ reading: Reading, from i: Int) -> Hearing? {
         // 没再变的，系统不一定重说一遍“定了”，只是接着往后说
         if let before = open[i], reading.start >= before.end { done[i] += before.words }
         open[i] = reading.isFinal ? nil : reading
@@ -26,7 +26,7 @@ struct Settling {
     }
 
     /// 这一句完了：第 `time` 秒以前的定下来，以后的不要，下一句会从那里重新听。
-    mutating func settle(before time: Double = .infinity) -> Heard? {
+    mutating func settle(before time: Double = .infinity) -> Hearing? {
         for i in open.indices { done[i] += open[i]?.words ?? []; open[i] = nil; done[i].removeAll { $0.start >= time } }
         let stretches = pick(), words = write(stretches)
         done = done.map { _ in [] }

@@ -110,10 +110,10 @@ import Testing
 /// 一台听写机，它的识别和闹钟都由测试说了算。
 @MainActor private final class Desk {
     final class FakeRecognizer: Recognizer {
-        let steps: AsyncThrowingStream<Heard, any Error>, out: AsyncThrowingStream<Heard, any Error>.Continuation
+        let steps: AsyncThrowingStream<Hearing, any Error>, out: AsyncThrowingStream<Hearing, any Error>.Continuation
         private(set) var finished = false, dropped = false
         init() {
-            (steps, out) = AsyncThrowingStream.makeStream(of: Heard.self)
+            (steps, out) = AsyncThrowingStream.makeStream(of: Hearing.self)
             out.onTermination = { [weak self] end in if case .cancelled = end { Task { @MainActor in self?.dropped = true } } }
         }
         func finish() { finished = true }
@@ -126,7 +126,7 @@ import Testing
         return recognizers.last!
     }
 
-    func say(_ steps: Heard...) { steps.forEach { recognizers.last?.out.yield($0) } }
+    func say(_ steps: Hearing...) { steps.forEach { recognizers.last?.out.yield($0) } }
     private func nap(_ duration: Duration) async { await withCheckedContinuation { naps.append(duration); sleepers.append($0) } }
     func wake(_ i: Int) { sleepers[i].resume() }
 }

@@ -25,6 +25,15 @@ import Speech
             do { try await compare(list.split(separator: ",").map(String.init), seconds: Double(value("--seconds") ?? "60")!) } catch { say("出错", error as NSError) }
             return
         }
+        // 让自己的子进程去听，子进程崩了不带走这个 App：看系统把麦克风算在谁头上、问不问
+        if a.contains("--spawn") {
+            let child = Process()
+            child.executableURL = Bundle.main.executableURL; child.arguments = ["--mic", "10", "--in", locale.identifier, "--quiet"]
+            do { try child.run() } catch { say("子进程开不了", error); return }
+            await Task.detached { child.waitUntilExit() }.value
+            say("子进程完了", child.terminationStatus)
+            return
+        }
         // 只认文件，不碰麦克风
         if let path = value("--file") {
             for kind in ["dictation", "speech"] {

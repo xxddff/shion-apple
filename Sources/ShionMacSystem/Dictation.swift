@@ -59,7 +59,7 @@ import ShionKit
         }
     }
 
-    private func take(_ step: Heard, _ languages: [Locale]) {
+    private func take(_ step: Hearing, _ languages: [Locale]) {
         switch step {
         case .downloading: state = .downloading
         case .listening: state = .listening; waitForWords(heardAny: false)
@@ -95,7 +95,7 @@ public enum DictationProblem: String, CaseIterable, Error {
     case nothingHeard = "dictation_nothing_heard"                   // 开着麦克风，一个字也没听到
     case failed = "dictation_failed"                                // 系统的识别出错了，`reason` 是它的错误号
 }
-extension Problem {
+private extension Problem {
     init(_ error: any Error) {
         if let known = error as? DictationProblem { self.init(code: known.rawValue, params: [:]); return }
         let error = error as NSError
@@ -106,13 +106,13 @@ extension Problem {
 /// 把声音变成字，一次听写一个。App 里是系统的识别，测试里是假的。
 @MainActor protocol Recognizer {
     /// 听完了就结束，听不成就抛错。不要了就停止读它。
-    var steps: AsyncThrowingStream<Heard, any Error> { get }
+    var steps: AsyncThrowingStream<Hearing, any Error> { get }
     /// 不听了，剩下的定完，`steps` 就结束。
     func finish()
 }
 
 /// 听到哪一步了。
-enum Heard: Equatable, Sendable {
+enum Hearing: Equatable, Sendable {
     case downloading, listening
     /// 还会变的。
     case pending(String)

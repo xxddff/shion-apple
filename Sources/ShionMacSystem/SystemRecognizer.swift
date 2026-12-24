@@ -3,7 +3,7 @@ import Speech
 
 /// 系统自带的识别，声音不出这台 Mac。给几种语言就几种一起听，哪一截哪种更有把握就用哪种。
 @MainActor final class SystemRecognizer: Recognizer {
-    let steps: AsyncThrowingStream<Heard, any Error>
+    let steps: AsyncThrowingStream<Hearing, any Error>
     private let microphone: Microphone
 
     init(languages: [Locale]) {
@@ -20,7 +20,7 @@ import Speech
 
     func finish() { microphone.close() }
 
-    private nonisolated static func listen(to microphone: Microphone, in languages: [Locale], tell: @Sendable (Heard) -> Void) async throws {
+    private nonisolated static func listen(to microphone: Microphone, in languages: [Locale], tell: @Sendable (Hearing) -> Void) async throws {
         try await microphone.ask()
         var locales: [Locale] = []
         for language in languages {
@@ -52,7 +52,7 @@ import Speech
     ///
     /// 系统自己要到最后才定，用户就一直改不了刚说的那几句。叫它中途定一次又会丢字：它已经收下、还没认出来的那一小段不见了。
     /// 所以一句换一个，后一个从前一句说完的地方重新听起。
-    private nonisolated static func sentence(in locales: [Locale], from start: Double, of microphone: Microphone, _ settling: inout Settling, _ tell: (Heard) -> Void) async throws -> Double? {
+    private nonisolated static func sentence(in locales: [Locale], from start: Double, of microphone: Microphone, _ settling: inout Settling, _ tell: (Hearing) -> Void) async throws -> Double? {
         let voices = locales.map(Self.transcriber), (events, event) = AsyncStream.makeStream(of: Event.self)
         let analyzer = SpeechAnalyzer(modules: voices, options: .init(priority: .userInitiated, modelRetention: .lingering))
         try await analyzer.start(inputSequence: microphone.sound(from: start))
@@ -60,7 +60,7 @@ import Speech
             defer { event.finish() }
             try await withThrowingDiscardingTaskGroup { group in
                 for (i, voice) in voices.enumerated() { group.addTask { for try await result in voice.results { event.yield(.reading(Reading(result), from: i)) } } }
-                group.addTask { try? await analyzer.finalizeAndFinishThroughEndOfInput() }      // 麦克风关了，就定到最后
+                group.addTask { try? await analyzer.finalizeAndFinishThroughEndOfInput() }      // 声音给完了，就都定下来
             }
         }()
         var end = start, cut: Double?, pause: Task<Void, Never>?
@@ -75,10 +75,7 @@ import Speech
                     try? await Task.sleep(for: .seconds(1.5))
                     if !Task.isCancelled { event.yield(.pause(at: end)) }
                 }
-            case .pause(let time) where cut == nil:
-                let quiet = microphone.quietest(after: time)
-                cut = quiet
-                Task { try? await analyzer.finalizeAndFinish(through: CMTime(seconds: quiet, preferredTimescale: 48000)) }
+            case .pause(let time) where cut == nil: cut = microphone.cut(after: time)
             default: break
             }
         }
