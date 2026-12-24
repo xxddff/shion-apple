@@ -25,7 +25,8 @@ public struct Recording: Codable, Identifiable, Equatable, Sendable {
 
     /// 用户点了丢弃，或者服务端确认收到之后才能删。
     public func remove(in folder: URL) throws {
-        try FileManager.default.removeItem(at: sound(in: folder))
+        // 声音已经不在的，把说明也收走；声音删不掉的，说明要留着
+        do { try FileManager.default.removeItem(at: sound(in: folder)) } catch CocoaError.fileNoSuchFile {}
         try? FileManager.default.removeItem(at: folder.appending(path: id + ".json"))
     }
 
