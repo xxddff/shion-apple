@@ -1,0 +1,62 @@
+# 一张固定的自签证书管不管用：换版以后，钥匙串、麦克风、门卫各怎么说。只在这个试验分支上跑，不进 reborn。
+# 证书当场造、当场用，私钥签完就删；传结果之前再查一遍。
+name: Try sign
+on:
+  push:
+    branches: [claude/try-sign]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: try-sign
+defaults:
+  run:
+    shell: bash
+jobs:
+  sign:
+    name: 固定的自签证书
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      BUILDS: 51571047412 51573179732 51577466354       # reborn 的 6e667c7、8715e4f、4578547，当作甲、乙、丙三版
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 放东西的地方，试验钥匙串的密码当场生成
+        run: |
+          pw=$(/usr/bin/openssl rand -hex 8); echo "::add-mask::$pw"
+          { echo "PW=$pw"; echo "W=$RUNNER_TEMP/w"; echo "OUT=$GITHUB_WORKSPACE/out"; } >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/w" out
+      - name: 取三次构建的安装包
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=0; for run in $BUILDS; do n=$((n + 1)); gh run download "$run" -R "$GITHUB_REPOSITORY" -n ShionReborn-macOS-Release -D "$W/pkg/$n"; done
+          ls "$W"/pkg/*
+      - name: 布置屏幕，编走查用的工具
+        run: |
+          bash scripts/stage_mac_display.sh
+          swiftc -swift-version 5 -O trial/ui.swift -o "$W/ui"
+          "$W/ui" windows
+      - name: 造证书，照打包那样签
+        run: bash trial/sign.sh 2>&1 | tee out/sign.txt
+      - name: 走一遍
+        timeout-minutes: 22
+        run: node trial/walk.mjs
+      - name: 结果里不能有私钥和密码
+        if: always()
+        run: |
+          grep -rlaE 'PRIVATE KEY' out > bad.txt || true
+          grep -rlaF -- "${PW:?}" out >> bad.txt || true
+          find out \( -name '*.p12' -o -name '*.pem' -o -name '*.key' -o -name '*keychain*' \) >> bad.txt
+          found=$(sort -u bad.txt)
+          if [ -n "$found" ]; then echo "有不该放出去的，整份不传：${found}"; rm -rf out; exit 1; fi
+          echo "查过了，没有"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: sign
+          path: out
+          retention-days: 7
+          if-no-files-found: warn
