@@ -21,7 +21,9 @@ jobs:
       - name: 编译
         run: |
           swift build --package-path scripts/dictate
-          bash scripts/dictate/pack.sh "$(swift build --package-path scripts/dictate --show-bin-path)" out
+          git fetch -q --depth=1 origin 7202fc07122ff6396bf145b935485596254d7561 && git worktree add ../old FETCH_HEAD
+          swift build --package-path ../old/scripts/dictate --product Hear
+          bash scripts/dictate/pack.sh "$(swift build --package-path scripts/dictate --show-bin-path)" out "$(swift build --package-path ../old/scripts/dictate --show-bin-path)"
       - uses: actions/upload-artifact@v6
         with:
           name: probe
@@ -68,18 +70,10 @@ jobs:
         if: always()
         timeout-minutes: 10
         run: bash scripts/dictate/app.sh out shots quick
-      - name: 换语言换得快，三种语言各听到什么
+      - name: 现在的和从前会崩的那版，一起听半小时
         if: always()
-        timeout-minutes: 4
-        run: bash scripts/dictate/pairs.sh out pairs
-      - name: 哪种用法会让系统的识别崩
-        if: always()
-        timeout-minutes: 20
-        run: bash scripts/dictate/storm.sh out shots 480 5 100125 200307 300011
-      - name: 连着说十分钟
-        if: always()
-        timeout-minutes: 14
-        run: bash scripts/dictate/soak.sh out shots 600
+        timeout-minutes: 40
+        run: bash scripts/dictate/duel.sh out shots 1800
       - uses: actions/upload-artifact@v6
         if: always()
         with:

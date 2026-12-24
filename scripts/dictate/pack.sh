@@ -1,11 +1,11 @@
 #!/bin/bash
-# 把编好的 probe 和三种签法的小 App 打成一包。用法：pack.sh <编好的在哪> <放哪里>
+# 把编好的 probe 和三种签法的小 App 打成一包。用法：pack.sh <编好的在哪> <放哪里> [从前那一版编好的在哪]
 set -euo pipefail
 bin=$1 out=$2; here=$(cd "$(dirname "$0")" && pwd); stage=$(mktemp -d)
 mkdir -p "$out"; cp "$bin/probe" "$here"/{try.sh,storm.sh,storm.py,crash.py,short.tsv,sentences.tsv} "$stage/"
 make() {                                                            # make <名字> <包名后缀> [codesign 的参数…]
   local app="$stage/$1.app" id=$2; shift 2
-  mkdir -p "$app/Contents/MacOS"; cp "$bin/Hear" "$app/Contents/MacOS/Hear"
+  mkdir -p "$app/Contents/MacOS"; cp "${hear:-$bin/Hear}" "$app/Contents/MacOS/Hear"
   cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -24,4 +24,5 @@ PLIST
 make Hear hear                                                      # 平常的临时签名；Info.plist 里只写麦克风，没写语音识别
 make Hard hard --options runtime                                    # 开了强化运行时，没给麦克风的 entitlement
 make HardMic hardmic --options runtime --entitlements "$here/mic.entitlements"
+[ -z "${3:-}" ] || hear="$3/Hear" make Old old                          # 从前那一版，和现在的一起听，比谁会崩
 tar -czf "$out/out.tgz" -C "$stage" .

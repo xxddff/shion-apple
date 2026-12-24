@@ -80,8 +80,8 @@ import Speech
             }
         }
         pause?.cancel()
+        try await heardAll                      // 中途出错就到此为止：画着的那几个字由 `Dictation` 留下
         if let heard = settling.settle(before: cut ?? .infinity) { tell(heard) }
-        try await heardAll
         return cut
     }
 
