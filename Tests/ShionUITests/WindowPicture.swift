@@ -113,28 +113,45 @@ enum WindowPicture {
         }
     }
 
-    /// Captures a single in-process `NSWindow` independent of the desktop (`ignoreShadowsSingleWindow = true`).
+    /// Captures a single in-process `NSWindow` independent of the desktop (`ignoreShadowsSingleWindow = true`),
+    /// waiting briefly if WindowServer's `SCContentFilter.contentRect` is still settling to `window.frame` so analysis,
+    /// glyph ink checks, and `savePNG` all inspect the exact same full-resolution frame.
     static func capture(window: NSWindow) async throws -> CGImage {
         let targetID = CGWindowID(window.windowNumber)
-        var matched: SCWindow?
-        for attempt in 0..<3 {
+        let scale = window.backingScaleFactor
+        var lastFilter: SCContentFilter?
+        for attempt in 0..<12 {
             let content = try await SCShareableContent.currentProcess
             if let found = content.windows.first(where: { $0.windowID == targetID }) {
-                matched = found
-                break
+                let filter = SCContentFilter(desktopIndependentWindow: found)
+                lastFilter = filter
+                let expectedW = Int((window.frame.width * scale).rounded())
+                let expectedH = Int((window.frame.height * scale).rounded())
+                let filterW = Int((filter.contentRect.width * scale).rounded())
+                let filterH = Int((filter.contentRect.height * scale).rounded())
+                if filterW >= expectedW - 4 && filterH >= expectedH - 4 {
+                    let shot = try await captureImage(
+                        filter: filter,
+                        pointSize: filter.contentRect.size,
+                        scale: scale,
+                        sourceRect: nil
+                    )
+                    if shot.width >= expectedW - 4 && shot.height >= expectedH - 4 {
+                        return shot
+                    }
+                }
             }
-            if attempt < 2 {
-                try await settle(0.25)
+            if attempt < 11 {
+                try await settle(0.15)
             }
         }
-        guard let target = matched else {
+        guard let filter = lastFilter else {
             throw CocoaError(.featureUnsupported)
         }
-        let filter = SCContentFilter(desktopIndependentWindow: target)
         return try await captureImage(
             filter: filter,
             pointSize: filter.contentRect.size,
-            scale: window.backingScaleFactor,
+            scale: scale,
             sourceRect: nil
         )
     }
@@ -277,14 +294,14 @@ enum WindowPicture {
             XCTAssertGreaterThanOrEqual(
                 image.width,
                 expectedW - 4,
-                "\(filename) expected @2x pixel width ~\(expectedW), got \(image.width)",
+                "\(filename) expected @2x pixel width >=\(expectedW - 4) (window frame \(expectedPointSize.width)x\(expectedPointSize.height) pt @\(backingScaleFactor)x = \(expectedW)x\(expectedH) px), got \(image.width)x\(image.height) px",
                 file: file,
                 line: line
             )
             XCTAssertGreaterThanOrEqual(
                 image.height,
                 expectedH - 4,
-                "\(filename) expected @2x pixel height ~\(expectedH), got \(image.height)",
+                "\(filename) expected @2x pixel height >=\(expectedH - 4) (window frame \(expectedPointSize.width)x\(expectedPointSize.height) pt @\(backingScaleFactor)x = \(expectedW)x\(expectedH) px), got \(image.width)x\(image.height) px",
                 file: file,
                 line: line
             )
@@ -292,14 +309,14 @@ enum WindowPicture {
             XCTAssertGreaterThanOrEqual(
                 image.width,
                 max(1, Int(expectedPointSize.width.rounded()) - 2),
-                "\(filename) pixel width below 1x point width",
+                "\(filename) pixel width \(image.width) below 1x point width \(expectedPointSize.width)",
                 file: file,
                 line: line
             )
             XCTAssertGreaterThanOrEqual(
                 image.height,
                 max(1, Int(expectedPointSize.height.rounded()) - 2),
-                "\(filename) pixel height below 1x point height",
+                "\(filename) pixel height \(image.height) below 1x point height \(expectedPointSize.height)",
                 file: file,
                 line: line
             )

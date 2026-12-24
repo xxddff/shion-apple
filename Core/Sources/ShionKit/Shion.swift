@@ -33,6 +33,8 @@ public struct Tools: Sendable {
     public var sleep: @Sendable (Duration) async -> Void
     public var newID: @Sendable () -> String
     public var now: @Sendable () -> Date
+    /// 用户现在在哪个时区，IANA 的名字。出门在外也跟着变。
+    var timeZone: @Sendable () -> String? = { TimeZone.autoupdatingCurrent.name }
     /// 模型读不了的图，转一份放到第三个参数那里，回转成了哪一种；不用转、转不了的回空的。
     var convert: @Sendable (_ file: URL, _ mediaType: String, _ place: URL) -> ReadableImageMediaType? = Picture.convert
     public init(sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
@@ -40,6 +42,11 @@ public struct Tools: Sendable {
                 now: @escaping @Sendable () -> Date = { .now }) {
         self.sleep = sleep; self.newID = newID; self.now = now
     }
+}
+
+extension TimeZone {
+    /// 只知道差几小时、没有名字的（`GMT+09:00`）给空的：服务端认不得，还会把整句退回来。
+    var name: String? { identifier.wholeMatch(of: /[A-Za-z][\w+-]*(\/[\w+-]+)*/.asciiOnlyWordCharacters()) != nil && !identifier.hasPrefix("GMT+") && !identifier.hasPrefix("GMT-") ? identifier : nil }
 }
 
 /// 整个 App 一个：连接、讨论列表、正在看的那几段。
@@ -251,6 +258,14 @@ public struct Tools: Sendable {
         do { return try await depot.named(file) } catch { throw .unreachable(Problem(.disk)) }
     }
 
+    /// 一份录音转出来的字。没转完的给到手的那些，`transcript` 说转到哪了；它变了再取一次。
+    public func transcript(of file: Attached) async throws(ServerError) -> Transcript {
+        guard let server else { throw .unreachable(Problem(.notPaired)) }
+        // 两路都录了就一起取。同一个文件也可能当普通音频拖进来过，那份不分左右
+        let sources = file.recording?.sources
+        return try await server.transcript(file.hash, source: sources == nil ? "mixed" : sources?.count == 1 ? sources?.first?.raw : nil)
+    }
+
     /// 没配对时写的字放这里，不和哪台服务端的混在一起。服务端的文件夹名都以 http 开头，不会重。
     private static let loose = "unpaired"
 
@@ -314,7 +329,7 @@ public struct Tools: Sendable {
                 let bytes = try Wire.encode(body), ask = try Wire.decode(Ask.self, from: bytes), talk = shion.talk(session)
                 asks[key] = (talk, ask.inputId)
                 if !talk.lines.contains(where: { $0.id == ask.inputId }) {
-                    talk.replay(Outgoing(id: ask.inputId, text: ask.text, files: ask.files?.map { Attached(hash: $0.id, name: $0.name, mediaType: $0.mediaType, size: 0) }, body: bytes, at: .now, after: talk.lines.last?.id))
+                    talk.replay(Outgoing(id: ask.inputId, text: ask.text, files: ask.files?.map { Attached(hash: $0.id, name: $0.name, mediaType: $0.mediaType, size: 0, recording: $0.recording) }, body: bytes, at: .now, after: talk.lines.last?.id))
                 }
             case "request" where step.op == "stop":
                 let stop = try Wire.decode(Stop.self, from: Wire.encode(step.body ?? .null))
@@ -343,6 +358,7 @@ public struct Tools: Sendable {
         func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary { throw .unreachable(Problem(.serverNotFound)) }
         func send(_ part: Data, of file: String, from: Int, size: Int) async throws(ServerError) -> UploadState { throw .unreachable(Problem(.serverNotFound)) }
         func fetch(_ file: String, to place: URL) async throws(ServerError) { throw .unreachable(Problem(.serverNotFound)) }
+        func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript { throw .unreachable(Problem(.serverNotFound)) }
         func connect() async throws(ServerError) -> any Connection { throw .unreachable(Problem(.serverNotFound)) }
     }
 

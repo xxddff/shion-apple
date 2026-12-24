@@ -62,6 +62,13 @@ import Testing
         #expect(count > 0)
     }
 
+    /// 取转写的回应，和录音那两份回放配着的。
+    @Test(arguments: ["12-recording", "13-audio"]) func transcripts(_ name: String) throws {
+        let raw = try Wire.decode(JSONValue.self, from: Data(contentsOf: Self.folder.appending(path: name + ".transcript.json")))
+        try same(Transcript.self, raw, name)
+        #expect(try Wire.decode(Transcript.self, from: Wire.encode(raw)).segments.allSatisfy { ($0.side == nil) == (name == "13-audio") })
+    }
+
     @Test func newThingsFromANewerServerStillDecode() throws {
         let line = #"{"type":"answer","answerId":"A1","runId":"R1","inputIds":[],"modelId":"m","phase":"paused","at":"2026-12-24T08:30:00.250Z","mood":"新字段","blocks":[{"type":"card.v9","id":"c1","fallbackText":"要新版才能处理","data":{"n":[1,true,null]}}]}"#
         let answer = try Wire.decode(Answer.self, from: Data(line.utf8))

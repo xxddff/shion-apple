@@ -67,6 +67,32 @@ extension ShionTests {
         #expect(kept == [file.hash, copy.id].sorted())
     }
 
+    /// 带上自己录的一段：怎么录的一起说，重开 App 再发也还在。
+    @Test func askingWithARecording() async throws {
+        let info = RecordingInfo(startedAt: Date(timeIntervalSince1970: 1_798_000_000), sources: [.computer], sleeps: [.init(atMs: 60_000, ms: 600_000)]), sound = try note("录到的声音", "x.m4a")
+        var shion = await online()
+        shion.show(shion.newTalk(in: .main), in: .main)
+        #expect(await shion.shown(in: .main)?.attach(sound, name: "第三回.m4a", recording: info) == nil)
+        shion.shown(in: .main)!.draft.model = "m1"; shion.flush(); shion = await online()
+        let talk = try #require(shion.shown(in: .main)); talk.draft.text = "整理一下"; talk.send()
+        await until("送到了") { texts(talk).first == "问 整理一下 done" }
+        let file = try #require(try await Wire.decode(Ask.self, from: server.bodies[0]).files?.first)
+        #expect(file.recording == info)
+        #expect(file.mediaType == "audio/mp4" && file.name == "第三回.m4a" && file.readable == nil)
+
+        // 只录了一路的只取那一路，拖进来的普通音频取不分左右的
+        let one = Transcript(fileId: file.id, transcript: .init(state: .done), segments: [.init(startMs: 0, endMs: 900, side: .computer, text: "下周三交报告")])
+        await server.set { $0.transcripts = [file.id + "?computer": one, file.id + "?mixed": Transcript(fileId: file.id, transcript: .init(state: .running), segments: [])] }
+        #expect(try await shion.transcript(of: Attached(hash: file.id, name: "", mediaType: "audio/mp4", size: 1, recording: info)) == one)
+        #expect(try await shion.transcript(of: Attached(hash: file.id, name: "", mediaType: "audio/mp4", size: 1)).segments.isEmpty)
+    }
+
+    /// 录到第 60 秒合了十分钟盖子：第 90 秒说的话，是开始以后 11 分 30 秒说的。
+    @Test func clockTimeSkipsNothing() {
+        let info = RecordingInfo(startedAt: Date(timeIntervalSince1970: 0), sources: [.microphone], sleeps: [.init(atMs: 60_000, ms: 600_000), .init(atMs: 100_000, ms: 5000)])
+        #expect([0, 59_999, 60_000, 90_000, 100_000].map { Int((info.clock(at: $0).timeIntervalSince1970 * 1000).rounded()) } == [0, 59_999, 660_000, 690_000, 705_000])
+    }
+
     /// 编号是服务端给的，拼不出别处的路径；手上没有的去取，核过内容才放。
     @Test(arguments: ["../../../../etc/hosts", "", "..", String(repeating: "A", count: 64), String(repeating: "a", count: 63) + "/"])
     func idsThatAreNotHashes(_ id: String) async {
@@ -85,6 +111,22 @@ extension ShionTests {
         #expect(shion.local(talk.draft.files[0]).flatMap { try? String(contentsOf: $0, encoding: .utf8) } == "真的内容")
         mkfifo(pipe.path, 0o600)
         #expect(await talk.attach(pipe)?.code == "file_unreadable", "读不完的东西不收，也不会卡住")
+    }
+
+    /// 拖进来几份，地址还没取到就切去了别的讨论：什么时候回来都一份不少。到齐之前发不出去。
+    @Test(arguments: [false, true]) func switchingAwayWhilePreparing(isBackEarly: Bool) async throws {
+        await server.seed("s", turns: 1); await server.seed("t", turns: 1)
+        let shion = await online(), originals = [try note("甲", "甲.txt"), try note("乙", "乙.txt")], (gate, open) = AsyncStream<Void>.makeStream()
+        let talk = shion.talk("s"); shion.show(talk, in: .main); talk.draft.model = "m1"; talk.draft.text = "看看这两份"
+        let bringing = Task.immediate { await talk.preparing { for await _ in gate { break }; for original in originals { await talk.attach(original) } } }
+        #expect(talk.attaching == 1, "一接下就算")
+        talk.send(); #expect(talk.draft.text == "看看这两份")
+        shion.show(shion.talk("t"), in: .main)
+        if isBackEarly { shion.show(shion.talk("s"), in: .main) }
+        open.yield(); await bringing.value
+        let back = shion.talk("s"); shion.show(back, in: .main)
+        #expect(back.draft.files.map(\.name) == ["甲.txt", "乙.txt"] && back.attaching == 0)
+        back.send(); #expect(back.draft.isEmpty)
     }
 
     /// 两处同时拿去看，谁也看不到放了一半的。

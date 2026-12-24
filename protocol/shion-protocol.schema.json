@@ -7,6 +7,7 @@
     { "$ref": "#/$defs/PairRequest" },
     { "$ref": "#/$defs/PairResponse" },
     { "$ref": "#/$defs/UploadState" },
+    { "$ref": "#/$defs/Transcript" },
     { "$ref": "#/$defs/Ask" },
     { "$ref": "#/$defs/Accepted" },
     { "$ref": "#/$defs/Retry" },
@@ -148,6 +149,65 @@
         "mediaType": { "enum": ["image/jpeg", "image/png"] }
       }
     },
+    "RecordingSource": { "enum": ["microphone", "computer"] },
+    "RecordingSleep": {
+      "description": "A clock gap of ms at media offset atMs. The gap adds no playable samples.",
+      "type": "object",
+      "required": ["atMs", "ms"],
+      "additionalProperties": false,
+      "properties": {
+        "atMs": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "ms": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      }
+    },
+    "RecordingInfo": {
+      "description": "One Shion recording reference. Channel 0 is microphone and channel 1 is computer, even if only one was enabled.",
+      "type": "object",
+      "required": ["startedAt", "sources"],
+      "additionalProperties": false,
+      "properties": {
+        "startedAt": { "$ref": "#/$defs/Instant" },
+        "sources": { "type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": { "$ref": "#/$defs/RecordingSource" } },
+        "sleeps": { "type": "array", "items": { "$ref": "#/$defs/RecordingSleep" } }
+      }
+    },
+    "TranscriptState": { "enum": ["queued", "running", "done", "failed"] },
+    "TranscriptStatus": {
+      "type": "object",
+      "required": ["state"],
+      "additionalProperties": false,
+      "properties": {
+        "state": { "$ref": "#/$defs/TranscriptState" },
+        "untilMs": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "problem": { "$ref": "#/$defs/Problem" }
+      },
+      "if": { "properties": { "state": { "const": "failed" } } },
+      "then": { "properties": { "problem": true }, "required": ["problem"] },
+      "else": { "properties": { "problem": false } }
+    },
+    "TranscriptSegment": {
+      "description": "Media time. A mixed audio transcript has no side.",
+      "type": "object",
+      "required": ["startMs", "endMs", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "startMs": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "endMs": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "side": { "$ref": "#/$defs/RecordingSource" },
+        "text": { "type": "string", "pattern": "\\S" }
+      }
+    },
+    "Transcript": {
+      "type": "object",
+      "required": ["fileId", "transcript", "segments"],
+      "additionalProperties": false,
+      "properties": {
+        "fileId": { "$ref": "#/$defs/FileId" },
+        "durationMs": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "transcript": { "$ref": "#/$defs/TranscriptStatus" },
+        "segments": { "type": "array", "items": { "$ref": "#/$defs/TranscriptSegment" } }
+      }
+    },
     "AskFile": {
       "type": "object",
       "required": ["id", "name", "mediaType"],
@@ -156,8 +216,10 @@
         "id": { "$ref": "#/$defs/FileId" },
         "name": { "$ref": "#/$defs/FileName" },
         "mediaType": { "$ref": "#/$defs/MediaType" },
-        "readable": { "$ref": "#/$defs/ReadableImage" }
-      }
+        "readable": { "$ref": "#/$defs/ReadableImage" },
+        "recording": { "$ref": "#/$defs/RecordingInfo" }
+      },
+      "dependentSchemas": { "recording": { "properties": { "readable": false } } }
     },
     "InputFile": {
       "type": "object",
@@ -171,8 +233,13 @@
         "width": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
         "height": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
         "durationMs": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "recording": { "$ref": "#/$defs/RecordingInfo" },
+        "transcript": { "$ref": "#/$defs/TranscriptStatus" },
+        "readUntilMs": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "End of the prefix supplied to this input's first model request. Absent for complete or unread audio." },
         "unread": { "type": "boolean", "description": "True when stored without supplying file contents to the model for this input." }
-      }
+      },
+      "dependentRequired": { "readUntilMs": ["transcript", "unread"] },
+      "dependentSchemas": { "readUntilMs": { "properties": { "unread": { "const": false } } } }
     },
     "Ask": {
       "type": "object",
@@ -189,6 +256,11 @@
         "origin": { "enum": ["user", "quick"] },
         "text": { "type": "string" },
         "files": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/AskFile" } },
+        "timeZone": {
+          "type": "string", "maxLength": 128,
+          "pattern": "^[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*$",
+          "description": "Device IANA time zone at submission. Omit if unknown."
+        },
         "modelId": { "$ref": "#/$defs/ModelId" },
         "effort": { "type": "string", "minLength": 1 },
         "withoutMemory": { "type": "boolean", "default": false },

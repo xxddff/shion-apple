@@ -32,9 +32,16 @@ public struct ConversationLineRow: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.shionPasteboardName) private var shionPasteboardName
+    @Environment(\.shionOpenAttachmentAction) private var openAttachmentAction
+    @Environment(\.shionOpenCitationFileAction) private var openCitationFileAction
 
     @State private var expandedSearchGroupIDs: Set<String> = []
     @State private var didCopyAnswer = false
+    @State private var fileFetchProblems: [Int: Problem] = [:]
+    @State private var selectedCitationNumber: Int? = nil
+    @State private var clickedCitation: IndexedCitationSource? = nil
+    @State private var clickedSpot = CGRect.zero
+    @State private var citationClick = CitationClick()
 
     public init(
         shion: Shion,
@@ -76,11 +83,16 @@ public struct ConversationLineRow: View {
         let lang = activeLanguage
         let p = palette
 
-        switch line.content {
-        case .asked(let asked):
-            askedRow(asked, palette: p, language: lang)
-        case .answered(let answered):
-            answeredRow(answered, palette: p, language: lang)
+        Group {
+            switch line.content {
+            case .asked(let asked):
+                askedRow(asked, palette: p, language: lang)
+            case .answered(let answered):
+                answeredRow(answered, palette: p, language: lang)
+            }
+        }
+        .onChange(of: line.id) { _, _ in
+            fileFetchProblems = [:]
         }
     }
 
@@ -93,25 +105,244 @@ public struct ConversationLineRow: View {
     ) -> some View {
         let cornerRadius: CGFloat = compact ? 13 : 16
         let bubbleShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let hasVisibleText = !asked.text.allSatisfy(\.isWhitespace)
 
         return VStack(alignment: .leading, spacing: compact ? 6 : 8) {
-            Text(verbatim: asked.text)
-                .font(.system(size: compact ? 14 : 15, weight: .regular))
-                .lineSpacing(compact ? 4 : 5)
-                .foregroundStyle(p.inkPrimary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, compact ? 12 : 16)
-                .padding(.vertical, compact ? 10 : 13)
-                .background(p.userBubble, in: bubbleShape)
-                .overlay(bubbleShape.strokeBorder(p.hairline, lineWidth: borderWidth))
+            if hasVisibleText || asked.files.isEmpty {
+                Text(verbatim: asked.text)
+                    .font(.system(size: compact ? 14 : 15, weight: .regular))
+                    .lineSpacing(compact ? 4 : 5)
+                    .foregroundStyle(p.inkPrimary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, compact ? 12 : 16)
+                    .padding(.vertical, compact ? 10 : 13)
+                    .background(p.userBubble, in: bubbleShape)
+                    .overlay(bubbleShape.strokeBorder(p.hairline, lineWidth: borderWidth))
+            }
+
+            if !asked.files.isEmpty {
+                askedAttachmentsSection(asked, palette: p, language: lang)
+            }
 
             if asked.phase != .done {
                 askedPhaseFooter(asked, palette: p, language: lang)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .shionDebugFrameProbe("shion.talk.asked.\(asked.id)")
+    }
+
+    @ViewBuilder
+    private func askedAttachmentsSection(
+        _ asked: Asked,
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        Group {
+            if compact {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(asked.files.enumerated()), id: \.offset) { index, file in
+                        askedAttachmentCard(
+                            asked: asked,
+                            index: index,
+                            file: file,
+                            palette: p,
+                            language: lang
+                        )
+                    }
+                }
+            } else {
+                let columns = [
+                    GridItem(.flexible(minimum: 140), spacing: 8, alignment: .top),
+                    GridItem(.flexible(minimum: 140), spacing: 8, alignment: .top)
+                ]
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 7) {
+                    ForEach(Array(asked.files.enumerated()), id: \.offset) { index, file in
+                        askedAttachmentCard(
+                            asked: asked,
+                            index: index,
+                            file: file,
+                            palette: p,
+                            language: lang
+                        )
+                    }
+                }
+            }
+        }
+        .shionDebugFrameProbe("shion.talk.askedFiles.\(asked.id)")
+        .accessibilityIdentifier("shion.talk.askedFiles.\(asked.id)")
+    }
+
+    private func askedAttachmentCard(
+        asked: Asked,
+        index: Int,
+        file: Attached,
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        let cardShape = RoundedRectangle(cornerRadius: compact ? 10 : 12, style: .continuous)
+        let sentBytes = talk.sent[file.hash]
+        let subtitle = Self.attachmentSubtitle(
+            for: file,
+            phase: asked.phase,
+            sentBytes: sentBytes,
+            language: lang
+        )
+        let isOpeningDisabled = (asked.phase == .sending && shion.local(file) == nil)
+        let uploadProgress: Double? = {
+            guard asked.phase == .sending,
+                  let sentBytes,
+                  file.size > 0,
+                  sentBytes < file.size else {
+                return nil
+            }
+            return min(max(Double(sentBytes) / Double(file.size), 0.0), 1.0)
+        }()
+
+        return VStack(alignment: .leading, spacing: 4) {
+            Button {
+                Task { @MainActor in
+                    do throws(ServerError) {
+                        fileFetchProblems[index] = nil
+                        _ = try await AttachmentSupport.openAttachment(
+                            file,
+                            using: shion,
+                            customHandler: openAttachmentAction
+                        )
+                    } catch {
+                        fileFetchProblems[index] = error.problem
+                    }
+                }
+            } label: {
+                HStack(spacing: compact ? 9 : 11) {
+                    askedAttachmentLeadingVisual(for: file, palette: p)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: file.name)
+                            .font(.system(size: compact ? 12.5 : 13.5, weight: .medium))
+                            .foregroundStyle(p.inkPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+
+                        if !subtitle.isEmpty {
+                            Text(verbatim: subtitle)
+                                .font(.system(size: 11.5, weight: .regular))
+                                .foregroundStyle(p.inkMuted)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, compact ? 10 : 12)
+                .padding(.vertical, compact ? 8 : 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(p.userBubble, in: cardShape)
+                .overlay(alignment: .bottomLeading) {
+                    if let uploadProgress {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Rectangle()
+                                    .fill(p.accent.opacity(0.14))
+                                Rectangle()
+                                    .fill(p.accent)
+                                    .frame(width: max(4, geo.size.width * uploadProgress))
+                            }
+                            .frame(height: 2)
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
+                .clipShape(cardShape)
+                .overlay(cardShape.strokeBorder(p.hairline, lineWidth: borderWidth))
+                .contentShape(cardShape)
+            }
+            .buttonStyle(.plain)
+            .disabled(isOpeningDisabled)
+            .help(ShionL10n.format("talk.file.open_help", file.name, language: lang))
+            .shionDebugFrameProbe("shion.talk.file.\(asked.id).\(index)")
+            .accessibilityIdentifier("shion.talk.file.\(asked.id).\(index)")
+
+            if let fetchProblem = fileFetchProblems[index] {
+                Text(fetchProblem.localizedDescription(in: lang, models: shion.models))
+                    .font(.system(size: 11.5, weight: .regular))
+                    .foregroundStyle(p.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+                    .accessibilityIdentifier("shion.talk.fileProblem.\(asked.id).\(index)")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func askedAttachmentLeadingVisual(
+        for file: Attached,
+        palette p: RebornPalette
+    ) -> some View {
+        #if os(macOS)
+        if let nsImage = AttachmentSupport.localThumbnail(for: file, in: shion) {
+            let thumbSize: CGFloat = compact ? 34 : 42
+            let thumbShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+            Image(nsImage: nsImage)
+                .resizable()
+                .scaledToFill()
+                .frame(width: thumbSize, height: thumbSize)
+                .clipShape(thumbShape)
+                .overlay(thumbShape.strokeBorder(p.hairline, lineWidth: 0.75))
+                .accessibilityHidden(true)
+        } else {
+            askedAttachmentSymbolBadge(for: file, palette: p)
+        }
+        #else
+        askedAttachmentSymbolBadge(for: file, palette: p)
+        #endif
+    }
+
+    private func askedAttachmentSymbolBadge(
+        for file: Attached,
+        palette p: RebornPalette
+    ) -> some View {
+        let badgeSize: CGFloat = compact ? 32 : 36
+        let badgeShape = RoundedRectangle(cornerRadius: compact ? 7 : 8, style: .continuous)
+        return Image(systemName: AttachmentSupport.symbolName(for: file.mediaType, fileName: file.name))
+            .font(.system(size: compact ? 14 : 15.5, weight: .medium))
+            .foregroundStyle(p.accent)
+            .frame(width: badgeSize, height: badgeSize)
+            .background(p.composerCard, in: badgeShape)
+            .overlay(badgeShape.strokeBorder(p.hairline, lineWidth: 0.75))
+            .accessibilityHidden(true)
+    }
+
+    internal static func attachmentSubtitle(
+        for file: Attached,
+        phase: Phase,
+        sentBytes: Int?,
+        language: ShionLanguage
+    ) -> String {
+        var parts: [String] = []
+        if phase == .sending, let sentBytes, file.size > 0 {
+            let clampedSent = min(max(0, sentBytes), file.size)
+            let sentLabel = clampedSent == 0 ? "0 B" : AttachmentSupport.formatByteCount(clampedSent)
+            parts.append("\(sentLabel) / \(AttachmentSupport.formatByteCount(file.size))")
+        } else if file.size > 0 {
+            parts.append(AttachmentSupport.formatByteCount(file.size))
+        }
+
+        if file.unread {
+            switch phase {
+            case .sending:
+                break
+            case .queued:
+                parts.append(ShionL10n.string("talk.file.saved_queued", language: language))
+            case .running, .done, .stopped, .failed, .unknown:
+                parts.append(ShionL10n.string("talk.file.saved_unread", language: language))
+            }
+        }
+
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -129,14 +360,32 @@ public struct ConversationLineRow: View {
 
         switch asked.phase {
         case .sending:
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(p.inkMuted.opacity(0.65))
-                    .frame(width: 5.5, height: 5.5)
-                    .accessibilityHidden(true)
-                Text(tr("talk.phase.sending"))
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(p.inkMuted)
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(p.inkMuted.opacity(0.65))
+                        .frame(width: 5.5, height: 5.5)
+                        .accessibilityHidden(true)
+                    Text(tr("talk.phase.sending"))
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(p.inkMuted)
+                }
+
+                if !asked.files.isEmpty {
+                    Button {
+                        talk.stop(asked.id)
+                    } label: {
+                        Text(tr("talk.action.cancel_sending"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(p.accent)
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(talk.removed)
+                    .shionDebugFrameProbe("shion.talk.withdraw.\(asked.id)")
+                    .accessibilityIdentifier("shion.talk.withdraw.\(asked.id)")
+                }
             }
             .padding(.horizontal, 6)
 
@@ -279,6 +528,7 @@ public struct ConversationLineRow: View {
         language lang: ShionLanguage
     ) -> some View {
         let resolvedModelName = shion.models.first(where: { $0.id == answered.model })?.name ?? answered.model
+        let citationPlan = AnswerCitationPlan(answered: answered)
 
         return VStack(alignment: .leading, spacing: compact ? 10 : 14) {
             HStack(spacing: 8) {
@@ -334,7 +584,21 @@ public struct ConversationLineRow: View {
                         switch block.kind {
                         case .text(let text):
                             if !text.isEmpty {
-                                EditorialMarkdownView(text, finished: !isGrowingTail, compact: compact)
+                                EditorialMarkdownView(
+                                    text,
+                                    finished: !isGrowingTail,
+                                    compact: compact,
+                                    cites: Set(block.cites.map(\.mark)),
+                                    citationBadges: citationPlan.badges(for: block),
+                                    onSelectCitation: { number in
+                                        if let spot = citationClick.spot {
+                                            clickedSpot = spot
+                                            clickedCitation = citationPlan.displayedSources.first { $0.number == number }
+                                        } else {
+                                            selectedCitationNumber = (selectedCitationNumber == number) ? nil : number
+                                        }
+                                    }
+                                )
                             } else if isGrowingTail {
                                 runningProsePlaceholder(palette: p, language: lang)
                             }
@@ -347,6 +611,20 @@ public struct ConversationLineRow: View {
                         foldedSearchesView(groupID: groupID, searches: searches, palette: p, language: lang)
                     }
                 }
+            }
+
+            if !citationPlan.displayedSources.isEmpty {
+                AnswerCitationsStripView(
+                    answerID: answered.id,
+                    sources: citationPlan.displayedSources,
+                    selectedNumber: $selectedCitationNumber,
+                    shion: shion,
+                    talk: talk,
+                    compact: compact,
+                    language: lang,
+                    palette: p,
+                    contrast: colorSchemeContrast
+                )
             }
 
             if let problem = answered.problem {
@@ -378,11 +656,25 @@ public struct ConversationLineRow: View {
                 }
             }
         }
+        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { citationClick.origin = $0 }
+        .popover(item: $clickedCitation, attachmentAnchor: .rect(.rect(clickedSpot)), arrowEdge: .bottom) { item in
+            CitationDetailPopoverView(
+                answerID: answered.id,
+                item: item,
+                shion: shion,
+                talk: talk,
+                language: lang,
+                palette: p,
+                contrast: colorSchemeContrast,
+                onDismiss: { clickedCitation = nil }
+            )
+            .inPopover(opening: openCitationFileAction)
+        }
     }
 
     /// Only the trailing block of a `.running` answer can still be growing text; any block followed by a tool call
     /// or subsequent block is already complete and must render with `finished: true` (and no empty placeholder).
-    internal static func isGrowingTextBlock(at index: Int, in blocks: [Block], phase: Phase) -> Bool {
+    nonisolated internal static func isGrowingTextBlock(at index: Int, in blocks: [Block], phase: Phase) -> Bool {
         guard phase == .running,
               index == blocks.indices.last,
               case .text = blocks[index].kind else {
@@ -391,7 +683,7 @@ public struct ConversationLineRow: View {
         return true
     }
 
-    internal static func hasCopyableAnswerText(in blocks: [Block]) -> Bool {
+    nonisolated internal static func hasCopyableAnswerText(in blocks: [Block]) -> Bool {
         blocks.contains { block in
             guard case .text(let text) = block.kind else { return false }
             return !text.allSatisfy(\.isWhitespace)
@@ -399,47 +691,162 @@ public struct ConversationLineRow: View {
     }
 
     /// Concatenates non-whitespace `.text` blocks verbatim without stripping leading indentation or trailing newlines.
-    internal static func copyableAnswerText(in blocks: [Block]) -> String {
+    /// When citations are shown in rendered prose, relabels active inline markers to `[1]`, `[2?]`, ... and appends
+    /// the localized plain-text footnote section.
+    nonisolated internal static func copyableAnswerText(
+        in blocks: [Block],
+        language: ShionLanguage = .zhHans
+    ) -> String {
+        let plan = AnswerCitationPlan(blocks: blocks, phase: .done, forceFinished: true)
         var result = ""
         for block in blocks {
             guard case .text(let text) = block.kind,
                   !text.allSatisfy(\.isWhitespace) else {
                 continue
             }
+            let renderedText: String
+            if plan.displayedSources.isEmpty {
+                renderedText = text
+            } else {
+                let blockLabels = plan.labels(for: block)
+                renderedText = blockLabels.isEmpty ? text : Prose.relabel(text, blockLabels)
+            }
             if !result.isEmpty {
-                if result.hasSuffix("\n\n") || text.hasPrefix("\n\n") {
+                if result.hasSuffix("\n\n") || renderedText.hasPrefix("\n\n") {
                     // Already separated by at least one blank line
-                } else if result.hasSuffix("\n") || text.hasPrefix("\n") {
+                } else if result.hasSuffix("\n") || renderedText.hasPrefix("\n") {
                     result.append("\n")
                 } else {
                     result.append("\n\n")
                 }
             }
-            result.append(text)
+            result.append(renderedText)
         }
-        return result
+        guard !plan.displayedSources.isEmpty, !result.isEmpty else {
+            return result
+        }
+        let footnotes = CitationSupport.plainFootnoteSection(
+            for: plan.displayedSources,
+            language: language
+        )
+        guard !footnotes.isEmpty else {
+            return result
+        }
+        if result.hasSuffix("\n\n") {
+            return result + footnotes
+        } else if result.hasSuffix("\n") {
+            return result + "\n" + footnotes
+        } else {
+            return result + "\n\n" + footnotes
+        }
     }
 
     /// Parses each non-whitespace `.text` block independently as a finished `Prose` document and concatenates
     /// the resulting block trees before calling `Prose.html` once, matching on-screen per-block boundaries.
-    internal static func copyableAnswerHTML(in blocks: [Block]) -> String {
-        var parsedBlocks: [Prose.Block] = []
-        for block in blocks {
+    /// When citations are shown in rendered prose, namespaces per-block citation marks to `[1]`, `[2?]`, ...
+    /// and appends the HTML footnote section.
+    nonisolated internal static func copyableAnswerHTML(
+        in blocks: [Block],
+        language: ShionLanguage = .zhHans
+    ) -> String {
+        let plan = AnswerCitationPlan(blocks: blocks, phase: .done, forceFinished: true)
+        if plan.displayedSources.isEmpty {
+            var parsedBlocks: [Prose.Block] = []
+            for block in blocks {
+                guard case .text(let text) = block.kind,
+                      !text.allSatisfy(\.isWhitespace) else {
+                    continue
+                }
+                parsedBlocks.append(contentsOf: Prose.parse(text, finished: true))
+            }
+            return Prose.html(parsedBlocks)
+        }
+
+        var namespacedBlocks: [Prose.Block] = []
+        var namespacedLabels: [String: String] = [:]
+
+        for (blockIdx, block) in blocks.enumerated() {
             guard case .text(let text) = block.kind,
                   !text.allSatisfy(\.isWhitespace) else {
                 continue
             }
-            parsedBlocks.append(contentsOf: Prose.parse(text, finished: true))
+            let declaredMarks = Set(block.cites.map(\.mark))
+            let tree = Prose.parse(text, finished: true, cites: declaredMarks)
+            let prefix = "\(blockIdx):"
+            let blockLabels = plan.labels(for: block)
+            for (mark, label) in blockLabels {
+                namespacedLabels[prefix + mark] = label
+            }
+            namespacedBlocks.append(contentsOf: namespaceCiteMarks(in: tree, prefix: prefix))
         }
-        return Prose.html(parsedBlocks)
+
+        return Prose.html(namespacedBlocks, labels: namespacedLabels)
+            + CitationSupport.htmlFootnoteSection(for: plan.displayedSources, language: language)
+    }
+
+    nonisolated private static func namespaceCiteMarks(
+        in blocks: [Prose.Block],
+        prefix: String
+    ) -> [Prose.Block] {
+        blocks.map { block in
+            switch block {
+            case .heading(let level, let inlines):
+                return .heading(level: level, namespaceCiteMarks(in: inlines, prefix: prefix))
+            case .paragraph(let inlines):
+                return .paragraph(namespaceCiteMarks(in: inlines, prefix: prefix))
+            case .quote(let inner):
+                return .quote(namespaceCiteMarks(in: inner, prefix: prefix))
+            case .list(let start, let items):
+                let mappedItems = items.map { item -> Prose.Item in
+                    var copy = item
+                    copy.blocks = namespaceCiteMarks(in: item.blocks, prefix: prefix)
+                    return copy
+                }
+                return .list(start: start, mappedItems)
+            case .table(let table):
+                var copy = table
+                copy.header = table.header.map { namespaceCiteMarks(in: $0, prefix: prefix) }
+                copy.rows = table.rows.map { row in
+                    row.map { namespaceCiteMarks(in: $0, prefix: prefix) }
+                }
+                return .table(copy)
+            case .code, .math, .rule:
+                return block
+            }
+        }
+    }
+
+    nonisolated private static func namespaceCiteMarks(
+        in inlines: [Prose.Inline],
+        prefix: String
+    ) -> [Prose.Inline] {
+        inlines.map { inline in
+            switch inline {
+            case .cite(let mark):
+                return .cite(prefix + mark)
+            case .strong(let inner):
+                return .strong(namespaceCiteMarks(in: inner, prefix: prefix))
+            case .emphasis(let inner):
+                return .emphasis(namespaceCiteMarks(in: inner, prefix: prefix))
+            case .strikethrough(let inner):
+                return .strikethrough(namespaceCiteMarks(in: inner, prefix: prefix))
+            case .link(let inner, let url, let title):
+                return .link(namespaceCiteMarks(in: inner, prefix: prefix), url: url, title: title)
+            case .image(let inner, let url, let title):
+                return .image(namespaceCiteMarks(in: inner, prefix: prefix), url: url, title: title)
+            case .text, .code, .math, .lineBreak:
+                return inline
+            }
+        }
     }
 
     @discardableResult
     internal static func writeAnswerToPasteboard(
         blocks: [Block],
+        language: ShionLanguage = .zhHans,
         pasteboardName: String? = nil
     ) -> Bool {
-        let text = copyableAnswerText(in: blocks)
+        let text = copyableAnswerText(in: blocks, language: language)
         guard !text.isEmpty else { return false }
         #if os(macOS)
         let board: NSPasteboard = if let customName = pasteboardName {
@@ -447,7 +854,7 @@ public struct ConversationLineRow: View {
         } else {
             .general
         }
-        let html = copyableAnswerHTML(in: blocks)
+        let html = copyableAnswerHTML(in: blocks, language: language)
         board.clearContents()
         let htmlOK = board.setString(html, forType: .html)
         let textOK = board.setString(text, forType: .string)
@@ -464,7 +871,11 @@ public struct ConversationLineRow: View {
         let iconName = didCopyAnswer ? "checkmark" : "doc.on.doc"
 
         return Button {
-            guard Self.writeAnswerToPasteboard(blocks: answered.blocks, pasteboardName: shionPasteboardName) else { return }
+            guard Self.writeAnswerToPasteboard(
+                blocks: answered.blocks,
+                language: activeLanguage,
+                pasteboardName: shionPasteboardName
+            ) else { return }
             didCopyAnswer = true
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(1600))

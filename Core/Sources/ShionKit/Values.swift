@@ -6,6 +6,12 @@ public typealias Problem = ShionProtocol.Problem
 public typealias Model = ShionProtocol.Model
 /// 一处出处：依据哪一份、哪一处的哪句原文。`found` 是假的，就是原文里没找到这句，照样画，写明没对上。
 public typealias Cite = ShionProtocol.Cite
+/// Shion 自己录的一段是怎么录的：几点开始的，录了哪几路，中途合过几次盖子。
+public typealias RecordingInfo = ShionProtocol.RecordingInfo
+/// 一份录音转出来的字，一段一段，按时间排。两路同时说话的，段落会交叠。时间都是文件里的第几毫秒，拿去放就行。
+public typealias Transcript = ShionProtocol.Transcript
+/// 转写到哪一步。`failed` 才有 `problem`。
+public typealias TranscriptStatus = ShionProtocol.TranscriptStatus
 
 /// 一句提问或一段回答走到哪一步。
 public enum Phase: Equatable, Sendable {
@@ -35,10 +41,30 @@ public struct Attached: Codable, Equatable, Sendable, Identifiable {
     public var name: String, mediaType: String, size: Int
     /// 存下了，但这一次她没读到里面写了什么。
     public var unread = false
+    /// 录音只读进去前面一部分的，读到第几毫秒。
+    public var readUntilMs: Int?
+    /// 录音有多长。量出来之前空着。
+    public var durationMs: Int?
+    /// Shion 自己录的才有。
+    public var recording: RecordingInfo?
+    /// 空着的不用转，或者服务端没开转写。
+    public var transcript: TranscriptStatus?
     /// 模型读不了原件时另转的一份，只给模型看，比如 HEIC 转的 JPEG。看的、打开的、存下来的都是原件。
     var readable: ReadableImage?
     /// 本机要留着的几份。
     var kept: [String] { [hash] + (readable.map { [$0.id] } ?? []) }
+}
+
+extension Attached {
+    /// 一条出处指着的原件，拿给 `Shion.file(_:)` 就取得回来。带着它的那句提问没翻出来也不要紧。
+    public init(_ cite: Cite) { self.init(hash: cite.fileId, name: cite.name, mediaType: Depot.mediaType(of: cite.name), size: 0) }
+}
+
+extension RecordingInfo {
+    /// 文件里的第几毫秒，是那天的几点几分。合着盖子的那一阵没录进去，要加上。
+    public func clock(at ms: Int) -> Date {
+        startedAt.addingTimeInterval(Double((sleeps ?? []).filter { $0.atMs <= ms }.reduce(ms) { $0 + $1.ms }) / 1000)
+    }
 }
 
 /// 她的一段回答。中途插话之后，后半段是新的一行。
@@ -70,11 +96,14 @@ public struct Source: Equatable, Sendable {
 }
 
 extension Answered {
+    public func sources(shown: (Block) -> [String]) -> [Source] { blocks.sources(shown: shown) }
+}
+extension [Block] {
     /// 整条回答的出处，按读到的次序，第几条就是第几号。同一处再引一次还是那一条，中间查过资料也不重新排。
     ///
     /// shown 说一段文字里画出了哪几个小标，依次给出来，用 `Prose.marks`。只写在代码、公式里没画出来的，排在最后，不占前面的号。
     public func sources(shown: (Block) -> [String]) -> [Source] {
-        let cites = blocks.flatMap(\.cites), marks = blocks.filter { !$0.cites.isEmpty }.flatMap(shown)
+        let cites = flatMap(\.cites), marks = filter { !$0.cites.isEmpty }.flatMap(shown)
         return (marks.compactMap { mark in cites.first { $0.mark == mark } } + cites).reduce(into: []) { sources, cite in
             guard let i = sources.firstIndex(where: { $0.cite.isSamePlace(as: cite) }) else { return sources.append(Source(marks: [cite.mark], cite: cite)) }
             if !sources[i].marks.contains(cite.mark) { sources[i].marks.append(cite.mark) }
@@ -174,7 +203,8 @@ public enum LinkState: Equatable, Sendable {
 extension Asked {
     init(_ input: Input) {
         // `unread` 空着是还没定读不读得到，先不说没读到
-        let files = input.files?.map { Attached(hash: $0.id, name: $0.name, mediaType: $0.mediaType, size: $0.size, unread: $0.unread ?? false) }
+        let files = input.files?.map { Attached(hash: $0.id, name: $0.name, mediaType: $0.mediaType, size: $0.size, unread: $0.unread ?? false, readUntilMs: $0.readUntilMs,
+                                                durationMs: $0.durationMs, recording: $0.recording, transcript: $0.transcript) }
         self.init(id: input.inputId, text: input.text, files: files ?? [], phase: Phase(input.phase), at: input.at, problem: input.problem)
     }
 }
