@@ -15,7 +15,7 @@ mount_disk() { hdiutil create -quiet -size 80m -fs "$2" -volname "$1" "$W/$1.dmg
 
 place Documents "$HOME/Documents"; place Desktop "$HOME/Desktop"; place Downloads "$HOME/Downloads"
 mount_disk DiskA APFS; place Disk /Volumes/DiskA
-mounted smb || mount_smb; mounted smb && place Net /private/tmp/mnt/smb
+serve_nets > /dev/null 2>&1; mount_smb; mounted smb && place Net /private/tmp/mnt/smb
 
 say "对照：直接读“下载”，这次点允许，看等着回答的时候会不会出错"
 launch allow --path "$HOME/Downloads/论文"; sleep 3; show allow; prompts allow 6; show allow; quit allow
@@ -30,7 +30,7 @@ echo "—— 硬拔"; hdiutil detach -force /Volumes/DiskA; sleep 3; show disk; 
 if mounted smb; then
   say "网络盘：盯着的时候服务器没了，再回来"
   launch net --path /private/tmp/mnt/smb/论文; prompts allow 5; show net
-  echo "—— 在服务器那边改（当成别的电脑改的），等 15 秒看收不收得到"; echo 别处改的 > /private/tmp/served/smb/论文/别处.txt; sleep 15; show net
+  echo "—— 在服务器那边改（当成别的电脑改的），等 15 秒看收不收得到"; echo 别处改的 > /private/tmp/served/smb/论文/别处.txt; sleep 8; echo 深处改的 > /private/tmp/served/smb/论文/第三章/深处.txt; sleep 8; show net
   echo "—— 服务器停掉，再写一份，等 60 秒"; sudo launchctl bootout system/com.apple.smbd; sudo pkill -9 smbd; ( echo 五 > /private/tmp/mnt/smb/论文/五.txt ) 2>&1 & sleep 60; show net; mount | grep smb; sample Probe-net 1 2>/dev/null | grep -E 'contentsOf|open|getattrlist|stat' | head -5
   echo "—— 服务器回来，等 70 秒"; sudo launchctl bootstrap system /System/Library/LaunchDaemons/com.apple.smbd.plist; sleep 70; show net; quit net
 fi

@@ -32,8 +32,8 @@ extension WatchedFolder {
     public func watch(quiet: Duration = .seconds(120)) -> AsyncStream<FolderUpdate> {
         AsyncStream { out in
             let bell = DispatchSemaphore(value: 0)
-            // 读盘会卡住，网络盘断了能卡很久，所以单独占一个线程
-            let thread = Thread { keepWatch(quiet / .seconds(1), bell, out) }
+            // 读盘会卡住，网络盘断了能卡很久，所以单独占一个线程。别处只叫它的 cancel，那是哪个线程都能叫的
+            nonisolated(unsafe) let thread = Thread { keepWatch(quiet / .seconds(1), bell, out) }
             thread.qualityOfService = .utility
             out.onTermination = { _ in thread.cancel(); bell.signal() }
             thread.start()

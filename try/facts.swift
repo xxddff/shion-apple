@@ -301,11 +301,13 @@ if sections.contains("nets") {
 if sections.contains("eject") {
     say("\n######## 盯着的时候推出，会不会拖慢、推不出去")
     let image = root.path + "/推出.dmg"; try! fm.createDirectory(at: root, withIntermediateDirectories: true); sh("hdiutil create -quiet -size 60m -fs APFS -volname Eject '\(image)'")
-    for (name, flags) in [("没人盯", -1), ("盯着，不看根目录", 0), ("盯着，也看根目录", kFSEventStreamCreateFlagWatchRoot), ("没人盯", -1), ("盯着，也看根目录", kFSEventStreamCreateFlagWatchRoot)] {
-        sh("hdiutil attach -quiet '\(image)' && mkdir -p /Volumes/Eject/论文 && echo 一 > /Volumes/Eject/论文/一.txt"); pause(2)
+    sh("hdiutil attach -quiet '\(image)'"); pause(12); sh("diskutil eject /Volumes/Eject")                // 头一次系统要建索引，不算
+    for round in 1...6 { for (name, flags) in [("没人盯", -1), ("盯着，不看根目录", 0), ("盯着，也看根目录", kFSEventStreamCreateFlagWatchRoot)] {
+        sh("hdiutil attach -quiet '\(image)' && mkdir -p /Volumes/Eject/论文 && echo \(round) > /Volumes/Eject/论文/一.txt"); pause(2)
         let watch = flags < 0 ? nil : Watch("/Volumes/Eject/论文", latency: 2, name: name, flags: flags); pause(1); let t = Date()
-        let words = sh("diskutil eject /Volumes/Eject"); say("  \(name)：推出用了 \(String(format: "%.1f", Date().timeIntervalSince(t))) 秒，\(words)"); watch?.stop()
-    }
+        let words = sh("diskutil eject /Volumes/Eject || { lsof /Volumes/Eject; sleep 2; echo 再推一次：; diskutil eject /Volumes/Eject || hdiutil detach -force /Volumes/Eject; }")
+        say("  第 \(round) 轮，\(name)：\(String(format: "%.1f", Date().timeIntervalSince(t))) 秒，\(words)"); watch?.stop()
+    } }
 }
 
 if sections.contains("dataless") {
