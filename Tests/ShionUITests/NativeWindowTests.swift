@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import ShionProtocol
 import SwiftUI
 import XCTest
 @testable import ShionKit
@@ -1237,7 +1238,7 @@ final class NativeWindowTests: XCTestCase {
             finishedAt: Date(timeIntervalSince1970: 1_800_002_010)
         )
 
-        let keys = UITestMemoryKeys(initial: Access(address: serverURL, token: "pr10-1"))
+        let keys = UITestMemoryKeys(Access(address: serverURL, token: "pr10-1"))
         let first = M2SampleFixtures.makeMultiServerShion(
             servers: [serverURL: server],
             keys: keys,
