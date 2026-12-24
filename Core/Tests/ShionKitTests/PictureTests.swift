@@ -10,12 +10,12 @@ import UniformTypeIdentifiers
     let folder = Scratch.folder()
     var copy: URL { folder.appending(path: "copy") }
 
-    /// 左上角四分之一是红的，别处是蓝的；clear：别处是透明的。
-    private func picture(_ width: Int, _ height: Int, clear: Bool = false) throws -> CGImage {
+    /// 左上角四分之一是红的，别处是蓝的；clear：别处是透明的；plain：没有红的那一块。
+    private func picture(_ width: Int, _ height: Int, clear: Bool = false, plain: Bool = false) throws -> CGImage {
         let canvas = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                             bitmapInfo: (clear ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue))
         if !clear { canvas.setFillColor(red: 0, green: 0, blue: 1, alpha: 1); canvas.fill(CGRect(x: 0, y: 0, width: width, height: height)) }
-        canvas.setFillColor(red: 1, green: 0, blue: 0, alpha: 1); canvas.fill(CGRect(x: 0, y: height / 2, width: width / 2, height: height / 2))
+        if !plain { canvas.setFillColor(red: 1, green: 0, blue: 0, alpha: 1); canvas.fill(CGRect(x: 0, y: height / 2, width: width / 2, height: height / 2)) }
         return try #require(canvas.makeImage())
     }
     private func save(_ pages: [CGImage], _ type: UTType, _ facts: [CFString: Any] = [:]) throws -> URL {
@@ -63,14 +63,14 @@ import UniformTypeIdentifiers
 
     /// 会动的给第一帧，不会动的也转，字不能糊。
     @Test(arguments: [1, 3]) func gifs(frames: Int) throws {
-        #expect(Picture.convert(try save((0..<frames).map { _ in try picture(40, 30) }, .gif), "image/gif", to: copy) == .imagePng)
-        #expect(try look().image.width == 40 && isRed(look().image, 0.25, 0.25))
+        #expect(Picture.convert(try save((0..<frames).map { try picture(40, 30, plain: $0 > 0) }, .gif), "image/gif", to: copy) == .imagePng)
+        #expect(try look().image.width == 40 && isRed(look().image, 0.25, 0.25) && !isRed(look().image, 0.75, 0.75))
     }
 
     /// 模型读得了的不用转。好几页的、不是图的不转，也不留下半份。
     @Test func leftAlone() throws {
         for (type, kind) in [(UTType.png, "image/png"), (.jpeg, "image/jpeg")] { #expect(Picture.convert(try save([picture(40, 30)], type), kind, to: copy) == nil) }
-        #expect(Picture.convert(try save([picture(40, 30), picture(40, 30)], .tiff), "image/tiff", to: copy) == nil)
+        for kind in ["image/tiff", "image/gif"] { #expect(Picture.convert(try save([picture(40, 30), picture(40, 30)], .tiff), kind, to: copy) == nil, "扩展名写错的也一样") }
         try Data("不是图".utf8).write(to: folder.appending(path: "假的.heic"))
         #expect(Picture.convert(folder.appending(path: "假的.heic"), "image/heic", to: copy) == nil)
         #expect(!FileManager.default.fileExists(atPath: copy.path))
