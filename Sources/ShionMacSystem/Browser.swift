@@ -32,7 +32,7 @@ enum Browser {
     enum Question: Equatable { case address, title, text, run(String) }
 
     static func read(app: String, _ dialect: Dialect, ask: (Question) throws(TakeError) -> String) throws(TakeError) -> Taken {
-        // 是一样样问的，中间用户可能切了标签：问完再看一眼还是不是那一页，不是就从头问，不能拿甲的网址配乙的正文
+        // 是一样样问的，中间用户可能切了标签：问完再看一眼网址和标题，不是那一页就从头问，不能拿甲的网址配乙的正文
         for _ in 0..<2 {
             let now = try ask(.address)
             guard let address = URL(string: now), ["http", "https", "file"].contains(address.scheme) else { throw TakeError(.pageMissing, ["app": app]) }
@@ -40,7 +40,7 @@ enum Browser {
             // 用户在浏览器里打开过“允许 Apple 事件中的 JavaScript”才跑得了，默认是关的
             if let selected = try? ask(.run("String(getSelection()).trim()")), !selected.isEmpty { page.content = .selection(selected) }
             else if let text = try? ask(dialect == .safari ? .text : .run("document.body.innerText")), !text.isEmpty { page.content = .page(text) }
-            if try ask(.address) == now { return page }
+            if try ask(.address) == now, try ask(.title) == page.title { return page }
         }
         throw TakeError(.pageChanged, ["app": app])
     }

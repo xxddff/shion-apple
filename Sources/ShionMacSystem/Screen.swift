@@ -34,6 +34,7 @@ enum Screen {
     /// 选取器全 App 只有一个，选好了谁都会收到。所以又开一次，前一次就算取消。
     private static var current: WindowPicker?
     private var done: CheckedContinuation<Taken?, any Error>?
+    private var shooting: Task<Void, Never>?
 
     func pick() async throws -> Taken? {
         let picker = SCContentSharingPicker.shared
@@ -41,14 +42,24 @@ enum Screen {
         rules.allowedPickerModes = .singleWindow
         rules.excludedBundleIDs = [Bundle.main.bundleIdentifier].compactMap(\.self)     // 不然速问自己也在候选里
         picker.defaultConfiguration = rules
+        return try await wait {
+            picker.add(self); picker.isActive = true; picker.present(using: .window)    // 不打开的话，叫了也不出来
+        } end: { isLast in
+            picker.remove(self); if isLast { picker.isActive = false }
+        }
+    }
+
+    /// 等用户选完、拍好。又开了一次，或者任务取消了，就是空的。isLast：后面没有别人接着在用。
+    func wait(_ begin: () -> Void, end: (_ isLast: Bool) -> Void) async throws -> Taken? {
         Self.current?.giveUp(); Self.current = self
-        picker.add(self); picker.isActive = true                                        // 不打开的话，叫了也不出来
-        defer { picker.remove(self); if Self.current === self { Self.current = nil; picker.isActive = false } }
+        defer { let isLast = Self.current === self; if isLast { Self.current = nil }; end(isLast) }
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { done = $0; picker.present(using: .window) }
+            try await withCheckedThrowingContinuation { done = $0; begin() }
         } onCancel: { Task { @MainActor in giveUp() } }
     }
-    private func giveUp() { done?.resume(returning: nil); done = nil }
+    /// 不要了：正在拍的也停下，拍出来了也不给。
+    private func giveUp() { shooting?.cancel(); answer(.success(nil)) }
+    private func answer(_ result: Result<Taken?, any Error>) { done?.resume(with: result); done = nil }
 
     nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
         nonisolated(unsafe) let filter = filter                                         // 系统交过来以后只有这里用
@@ -57,11 +68,10 @@ enum Screen {
     nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) { finish { nil } }
     nonisolated func contentSharingPickerStartDidFailWithError(_ error: any Error) { finish { throw error } }
 
-    private nonisolated func finish(_ result: @escaping @Sendable () async throws -> Taken?) {
+    nonisolated func finish(_ result: @escaping @Sendable () async throws -> Taken?) {
         Task { @MainActor in
-            guard let done else { return }
-            self.done = nil                                                             // 先拿走再去拍：拍的时候系统要是又来叫一次，不能答两遍
-            do { done.resume(returning: try await result()) } catch { done.resume(throwing: error) }
+            guard done != nil, shooting == nil else { return }                          // 拍的时候系统要是又来叫一次，不拍第二张
+            shooting = Task { do { answer(.success(try await result())) } catch { answer(.failure(error)) } }
         }
     }
 }
