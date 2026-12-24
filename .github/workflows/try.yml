@@ -1,0 +1,35 @@
+name: Try lost connection
+on:
+  push:
+    branches: [claude/try-lost]
+permissions:
+  contents: read
+concurrency:
+  group: try-lost
+  cancel-in-progress: true
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+jobs:
+  try:
+    name: 反复跑 ${{ matrix.n }}
+    runs-on: xcode-27
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 编译
+        run: swift build --package-path Core --build-tests 2>&1 | tail -5
+      - name: 整套跑 40 遍
+        run: |
+          bad=0
+          for i in $(seq 40); do
+            if ! swift test --skip-build --package-path Core --parallel > one.log 2>&1; then
+              bad=$((bad+1)); echo "=== 第 $i 遍没过"; grep -E "✘|客户端丢了|服务端" one.log | cut -c1-900 | head -60
+            fi
+          done
+          echo "40 遍里 $bad 遍没过"
