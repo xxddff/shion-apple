@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [hats]
+        group: [wide]
     env:
       OUT: ${{ github.workspace }}/out
     steps:

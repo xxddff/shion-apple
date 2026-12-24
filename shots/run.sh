@@ -30,6 +30,8 @@ case $1 in
       shot table-light table light zh-Hans; shot edge-light edge light zh-Hans; shot states-light states light zh-Hans; shot running-light running light zh-Hans
       DO=$(size 780 540); shot search-small search light ja; shot running-small running light zh-Hans
       DO=; shot rich-default rich light zh-Hans; shot empty-default - light zh-Hans ;;
+  wide) DO=$(size 1080 930); shot wide-light wide light zh-Hans; shot hats-light hats light zh-Hans
+      DO=$(size 803 731); shot wide-small wide light zh-Hans ;;
   hats) DO=$(size 1080 930); shot hats-light hats light zh-Hans; shot more-light more light zh-Hans; shot steps-light steps light zh-Hans
       DO=$(size 803 731); shot hats-small hats light zh-Hans; shot more-small more light zh-Hans
       pkill vdisplay; sleep 4; DO=$(size 1000 720); shot more-1x more light zh-Hans ;;

@@ -232,3 +232,25 @@ $$
 \\tilde{\\theta}^{(t+1)} = \\tilde{\\theta}^{(t)} - \\eta \\nabla \\hat{L}(\\tilde{\\theta}^{(t)})
 $$"""
 write("more", "再多几条公式", [ask("q1", "多写几条"), answer("a1", "q1", MORE)])
+
+WIDE = """裸写的对齐：
+
+$$
+\\hat{y}_i &= \\hat{\\beta}_0 + \\hat{\\beta}_1 x_i \\\\
+\\bar{x}_1 &= \\frac{1}{n} \\sum_{i=1}^{n} x_i
+$$
+
+两行不对齐：
+
+$$
+\\hat{a}_j = 1 \\\\ \\hat{b}_j + \\bar{c}_k = 22
+$$
+
+特别长的：
+
+$$
+\\hat{L}(\\theta) = \\sum_{i=1}^{n} \\left( y_i - \\hat{\\beta}_0 - \\hat{\\beta}_1 x_{i1} - \\hat{\\beta}_2 x_{i2} - \\hat{\\beta}_3 x_{i3} - \\hat{\\beta}_4 x_{i4} \\right)^2 + \\lambda \\sum_{j=1}^{p} \\hat{\\beta}_j^2 + \\mu \\sum_{j=1}^{p} |\\hat{\\beta}_j| + \\hat{\\sigma}^2 \\bar{x}_1
+$$
+
+最后一句。"""
+write("wide", "长公式和裸写的对齐", [ask("q1", "写长一点"), answer("a1", "q1", WIDE)])

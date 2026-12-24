@@ -848,9 +848,11 @@ private struct EditorialDisplayMathBlockView: View {
     var body: some View {
         if closed {
             let trimmed = tex.trimmingCharacters(in: .whitespacesAndNewlines)
-            // 限了宽度的时候，库会把 \hat{y}_i 拼成一个普通的字，下标也丢了。套一层 gather，里面那格不限宽度，画的才对
-            let normalized = "\\begin{gather}" + EditorialMathSupport.normalizeTeX(tex) + "\\end{gather}"
+            // 限了宽度的时候，库会把 \hat{y}_i 拼成一个普通的字，下标也丢了。套一层 gather，里面那格不限宽度，画的才对。
+            // 外面直接写了 & 的套不上，库会把它当表格排，本来就对
+            let plain = EditorialMathSupport.normalizeTeX(tex), gathered = "\\begin{gather}\(plain)\\end{gather}"
             let font = SwiftUIMath.Math.Font(name: .latinModern, size: mathFontSize)
+            let normalized = EditorialMathSupport.isValidBounds(SwiftUIMath.Math.typographicBounds(for: gathered, fitting: .unspecified, font: font, style: .display)) ? gathered : plain
             let bounds = SwiftUIMath.Math.typographicBounds(
                 for: normalized,
                 fitting: .unspecified,
