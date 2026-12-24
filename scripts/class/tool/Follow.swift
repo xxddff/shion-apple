@@ -27,6 +27,7 @@ actor Follower {
     let url: URL, most: Double
     private var lines: [Recorder.Source: Line], busy = false
     private(set) var pieces: [Piece] = []
+    var places: [Recorder.Source: Double] { lines.mapValues(\.done) }
     /// 每一段：听了几秒的声音、用了几秒。
     private(set) var log: [(at: Double, side: Recorder.Source, sound: Double, wall: Double, voices: Int)] = []
 

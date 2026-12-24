@@ -4,10 +4,8 @@
 set -uo pipefail
 tool=$1; out=$2; mkdir -p "$out"
 locale() { case $1 in zh) echo zh_CN ;; ja) echo ja_JP ;; en) echo en_US ;; esac; }
-for l in zh ja en; do                                               # 教室里的：后面小声说话的是另一种语言的人
-  other=$(case $l in zh) echo en ;; ja) echo zh ;; en) echo ja ;; esac)
-  for m in fleurs book; do "$tool" classroom material/$m-$l.wav material/raw/other-$other.wav material/$m-$l-class.wav; done
-done
+room() { for m in fleurs book; do "$tool" classroom material/$m-$1.wav material/raw/other-$2.wav material/$m-$1-class.wav; done; }
+room zh en; room ja zh; room en ja                                  # 教室里的：后面小声说话的是另一种语言的人
 hear() { "$tool" batch "$2" "$3" "$4" "${@:5}" > "$out/$1.txt" 2>&1; echo "$1：$(grep -c '^段' "$out/$1.txt") 段 $(grep -E '^(完了|出错)' "$out/$1.txt" | tail -1)"; }
 for l in zh ja en; do for m in fleurs book; do
   hear $m-$l material/$m-$l.wav $(locale $l) 30

@@ -27,15 +27,11 @@ jobs:
           name: tool
           path: out
           retention-days: 7
-      - name: 照录音的写法写三小时，边写边读
-        if: always()
-        timeout-minutes: 12
-        run: out/tool grow grow.m4a 3; ls -la grow.m4a
   mac26:
     name: macOS 26 上听课
     needs: mac27
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v6
         with:
@@ -48,10 +44,6 @@ jobs:
         run: |
           chmod +x out/tool; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers
           python3 scripts/class/material.py material 720
-      - name: 照录音的写法写三小时，边写边读
-        timeout-minutes: 12
-        if: always()
-        run: out/tool grow grow.m4a 3; ls -la grow.m4a
       - name: 三种语言各听一遍
         timeout-minutes: 90
         if: always()
@@ -59,6 +51,28 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: result
+          name: engine
           path: result
+          retention-days: 14
+      - name: 一口气三小时
+        timeout-minutes: 45
+        if: always()
+        run: mkdir -p long; out/tool batch material/fleurs-ja-class.wav ja_JP 30 loop=10800 > long/ja.txt 2>&1; grep -c '^段' long/ja.txt; tail -1 long/ja.txt | cut -c1-300
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: long
+          path: long
+          retention-days: 14
+      - name: 照一堂课走四十分钟
+        timeout-minutes: 60
+        if: always()
+        run: bash scripts/class/live.sh out/tool live
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: live
+          path: |
+            live
+            !live/recording/*.m4a
           retention-days: 14

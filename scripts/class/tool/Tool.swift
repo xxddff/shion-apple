@@ -1,13 +1,20 @@
 // 试验用的几样：造教室里的声音、一段段听完、换成读音、边写边读录音文件。
+import AppKit
 @preconcurrency import AVFoundation
 import Foundation
 import Speech
 
 @main struct Tool {
     static let begin = ContinuousClock.now
-    static func main() async {
+    @MainActor static func main() {
         setvbuf(stdout, nil, _IOLBF, 0)
         let a = Array(CommandLine.arguments.dropFirst())
+        // live 要问权限，得像个正经的 App
+        if a.first == "live" { NSApplication.shared.setActivationPolicy(.regular); Task { do { try await Live.run(Array(a.dropFirst())) } catch { print("出错", error) }; exit(0) }; NSApplication.shared.run() }
+        else { Task { await command(a); exit(0) }; dispatchMain() }
+    }
+
+    @concurrent static func command(_ a: [String]) async {
         do {
             switch a.first {
             case "classroom": try await makeClassroom(a[1], a[2], a[3])
@@ -24,11 +31,12 @@ import Speech
     }
 
     /// 从头到尾一段段听完，能多快就多快。每段一行：从几秒到几秒、用了几秒、识别的进程一共用了几秒处理器、占多少内存；再一种语言一行字。
-    /// 后面还能写：far（离得远），left、right（双声道的哪一边），keep（模型一直留着），loop=几秒（不够长就从头再来，直到这么长）。
+    /// 后面还能写：new（用新的那种识别），far（离得远），left、right（双声道的哪一边），keep（模型一直留着），loop=几秒（不够长就从头再来，直到这么长）。
     static func batch(_ path: String, _ list: String, most: Double, _ how: [String]) async throws {
         let url = URL(filePath: path), locales = list.split(separator: ",").map { Locale(identifier: String($0)) }
         var sound = try await read(url, side: how.contains("left") ? 0 : how.contains("right") ? 1 : nil)
-        let modules = locales.map { DictationTranscriber(locale: $0, preset: .timeIndexedLongDictation) }
+        let engine: Engine = how.contains("new") ? .new : .old, modules = locales.map { Voice(engine, $0).module }
+        if engine == .new, !SpeechTranscriber.isAvailable { return print("出错", "这台 Mac 用不了新的那种") }
         if let request = try await AssetInventory.assetInstallationRequest(supporting: modules) { try await request.downloadAndInstall() }
         let whole = how.first { $0.hasPrefix("loop=") }.flatMap { Double($0.dropFirst(5)) } ?? Double(sound.count) / 16000
         let once = sound.count; if whole * 16000 > Double(once) { sound += sound.prefix(Int(most * 16000)) }        // 接缝那里也够长
@@ -36,7 +44,7 @@ import Speech
         var at = 0, base = 0.0
         while base + Double(at) / 16000 < whole - 0.5 {
             let end = cut(sound, from: at, most: most), start = ContinuousClock.now
-            let heard = try await listen(to: sound[at..<end], at: base + Double(at) / 16000, in: locales, hints: how.contains("far") ? [.farField] : [], retention: how.contains("keep") ? .processLifetime : .lingering)
+            let heard = try await listen(to: sound[at..<end], at: base + Double(at) / 16000, in: locales, engine: engine, hints: how.contains("far") ? [.farField] : [], retention: how.contains("keep") ? .processLifetime : .lingering)
             print("段", String(format: "%.2f\t%.2f\t%.2f", base + Double(at) / 16000, base + Double(end) / 16000, (ContinuousClock.now - start) / .seconds(1)), usage(), separator: "\t")
             for (i, words) in heard.enumerated() {
                 print("字", list.split(separator: ",")[i], String(format: "%.2f", sure(words)), words.map { "\($0.text)|\(String(format: "%.2f|%.2f", $0.start, $0.end))|\($0.sure.map { String(format: "%.2f", $0) } ?? "-")" }.joined(separator: "\t"), separator: "\t")
