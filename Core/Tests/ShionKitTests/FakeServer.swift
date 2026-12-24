@@ -138,6 +138,11 @@ actor FakeServer: Server {
         if had.count == size { whole.insert(file) }
         return UploadState(received: had.count, complete: had.count == size)
     }
+    var transcripts: [String: Transcript] = [:]
+    func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript {
+        guard let one = transcripts[file + "?" + (source ?? "")] else { throw .refused(status: 404, Problem(code: "transcript_missing", params: [:])) }
+        return one
+    }
     var slowFetch = false
     private(set) var fetching = 0
     func fetch(_ file: String, to place: URL) async throws(ServerError) {

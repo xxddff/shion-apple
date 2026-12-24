@@ -7,6 +7,8 @@ import ShionMacSystem
 final class RebornLocalizationTests: XCTestCase {
     private static let allServerProblemCodes: [String] = [
         "account_unavailable",
+        "audio_too_large",
+        "audio_unsupported",
         "body_too_large",
         "branch_changed",
         "empty_input",
@@ -26,6 +28,10 @@ final class RebornLocalizationTests: XCTestCase {
         "retry_unavailable",
         "session_exists",
         "storage_full",
+        "transcript_missing",
+        "transcription_failed",
+        "transcription_unavailable",
+        "transcription_uncertain",
         "unavailable",
         "unsupported_effort"
     ]

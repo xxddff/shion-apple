@@ -37,7 +37,8 @@ import Testing
             }
             for (id, given) in want.files ?? [:] {
                 let shown = talk?.lines.lazy.compactMap { if case .asked(let asked) = $0.content, asked.id == id { asked.files } else { nil } }.first
-                #expect(shown?.map { InputFile(id: $0.hash, name: $0.name, mediaType: $0.mediaType, size: $0.size, unread: $0.unread) } == given, place)
+                #expect(shown?.map { InputFile(id: $0.hash, name: $0.name, mediaType: $0.mediaType, size: $0.size, durationMs: $0.durationMs, recording: $0.recording, transcript: $0.transcript, readUntilMs: $0.readUntilMs, unread: $0.unread) }
+                        == given.map { var file = $0; file.unread = file.unread ?? false; return file }, place)      // 没说的就是还没定，先不算没读到
             }
             if let ids = want.lines { #expect(lines.map(\.id) == ids, place) }
             if let ids = want.optimistic {
