@@ -40,8 +40,8 @@ import ShionProtocol
     @ObservationIgnored private var unreadable = 0
     @ObservationIgnored private var askedOlder: (from: String?, done: [CheckedContinuation<Void, Never>])?
 
-    init(state: TalkState, note: Note, shion: Shion?) {
-        id = state.session; self.state = state; self.shion = shion; pairing = shion?.pairing ?? 0
+    init(state: TalkState, note: Note, head: TalkHead?, shion: Shion?) {
+        id = state.session; self.state = state; self.head = head; self.shion = shion; pairing = shion?.pairing ?? 0
         draft = note.draft; reading = note.reading
         refresh()
     }
@@ -119,13 +119,13 @@ import ShionProtocol
         state.outbox.first { if $0.id == line, case .refused = $0.state { true } else { false } }
     }
 
-    /// 往上再取一截。取到了、断线了都会回来。
+    /// 往上再取一截。取到了、断线了、切走了都会回来。
     public func loadOlder() async {
         guard hasOlder, !olderLimited, let shion, shion.isCurrent(self), shion.connected else { return }
         await withCheckedContinuation { done in
             if askedOlder != nil { askedOlder?.done.append(done); return }
             askedOlder = (state.feed.oldest, [done])
-            shion.subscribe(self, older: 50)
+            if !shion.subscribe(self, older: 50) { finishOlder() }
         }
     }
 
@@ -134,8 +134,8 @@ import ShionProtocol
     func watching(as sub: String) { state.watching(as: sub) }
 
     func take(_ frame: ServerFrame) {
-        let effects = state.take(frame)
-        if case .snapshot = frame, !effects.contains(.watch) {
+        let before = state.feed.version, effects = state.take(frame)
+        if state.feed.version != before {
             unreadable = 0; problem = nil
             if let asked = askedOlder, !state.feed.waiting {
                 olderLimited = state.feed.hasOlder && state.feed.oldest == asked.from
@@ -158,12 +158,14 @@ import ShionProtocol
     /// 连上了：等着的话马上接着发。
     func online() { lost = 0; if sending == nil || lostWaiting { sending?.cancel(); sending = nil; lostWaiting = false }; pump() }
     func offline() { finishOlder() }
+    /// 这次配对到此为止。
+    func close() { sending?.cancel(); finishOlder() }
     @ObservationIgnored private var lostWaiting = false
 
     private func finishOlder() { let done = askedOlder?.done ?? []; askedOlder = nil; done.forEach { $0.resume() } }
 
     /// 没人在看了：收下了的不用再等。返回还有没有没办完的事。
-    func unwatched() -> Bool { perform(state.forgetAccepted()); return !state.outbox.isEmpty || !state.stops.isEmpty }
+    func unwatched() -> Bool { finishOlder(); perform(state.forgetAccepted()); return !state.outbox.isEmpty || !state.stops.isEmpty }
 
     /// 只给样例回放用：不走网络，直接当成说过了、有回音了。
     func replay(_ ask: Outgoing) { _ = state.ask(ask); _ = state.sending(ask.id); refresh() }

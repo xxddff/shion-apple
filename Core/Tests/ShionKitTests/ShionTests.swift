@@ -421,16 +421,50 @@ import Testing
         #expect(await b.bodies.isEmpty)
     }
 
-    /// 往上翻到一半解除配对，等着的那边要能回来。
-    @Test func unpairingEndsAWaitingLoad() async {
-        await server.seed("s", turns: 6)
+    /// 往上翻到一半：解除配对、切到别的讨论、整段没了，等着的那边都要能回来。
+    @Test(arguments: ["解除配对", "切走", "没了", "断线"]) func aWaitingLoadAlwaysEnds(_ how: String) async {
+        await server.seed("s", turns: 6); await server.seed("t", turns: 1)
         let shion = await online(), talk = shion.talk("s")
         shion.show(talk, in: .main); await until("到了") { talk.hasOlder }
-        async let loading: Void = talk.loadOlder()
-        shion.unpair()
-        await loading
-        await talk.loadOlder()
-        #expect(shion.link == .unpaired())
+        await server.set { $0.deaf = how != "没了" }
+        let loading = Task { await talk.loadOlder() }
+        await until("问了服务端") { await server.subscribes.last?.older == 50 }
+        switch how {
+        case "解除配对": shion.unpair()
+        case "切走": shion.show(shion.talk("t"), in: .main)
+        case "没了": await server.forbid("s")
+        default: await server.drop()
+        }
+        await loading.value
+        await talk.loadOlder()          // 没在看的时候再叫，也马上回来
+    }
+
+    /// 主窗和速问各看一段。一段打不开，不会因为另一段有了新的就当成好了。
+    @Test func oneTalksTroubleIsItsOwn() async {
+        await server.seed("s", turns: 1); await server.seed("t", turns: 1)
+        let shion = await online(), broken = shion.talk("s"), fine = shion.talk("t")
+        await server.set { $0.garbles = 100 }
+        shion.show(broken, in: .main)
+        await until("打不开") { broken.problem?.code == "unreadable" }
+        await server.set { $0.garbles = 0 }
+        shion.show(fine, in: .quick)
+        await until("这段好好的") { fine.lines.count == 2 }
+        #expect(broken.problem?.code == "unreadable" && fine.problem == nil)
+    }
+
+    /// 快照还没到，标题和模型先用列表里的。
+    @Test func headComesFromTheListFirst() async {
+        await server.seed("s", turns: 1); await server.set { $0.deaf = true }
+        let shion = await online(), talk = shion.talk("s")
+        shion.show(talk, in: .main)
+        #expect(talk.head?.title == "旧讨论" && talk.model == "m1" && talk.lines.isEmpty)
+        // 速问里换了模型，主窗空着的新讨论跟着变
+        let empty = shion.newTalk(in: .main)
+        nonisolated(unsafe) var told = false
+        withObservationTracking { _ = empty.model } onChange: { told = true }
+        let quick = shion.quickTalk()
+        shion.show(quick, in: .quick); quick.draft.model = "m2"; quick.draft.text = "问"; quick.send()
+        #expect(told && empty.model == "m2")
     }
 
     @Test func everyServerHasItsOwnFolder() {

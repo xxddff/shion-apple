@@ -26,7 +26,7 @@ def for_path(path):
         return {"core", "swift", "mac"}
     if path.startswith("Apps/ShionMac/") or path in ("scripts/mac_archs.sh", "Apps/Entitlements/ShionMac.entitlements"):
         return {"mac"}
-    if path.startswith("Tests/ShionUITests/") or path == "scripts/test_swift.sh":
+    if path.startswith(("Tests/ShionUITests/", "Tests/ShionMacSystemTests/")) or path == "scripts/test_swift.sh":
         return {"swift"}
     if path.startswith(("Sources/ShionUI/", "Sources/ShionMacSystem/")):
         return {"swift", "mac"}

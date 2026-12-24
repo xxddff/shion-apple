@@ -109,13 +109,12 @@ extension NetworkTests {
         }
 
         @Test("握手时 401，要重新配对", arguments: Client.usable) func unpaired(client: Client) async {
-            let unpaired = ServerError.unpaired(Problem(.unpaired))
-            #expect(await soon { await failure { try await client.open("401") } } == unpaired)
-            #expect(await soon { await failure { try await client.open(token: "过期的") } } == unpaired)
+            #expect(await soon { await failure { try await client.open("401") } } == .unpaired(Problem(code: "problem-401", params: ["status": "401"])))
+            #expect(await soon { await failure { try await client.open(token: "过期的") } } == .unpaired(Problem(.unpaired)))
         }
 
-        @Test("代理拦下的 401 是网页，不当成配对失效", arguments: Client.usable) func blockedByProxy(client: Client) async {
-            #expect(await soon { await failure { try await client.open("html401") } } == .unreachable(Problem(.signInRequired, ["status": "401"])))
+        @Test("代理拦下的 401，不管长什么样都不当成配对失效", arguments: Client.usable, ["html401", "ws401"]) func blockedByProxy(client: Client, scene: String) async {
+            #expect(await soon { await failure { try await client.open(scene) } } == .unreachable(Problem(.signInRequired, ["status": "401"])))
         }
 
         // 302 指向的地方能连上，所以只要跟过去了，这里就不会报错

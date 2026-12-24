@@ -75,7 +75,7 @@ public struct Tools: Sendable {
     private var showing: [Place: Talk] = [:]
     @ObservationIgnored private var lastQuick: (id: String, at: Date)?
     @ObservationIgnored private var unsaved: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private(set) var choice = Choice()
+    private(set) var choice = Choice()
 
     struct Choice: Codable, Equatable, Sendable { var model: String?, effort: String? }
 
@@ -194,7 +194,7 @@ public struct Tools: Sendable {
         flush()
         pairing += 1
         staying?.cancel(); staying = nil; trying?.cancel(); resting?.cancel(); connection?.close(); connection = nil
-        open.values.forEach { $0.offline() }
+        open.values.forEach { $0.close() }
         subscribed = [:]; open = [:]; showing = [:]; lastQuick = nil; index = IndexFeed(); server = nil; unreadable = 0
         talks = []; models = []; pendingActionCount = 0; serverAddress = nil
     }
@@ -319,8 +319,9 @@ public struct Tools: Sendable {
     }
 
     /// 换个新号订一段讨论，带上手上最早那一行。没在看的不订；还没建成的也不订，不然会收到“没有”。
-    func subscribe(_ talk: Talk, older: Int? = nil) {
-        guard isCurrent(talk), connected, watched(talk), !talk.state.isNew else { return }
+    /// 返回订了没有。
+    @discardableResult func subscribe(_ talk: Talk, older: Int? = nil) -> Bool {
+        guard isCurrent(talk), connected, watched(talk), !talk.state.isNew else { return false }
         if let old = subscribed[talk.id] { say(.unsubscribe(Unsubscribe(sub: old))) }
         let sub = tools.newID()
         subscribed[talk.id] = sub
@@ -329,6 +330,7 @@ public struct Tools: Sendable {
         say(.subscribeSession(SubscribeSession(sub: sub, sessionId: talk.id, from: from, older: from == nil ? nil : older)))
         let overdue = talk.state.overdue
         if !overdue.isEmpty { Task { [weak talk, tools] in await tools.sleep(.seconds(3)); talk?.checkOverdue(overdue) } }
+        return true
     }
 
     private func say(_ frame: ClientFrame) {
@@ -371,9 +373,9 @@ public struct Tools: Sendable {
         let note = shelf.read("notes/" + id, as: Talk.Note.self) ?? Talk.Note()
         let waiting = shelf.read("outbox/" + id, as: Waiting.self)
         // 目录里有的，以目录为准；没有的，看本机记没记着它是新起的
-        let listed = index.value?.sessions.first { $0.sessionId == id }?.activeBranchId
+        let summary = index.value?.sessions.first { $0.sessionId == id }, listed = summary?.activeBranchId
         let isNew = listed == nil && (waiting?.isNew ?? (note.newBranch != nil))
-        return make(TalkState(session: id, branch: listed ?? waiting?.branch ?? note.newBranch ?? "", isNew: isNew, outbox: waiting?.outbox ?? [], stops: waiting?.stops ?? []), note)
+        return make(TalkState(session: id, branch: listed ?? waiting?.branch ?? note.newBranch ?? "", isNew: isNew, outbox: waiting?.outbox ?? [], stops: waiting?.stops ?? []), note, summary.map(TalkHead.init))
     }
 
     /// 新讨论。上次在这里写了一半、还没发的，接着用那一段。
@@ -424,8 +426,8 @@ public struct Tools: Sendable {
         save(talk.id); open[talk.id] = nil
     }
 
-    private func make(_ state: TalkState, _ note: Talk.Note) -> Talk {
-        let talk = Talk(state: state, note: note, shion: self)
+    private func make(_ state: TalkState, _ note: Talk.Note, _ head: TalkHead? = nil) -> Talk {
+        let talk = Talk(state: state, note: note, head: head, shion: self)
         open[state.session] = talk
         return talk
     }

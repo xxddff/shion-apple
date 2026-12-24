@@ -10,7 +10,7 @@ actor FakeServer: Server {
     private(set) var connects = 0, subscribes: [SubscribeSession] = []
     private var cancelled = Set<String>(), live: FakeConnection?, watching: (sub: String, session: String, n: Int)?, index: (sub: String, n: Int)?
     private(set) var stuck = 0, held = 0                 // 卡在半路的连接、扣着没回的发问
-    var up = true, hangs = false, holds = false, losesReplies = false, answersAtOnce = true, version = 1, garbles = 0, refuses: Problem?, pageLimit = 50, revoked = false
+    var up = true, hangs = false, holds = false, deaf = false, losesReplies = false, answersAtOnce = true, version = 1, garbles = 0, refuses: Problem?, pageLimit = 50, revoked = false
 
     func set(_ change: @Sendable (isolated FakeServer) -> Void) { change(self) }
 
@@ -100,6 +100,7 @@ actor FakeServer: Server {
     }
     func drop() { live?.close(); live = nil; watching = nil; index = nil }
     func revoke() { revoked = true; if let index { send(.gone(Gone(sub: index.sub, n: index.n + 1, reason: .revoked))) } }
+    func forbid(_ session: String) { lines[session] = nil; heads[session] = nil; if let watching { send(.gone(Gone(sub: watching.sub, n: watching.n + 1, reason: .unavailable))) } }
     func rawPush(_ text: String) { live?.deliver(Data(text.utf8)) }
     var currentSub: String? { watching?.sub }
 
@@ -118,6 +119,7 @@ actor FakeServer: Server {
             send(.snapshot(Snapshot(sub: ask.sub, n: 0, value: .index(value))))
         case .subscribeSession(let ask):
             subscribes.append(ask)
+            if deaf { return }                      // 收到了，一直不给快照
             if garbles > 0 { garbles -= 1; watching = nil; live?.deliver(Data(#"{"sub":"\#(ask.sub)","n":0,"type":"snapshot","value":"坏了"}"#.utf8)); return }
             guard let all = lines[ask.sessionId], let head = heads[ask.sessionId] else { send(.gone(Gone(sub: ask.sub, n: 0, reason: .unavailable))); return }
             var from = max(0, all.count - 4)

@@ -14,6 +14,8 @@ struct TalkFeed: Sendable {
     private(set) var summary: SessionSummary?
     private(set) var lines: [ShionProtocol.Line] = []
     private(set) var hasOlder = false
+    /// 整份换过几次；整段没了也算一次。
+    private(set) var version = 0
     private var order = Order()
 
     /// 重订时带上手上最早那一行，服务端从它给到最后。
@@ -27,7 +29,7 @@ struct TalkFeed: Sendable {
         case .snapshot(let snapshot):
             guard case .session(let view) = snapshot.value else { return .ignored }
             return step(snapshot.sub, snapshot.n, snapshot: true) { feed in
-                feed.summary = view.summary; feed.lines = view.lines; feed.hasOlder = view.hasOlder
+                feed.summary = view.summary; feed.lines = view.lines; feed.hasOlder = view.hasOlder; feed.version += 1
                 return .snapshot(first: snapshot.n == 0)
             }
         case .put(let put):
@@ -45,7 +47,8 @@ struct TalkFeed: Sendable {
         case .gone(let gone):
             // 就算中间缺了帧也要马上拿走
             guard order.owns(gone.sub) else { return .ignored }
-            self = TalkFeed()
+            let version = version + 1
+            self = TalkFeed(); self.version = version
             return .gone
         case .unknown:
             return .rewatch
@@ -54,9 +57,11 @@ struct TalkFeed: Sendable {
 
     private mutating func step(_ sub: String, _ n: Int, snapshot: Bool = false, apply: (inout TalkFeed) -> Result) -> Result {
         switch order.step(sub: sub, n: n, snapshot: snapshot) {
-        case .skip: .ignored
-        case .rewatch: .rewatch
-        case .apply: apply(&self)
+        case .skip: return .ignored
+        case .rewatch: return .rewatch
+        case .apply:
+            // 对不上的那一帧之后，旧的一串都不能再接着画了
+            switch apply(&self) { case .rewatch: order.lose(); return .rewatch; case let result: return result }
         }
     }
 

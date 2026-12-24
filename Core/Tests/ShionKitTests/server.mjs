@@ -5,6 +5,7 @@
 //   ok        照协议回，并把收到的东西原样放进回执，给测试核对
 //   409       用这个状态码回一个 Problem；3xx 指向 ok，跟过去就会成功
 //   html401   用这个状态码回一页网页，里面故意抄一遍凭据
+//   ws401     只有 WebSocket 握手被挡，正文是空的，也没写类型；HTTP 照 ok 来
 //   silent    收下，一直不回
 //   cut       收下就断
 import http from 'node:http';
@@ -24,11 +25,12 @@ const server = http.createServer(async (request, response) => {
   if (scene === 'cut') return request.socket.destroy();
   if (scene?.startsWith('html')) return response.writeHead(+scene.slice(4), { 'content-type': 'text/html' }).end(`<h1>请先登录</h1>${authorization}`);
   if (scene?.startsWith('3')) return response.writeHead(+scene, { location: `/ok${path}` }).end();
-  if (scene !== 'ok') return reply(+scene, { code: `problem-${scene}`, params: { status: scene } });
+  if (scene !== 'ok' && scene !== 'ws401') return reply(+scene, { code: `problem-${scene}`, params: { status: scene } });
 
   if (name === 'pair') return reply(200, { deviceId: JSON.parse(body).deviceName, deviceToken: [JSON.parse(body).code, authorization, proxy].join('|') });
   const [, session, verb] = name.match(/^sessions\/([^/]*)\/(inputs|stop)$/) ?? [];
   if (request.method !== 'POST' || authorization !== `Bearer ${token}`) return reply(401, { code: 'unpaired', params: {} });
+  if (verb === 'inputs' && body.toString() === '{}') return reply(400, { code: 'invalid_request', params: {} });
   if (verb === 'inputs') return reply(202, { sessionId: session, branchId: request.headers['content-type'], inputId: body.toString('base64'), runId: proxy, phase: 'queued', deduplicated: false });
   if (verb === 'stop') return reply(200, { ...JSON.parse(body), branchId: undefined, stopApplied: true, outcome: 'stopping', activeRunId: session });
   reply(404, { code: 'unavailable', params: {} });
@@ -54,6 +56,7 @@ server.on('upgrade', (request, socket) => {
   if (scene === 'silent') return;
   if (scene === 'cut') return socket.destroy();
   if (scene.startsWith('html')) return refuse(scene.slice(4), '', 'text/html; charset=utf-8');
+  if (scene === 'ws401') return socket.end('HTTP/1.1 401 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
   if (scene.startsWith('3')) return refuse(scene, `Location: /ok${path}\r\n`);
   if (/^\d+$/.test(scene)) return refuse(scene);
   if (request.headers.authorization !== `Bearer ${token}`) return refuse(401);

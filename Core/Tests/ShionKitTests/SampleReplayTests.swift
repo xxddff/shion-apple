@@ -63,5 +63,11 @@ import Testing
         #expect(state.take(.append(Append(sub: "s", n: 2, answerId: "A", blockId: "T", text: "后半句"))) == [.watch])
         #expect(state.rows == [.answered(Answered(answer))])
         #expect(state.take(.append(Append(sub: "s", n: 1, answerId: "没有这行", blockId: "T", text: "x"))) == [.watch])
+        // 对不上之后，旧的一串不能再往下接，等新的整份
+        #expect(state.take(.append(Append(sub: "s", n: 2, answerId: "A", blockId: "T", text: "后半句"))) == [])
+        #expect(state.rows == [.answered(Answered(answer))])
+        state.watching(as: "s2")
+        _ = state.take(.snapshot(Snapshot(sub: "s2", n: 0, value: .session(SessionView(summary: head, lines: [.answer(answer)], hasOlder: false)))))
+        #expect(state.take(.append(Append(sub: "s2", n: 1, answerId: "A", blockId: "T", text: "表"))) == [.send])
     }
 }

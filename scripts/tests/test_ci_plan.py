@@ -152,6 +152,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(pr_files("scripts/mac_archs.sh"), {"mac"})
         self.assertEqual(pr_files("Apps/Entitlements/ShionMac.entitlements"), {"mac"})
         self.assertEqual(pr_files("Tests/ShionUITests/NativeWindowTests.swift"), {"swift", "screenshots"})
+        self.assertEqual(pr_files("Tests/ShionMacSystemTests/ThisMacTests.swift"), {"swift", "screenshots"})
         self.assertEqual(pr_files("scripts/test_swift.sh"), {"swift", "screenshots"})
         self.assertEqual(pr_files("Sources/ShionUI/MacMessageInput.swift"), {"swift", "mac", "screenshots"})
         self.assertEqual(pr_files("Sources/ShionMacSystem/Keychain.swift"), {"swift", "mac", "screenshots"})

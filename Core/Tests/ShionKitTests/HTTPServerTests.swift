@@ -46,7 +46,7 @@ extension NetworkTests {
         }
 
         @Test("编号里有什么字符都不会改掉地址", arguments: ["0c9d-~._A", "a/b?c#d%2F e+&", "讨论一"]) func escaping(session: String) async throws {
-            let accepted = try await server("ok").ask(Data("{}".utf8), session: session)
+            let accepted = try await server("ok").ask(Data("你好".utf8), session: session)
             #expect(accepted.sessionId.removingPercentEncoding == session)
         }
 

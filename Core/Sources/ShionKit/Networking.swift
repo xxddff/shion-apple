@@ -33,10 +33,8 @@ extension ServerError {
         return .unreachable(Problem(reason, ["status": "\(status)"]))
     }
 
-    /// WebSocket 握手没成。URLSession 不给握手回应的正文，只能看状态码和是不是网页：代理拦下时回的是网页。
-    static func handshake(_ status: Int, isPage: Bool) -> ServerError {
-        status == 401 && !isPage ? .unpaired(Problem(.unpaired)) : .notShion(status)
-    }
+    /// WebSocket 握手没成。URLSession 不给握手回应的正文，只能看状态码；401 是谁说的，HTTPServer 再去问。
+    static func handshake(_ status: Int) -> ServerError { status == 401 ? .unpaired(Problem(.unpaired)) : .notShion(status) }
 
     static func unreachable(because error: (any Error)?) -> ServerError {
         guard let error else { return .unreachable(Problem(.connectionLost)) }
