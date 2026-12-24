@@ -206,6 +206,22 @@ private struct Device {
         #expect((Array(mine.values) + Array(theirs.values)).allSatisfy { abs($0) < 2 }, "\(mine) \(theirs)")
     }
 
+    /// 关掉一路之前已经交来、还没轮到收的，一点不能丢；关掉以后旧设备才交来的，哪怕马上又开了，也不能混进去。
+    @Test(arguments: [true, false]) func turningOffKeepsWhatCameBefore(again: Bool) async throws {
+        let tape = try await tape(.microphone, .computer)
+        var devices = [Recorder.Source.microphone: Device(), .computer: Device()]
+        await play(tape, &devices, to: 2.4)
+        let old = try #require(studio.opened[.microphone]![0].hear)
+        for heard in devices[.microphone]!.arrive(until: began.awake + 2.6, from: began.awake) { old(heard) }       // 第三声刚响完
+        await tape.turn(.microphone, on: false)
+        if again { await tape.turn(.microphone, on: true); try await opened(3) }
+        for heard in devices[.microphone]!.arrive(until: began.awake + 3.6, from: began.awake) { old(heard) }       // 旧设备还没关严，又交来一声
+        await play(tape, &devices, from: 2.4, to: 5)
+        let done = await tape.finish(at: at(5))
+        let mine = try bells(done.sound(in: folder), channel: 0), theirs = try bells(done.sound(in: folder), channel: 1)
+        #expect(mine.keys.sorted() == (again ? [0, 1, 2, 4] : [0, 1, 2]) && theirs.keys.sorted() == Array(0..<5), "\(mine) \(theirs)")
+    }
+
     /// 换了麦克风，或者设备三秒没动静（系统的声音服务重启、睡醒），都要重新打开，后面的声音还在原来的钟点上。
     @Test(arguments: [true, false]) func aBrokenMicrophoneIsOpenedAgain(replaced: Bool) async throws {
         let tape = try await tape(.microphone)

@@ -47,6 +47,8 @@ actor Tape {
 
     private final class Line {
         var isOn = false, lane = Lane(), pickup: (any Pickup)?, problem: Problem?
+        /// 用户开过、关过几次。关掉以后旧设备还会交来一点，哪怕马上又开了也不要。
+        var turns = 0
         /// 最近一次来声音、最近一次听得见，都是开机以来的秒数。
         var heard = 0.0, loud = 0.0, level = 0.0
     }
@@ -58,7 +60,7 @@ actor Tape {
     private(set) var look = Look()
     nonisolated let folder: URL
     private let pickup: @Sendable (Recorder.Source) -> any Pickup
-    private let inbox = Mutex<[(source: Recorder.Source, heard: Heard)]>([])
+    private let inbox = Mutex<[(source: Recorder.Source, turns: Int, heard: Heard)]>([])
     private let lines = [Recorder.Source: Line](uniqueKeysWithValues: Recorder.Source.allCases.map { ($0, Line()) })
     private let writer: AVAssetWriter, track: AVAssetWriterInput.SampleBufferReceiver, format: CMAudioFormatDescription
     private let began: Moment
@@ -89,17 +91,18 @@ actor Tape {
         let line = lines[source]!
         guard line.isOn != on else { return }
         line.pickup?.close(); line.pickup = nil; line.problem = nil
-        line.isOn = on; line.loud = now.awake
+        collect(until: now)             // 关之前已经交来的，还没轮到收，也不能丢
+        line.isOn = on; line.turns += 1; line.loud = now.awake
         if on { open(source) }
     }
 
     private func open(_ source: Recorder.Source) {
-        let line = lines[source]!, pickup = pickup(source)
+        let line = lines[source]!, pickup = pickup(source), turns = line.turns
         line.pickup?.close(); line.pickup = pickup
         line.heard = .infinity          // 用户可能正对着权限的询问，先不催
         Task {
             var problem: Problem?, refused = false
-            do { try await pickup.open { heard in self.inbox.withLock { $0.append((source, heard)) } } }
+            do { try await pickup.open { heard in self.inbox.withLock { $0.append((source, turns, heard)) } } }
             catch let reason as RecorderProblem { problem = Problem(reason); refused = reason == .microphoneDenied || reason == .computerDenied }
             catch { problem = Problem(RecorderProblem.deviceFailed, ["reason": "\((error as? AudioHardwareError)?.error ?? kAudioHardwareUnspecifiedError)"]) }
             // 等的时候又关掉、换掉了，现在才开成的不能留着
@@ -159,9 +162,9 @@ actor Tape {
     private func collect(until now: Moment) {
         self.now = now
         for line in lines.values { line.level = 0 }
-        for (source, heard) in inbox.withLock({ let all = $0; $0 = []; return all }) {
+        for (source, turns, heard) in inbox.withLock({ let all = $0; $0 = []; return all }) {
             let line = lines[source]!
-            guard line.isOn else { continue }
+            guard line.isOn, line.turns == turns else { continue }
             line.lane.add(heard.samples, from: frame(heard.from), to: frame(heard.to)); line.heard = now.awake
             let peak = vDSP.maximumMagnitude(heard.samples)
             line.level = max(line.level, min(1, max(0, 1 + 20 * log10(Double(peak)) / 60)))      // 零下 60 分贝是 0，满格是 1
