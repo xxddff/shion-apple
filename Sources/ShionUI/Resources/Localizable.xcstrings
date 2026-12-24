@@ -2324,6 +2324,29 @@
         }
       }
     },
+    "problem.folder_missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This folder can’t be found. Its disk may be disconnected, the network drive offline, or the folder deleted."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フォルダが見つかりません。ディスクが外れている、ネットワークが切れている、または削除された可能性があります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到这个文件夹。可能是硬盘没接上、网络盘断开了，或者文件夹删掉了。"
+          }
+        }
+      }
+    },
     "problem.generation_failed": {
       "extractionState": "manual",
       "localizations": {
@@ -2458,6 +2481,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "这段讨论的编号格式无效。"
+          }
+        }
+      }
+    },
+    "problem.is_package": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is actually a folder, so it can’t be added yet. Save it as a single file in the app that made it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実際にはフォルダのため、まだ取り込めません。元のアプリで 1 つのファイルとして保存し直してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这其实是一个文件夹，暂时收不了。请在原来的应用里另存成单个文件。"
           }
         }
       }
@@ -2623,6 +2669,29 @@
         }
       }
     },
+    "problem.not_downloaded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is still in the cloud, not on this Mac. Open it once in Finder and it will be added."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだクラウドにあり、この Mac にはダウンロードされていません。Finder で一度開くと取り込まれます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还在云端，没下载到这台 Mac。在访达里打开一次就会收进来。"
+          }
+        }
+      }
+    },
     "problem.not_paired": {
       "extractionState": "manual",
       "localizations": {
@@ -2711,6 +2780,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "模型「{modelId}」所在的供应方暂时不可用。"
+          }
+        }
+      }
+    },
+    "problem.read_denied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS doesn’t let Shion read this. Check System Settings > Privacy & Security > Files & Folders."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS が Shion による読み込みを許可していません。「システム設定 > プライバシーとセキュリティ > ファイルとフォルダ」を確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统不让 Shion 读这里。请到「系统设置 > 隐私与安全性 > 文件与文件夹」里看看。"
           }
         }
       }
