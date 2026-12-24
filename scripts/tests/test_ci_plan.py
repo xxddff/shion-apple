@@ -214,6 +214,8 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(pr_files("Core/Tests/ShionProtocolTests/CoreBootstrapTests.swift"), {"core"})
         self.assertEqual(pr_files("Core/Sources/ShionKit/Shion.swift"), {"core", "swift", "mac", "screenshots"})
         self.assertEqual(pr_files("Core/Package.swift"), {"core", "swift", "mac", "screenshots"})
+        self.assertEqual(pr_files("Prose/Tests/ProseTests/ProseTests.swift"), {"core"})
+        self.assertEqual(pr_files("Prose/Sources/Prose/Prose.swift", "Prose/Package.resolved"), {"core", "swift", "mac", "screenshots"})
         self.assertEqual(pr_files("Apps/ShionMac/ShionMacApp.swift", "README.md"), {"mac"})
         self.assertEqual(pr_files("scripts/mac_archs.sh"), {"mac"})
         self.assertEqual(pr_files("Apps/Entitlements/ShionMac.entitlements"), {"mac"})
