@@ -15,4 +15,4 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: sw_vers -productVersion; bash shots/rtf.sh
+      - run: sw_vers -productVersion; swift shots/radical.swift
