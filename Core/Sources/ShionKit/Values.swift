@@ -35,11 +35,20 @@ public struct Answered: Identifiable, Equatable, Sendable {
 public struct Block: Identifiable, Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case text(String)
+        /// 查了一次。界面按语言写“正在查……”“查了……”，不停在那里一动不动。
+        case search(Search)
         /// 这一版还不认识的东西：只显示它自带的那句话，不给按钮。
         case unknown(type: String, fallback: String)
     }
     public let id: String
     public var kind: Kind
+}
+
+/// 用什么查了什么。查到了不等于打开看过。
+public struct Search: Equatable, Sendable {
+    /// `stopped`：停的时候还没查完。`failed` 之后她照样可能接着答。
+    public enum State: Equatable, Sendable { case running, done, failed, stopped, unknown }
+    public var query: String, tool: String, state: State
 }
 
 /// 讨论列表里的一行。
@@ -123,8 +132,15 @@ extension Block {
     init(_ block: ShionProtocol.Block) {
         switch block {
         case .text(let text): self.init(id: text.id, kind: .text(text.text))
+        case .search(let search): self.init(id: search.id, kind: .search(Search(search.data)))
         case .unknown(let other): self.init(id: other.id, kind: .unknown(type: other.type, fallback: other.fallbackText))
         }
+    }
+}
+extension Search {
+    init(_ data: SearchData) {
+        let state: State = switch data.state { case .running: .running; case .done: .done; case .failed: .failed; case .stopped: .stopped; case .unknown: .unknown }
+        self.init(query: data.query, tool: data.tool, state: state)
     }
 }
 extension Phase {

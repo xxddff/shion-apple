@@ -415,6 +415,62 @@ public struct TextBlock: Codable, Equatable, Sendable {
     }
 }
 
+public enum SearchDataState: Codable, Hashable, Sendable {
+    case running, done, failed, stopped, unknown(String)
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = switch raw {
+        case "running": .running
+        case "done": .done
+        case "failed": .failed
+        case "stopped": .stopped
+        default: .unknown(raw)
+        }
+    }
+
+    public var raw: String {
+        switch self {
+        case .running: "running"
+        case .done: "done"
+        case .failed: "failed"
+        case .stopped: "stopped"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
+    }
+}
+
+public struct SearchData: Codable, Equatable, Sendable {
+    public var tool: String
+    public var query: String
+    public var state: SearchDataState
+
+    public init(tool: String, query: String, state: SearchDataState) {
+        self.tool = tool
+        self.query = query
+        self.state = state
+    }
+}
+
+/// One public search, in display order. fallbackText is its plain-text query.
+public struct SearchBlock: Codable, Equatable, Sendable {
+    public private(set) var type = "search"
+    public var id: String
+    public var fallbackText: String
+    public var data: SearchData
+
+    public init(id: String, fallbackText: String, data: SearchData) {
+        self.id = id
+        self.fallbackText = fallbackText
+        self.data = data
+    }
+}
+
 /// Unrecognized presentation only. The client must display fallbackText as inert text.
 public struct ExtensionBlock: Codable, Equatable, Sendable {
     public var type: String
@@ -432,6 +488,7 @@ public struct ExtensionBlock: Codable, Equatable, Sendable {
 
 public enum Block: Codable, Equatable, Sendable {
     case text(TextBlock)
+    case search(SearchBlock)
     case unknown(ExtensionBlock)
 
     private enum Key: String, CodingKey { case type }
@@ -441,6 +498,7 @@ public enum Block: Codable, Equatable, Sendable {
         let type = try container.decode(String.self, forKey: .type)
         switch type {
         case "text": self = .text(try TextBlock(from: decoder))
+        case "search": self = .search(try SearchBlock(from: decoder))
         default: self = .unknown(try ExtensionBlock(from: decoder))
         }
     }
@@ -448,6 +506,7 @@ public enum Block: Codable, Equatable, Sendable {
     public func encode(to encoder: any Encoder) throws {
         switch self {
         case .text(let value): try value.encode(to: encoder)
+        case .search(let value): try value.encode(to: encoder)
         case .unknown(let value): try value.encode(to: encoder)
         }
     }
