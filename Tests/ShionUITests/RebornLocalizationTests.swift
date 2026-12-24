@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ShionKit
+import ShionMacSystem
 @testable import ShionUI
 
 final class RebornLocalizationTests: XCTestCase {
@@ -226,7 +227,8 @@ final class RebornLocalizationTests: XCTestCase {
         let sampleParams: [String: String] = [
             "status": "502",
             "account": "研究组",
-            "modelId": "anthropic/claude-sonnet-4-6"
+            "modelId": "anthropic/claude-sonnet-4-6",
+            "app": "Safari"
         ]
 
         for lang in ShionLanguage.concreteCases {
@@ -245,7 +247,7 @@ final class RebornLocalizationTests: XCTestCase {
             }
 
             // Verify all server Problem.code strings translate cleanly in en, zh-Hans, and ja (both with and without params)
-            for serverCode in Self.allServerProblemCodes {
+            for serverCode in Self.allServerProblemCodes + TakeError.Reason.allCases.map(\.rawValue) {
                 let text = Problem(code: serverCode, params: sampleParams).localizedDescription(in: lang)
                 let genericFallback = ShionL10n.format("problem.generic", serverCode, language: lang)
                 XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
