@@ -1,0 +1,77 @@
+name: Check PR reviews
+on:
+  pull_request:
+    branches: [reborn]
+    types: [opened, reopened, synchronize, ready_for_review]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: shion-reviews-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  reviews:
+    name: Two reviews on current commit
+    if: github.event.pull_request.base.ref == 'reborn'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      # No checkout or execution of the changes under review.
+      - name: Count reviews for this version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python3 {0}
+        run: |
+          import json
+          import os
+          import subprocess
+
+          # Installation bots. Use stable IDs, never a display name or a comment.
+          team = {372889142: "Codex", 372910856: "Claude", 372905958: "Gemini"}
+          with open(os.environ["GITHUB_EVENT_PATH"]) as source:
+              pr = json.load(source)["pull_request"]
+          head = pr["head"]["sha"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          def records(route, selector):
+              output = subprocess.check_output([
+                  "gh", "api", f"repos/{repo}/{route}", "--paginate", "--jq", selector + " | @json"
+              ])
+              return [json.loads(row) for row in output.splitlines()]
+
+          # GitHub can reattach an old approval to a new SHA on a branch update.
+          # Use the first PR run for this head, not a local commit date or a rerun.
+          started = [
+              run["created_at"]
+              for run in records(f"actions/runs?event=pull_request&head_sha={head}&per_page=100",
+                                 ".workflow_runs[]")
+              if run["head_sha"] == head and run["head_branch"] == pr["head"]["ref"]
+              and run["created_at"] >= pr["created_at"]
+              and any(item["number"] == pr["number"] for item in run["pull_requests"])
+          ]
+          if not started:
+              raise SystemExit("Cannot verify when this commit reached this PR. Check the PR run and retry.")
+          first = min(started)
+
+          # Review responses are chronological. A comment never changes a decision.
+          latest = {}
+          for review in records(f"pulls/{pr['number']}/reviews?per_page=100", ".[]"):
+              actor = (review.get("user") or {}).get("id")
+              if actor in team and actor != pr["user"]["id"] and review["state"] in {
+                  "APPROVED", "CHANGES_REQUESTED", "DISMISSED"
+              }:
+                  latest[actor] = review
+
+          approved = [
+              team[actor] for actor, review in latest.items()
+              if review["state"] == "APPROVED" and review["commit_id"] == head
+              and review["submitted_at"] > first
+          ]
+          print(f"{head[:12]} · {len(approved)}/2 · {', '.join(approved)}")
+          if len(approved) < 2:
+              raise SystemExit("Waiting for two distinct approvals of this commit. Reviews rerun this check.")
