@@ -574,10 +574,231 @@ final class EditorialProseTests: XCTestCase {
             1,
             "Only the safe https://example.com/arch.png link may produce an <a> anchor tag"
         )
+        let expectedBlockwiseHTML = Prose.html(
+            Prose.parse(part1, finished: true) + Prose.parse(part2, finished: true)
+        )
         XCTAssertEqual(
             copiedHTML,
-            Prose.html(Prose.parse(expectedMarkdown, finished: true)),
-            "Copied .html must match Prose.html(Prose.parse(..., finished: true))"
+            expectedBlockwiseHTML,
+            "Copied .html must parse each text block independently and export a single Prose.html document"
+        )
+    }
+
+    // MARK: - 1b. Cross-Search Unclosed Fence HTML Copy & Pre-Tool Finished Text Rendering
+
+    func testCrossSearchUnclosedFenceCopyAndPreToolBlockFinishing() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        // Part A: Cross-search unclosed Swift fence in real NSWindow Copy Full Answer
+        let boardName = "org.shion.tests.editorial-unclosed-fence.\(UUID().uuidString)"
+        let board = NSPasteboard(name: NSPasteboard.Name(boardName))
+        board.clearContents()
+        defer {
+            board.clearContents()
+            board.releaseGlobally()
+        }
+
+        let answerID = "A-prose-unclosed-fence"
+        let part1 = "```swift\nlet n = 48"
+        let part2 = "**已查到**，周三。"
+
+        let replayJSONL = try makeMultiBlockCopyReplayJSONL(
+            answerID: answerID,
+            part1: part1,
+            part2: part2
+        )
+        let shion = try Shion.replay(replayJSONL, address: M2SampleFixtures.serverURL)
+        defer { shion.stop() }
+        let talk = try XCTUnwrap(shion.shown(in: .main))
+
+        let view = ConversationView(shion: shion, talk: talk, deskStyle: .flatEditorialPaper)
+            .environment(\.shionPasteboardName, boardName)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let (window, host) = try await makeMountedWindow(
+            rootView: view,
+            size: NSSize(width: 920, height: 760),
+            scheme: .light
+        )
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+
+        let clicked = try await clickRealControl(identifiedBy: "shion.talk.copy.\(answerID)", in: window)
+        XCTAssertTrue(clicked, "Expected to click real copy button for unclosed-fence multi-block answer")
+
+        try await waitUntil(description: "Isolated NSPasteboard receives cross-search unclosed-fence copy") {
+            board.string(forType: .string) != nil
+        }
+
+        let copiedPlain = try XCTUnwrap(board.string(forType: .string))
+        XCTAssertEqual(
+            copiedPlain,
+            "```swift\nlet n = 48\n\n**已查到**，周三。",
+            "Plain Markdown (.string) must preserve original Markdown text blocks across search"
+        )
+
+        let rawHTML = board.string(forType: .html)
+            ?? board.data(forType: .html).flatMap { String(data: $0, encoding: .utf8) }
+        let copiedHTML = try XCTUnwrap(rawHTML)
+        XCTAssertEqual(
+            copiedHTML,
+            "<meta charset=\"utf-8\"><pre><code>let n = 48</code></pre><p><strong>已查到</strong>，周三。</p>",
+            "Second text block after search must render as a <p><strong> paragraph outside <pre><code> even when the first block had an unclosed fence"
+        )
+
+        // Part B: While answered.phase == .running, any text block followed by a search or subsequent block
+        // is already complete (finished: true) and must neither hide trailing '[A' nor render an empty placeholder.
+        func makeRunningSessionHeight(answerBlocks: [[String: Any]]) throws -> (blocks: [Block], height: CGFloat) {
+            let summary: [String: Any] = [
+                "type": "summary",
+                "sessionId": "S-running-blocks",
+                "title": "分块流式收尾核对",
+                "activeBranchId": "B-running-blocks",
+                "origin": "user",
+                "modelId": "anthropic/claude-sonnet-4-6",
+                "state": "running",
+                "unread": false,
+                "needsAction": false,
+                "updatedAt": "2026-12-24T11:05:00Z"
+            ]
+            let frame: [String: Any] = [
+                "step": "receive",
+                "frame": [
+                    "type": "snapshot",
+                    "sub": "sub-running-blocks",
+                    "n": 0,
+                    "value": [
+                        "type": "session",
+                        "summary": summary,
+                        "hasOlder": false,
+                        "lines": [
+                            [
+                                "type": "input",
+                                "inputId": "Q-run-1",
+                                "phase": "running",
+                                "at": "2026-12-24T11:04:55Z",
+                                "text": "核对工具前文字与占位。"
+                            ],
+                            [
+                                "type": "answer",
+                                "answerId": "A-run-1",
+                                "runId": "R-run-1",
+                                "inputIds": ["Q-run-1"],
+                                "modelId": "anthropic/claude-sonnet-4-6",
+                                "phase": "running",
+                                "at": "2026-12-24T11:05:00Z",
+                                "blocks": answerBlocks
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+            let subscribe: [String: Any] = [
+                "step": "send",
+                "frame": [
+                    "type": "subscribe",
+                    "sub": "sub-running-blocks",
+                    "scope": "session",
+                    "sessionId": "S-running-blocks"
+                ]
+            ]
+            let jsonl = try [subscribe, frame].map {
+                String(decoding: try JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]), as: UTF8.self)
+            }.joined(separator: "\n")
+
+            let replayShion = try Shion.replay(jsonl, address: M2SampleFixtures.serverURL)
+            defer { replayShion.stop() }
+            let replayTalk = try XCTUnwrap(replayShion.shown(in: .main))
+            let answerLine = try XCTUnwrap(replayTalk.lines.last)
+            guard case .answered(let answered) = answerLine.content else {
+                XCTFail("Expected answered line")
+                return ([], 0)
+            }
+
+            let rowHost = NSHostingView(
+                rootView: ConversationLineRow(
+                    shion: replayShion,
+                    talk: replayTalk,
+                    line: answerLine,
+                    deskStyle: .flatEditorialPaper
+                )
+                .frame(width: 560)
+                .environment(\.shionLanguage, .zhHans)
+                .environment(\.shionLanguageOverride, .zhHans)
+            )
+            rowHost.layoutSubtreeIfNeeded()
+            return (answered.blocks, rowHost.fittingSize.height)
+        }
+
+        let runningSearchJSON: [String: Any] = [
+            "type": "search",
+            "id": "S-run",
+            "fallbackText": "样例 A",
+            "data": [
+                "tool": "files",
+                "query": "样例 A",
+                "state": "running"
+            ]
+        ]
+
+        // 1) Pre-tool text ending with unclosed `[A` on its second paragraph must NOT be held back once `S-run` arrives:
+        let (twoBlockPreTool, preToolWithBracketHeight) = try makeRunningSessionHeight(answerBlocks: [
+            ["type": "text", "id": "T-1", "text": "请先看样例\n\n[A"],
+            runningSearchJSON
+        ])
+        let (_, preToolWithoutBracketHeight) = try makeRunningSessionHeight(answerBlocks: [
+            ["type": "text", "id": "T-1", "text": "请先看样例"],
+            runningSearchJSON
+        ])
+        XCTAssertFalse(
+            ConversationLineRow.isGrowingTextBlock(at: 0, in: twoBlockPreTool, phase: .running),
+            "Text block preceding a tool call is no longer growing even while answered.phase == .running"
+        )
+        XCTAssertGreaterThan(
+            preToolWithBracketHeight,
+            preToolWithoutBracketHeight + 18,
+            "Pre-tool text ending with '[A' must immediately render its trailing '[A' paragraph instead of waiting for the whole answer to finish"
+        )
+
+        // 2) Only the trailing text block of a running answer is marked growing; empty pre-tool text renders no placeholder:
+        let (threeBlocks, _) = try makeRunningSessionHeight(answerBlocks: [
+            ["type": "text", "id": "T-1", "text": "请先看样例 [A"],
+            runningSearchJSON,
+            ["type": "text", "id": "T-2", "text": "续写 [B"]
+        ])
+        XCTAssertFalse(ConversationLineRow.isGrowingTextBlock(at: 0, in: threeBlocks, phase: .running))
+        XCTAssertFalse(ConversationLineRow.isGrowingTextBlock(at: 1, in: threeBlocks, phase: .running))
+        XCTAssertTrue(ConversationLineRow.isGrowingTextBlock(at: 2, in: threeBlocks, phase: .running))
+        XCTAssertFalse(ConversationLineRow.isGrowingTextBlock(at: 2, in: threeBlocks, phase: .done))
+
+        let (_, searchOnlyHeight) = try makeRunningSessionHeight(answerBlocks: [runningSearchJSON])
+        let (_, emptyPreToolTextHeight) = try makeRunningSessionHeight(answerBlocks: [
+            ["type": "text", "id": "T-empty-before", "text": ""],
+            runningSearchJSON
+        ])
+        let (_, emptyTailTextHeight) = try makeRunningSessionHeight(answerBlocks: [
+            runningSearchJSON,
+            ["type": "text", "id": "T-empty-tail", "text": ""]
+        ])
+        XCTAssertLessThanOrEqual(
+            abs(emptyPreToolTextHeight - searchOnlyHeight),
+            2.0,
+            "Empty text block before a tool call must not render a streaming placeholder"
+        )
+        XCTAssertGreaterThan(
+            emptyTailTextHeight,
+            searchOnlyHeight + 14.0,
+            "Empty trailing text block that is actively growing must still render the streaming placeholder"
         )
     }
 
