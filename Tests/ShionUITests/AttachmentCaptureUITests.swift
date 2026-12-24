@@ -1370,9 +1370,9 @@ final class AttachmentCaptureUITests: XCTestCase {
         )
         XCTAssertTrue(
             stage.isPreparing(talkA),
-            "isPreparing(talkA) must flip to true synchronously when capture is accepted (while talkA.attaching == 0)"
+            "isPreparing(talkA) must flip to true synchronously when capture is accepted via Task.immediate + talk.preparing"
         )
-        XCTAssertEqual(talkA.attaching, 0)
+        XCTAssertEqual(talkA.attaching, 1)
         try await waitUntil(description: "Preparing indicator mounts while waiting on window/page picker") {
             cancelCaptureGate != nil && self.windowFrame(for: "shion.desk.composer.attaching", in: window) != nil
         }
@@ -1427,9 +1427,19 @@ final class AttachmentCaptureUITests: XCTestCase {
             self.windowFrame(for: "shion.desk.composer.steer", in: window) != nil
         }
 
-        stage.beginPreparing(for: talkA)
+        var steerCaptureGate: CheckedContinuation<Taken?, Never>?
+        stage.capture(
+            into: talkA,
+            language: .zhHans,
+            take: {
+                await withCheckedContinuation { cont in
+                    steerCaptureGate = cont
+                }
+            }
+        )
+        XCTAssertEqual(talkA.attaching, 1)
         try await waitUntil(description: "Pending preparation immediately hides/locks Steer control") {
-            self.windowFrame(for: "shion.desk.composer.steer", in: window) == nil
+            steerCaptureGate != nil && self.windowFrame(for: "shion.desk.composer.steer", in: window) == nil
         }
         if let returnDown {
             window.sendEvent(returnDown)
@@ -1440,9 +1450,9 @@ final class AttachmentCaptureUITests: XCTestCase {
             "插话也必须等拖入落定",
             "Return key must not steer while attachment preparation is pending"
         )
-        stage.endPreparing(for: talkA)
+        steerCaptureGate?.resume(returning: nil)
         try await waitUntil(description: "Steer control returns once attachment preparation settles") {
-            self.windowFrame(for: "shion.desk.composer.steer", in: window) != nil
+            !stage.isPreparing(talkA) && self.windowFrame(for: "shion.desk.composer.steer", in: window) != nil
         }
 
         if let activeStopID = talkA.stopTarget {
@@ -1463,7 +1473,7 @@ final class AttachmentCaptureUITests: XCTestCase {
         XCTAssertTrue(acceptedDrop)
         XCTAssertEqual(dropCallbacks.count, 4, "Drop loaders must start synchronously inside onDrop")
         XCTAssertTrue(stage.isPreparing(talkA), "Accepted drop must mark talkA preparing synchronously before callbacks arrive")
-        XCTAssertEqual(talkA.attaching, 0)
+        XCTAssertEqual(talkA.attaching, 1)
 
         var failCaptureGate: CheckedContinuation<Void, Never>?
         stage.capture(
@@ -1586,8 +1596,7 @@ final class AttachmentCaptureUITests: XCTestCase {
         // sitting under the exact ObjectIdentifier of activeTalk) and prove every lookup evicts it cleanly.
         stage.simulateStaleDeallocatedEntryForTesting(
             matching: activeTalk,
-            problem: staleProblem,
-            preparingCount: 3
+            problem: staleProblem
         )
         XCTAssertEqual(stage.rawEntryCountForTesting(), 1)
         XCTAssertNil(
@@ -1599,17 +1608,209 @@ final class AttachmentCaptureUITests: XCTestCase {
             0,
             "Detecting a stale ObjectIdentifier entry must immediately evict it"
         )
+    }
 
-        stage.simulateStaleDeallocatedEntryForTesting(
-            matching: activeTalk,
-            problem: staleProblem,
-            preparingCount: 2
+    // MARK: - 6. Re-Entering by shion.talk(id) While Waiting, After Background Completion, and Across Relaunch
+
+    func testDroppedFilesSurviveTalkSwitchByIDWaitingCompletionAndRelaunch() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "shion-drop-reopen-by-id-\(UUID().uuidString)")
+        let inputsDir = tempDir.appending(path: "inputs")
+        let shelfDir = tempDir.appending(path: "shelf")
+        try FileManager.default.createDirectory(at: inputsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: shelfDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let urlA = inputsDir.appending(path: "A-第一份.txt")
+        let urlB = inputsDir.appending(path: "B-中间有效.txt")
+        let urlC = inputsDir.appending(path: "C-最后一份.txt")
+        try Data("第一份内容\n".utf8).write(to: urlA, options: .atomic)
+        try Data("第二份内容\n".utf8).write(to: urlB, options: .atomic)
+        try Data("第三份内容\n".utf8).write(to: urlC, options: .atomic)
+
+        let server = UploadGateFakeServer()
+        await server.setHoldUploads(false)
+        let keys = UITestMemoryKeys(Access(address: M2SampleFixtures.serverAURL, token: "tok-reopen-id"))
+        let fastTools = Tools(
+            sleep: { wait in
+                if wait >= .seconds(20) {
+                    try? await Task.sleep(for: .seconds(3600))
+                } else {
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
         )
-        XCTAssertFalse(
-            stage.isPreparing(activeTalk),
-            "Recycled ObjectIdentifier collision must not report a dead Talk's preparingCount"
+
+        let shion = Shion(
+            keys: keys,
+            shelf: Shelf(folder: shelfDir),
+            tools: fastTools
+        ) { _ in
+            server
+        }
+        shion.start()
+        var shionStopped = false
+        defer {
+            if !shionStopped {
+                shion.stop()
+            }
+        }
+        try await waitUntil(description: "Online for reopen-by-ID drop test") {
+            shion.link == .online && shion.models.count == 2
+        }
+
+        // Seed two distinct persisted discussions on the server (firstID and secondID) without keeping strong Talk vars
+        let firstID: String
+        let secondID: String
+        do {
+            let first = shion.shown(in: .main) ?? shion.newTalk(in: .main)
+            shion.show(first, in: .main)
+            first.draft.model = UploadGateFakeServer.visionModelID
+            first.draft.text = "建立讨论甲"
+            first.send()
+            try await waitUntil(description: "first discussion turn settled") {
+                first.lines.count == 2
+            }
+            firstID = first.id
+
+            let second = shion.newTalk(in: .main)
+            shion.show(second, in: .main)
+            second.draft.model = UploadGateFakeServer.visionModelID
+            second.draft.text = "建立讨论乙"
+            second.send()
+            try await waitUntil(description: "second discussion turn settled") {
+                second.lines.count == 2
+            }
+            secondID = second.id
+        }
+
+        let stage = AttachmentStage()
+
+        let rootView = ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let (window, _) = try await makeMountedWindow(
+            rootView: rootView,
+            size: NSSize(width: 1040, height: 720),
+            scheme: .light
         )
-        XCTAssertEqual(stage.rawEntryCountForTesting(), 0)
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+
+        // Case 1: Switch away to secondID and re-enter firstID via shion.talk(firstID) WHILE STILL WAITING on drop callbacks
+        var earlyCallbacks: [Int: @Sendable (URL?) -> Void] = [:]
+        do {
+            let first = shion.talk(firstID)
+            shion.show(first, in: .main)
+            first.draft.text = "等待中途切回核对"
+            XCTAssertTrue(
+                stage.acceptDroppedLoaders(count: 2, into: first) { index, report in
+                    earlyCallbacks[index] = report
+                }
+            )
+            XCTAssertEqual(first.attaching, 1)
+            shion.show(shion.talk(secondID), in: .main)
+        }
+
+        do {
+            let reopenedWhileWaiting = shion.talk(firstID)
+            shion.show(reopenedWhileWaiting, in: .main)
+            XCTAssertEqual(
+                reopenedWhileWaiting.attaching,
+                1,
+                "Re-opening by shion.talk(firstID) while drop is pending must return the live preparing Talk"
+            )
+            XCTAssertTrue(stage.isPreparing(reopenedWhileWaiting))
+            earlyCallbacks[1]?(urlB)
+            earlyCallbacks[0]?(urlA)
+            try await waitUntil(description: "Early-reopened discussion finishes ordered drop") {
+                reopenedWhileWaiting.attaching == 0 && reopenedWhileWaiting.draft.files.count == 2
+            }
+            XCTAssertEqual(
+                reopenedWhileWaiting.draft.files.map(\.name),
+                ["A-第一份.txt", "B-中间有效.txt"]
+            )
+            reopenedWhileWaiting.draft.files.removeAll()
+        }
+
+        // Case 2: Start 4-item drop on firstID, immediately switch to secondID and drop all local strong references to firstID;
+        // finish callbacks out-of-order while viewing secondID, wait for Shion.rest to deallocate firstID, then re-open via shion.talk(firstID)!
+        var lateCallbacks: [Int: @Sendable (URL?) -> Void] = [:]
+        weak var weakBackgroundTalk: Talk?
+        do {
+            let first = shion.talk(firstID)
+            weakBackgroundTalk = first
+            shion.show(first, in: .main)
+            first.draft.text = "后台收齐后按编号重新打开"
+            XCTAssertTrue(
+                stage.acceptDroppedLoaders(count: 4, into: first) { index, report in
+                    lateCallbacks[index] = report
+                }
+            )
+            XCTAssertEqual(first.attaching, 1)
+            shion.show(shion.talk(secondID), in: .main)
+        }
+
+        XCTAssertNotNil(
+            weakBackgroundTalk,
+            "Shion must keep unwatched Talk alive in open[] while talk.preparing (attaching > 0) is active"
+        )
+        lateCallbacks[3]?(urlC)
+        lateCallbacks[1]?(nil)
+        lateCallbacks[2]?(urlB)
+        lateCallbacks[0]?(urlA)
+
+        try await waitUntil(description: "Background drop completes, saves draft to shelf, and Shion.rest releases Talk") {
+            weakBackgroundTalk == nil
+        }
+        XCTAssertTrue(shion.talk(secondID).draft.files.isEmpty)
+
+        do {
+            let reopenedAfterRest = shion.talk(firstID)
+            shion.show(reopenedAfterRest, in: .main)
+            XCTAssertEqual(
+                reopenedAfterRest.draft.files.map(\.name),
+                ["A-第一份.txt", "B-中间有效.txt", "C-最后一份.txt"],
+                "Re-opening by shion.talk(firstID) after background drop + Shion.rest must preserve all 3 ordered files"
+            )
+            XCTAssertEqual(reopenedAfterRest.draft.text, "后台收齐后按编号重新打开")
+            try await waitUntil(description: "Real NSWindow mounts all 3 restored attachment chips on re-entry by ID") {
+                self.windowFrame(for: "shion.desk.composer.attachment.0", in: window) != nil
+                    && self.windowFrame(for: "shion.desk.composer.attachment.1", in: window) != nil
+                    && self.windowFrame(for: "shion.desk.composer.attachment.2", in: window) != nil
+            }
+        }
+
+        // Case 3: Quit & relaunch Shion on the same Shelf folder -> re-opening by firstID preserves the 3 files & local copies
+        shion.stop()
+        shionStopped = true
+
+        let relaunchedShion = Shion(
+            keys: keys,
+            shelf: Shelf(folder: shelfDir),
+            tools: fastTools
+        ) { _ in
+            server
+        }
+        defer { relaunchedShion.stop() }
+        relaunchedShion.start()
+        let restoredAfterRelaunch = relaunchedShion.talk(firstID)
+        XCTAssertEqual(
+            restoredAfterRelaunch.draft.files.map(\.name),
+            ["A-第一份.txt", "B-中间有效.txt", "C-最后一份.txt"],
+            "Relaunching Shion must restore all 3 background-attached files from Shelf"
+        )
+        for attached in restoredAfterRelaunch.draft.files {
+            XCTAssertNotNil(
+                relaunchedShion.local(attached),
+                "Local depot copy for '\(attached.name)' must survive quit & relaunch"
+            )
+        }
     }
 }
 #endif

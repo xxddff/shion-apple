@@ -21,16 +21,19 @@ extension EnvironmentValues {
     }
 }
 
-/// Tracks UI-initiated attachment preparation (async drag-and-drop URL resolution, `ThisMac` window/page/clipboard
-/// capture, and queued `Talk.attach` batches) and per-discussion attachment errors keyed by `Talk` identity.
+/// Coordinates UI-initiated attachment preparation (async drag-and-drop URL resolution, `ThisMac` window/page/clipboard
+/// capture, and multi-file `Talk.attach` batches) through `Task.immediate` + `Talk.preparing` and stores per-discussion
+/// attachment errors keyed weakly by `Talk` identity.
 ///
 /// This guarantees:
-/// 1. Send, Return, and Steer/Queue controls are gated synchronously from the moment a drop or capture is accepted
-///    until `Talk.attach` finishes (or the user cancels), closing the window where `talk.attaching` is still `0`.
+/// 1. `talk.attaching` increments synchronously via `Task.immediate { await talk.preparing { ... } }` before `onDrop`
+///    or a capture button action returns, gating `Talk.send()`, Send/Steer buttons, and Return immediately AND keeping
+///    `talk` active in `Shion` across discussion switches so re-opening by `shion.talk(id)` or relaunching the app
+///    preserves every attached file.
 /// 2. Switching discussions never leaks late files, preparing spinners, or capture/attach errors onto another talk.
-/// 3. Entries hold only a `weak` reference to `Talk` and verify object identity (`entry.talk === talk`) on every read
-///    and write, so discussions released by `Shion.rest` are never strongly retained and recycled heap addresses
-///    (`ObjectIdentifier` ABA reuse) can never inherit stale errors or preparing counts.
+/// 3. Error entries hold only a `weak` reference to `Talk` and verify object identity (`entry.talk === talk`) on every
+///    read and write, so discussions released by `Shion.rest` are never strongly retained and recycled heap addresses
+///    (`ObjectIdentifier` ABA reuse) can never inherit stale errors.
 @MainActor
 @Observable
 public final class AttachmentStage {
@@ -38,8 +41,7 @@ public final class AttachmentStage {
 
     private struct Entry {
         weak var talk: Talk?
-        var preparingCount: Int = 0
-        var problem: Problem?
+        var problem: Problem
     }
 
     private var entries: [ObjectIdentifier: Entry] = [:]
@@ -65,28 +67,8 @@ public final class AttachmentStage {
         return existing
     }
 
-    public func beginPreparing(for talk: Talk) {
-        purgeDeadEntries()
-        let key = ObjectIdentifier(talk)
-        var entry = validEntry(for: talk) ?? Entry(talk: talk)
-        entry.preparingCount += 1
-        entries[key] = entry
-    }
-
-    public func endPreparing(for talk: Talk) {
-        purgeDeadEntries()
-        let key = ObjectIdentifier(talk)
-        guard var entry = validEntry(for: talk) else { return }
-        entry.preparingCount = max(0, entry.preparingCount - 1)
-        if entry.preparingCount == 0 && entry.problem == nil {
-            entries.removeValue(forKey: key)
-        } else {
-            entries[key] = entry
-        }
-    }
-
     public func isPreparing(_ talk: Talk) -> Bool {
-        talk.attaching > 0 || (validEntry(for: talk)?.preparingCount ?? 0) > 0
+        talk.attaching > 0
     }
 
     public func problem(for talk: Talk) -> Problem? {
@@ -97,16 +79,9 @@ public final class AttachmentStage {
         purgeDeadEntries()
         let key = ObjectIdentifier(talk)
         if let problem {
-            var entry = validEntry(for: talk) ?? Entry(talk: talk)
-            entry.problem = problem
-            entries[key] = entry
-        } else if var entry = validEntry(for: talk) {
-            entry.problem = nil
-            if entry.preparingCount == 0 {
-                entries.removeValue(forKey: key)
-            } else {
-                entries[key] = entry
-            }
+            entries[key] = Entry(talk: talk, problem: problem)
+        } else if validEntry(for: talk) != nil {
+            entries.removeValue(forKey: key)
         }
     }
 
@@ -116,12 +91,10 @@ public final class AttachmentStage {
 
     func simulateStaleDeallocatedEntryForTesting(
         matching talk: Talk,
-        problem: Problem?,
-        preparingCount: Int = 0
+        problem: Problem
     ) {
         entries[ObjectIdentifier(talk)] = Entry(
             talk: nil,
-            preparingCount: preparingCount,
             problem: problem
         )
     }
@@ -133,21 +106,19 @@ public final class AttachmentStage {
     ) {
         guard !talk.removed, !urls.isEmpty else { return }
         setProblem(nil, for: talk)
-        beginPreparing(for: talk)
-        Task { @MainActor [weak self] in
-            defer {
-                self?.endPreparing(for: talk)
-                onSettled?()
-            }
-            var firstProblem: Problem?
-            for url in urls {
-                guard !talk.removed else { return }
-                if let problem = await talk.attach(url), firstProblem == nil {
-                    firstProblem = problem
+        Task.immediate { @MainActor [weak self] in
+            defer { onSettled?() }
+            await talk.preparing {
+                var firstProblem: Problem?
+                for url in urls {
+                    guard !talk.removed else { return }
+                    if let problem = await talk.attach(url), firstProblem == nil {
+                        firstProblem = problem
+                    }
                 }
-            }
-            if let firstProblem, !talk.removed {
-                self?.setProblem(firstProblem, for: talk)
+                if let firstProblem, !talk.removed {
+                    self?.setProblem(firstProblem, for: talk)
+                }
             }
         }
     }
@@ -160,15 +131,13 @@ public final class AttachmentStage {
     ) {
         guard !talk.removed, !pngData.isEmpty else { return }
         setProblem(nil, for: talk)
-        beginPreparing(for: talk)
-        Task { @MainActor [weak self] in
-            defer {
-                self?.endPreparing(for: talk)
-                onSettled?()
-            }
-            guard !talk.removed else { return }
-            if let problem = await talk.attach(pngData, name: name, mediaType: "image/png"), !talk.removed {
-                self?.setProblem(problem, for: talk)
+        Task.immediate { @MainActor [weak self] in
+            defer { onSettled?() }
+            await talk.preparing {
+                guard !talk.removed else { return }
+                if let problem = await talk.attach(pngData, name: name, mediaType: "image/png"), !talk.removed {
+                    self?.setProblem(problem, for: talk)
+                }
             }
         }
     }
@@ -181,15 +150,13 @@ public final class AttachmentStage {
     ) {
         guard !talk.removed else { return }
         setProblem(nil, for: talk)
-        beginPreparing(for: talk)
-        Task { @MainActor [weak self] in
-            defer {
-                self?.endPreparing(for: talk)
-                onSettled?()
-            }
-            guard !talk.removed else { return }
-            if let problem = await AttachmentSupport.attachTaken(taken, to: talk, language: language), !talk.removed {
-                self?.setProblem(problem, for: talk)
+        Task.immediate { @MainActor [weak self] in
+            defer { onSettled?() }
+            await talk.preparing {
+                guard !talk.removed else { return }
+                if let problem = await AttachmentSupport.attachTaken(taken, to: talk, language: language), !talk.removed {
+                    self?.setProblem(problem, for: talk)
+                }
             }
         }
     }
@@ -202,28 +169,26 @@ public final class AttachmentStage {
     ) {
         guard !talk.removed else { return }
         setProblem(nil, for: talk)
-        beginPreparing(for: talk)
-        Task { @MainActor [weak self] in
-            defer {
-                self?.endPreparing(for: talk)
-                onSettled?()
-            }
-            do {
-                guard let taken = try await take() else { return }
-                guard !talk.removed else { return }
-                if let problem = await AttachmentSupport.attachTaken(taken, to: talk, language: language), !talk.removed {
-                    self?.setProblem(problem, for: talk)
-                }
-            } catch let error as TakeError {
-                if !talk.removed {
-                    self?.setProblem(error.problem, for: talk)
-                }
-            } catch {
-                if !talk.removed {
-                    self?.setProblem(
-                        Problem(code: TakeError.Reason.windowFailed.rawValue, params: [:]),
-                        for: talk
-                    )
+        Task.immediate { @MainActor [weak self] in
+            defer { onSettled?() }
+            await talk.preparing {
+                do {
+                    guard let taken = try await take() else { return }
+                    guard !talk.removed else { return }
+                    if let problem = await AttachmentSupport.attachTaken(taken, to: talk, language: language), !talk.removed {
+                        self?.setProblem(problem, for: talk)
+                    }
+                } catch let error as TakeError {
+                    if !talk.removed {
+                        self?.setProblem(error.problem, for: talk)
+                    }
+                } catch {
+                    if !talk.removed {
+                        self?.setProblem(
+                            Problem(code: TakeError.Reason.windowFailed.rawValue, params: [:]),
+                            for: talk
+                        )
+                    }
                 }
             }
         }
@@ -238,24 +203,22 @@ public final class AttachmentStage {
     ) -> Bool {
         guard !talk.removed, count > 0 else { return false }
         setProblem(nil, for: talk)
-        beginPreparing(for: talk)
         let stream = AttachmentSupport.startOrderedDroppedFileURLLoads(count: count, load: load)
-        Task { @MainActor [weak self] in
-            defer {
-                self?.endPreparing(for: talk)
-                onSettled?()
-            }
-            let urls = await AttachmentSupport.awaitOrderedDroppedFileURLs(count: count, from: stream)
-            guard !talk.removed, !urls.isEmpty else { return }
-            var firstProblem: Problem?
-            for url in urls {
-                guard !talk.removed else { return }
-                if let problem = await talk.attach(url), firstProblem == nil {
-                    firstProblem = problem
+        Task.immediate { @MainActor [weak self] in
+            defer { onSettled?() }
+            await talk.preparing {
+                let urls = await AttachmentSupport.awaitOrderedDroppedFileURLs(count: count, from: stream)
+                guard !talk.removed, !urls.isEmpty else { return }
+                var firstProblem: Problem?
+                for url in urls {
+                    guard !talk.removed else { return }
+                    if let problem = await talk.attach(url), firstProblem == nil {
+                        firstProblem = problem
+                    }
                 }
-            }
-            if let firstProblem, !talk.removed {
-                self?.setProblem(firstProblem, for: talk)
+                if let firstProblem, !talk.removed {
+                    self?.setProblem(firstProblem, for: talk)
+                }
             }
         }
         return true
