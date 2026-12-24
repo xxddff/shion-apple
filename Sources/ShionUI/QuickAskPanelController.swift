@@ -54,12 +54,16 @@ public struct QuickAskFloatingBarView: View {
 
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.shionOpenAttachmentAction) private var openAttachmentAction
+    @Environment(\.shionMakeDictation) private var makeDictation
     @Environment(\.colorScheme) private var environmentColorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     @State private var fallbackTalk: Talk
     @State private var showSendNotice: Bool = false
     @State private var linesContentHeight: CGFloat = 64
+    @State private var dictation: Dictation?
+    @State private var dismissedDictationProblem: Problem?
+    @State private var dictationTargetTalk: Talk?
     private let attachmentStage = AttachmentStage.shared
     @State private var isHostWindowKey: Bool = false
     @State private var isTailVisibleInViewport: Bool = false
@@ -126,11 +130,55 @@ public struct QuickAskFloatingBarView: View {
         shion.shown(in: .quick) ?? fallbackTalk
     }
 
+    @discardableResult
+    private func ensureDictation() -> Dictation {
+        if let dictation {
+            return dictation
+        }
+        let created = makeDictation()
+        dictation = created
+        return created
+    }
+
+    private func isDictationTargeting(_ talk: Talk) -> Bool {
+        dictationTargetTalk == nil || dictationTargetTalk === talk
+    }
+
+    private func toggleDictation(for talk: Talk) {
+        guard !talk.removed else { return }
+        let d = ensureDictation()
+        if d.state == .off {
+            dismissedDictationProblem = nil
+            let targetTalk = talk
+            dictationTargetTalk = targetTalk
+            d.start(in: DictationSupport.preferredLocales(for: activeLanguage)) { chunk in
+                guard !targetTalk.removed else { return }
+                targetTalk.draft.text = DictationSupport.appendSegment(chunk, to: targetTalk.draft.text)
+            }
+        } else {
+            d.stop()
+        }
+    }
+
+    private func flushAndStopDictation() {
+        guard let d = dictation, d.state != .off else { return }
+        d.stop()
+        if d.state == .finishing {
+            d.stop()
+        }
+    }
+
     public var body: some View {
         let talk = currentTalk
         @Bindable var bindableTalk = talk
         let p = palette
-        let placeholder = tr("quickask.placeholder")
+        let isTargetingTalk = isDictationTargeting(talk)
+        let dictState: Dictation.State = isTargetingTalk ? (dictation?.state ?? .off) : .off
+        let rawPending: String = isTargetingTalk ? (dictation?.pending ?? "") : ""
+        let pendingSuffix = DictationSupport.pendingSuffix(for: rawPending, after: talk.draft.text)
+        let placeholder = (dictState == .listening && talk.draft.text.isEmpty && rawPending.isEmpty)
+            ? tr("desk.dictate.listening_placeholder")
+            : tr("quickask.placeholder")
         let outerShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         let borderWidth: CGFloat = colorSchemeContrast == .increased ? 1.5 : 1.0
         let seenGate = TalkSeenGate.make(
@@ -140,11 +188,20 @@ public struct QuickAskFloatingBarView: View {
             isTailVisibleInViewport: !talk.lines.isEmpty && isTailVisibleInViewport
         )
         let isPreparing = attachmentStage.isPreparing(talk)
-        let canSend = !talk.draft.isEmpty && !isPreparing
+        let canSend = (!talk.draft.isEmpty || !rawPending.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            && !isPreparing
         let isUnpaired: Bool = if case .unpaired = shion.link { true } else { false }
         let activeSendProblem = talk.sendProblem
         let shouldShowNotice = showSendNotice && (isUnpaired || activeSendProblem != nil)
         let activeAttachmentProblem = attachmentStage.problem(for: talk)
+        let activeDictationProblem: Problem? = {
+            guard isTargetingTalk,
+                  let problem = dictation?.problem,
+                  problem != dismissedDictationProblem else {
+                return nil
+            }
+            return problem
+        }()
 
         VStack(alignment: .leading, spacing: 0) {
             // P210: Zero status/context chrome above the ⌥Space input row.
@@ -152,6 +209,7 @@ public struct QuickAskFloatingBarView: View {
                 ShionMark(size: 26)
 
                 MacMessageInput(
+                    talkID: talk.id,
                     text: $bindableTalk.draft.text,
                     placeholder: placeholder,
                     compact: true,
@@ -159,12 +217,31 @@ public struct QuickAskFloatingBarView: View {
                     focus: state.focusTrigger,
                     submit: { handleSend(talk: talk) },
                     onAttachURLs: { urls in attachURLs(urls, to: talk) },
-                    onAttachImageData: { pngData in attachImageData(pngData, to: talk) }
+                    onAttachImageData: { pngData in attachImageData(pngData, to: talk) },
+                    pendingText: pendingSuffix,
+                    onEscapeIntercept: {
+                        if let d = dictation, d.state != .off {
+                            d.stop()
+                            return true
+                        }
+                        return false
+                    }
                 )
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("shion.quick.input")
 
                 quickAttachMenuButton(talk: talk, palette: p)
+
+                DictationMicButton(
+                    state: dictState,
+                    palette: p,
+                    language: activeLanguage,
+                    compact: true,
+                    identifier: "shion.quick.dictate"
+                ) {
+                    toggleDictation(for: talk)
+                }
+                .disabled(talk.removed)
 
                 if !talk.lines.isEmpty {
                     Button {
@@ -196,7 +273,7 @@ public struct QuickAskFloatingBarView: View {
                 .accessibilityLabel(tr("quickask.open_desk"))
                 .accessibilityIdentifier("shion.quick.openDesk")
 
-                if let stopId = talk.stopTarget, talk.draft.isEmpty, !isPreparing {
+                if let stopId = talk.stopTarget, !canSend, !isPreparing {
                     Button {
                         talk.stop(stopId)
                     } label: {
@@ -229,7 +306,10 @@ public struct QuickAskFloatingBarView: View {
                 }
 
                 if let onClosePanel {
-                    Button(action: onClosePanel) {
+                    Button {
+                        flushAndStopDictation()
+                        onClosePanel()
+                    } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(p.inkMuted)
@@ -251,6 +331,86 @@ public struct QuickAskFloatingBarView: View {
                     .frame(height: 1)
 
                 quickDraftAttachmentStrip(talk: talk, isPreparing: isPreparing, palette: p)
+            }
+
+            if dictState == .downloading {
+                Rectangle()
+                    .fill(p.hairline)
+                    .frame(height: 1)
+
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+
+                    Text(tr("desk.dictate.downloading"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(p.inkSecondary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 6)
+
+                    Button {
+                        dictation?.stop()
+                    } label: {
+                        Text(tr("desk.dictate.cancel_download"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(p.accent)
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .shionDebugFrameProbe("shion.quick.dictationCancel")
+                    .help(tr("desk.dictate.cancel_download"))
+                    .accessibilityLabel(tr("desk.dictate.cancel_download"))
+                    .accessibilityIdentifier("shion.quick.dictationCancel")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .shionDebugFrameProbe("shion.quick.dictationStatus")
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("shion.quick.dictationStatus")
+            }
+
+            if let dictationProblem = activeDictationProblem {
+                let dictationProblemText = dictationProblem.localizedDescription(in: activeLanguage, models: shion.models)
+                Rectangle()
+                    .fill(p.hairline)
+                    .frame(height: 1)
+
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(p.accent)
+                        .accessibilityHidden(true)
+
+                    Text(dictationProblemText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(p.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: 6)
+
+                    Button {
+                        dismissedDictationProblem = dictationProblem
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(p.inkMuted)
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .shionDebugFrameProbe("shion.quick.dictationProblemDismiss")
+                    .help(tr("desk.dismiss"))
+                    .accessibilityLabel(tr("desk.dismiss"))
+                    .accessibilityIdentifier("shion.quick.dictationProblemDismiss")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .shionDebugFrameProbe("shion.quick.dictationProblem")
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(dictationProblemText)
+                .accessibilityIdentifier("shion.quick.dictationProblem")
             }
 
             if let attachProblem = activeAttachmentProblem {
@@ -406,6 +566,7 @@ public struct QuickAskFloatingBarView: View {
             }
         }
         .onAppear {
+            ensureDictation()
             syncActiveTalk()
             if seenGate.shouldMarkSeen {
                 talk.seen()
@@ -417,8 +578,30 @@ public struct QuickAskFloatingBarView: View {
             }
         }
         .onChange(of: talk.id) { _, _ in
+            flushAndStopDictation()
+            dismissedDictationProblem = dictation?.problem
+            dictationTargetTalk = talk
             isTailVisibleInViewport = false
             isQuickPinnedToBottom = true
+        }
+        .onChange(of: talk.removed) { _, removed in
+            if removed {
+                flushAndStopDictation()
+            }
+        }
+        .onChange(of: state.isPanelHidden) { _, isHidden in
+            if isHidden {
+                flushAndStopDictation()
+            }
+        }
+        .onChange(of: dictation?.problem) { _, newProblem in
+            if newProblem == nil {
+                dismissedDictationProblem = nil
+            }
+        }
+        .onDisappear {
+            flushAndStopDictation()
+            dictationTargetTalk = nil
         }
         .onChange(of: talk.lines.isEmpty) { _, empty in
             if empty {
@@ -666,10 +849,13 @@ public struct QuickAskFloatingBarView: View {
     }
 
     private func startFreshQuickTalk() {
+        flushAndStopDictation()
         let fresh = shion.newTalk(in: .quick)
         shion.show(fresh, in: .quick)
         state.activeTalk = fresh
         fallbackTalk = fresh
+        dictationTargetTalk = fresh
+        dismissedDictationProblem = dictation?.problem
         onActiveTalkChanged?(fresh)
         showSendNotice = false
         linesContentHeight = 44
@@ -677,6 +863,7 @@ public struct QuickAskFloatingBarView: View {
     }
 
     private func handleSend(talk: Talk) {
+        flushAndStopDictation()
         guard !talk.removed, !talk.draft.isEmpty, !attachmentStage.isPreparing(talk) else {
             state.focusTrigger &+= 1
             return
@@ -696,6 +883,7 @@ public struct QuickAskFloatingBarView: View {
     }
 
     private func handleOpenDesk(talk: Talk) {
+        flushAndStopDictation()
         let isUnpaired: Bool = {
             if case .unpaired = shion.link { return true }
             return false
@@ -707,6 +895,7 @@ public struct QuickAskFloatingBarView: View {
     }
 
     private func handlePairFirst(talk: Talk) {
+        flushAndStopDictation()
         let isUnpaired: Bool = {
             if case .unpaired = shion.link { return true }
             return false
@@ -756,6 +945,7 @@ public final class QuickAskPanelController {
     private var openWorkspaceHandler: (@MainActor () -> Void)?
     private var requestPairingHandler: (@MainActor () -> Void)?
     private var submitHandler: (@MainActor (String) -> Void)?
+    private var makeDictationHandler: ShionMakeDictationHandler?
     private(set) var panel: QuickAskVibrancyPanel?
 
     public static let minimumBarHeight: CGFloat = 64
@@ -780,6 +970,10 @@ public final class QuickAskPanelController {
 
     public func setRequestPairingHandler(_ handler: @escaping @MainActor () -> Void) {
         self.requestPairingHandler = handler
+    }
+
+    public func setMakeDictationHandler(_ handler: @escaping ShionMakeDictationHandler) {
+        self.makeDictationHandler = handler
     }
 
     public func setAppearanceOverride(_ scheme: ColorScheme?) {
@@ -1001,6 +1195,9 @@ public final class QuickAskPanelController {
                 return try outcome.get()
             }
         )
+        .environment(\.shionMakeDictation, { [weak self] in
+            self?.makeDictationHandler?() ?? Dictation()
+        })
         .shionLocaleScope()
 
         let host = NSHostingView(rootView: root)
