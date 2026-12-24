@@ -2209,6 +2209,121 @@
         }
       }
     },
+    "problem.file_mismatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The upload didn’t match the original. Attach the file again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信した内容が元のファイルと一致しませんでした。ファイルを添付し直してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "传过去的内容和原来的对不上，请把文件重新带一次。"
+          }
+        }
+      }
+    },
+    "problem.file_missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This file is no longer on the server."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このファイルはサーバーにありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务端上没有这个文件了。"
+          }
+        }
+      }
+    },
+    "problem.file_size_conflict": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The upload didn’t match the original. Attach the file again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信した内容が元のファイルと一致しませんでした。ファイルを添付し直してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "传过去的内容和原来的对不上，请把文件重新带一次。"
+          }
+        }
+      }
+    },
+    "problem.file_too_large": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This file is too large for the server."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルが大きすぎるため、サーバーで受け取れません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个文件太大，服务端不收。"
+          }
+        }
+      }
+    },
+    "problem.file_unreadable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t read “{name}”. It may have been moved or deleted, or you may not have access."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「{name}」を読み込めません。移動または削除されたか、アクセス権がない可能性があります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「{name}」读不了，可能被移走、删掉了，或者没有权限。"
+          }
+        }
+      }
+    },
     "problem.generation_failed": {
       "extractionState": "manual",
       "localizations": {
