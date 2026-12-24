@@ -2675,19 +2675,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The server rejected this request format."
+            "value": "The server and this app are different versions. The server is probably out of date. Update it, then try again."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "サーバーがこのリクエスト形式を受け付けませんでした。"
+            "value": "サーバーとこの App のバージョンが合っていません。サーバーが古い可能性があります。更新してから、もう一度お試しください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "服务端未能接受这份请求的格式。"
+            "value": "服务端和这个 App 的版本对不上，多半是服务端旧了。更新服务端后再试。"
           }
         }
       }
