@@ -1,0 +1,17 @@
+name: Try paste
+on: { push: { branches: [claude/try-paste] } }
+permissions: { contents: read }
+concurrency: { group: try-paste, cancel-in-progress: true }
+jobs:
+  paste:
+    name: 贴进富文本框
+    runs-on: xcode-27
+    timeout-minutes: 15
+    env: { DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - run: mkdir -p out && set -o pipefail && swift run --package-path trial Paste trial/answer.md out 2>&1 | tee out/log.txt
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with: { name: paste, path: out, retention-days: 7 }
