@@ -1493,6 +1493,41 @@ final class NativeWindowTests: XCTestCase {
             return receipts.contains(where: { $0.seenThrough == tScrollDone })
                 && scrollTalk.head?.unread == false
         }
+
+        // Sequence D: Shrinking window from 1080x735 down to 780x540 while pinned to bottom MUST keep the conversation
+        // pinned to the latest answer (never hiding the tail under the composer or unpinning)!
+        window.setContentSize(NSSize(width: 780, height: 540))
+        try await WindowPicture.settle(0.45)
+        host.layoutSubtreeIfNeeded()
+
+        let afterShrinkAX = collectAccessibilitySummary(window: window, rootView: window.contentView?.superview ?? host)
+        XCTAssertNil(
+            afterShrinkAX.screenFrame(for: "shion.talk.jumpToLatest"),
+            "Shrinking window height while pinned to bottom must keep viewport at bottom without showing Jump-to-Latest"
+        )
+        let tAfterShrink = baseTime.addingTimeInterval(150)
+        await server.startStreamingTurn(
+            session: "s-scroll",
+            inputId: "q-after-shrink",
+            questionText: "窗口缩小至 780x540 后继续跟到底部验证",
+            answerId: "a-after-shrink",
+            runId: "r-after-shrink",
+            partialText: "缩小后流式...",
+            at: baseTime.addingTimeInterval(140)
+        )
+        await server.finishStreamingTurn(
+            session: "s-scroll",
+            inputId: "q-after-shrink",
+            answerId: "a-after-shrink",
+            runId: "r-after-shrink",
+            finalText: "窗口缩小后底部依然紧贴最新回答，自动上报已读。",
+            finishedAt: tAfterShrink
+        )
+        try await waitUntil(description: "Shrunk 780x540 window stays pinned at bottom and marks new turn seen") {
+            let receipts = await server.readReceipts.filter { $0.session == "s-scroll" }
+            return receipts.contains(where: { $0.seenThrough == tAfterShrink })
+                && scrollTalk.head?.unread == false
+        }
     }
 
     // MARK: - 8. PR #10 UI Wiring: Existing Unfetched Talk Placeholder, Default Effort Reset & ReadingPart Restoration

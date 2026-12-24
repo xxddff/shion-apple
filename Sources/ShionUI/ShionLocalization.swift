@@ -264,6 +264,11 @@ extension Problem {
             resolvedParams["modelId"] = ShionL10n.string("problem.fallback.model", language: language)
         }
 
+        if (resolvedParams["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           text.contains("{name}") {
+            resolvedParams["name"] = ShionL10n.string("problem.fallback.file", language: language)
+        }
+
         var output = resolvedParams.reduce(text) {
             $0.replacingOccurrences(of: "{\($1.key)}", with: $1.value)
         }

@@ -2186,6 +2186,29 @@
         }
       }
     },
+    "problem.fallback.file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the selected file"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択したファイル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选文件"
+          }
+        }
+      }
+    },
     "problem.fallback.model": {
       "extractionState": "manual",
       "localizations": {
@@ -2757,6 +2780,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "这个地址要先登录才能进，Shion 连不过去。请换一个不用登录的地址，或者让前面的代理放行 Shion。"
+          }
+        }
+      }
+    },
+    "problem.storage_full": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server’s disk is full. Free up some space, then send again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーのディスクがいっぱいです。空きを作ってから、もう一度送信してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务端的磁盘满了，腾出空间后再发。"
           }
         }
       }

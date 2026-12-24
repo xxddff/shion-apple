@@ -922,12 +922,22 @@ public struct ConversationView: View {
                 isTailVisibleInViewport = newMetrics.isTailInViewport
             }
             guard hasPositionedNonEmptyLines, !isRestoringScroll else { return }
+            let contentGrew = newMetrics.contentHeight > oldMetrics.contentHeight
+            let viewportShrank = oldMetrics.visibleHeight > 0
+                && newMetrics.visibleHeight < oldMetrics.visibleHeight
             if !isLoadingOlder,
                isPinnedToBottom,
-               newMetrics.contentHeight > oldMetrics.contentHeight,
+               (contentGrew || viewportShrank),
                let lastId = talk.lines.last?.id {
                 showJumpToLatest = false
                 scrollPosition.scrollTo(id: lastId, anchor: .bottom)
+                if viewportShrank {
+                    Task { @MainActor in
+                        if isPinnedToBottom {
+                            scrollPosition.scrollTo(id: lastId, anchor: .bottom)
+                        }
+                    }
+                }
             } else {
                 isPinnedToBottom = newMetrics.distanceFromBottom <= 60
                 let shouldShowJump = newMetrics.distanceFromBottom > 120 && !talk.lines.isEmpty
