@@ -54,39 +54,19 @@ jobs:
         with:
           name: probe
           path: out
-      - name: 备好声音、识别资源和假麦克风
+      - name: 备好声音和识别资源
         run: |
-          tar -xzf out/out.tgz -C out; mkdir -p sound clips noise shots
+          tar -xzf out/out.tgz -C out; mkdir -p shots sound
           for locale in zh_CN ja_JP en_US; do LIMIT=200 out/probe assets dictation $locale | grep -E '下载|status 后'; done
-          while IFS=$'\t' read -r id locale voice text; do say -v "$voice" -o "clips/$id.wav" --data-format=LEI16@16000 "$text"; done < <(cat scripts/dictate/short.tsv scripts/dictate/sentences.tsv)
-          python3 -I scripts/dictate/human.py human; python3 -I scripts/dictate/noise.py noise-raw
-          for f in human/*.raw.wav; do n=$(basename "$f" .raw.wav); afconvert -f WAVE -d LEI16@16000 -c 1 "$f" "human/$n.wav"; cp "human/$n.wav" clips/; done
-          for f in noise-raw/*.raw.wav; do afconvert -f WAVE -d LEI16@16000 -c 1 "$f" "noise/$(basename "$f" .raw.wav).wav"; done
-          ls clips | wc -l; ls noise | wc -l
-          say -v Tingting -o sound/gaps.wav --data-format=LEI16@16000 "第一句说预算。[[slnc 1000]]第二句说日程。[[slnc 1200]]第三句说会议室。[[slnc 1400]]第四句说机票。[[slnc 1600]]第五句说酒店。[[slnc 1800]]第六句说晚饭。[[slnc 2000]]第七句说完了。"
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask blackhole-2ch > /dev/null 2>&1 || true
-          sudo killall coreaudiod || true; sleep 3
-          out/probe input BlackHole; out/probe output BlackHole
-      - name: 一百段声音和杂音，识别每一次给的结果原样记下来
+          python3 -I scripts/dictate/human.py human
+          for f in human/*.raw.wav; do n=$(basename "$f" .raw.wav); afconvert -f WAVE -d LEI16@16000 -c 1 "$f" "human/$n.wav"; done
+      - name: 几句不同语言的话挤在同一段里，识别每一次给的结果原样记下来
         if: always()
         timeout-minutes: 25
         run: |
-          for what in clips noise; do
-            LIMIT=3000 out/probe readings $what 3 > shots/readings-$what.txt 2>&1 || echo "没跑完，退出码 $?"
-            echo "$what：$(grep -c '^段' shots/readings-$what.txt) 段，结果 $(grep -c '^来' shots/readings-$what.txt) 次，$SECONDS 秒"; grep -E '^(卡住了|出错)' shots/readings-$what.txt || true
-          done
-      - name: 刚开就停、真人的声音走麦克风、不是说话的声音
-        if: always()
-        timeout-minutes: 30
-        run: bash scripts/dictate/again.sh out shots
-      - name: 现在的和上一版，一起听半小时
-        if: always()
-        timeout-minutes: 40
-        run: bash scripts/dictate/duel.sh out shots 1800
-      - name: 忘了关、没人说话、麦克风没了
-        if: always()
-        timeout-minutes: 6
-        run: bash scripts/dictate/again.sh out shots last
+          python3 -I scripts/dictate/mixes.py human mixes; cp mixes.tsv shots/
+          LIMIT=3000 out/probe readings mixes 3 > shots/readings-mixes.txt 2>&1 || echo "没跑完，退出码 $?"
+          echo "$(grep -c '^段' shots/readings-mixes.txt) 段，结果 $(grep -c '^来' shots/readings-mixes.txt) 次，$SECONDS 秒"; grep -E '^(卡住了|出错)' shots/readings-mixes.txt || true
       - uses: actions/upload-artifact@v6
         if: always()
         with:
