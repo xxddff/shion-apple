@@ -147,6 +147,8 @@ jobs:
           count="$(printf '%s\n' "$matches" | wc -l | tr -d ' ')"
           echo "Verified $count Linux Core Swift test executions"
           echo "### $count Linux Core Swift tests passed" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run Prose tests on Linux
+        run: swift test --package-path Prose --parallel
 
   swift:
     name: Swift package tests
