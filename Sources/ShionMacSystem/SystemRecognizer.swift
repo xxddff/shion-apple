@@ -89,7 +89,8 @@ import Speech
         pause?.cancel()
         try await heardAll                      // 中途出错就到此为止：画着的那几个字由 `Dictation` 留下
         tell(settling.settle(before: cut ?? .infinity) ?? .pending(""))
-        return microphone.next(after: settling.end.flatMap { $0 > start ? $0 : nil } ?? cut)
+        if let rest = settling.rest { tell(.pending(rest.words)) }      // 重新听出来之前先画着。收尾时卡住了，也有它在
+        return microphone.next(after: settling.end.flatMap { $0 > start ? $0 : nil } ?? cut, before: settling.rest?.start ?? cut)
     }
 
     /// 用系统听写的那种：哪台 Mac 都有，每个词还说得出几分把握，拿来比是哪种语言。

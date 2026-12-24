@@ -69,14 +69,9 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, 
         }
     }
 
-    /// 下一句从哪里要起：第 `time` 秒以后一秒里最安静的一刻，切不到字，后面没听到的也不漏。空着就从给到的地方接着。
-    /// 已经关了、声音都给过、后面又不剩一秒的，不用再听，是空的。
-    func next(after time: Double?) -> Double? {
-        queue.sync {
-            let time = time ?? given, later = pieces.filter { $0.start >= time }
-            guard !closed || later.count > 10 || later.last.map({ $0.start >= given }) == true else { return nil }
-            return later.prefix(11).map(\.loudness).quietest.map { later[$0].start } ?? time
-        }
+    /// 下一句从哪里要起，见 `[Moment].next`。`time` 空着就从给到的地方接着。
+    func next(after time: Double?, before words: Double?) -> Double? {
+        queue.sync { pieces.map { Moment(start: $0.start, loudness: $0.loudness) }.next(after: time ?? given, before: words, given: given, closed: closed) }
     }
 
     /// 关麦克风要等一下，不占着主线程；已经录到的先交完再结束。
