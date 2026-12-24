@@ -10,6 +10,10 @@ public protocol Server: Sendable {
     /// 最后那句没答成，再答一次。和发问一样，重发时一字不差。
     func retry(_ body: Data, session: String) async throws(ServerError) -> Accepted
     func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary
+    /// 把一段送到 `from` 那里，回那边已经有多少。空的一段就是问一句。
+    func send(_ part: Data, of file: String, from: Int, size: Int) async throws(ServerError) -> UploadState
+    /// 取一份回来，放到 `place`。
+    func fetch(_ file: String, to place: URL) async throws(ServerError)
     func connect() async throws(ServerError) -> any Connection
 }
 

@@ -91,6 +91,7 @@ public enum LocalProblem: String, CaseIterable, Sendable {
     case notPaired = "not_paired"                     // 还没配对就想发
     // 本机
     case keychain, disk
+    case fileUnreadable = "file_unreadable"           // 要传的文件读不了，或者没了
     // 讨论
     case unreadable                                     // 服务端给的东西这一版读不懂
     case windowTooLarge = "window_too_large"            // 最近一页就超过了服务端一次能给的

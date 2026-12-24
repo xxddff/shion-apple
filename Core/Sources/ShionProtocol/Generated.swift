@@ -1,6 +1,16 @@
 // 由 scripts/codegen_swift.py 从 protocol/shion-protocol.schema.json 生成，别手改。
 import Foundation
 
+public struct UploadState: Codable, Equatable, Sendable {
+    public var received: Int
+    public var complete: Bool
+
+    public init(received: Int, complete: Bool) {
+        self.received = received
+        self.complete = complete
+    }
+}
+
 public struct Problem: Codable, Equatable, Sendable {
     public var code: String
     public var params: [String: String]

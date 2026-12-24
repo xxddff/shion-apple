@@ -60,5 +60,7 @@ private struct Unreachable: Server {
     func stop(_ stop: Stop, session: String) async throws(ServerError) -> StopResult { throw .unreachable(Problem(.serverNotFound)) }
     func retry(_ body: Data, session: String) async throws(ServerError) -> Accepted { throw .unreachable(Problem(.serverNotFound)) }
     func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary { throw .unreachable(Problem(.serverNotFound)) }
+    func send(_ part: Data, of file: String, from: Int, size: Int) async throws(ServerError) -> UploadState { throw .unreachable(Problem(.serverNotFound)) }
+    func fetch(_ file: String, to place: URL) async throws(ServerError) { throw .unreachable(Problem(.serverNotFound)) }
     func connect() async throws(ServerError) -> any Connection { await calls.add(); throw .unreachable(Problem(.serverNotFound)) }
 }

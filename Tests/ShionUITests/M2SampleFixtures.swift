@@ -798,6 +798,18 @@ actor UITestFakeServer: Server {
         return head
     }
 
+    private var files: [String: Data] = [:]
+    func send(_ part: Data, of file: String, from: Int, size: Int) async throws(ServerError) -> UploadState {
+        guard up else { throw .unreachable(Problem(.serverNotFound)) }
+        var had = files[file] ?? Data()
+        if from == had.count { had += part; files[file] = had }
+        return UploadState(received: had.count, complete: had.count == size)
+    }
+    func fetch(_ file: String, to place: URL) async throws(ServerError) {
+        guard let data = files[file] else { throw .refused(status: 404, Problem(code: "file_missing", params: [:])) }
+        do { try data.write(to: place) } catch { throw .unreachable(Problem(.disk)) }
+    }
+
     func connect() async throws(ServerError) -> any Connection {
         connects += 1
         if revoked { throw .unpaired(Problem(.revoked)) }
