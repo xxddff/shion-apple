@@ -6,18 +6,28 @@ import SwiftUI
 import AppKit
 #endif
 
-// MARK: - Testable Original-File Open Environment Action
+// MARK: - Testable Original-File & Web-URL Open Environment Actions
 
 public typealias ShionOpenCitationFileHandler = @MainActor (Attached, URL) -> Void
+public typealias ShionOpenWebURLHandler = @MainActor (URL) -> Void
 
 private struct ShionOpenCitationFileActionKey: EnvironmentKey {
     static var defaultValue: ShionOpenCitationFileHandler? { nil }
+}
+
+private struct ShionOpenWebURLActionKey: EnvironmentKey {
+    static var defaultValue: ShionOpenWebURLHandler? { nil }
 }
 
 extension EnvironmentValues {
     public var shionOpenCitationFileAction: ShionOpenCitationFileHandler? {
         get { self[ShionOpenCitationFileActionKey.self] }
         set { self[ShionOpenCitationFileActionKey.self] = newValue }
+    }
+
+    public var shionOpenWebURLAction: ShionOpenWebURLHandler? {
+        get { self[ShionOpenWebURLActionKey.self] }
+        set { self[ShionOpenWebURLActionKey.self] = newValue }
     }
 }
 
@@ -194,15 +204,44 @@ public enum CitationSupport: Sendable {
         let itemSeparator = (resolved == .en) ? ": " : "："
 
         let itemsHTML = sources.map { item -> String in
-            let meta = footnoteMetadata(for: item.source.cite, language: resolved)
+            let metaHTML = footnoteHTMLMetadata(for: item.source.cite, language: resolved)
             let quote = normalizeQuoteLineEndings(item.source.cite.quote)
-            if meta.isEmpty {
+            if metaHTML.isEmpty {
                 return "<li><strong>\(escapeHTML(item.badgeText))</strong> \(escapeHTML(quote))</li>"
             }
-            return "<li><strong>\(escapeHTML(item.badgeText))</strong> \(escapeHTML(meta))\(escapeHTML(itemSeparator))\(escapeHTML(quote))</li>"
+            return "<li><strong>\(escapeHTML(item.badgeText))</strong> \(metaHTML)\(escapeHTML(itemSeparator))\(escapeHTML(quote))</li>"
         }.joined()
 
         return "<hr><p><strong>\(escapeHTML(heading))</strong></p><ul>\(itemsHTML)</ul>"
+    }
+
+    @MainActor
+    internal static func openCitationFile(
+        _ attached: Attached,
+        at url: URL,
+        customHandler: ShionOpenCitationFileHandler?
+    ) {
+        if let customHandler {
+            customHandler(attached, url)
+        } else {
+            #if os(macOS)
+            NSWorkspace.shared.open(url)
+            #endif
+        }
+    }
+
+    @MainActor
+    internal static func openWebURL(
+        _ url: URL,
+        customHandler: ShionOpenWebURLHandler?
+    ) {
+        if let customHandler {
+            customHandler(url)
+        } else {
+            #if os(macOS)
+            NSWorkspace.shared.open(url)
+            #endif
+        }
     }
 
     internal static func badgeAccessibilityLabel(
@@ -212,7 +251,15 @@ public enum CitationSupport: Sendable {
         let resolved = language.resolved()
         let cite = item.source.cite
         let location = formatLocation(for: cite, language: resolved)
-        let targetParts = [cite.name.isEmpty ? nil : cite.name, location].compactMap { $0 }
+        let hostPart: String? = if cite.url != nil,
+                                   let host = cite.link?.host(),
+                                   !host.isEmpty,
+                                   host != cite.name {
+            host
+        } else {
+            nil
+        }
+        let targetParts = [cite.name.isEmpty ? nil : cite.name, hostPart, location].compactMap { $0 }
         let targetSummary = targetParts.isEmpty ? item.badgeText : targetParts.joined(separator: " · ")
         return ShionL10n.format(
             cite.found ? "talk.cite.badge_accessibility" : "talk.cite.badge_unverified_accessibility",
@@ -226,11 +273,26 @@ public enum CitationSupport: Sendable {
 
     private static func footnoteMetadata(for cite: Cite, language: ShionLanguage) -> String {
         let namePart: String? = cite.name.isEmpty ? nil : cite.name
+        let linkPart: String? = cite.link?.absoluteString
         let locationPart = formatLocation(for: cite, language: language)
         let verificationPart: String? = cite.found
             ? nil
             : ShionL10n.string("talk.cite.unverified", language: language)
-        return [namePart, locationPart, verificationPart].compactMap { $0 }.joined(separator: " · ")
+        return [namePart, linkPart, locationPart, verificationPart].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private static func footnoteHTMLMetadata(for cite: Cite, language: ShionLanguage) -> String {
+        guard let link = cite.link else {
+            return escapeHTML(footnoteMetadata(for: cite, language: language))
+        }
+        let namePart: String? = cite.name.isEmpty ? nil : escapeHTML(cite.name)
+        let escapedURL = escapeHTML(link.absoluteString)
+        let linkPart = "<a href=\"\(escapedURL)\">\(escapedURL)</a>"
+        let locationPart = formatLocation(for: cite, language: language).map(escapeHTML)
+        let verificationPart: String? = cite.found
+            ? nil
+            : escapeHTML(ShionL10n.string("talk.cite.unverified", language: language))
+        return [namePart, linkPart, locationPart, verificationPart].compactMap { $0 }.joined(separator: " · ")
     }
 
     private static func normalizeQuoteLineEndings(_ quote: String) -> String {
@@ -262,6 +324,7 @@ public struct AnswerCitationsStripView: View {
     public var contrast: ColorSchemeContrast
 
     @Environment(\.shionOpenCitationFileAction) private var openCitationFileAction
+    @Environment(\.shionOpenWebURLAction) private var openWebURLAction
 
     public init(
         answerID: String,
@@ -414,7 +477,7 @@ public struct AnswerCitationsStripView: View {
                         }
                     }
                 )
-                .inPopover(opening: openCitationFileAction)
+                .inPopover(opening: openCitationFileAction, openingWebURL: openWebURLAction)
             }
         }
     }
@@ -423,9 +486,13 @@ public struct AnswerCitationsStripView: View {
 // MARK: - Citation Detail Popover & Compact Inline Card View
 
 extension CitationDetailPopoverView {
-    /// 浮层是另一扇窗：语言、深浅色、打开原件的动作一起带过去，按 Esc 收起。
-    func inPopover(opening action: ShionOpenCitationFileHandler?) -> some View {
+    /// 浮层是另一扇窗：语言、深浅色、打开原件与原网址的动作一起带过去，按 Esc 收起。
+    func inPopover(
+        opening action: ShionOpenCitationFileHandler?,
+        openingWebURL webAction: ShionOpenWebURLHandler? = nil
+    ) -> some View {
         environment(\.shionOpenCitationFileAction, action)
+            .environment(\.shionOpenWebURLAction, webAction)
             .environment(\.shionLanguage, language)
             .environment(\.shionLanguageOverride, language)
             .environment(\.locale, language.locale)
@@ -494,6 +561,7 @@ public struct CitationDetailPopoverView: View {
     public var onDismiss: (@MainActor () -> Void)?
 
     @Environment(\.shionOpenCitationFileAction) private var openCitationFileAction
+    @Environment(\.shionOpenWebURLAction) private var openWebURLAction
     @State private var isOpening = false
     @State private var openErrorMessage: String?
     @State private var openTask: Task<Void, Never>?
@@ -524,6 +592,17 @@ public struct CitationDetailPopoverView: View {
         item.source.cite
     }
 
+    private var isWebCitation: Bool {
+        cite.url != nil
+    }
+
+    private var webDomainHost: String? {
+        guard isWebCitation, let host = cite.link?.host(), !host.isEmpty else {
+            return nil
+        }
+        return host
+    }
+
     private var borderWidth: CGFloat {
         contrast == .increased ? 1.5 : 1.0
     }
@@ -532,12 +611,20 @@ public struct CitationDetailPopoverView: View {
         "shion.talk.sourceDetail.\(answerID).\(item.number)"
     }
 
+    private var domainID: String {
+        "shion.talk.sourceDomain.\(answerID).\(item.number)"
+    }
+
     private var quoteID: String {
         "shion.talk.sourceQuote.\(answerID).\(item.number)"
     }
 
     private var openButtonID: String {
         "shion.talk.sourceOpen.\(answerID).\(item.number)"
+    }
+
+    private var linkButtonID: String {
+        "shion.talk.sourceLink.\(answerID).\(item.number)"
     }
 
     private var errorID: String {
@@ -555,7 +642,7 @@ public struct CitationDetailPopoverView: View {
         let cardShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
 
         let content = VStack(alignment: .leading, spacing: 11) {
-            // Header row: badge pill + filename + optional page / timestamp location
+            // Header row: badge pill + filename (+ subtle domain for web citations) + optional page / timestamp location
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Text(verbatim: item.badgeText)
                     .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
@@ -567,12 +654,33 @@ public struct CitationDetailPopoverView: View {
                         in: Capsule()
                     )
 
-                Text(verbatim: cite.name)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text(verbatim: cite.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let host = webDomainHost {
+                        HStack(spacing: 4) {
+                            Image(systemName: "globe")
+                                .font(.system(size: 10.5, weight: .regular))
+                                .foregroundStyle(palette.inkMuted)
+                                .accessibilityHidden(true)
+
+                            Text(verbatim: host)
+                                .font(.system(size: 11.5, weight: .regular))
+                                .foregroundStyle(palette.inkMuted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .shionDebugFrameProbe(domainID)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(host)
+                        .accessibilityIdentifier(domainID)
+                    }
+                }
 
                 Spacer(minLength: 4)
 
@@ -647,11 +755,18 @@ public struct CitationDetailPopoverView: View {
                 .accessibilityIdentifier(errorID)
             }
 
-            // Footer action row: Open Original button
-            HStack {
+            // Footer action row: Open Original / Open Snapshot + optional Open Web Page
+            CitationPillFlowLayout(
+                horizontalSpacing: 8,
+                verticalSpacing: 6,
+                widestItem: 312
+            ) {
                 openOriginalButton
-                Spacer(minLength: 0)
+                if let link = cite.link {
+                    openWebPageButton(for: link)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(compact ? 12 : 14)
 
@@ -723,27 +838,37 @@ public struct CitationDetailPopoverView: View {
 
     private var openOriginalButton: some View {
         let isDisabled = cite.fileId.isEmpty || isOpening
-        let buttonTitle = isOpening
-            ? ShionL10n.string("talk.cite.opening_original", language: language)
-            : ShionL10n.string("talk.cite.open_original", language: language)
+        let buttonTitle: String = if isOpening {
+            ShionL10n.string(
+                isWebCitation ? "talk.cite.opening_snapshot" : "talk.cite.opening_original",
+                language: language
+            )
+        } else {
+            ShionL10n.string(
+                isWebCitation ? "talk.cite.open_snapshot" : "talk.cite.open_original",
+                language: language
+            )
+        }
+        let symbolName = isWebCitation ? "doc.text" : "arrow.up.forward.app"
 
         return Button {
             triggerOpenOriginal()
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 5.5) {
                 if isOpening {
                     ProgressView()
                         .controlSize(.mini)
                         .frame(width: 12, height: 12)
                         .accessibilityHidden(true)
                 } else {
-                    Image(systemName: "arrow.up.forward.app")
+                    Image(systemName: symbolName)
                         .font(.system(size: 11.5, weight: .semibold))
                         .accessibilityHidden(true)
                 }
 
                 Text(buttonTitle)
                     .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
             }
             .foregroundStyle(isDisabled ? palette.inkMuted : palette.accent)
             .padding(.horizontal, 11)
@@ -764,6 +889,40 @@ public struct CitationDetailPopoverView: View {
         .accessibilityIdentifier(openButtonID)
     }
 
+    private func openWebPageButton(for link: URL) -> some View {
+        let buttonTitle = ShionL10n.string("talk.cite.open_web_page", language: language)
+
+        return Button {
+            CitationSupport.openWebURL(link, customHandler: openWebURLAction)
+        } label: {
+            HStack(spacing: 5.5) {
+                Image(systemName: "globe")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .accessibilityHidden(true)
+
+                Text(buttonTitle)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(palette.inkSecondary)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5.5)
+            .background(palette.composerCard, in: Capsule())
+            .overlay(
+                Capsule().strokeBorder(
+                    palette.hairline,
+                    lineWidth: borderWidth
+                )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(link.absoluteString)
+        .shionDebugFrameProbe(linkButtonID)
+        .accessibilityLabel(buttonTitle)
+        .accessibilityIdentifier(linkButtonID)
+    }
+
     private func triggerOpenOriginal() {
         guard !cite.fileId.isEmpty, !isOpening else { return }
         let attached = Attached(cite)
@@ -776,21 +935,10 @@ public struct CitationDetailPopoverView: View {
             do throws(ServerError) {
                 let url = try await shion.file(attached)
                 guard !Task.isCancelled else { return }
-                if let openCitationFileAction {
-                    openCitationFileAction(attached, url)
-                } else {
-                    #if os(macOS)
-                    NSWorkspace.shared.open(url)
-                    #endif
-                }
+                CitationSupport.openCitationFile(attached, at: url, customHandler: openCitationFileAction)
             } catch {
                 guard !Task.isCancelled else { return }
-                let problem: Problem
-                switch error {
-                case .unreachable(let p), .unpaired(let p), .refused(_, let p):
-                    problem = p
-                }
-                openErrorMessage = problem.localizedDescription(in: language, models: shion.models)
+                openErrorMessage = error.problem.localizedDescription(in: language, models: shion.models)
             }
         }
     }

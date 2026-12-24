@@ -34,10 +34,14 @@ public struct ConversationLineRow: View {
     @Environment(\.shionPasteboardName) private var shionPasteboardName
     @Environment(\.shionOpenAttachmentAction) private var openAttachmentAction
     @Environment(\.shionOpenCitationFileAction) private var openCitationFileAction
+    @Environment(\.shionOpenWebURLAction) private var openWebURLAction
 
     @State private var expandedSearchGroupIDs: Set<String> = []
     @State private var didCopyAnswer = false
     @State private var fileFetchProblems: [Int: Problem] = [:]
+    @State private var openingSearchSnapshotIDs: Set<String> = []
+    @State private var searchSnapshotProblems: [String: Problem] = [:]
+    @State private var searchSnapshotTasks: [String: Task<Void, Never>] = [:]
     @State private var selectedCitationNumber: Int? = nil
     @State private var clickedCitation: IndexedCitationSource? = nil
     @State private var clickedSpot = CGRect.zero
@@ -93,6 +97,19 @@ public struct ConversationLineRow: View {
         }
         .onChange(of: line.id) { _, _ in
             fileFetchProblems = [:]
+            for task in searchSnapshotTasks.values {
+                task.cancel()
+            }
+            searchSnapshotTasks = [:]
+            openingSearchSnapshotIDs = []
+            searchSnapshotProblems = [:]
+        }
+        .onDisappear {
+            for task in searchSnapshotTasks.values {
+                task.cancel()
+            }
+            searchSnapshotTasks = [:]
+            openingSearchSnapshotIDs = []
         }
     }
 
@@ -668,7 +685,7 @@ public struct ConversationLineRow: View {
                 contrast: colorSchemeContrast,
                 onDismiss: { clickedCitation = nil }
             )
-            .inPopover(opening: openCitationFileAction)
+            .inPopover(opening: openCitationFileAction, openingWebURL: openWebURLAction)
         }
     }
 
@@ -916,17 +933,20 @@ public struct ConversationLineRow: View {
     }
 
     /// Keeps 1–2 consecutive completed searches and any active/failed/stopped search directly legible inline,
-    /// while folding runs of 3+ consecutive `.done` searches into an expandable summary pill.
+    /// while folding runs of 3+ consecutive `.done` searches (without inline problem) into an expandable summary pill.
     private func groupAnswerBlocks(_ blocks: [Block], phase: Phase) -> [GroupedAnswerBlockItem] {
         var result: [GroupedAnswerBlockItem] = []
         var index = 0
         while index < blocks.count {
-            if case .search(let firstSearch) = blocks[index].kind, firstSearch.state == .done {
+            if case .search(let firstSearch) = blocks[index].kind,
+               firstSearch.state == .done,
+               firstSearch.problem == nil {
                 var run: [(id: String, search: Search)] = [(blocks[index].id, firstSearch)]
                 var cursor = index + 1
                 while cursor < blocks.count,
                       case .search(let nextSearch) = blocks[cursor].kind,
-                      nextSearch.state == .done {
+                      nextSearch.state == .done,
+                      nextSearch.problem == nil {
                     run.append((blocks[cursor].id, nextSearch))
                     cursor += 1
                 }
@@ -964,10 +984,22 @@ public struct ConversationLineRow: View {
         language lang: ShionLanguage
     ) -> some View {
         let isExpanded = expandedSearchGroupIDs.contains(groupID)
-        let firstQuery = searches.first?.search.query.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let summaryText = firstQuery.isEmpty
-            ? "\(tr("talk.search.done_empty")) (\(searches.count))"
-            : ShionL10n.format("talk.search.folded_summary", searches.count, firstQuery, language: lang)
+        let hasPageOpen = searches.contains { Self.isPageOpenSearch($0.search) }
+        let allPageOpens = hasPageOpen && searches.allSatisfy { Self.isPageOpenSearch($0.search) }
+        let firstTarget = searches.first.map { Self.searchDisplayTarget(for: $0.search) } ?? ""
+        let summaryText: String = if allPageOpens {
+            firstTarget.isEmpty
+                ? "\(tr("talk.page.done_empty")) (\(searches.count))"
+                : ShionL10n.format("talk.page.folded_summary", searches.count, firstTarget, language: lang)
+        } else if hasPageOpen {
+            firstTarget.isEmpty
+                ? "\(tr("talk.page.done_empty")) (\(searches.count))"
+                : ShionL10n.format("talk.page.folded_mixed_summary", searches.count, firstTarget, language: lang)
+        } else {
+            firstTarget.isEmpty
+                ? "\(tr("talk.search.done_empty")) (\(searches.count))"
+                : ShionL10n.format("talk.search.folded_summary", searches.count, firstTarget, language: lang)
+        }
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
         VStack(alignment: .leading, spacing: 6) {
@@ -979,7 +1011,7 @@ public struct ConversationLineRow: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
+                    Image(systemName: hasPageOpen ? "globe" : "magnifyingglass")
                         .font(.system(size: compact ? 11 : 11.5, weight: .medium))
                         .foregroundStyle(p.inkMuted)
                         .accessibilityHidden(true)
@@ -1015,35 +1047,177 @@ public struct ConversationLineRow: View {
         }
     }
 
+    nonisolated internal static func isPageOpenSearch(_ search: Search) -> Bool {
+        search.url != nil || search.opened != nil
+    }
+
+    nonisolated internal static func searchDisplayTarget(for search: Search) -> String {
+        if isPageOpenSearch(search) {
+            if let openedName = search.opened?.name.trimmingCharacters(in: .whitespacesAndNewlines),
+               !openedName.isEmpty {
+                return openedName
+            }
+            if let urlString = search.url?.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines),
+               !urlString.isEmpty {
+                return urlString
+            }
+        }
+        return search.query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    nonisolated internal static func localizedSearchTraceText(
+        for search: Search,
+        language lang: ShionLanguage
+    ) -> String {
+        let target = searchDisplayTarget(for: search)
+        if isPageOpenSearch(search) {
+            switch (search.state, target.isEmpty) {
+            case (.running, false):
+                return ShionL10n.format("talk.page.running", target, language: lang)
+            case (.running, true):
+                return ShionL10n.string("talk.page.running_empty", language: lang)
+            case (.done, false):
+                return ShionL10n.format("talk.page.done", target, language: lang)
+            case (.done, true):
+                return ShionL10n.string("talk.page.done_empty", language: lang)
+            case (.failed, false):
+                return ShionL10n.format("talk.page.failed", target, language: lang)
+            case (.failed, true):
+                return ShionL10n.string("talk.page.failed_empty", language: lang)
+            case (.stopped, false):
+                return ShionL10n.format("talk.page.stopped", target, language: lang)
+            case (.stopped, true):
+                return ShionL10n.string("talk.page.stopped_empty", language: lang)
+            case (.unknown, false):
+                return ShionL10n.format("talk.page.unknown", target, language: lang)
+            case (.unknown, true):
+                return ShionL10n.string("talk.page.unknown_empty", language: lang)
+            }
+        } else {
+            switch (search.state, target.isEmpty) {
+            case (.running, false):
+                return ShionL10n.format("talk.search.running", target, language: lang)
+            case (.running, true):
+                return ShionL10n.string("talk.search.running_empty", language: lang)
+            case (.done, false):
+                return ShionL10n.format("talk.search.done", target, language: lang)
+            case (.done, true):
+                return ShionL10n.string("talk.search.done_empty", language: lang)
+            case (.failed, false):
+                return ShionL10n.format("talk.search.failed", target, language: lang)
+            case (.failed, true):
+                return ShionL10n.string("talk.search.failed_empty", language: lang)
+            case (.stopped, false):
+                return ShionL10n.format("talk.search.stopped", target, language: lang)
+            case (.stopped, true):
+                return ShionL10n.string("talk.search.stopped_empty", language: lang)
+            case (.unknown, false):
+                return ShionL10n.format("talk.search.unknown", target, language: lang)
+            case (.unknown, true):
+                return ShionL10n.string("talk.search.unknown_empty", language: lang)
+            }
+        }
+    }
+
+    @ViewBuilder
     private func searchBlockRow(
         id: String,
         search: Search,
         palette p: RebornPalette,
         language lang: ShionLanguage
     ) -> some View {
-        let trimmedQuery = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let labelText = localizedSearchText(state: search.state, query: trimmedQuery, language: lang)
+        let isPageOpen = Self.isPageOpenSearch(search)
+        let labelText = Self.localizedSearchTraceText(for: search, language: lang)
+        let hasSnapshotAction = (search.opened.map { !$0.fileId.isEmpty } ?? false)
+        let hasLinkAction = (search.url != nil)
+        let hasActions = hasSnapshotAction || hasLinkAction
+        let problemText = search.problem?.localizedDescription(in: lang, models: shion.models)
+        let snapshotErrorText = searchSnapshotProblems[id]?.localizedDescription(in: lang, models: shion.models)
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        let strokeColor: Color = switch search.state {
-        case .running: p.accent.opacity(0.32)
-        case .failed: p.accent.opacity(0.28)
-        case .done, .stopped, .unknown: p.hairline
+        let strokeColor: Color = if search.problem != nil {
+            p.accent.opacity(0.32)
+        } else {
+            switch search.state {
+            case .running: p.accent.opacity(0.32)
+            case .failed: p.accent.opacity(0.28)
+            case .done, .stopped, .unknown: p.hairline
+            }
         }
         let textColor: Color = switch search.state {
         case .running: p.inkPrimary
         case .done, .failed, .unknown: p.inkSecondary
         case .stopped: p.inkMuted
         }
+        let combinedAXLabel: String = [labelText, problemText, snapshotErrorText]
+            .compactMap { $0 }
+            .joined(separator: " · ")
 
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            searchLeadingIndicator(for: search.state, palette: p)
+        let cardBody = VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                searchLeadingIndicator(for: search.state, isPageOpen: isPageOpen, palette: p)
 
-            Text(verbatim: labelText)
-                .font(.system(size: compact ? 12 : 12.5, weight: search.state == .running ? .medium : .regular))
-                .lineSpacing(3)
-                .foregroundStyle(textColor)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(verbatim: labelText)
+                    .font(.system(size: compact ? 12 : 12.5, weight: search.state == .running ? .medium : .regular))
+                    .lineSpacing(3)
+                    .foregroundStyle(textColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if !compact, hasActions {
+                    openedPageActionButtons(id: id, search: search, palette: p, language: lang)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+
+            if compact, hasActions {
+                HStack(spacing: 6) {
+                    openedPageActionButtons(id: id, search: search, palette: p, language: lang)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 21)
+            }
+
+            if let problemText {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(p.accent)
+                        .accessibilityHidden(true)
+
+                    Text(verbatim: problemText)
+                        .font(.system(size: compact ? 11.5 : 12, weight: .regular))
+                        .lineSpacing(2.5)
+                        .foregroundStyle(p.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.leading, 21)
+                .shionDebugFrameProbe("shion.talk.searchProblem.\(id)")
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(problemText)
+                .accessibilityIdentifier("shion.talk.searchProblem.\(id)")
+            }
+
+            if let snapshotErrorText {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(p.accent)
+                        .accessibilityHidden(true)
+
+                    Text(verbatim: snapshotErrorText)
+                        .font(.system(size: compact ? 11.5 : 12, weight: .regular))
+                        .lineSpacing(2.5)
+                        .foregroundStyle(p.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.leading, 21)
+                .shionDebugFrameProbe("shion.talk.searchError.\(id)")
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(snapshotErrorText)
+                .accessibilityIdentifier("shion.talk.searchError.\(id)")
+            }
         }
         .padding(.horizontal, compact ? 10 : 12)
         .padding(.vertical, compact ? 6.5 : 8)
@@ -1051,17 +1225,139 @@ public struct ConversationLineRow: View {
         .background(p.codeBlock, in: shape)
         .overlay(shape.strokeBorder(strokeColor, lineWidth: borderWidth))
         .shionDebugFrameProbe("shion.talk.search.\(id)")
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(labelText)
-        .accessibilityIdentifier("shion.talk.search.\(id)")
+
+        if hasActions || problemText != nil || snapshotErrorText != nil {
+            cardBody
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(combinedAXLabel)
+                .accessibilityIdentifier("shion.talk.search.\(id)")
+        } else {
+            cardBody
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(labelText)
+                .accessibilityIdentifier("shion.talk.search.\(id)")
+        }
     }
 
     @ViewBuilder
-    private func searchLeadingIndicator(for state: Search.State, palette p: RebornPalette) -> some View {
+    private func openedPageActionButtons(
+        id: String,
+        search: Search,
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        HStack(spacing: 6) {
+            if let opened = search.opened, !opened.fileId.isEmpty {
+                let isFetching = openingSearchSnapshotIDs.contains(id)
+                let snapshotTitle = isFetching
+                    ? ShionL10n.string("talk.page.opening_snapshot", language: lang)
+                    : ShionL10n.string("talk.page.open_snapshot", language: lang)
+                let snapshotID = "shion.talk.searchSnapshot.\(id)"
+
+                Button {
+                    triggerOpenSearchSnapshot(id: id, opened: opened)
+                } label: {
+                    HStack(spacing: 4.5) {
+                        if isFetching {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .frame(width: 10, height: 10)
+                                .accessibilityHidden(true)
+                        } else {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 10, weight: .semibold))
+                                .accessibilityHidden(true)
+                        }
+
+                        Text(snapshotTitle)
+                            .font(.system(size: compact ? 11 : 11.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(isFetching ? p.inkMuted : p.accent)
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 3.5)
+                    .background(p.composerCard, in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(
+                            isFetching ? p.hairline : p.accent.opacity(0.34),
+                            lineWidth: borderWidth
+                        )
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isFetching)
+                .shionDebugFrameProbe(snapshotID)
+                .accessibilityLabel(snapshotTitle)
+                .accessibilityIdentifier(snapshotID)
+            }
+
+            if let webURL = search.url {
+                let linkTitle = ShionL10n.string("talk.page.open_url", language: lang)
+                let linkID = "shion.talk.searchLink.\(id)"
+
+                Button {
+                    CitationSupport.openWebURL(webURL, customHandler: openWebURLAction)
+                } label: {
+                    HStack(spacing: 4.5) {
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .accessibilityHidden(true)
+
+                        Text(linkTitle)
+                            .font(.system(size: compact ? 11 : 11.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(p.inkSecondary)
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 3.5)
+                    .background(p.composerCard, in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(p.hairline, lineWidth: borderWidth)
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(webURL.absoluteString)
+                .shionDebugFrameProbe(linkID)
+                .accessibilityLabel(linkTitle)
+                .accessibilityIdentifier(linkID)
+            }
+        }
+    }
+
+    private func triggerOpenSearchSnapshot(id: String, opened: OpenedPage) {
+        guard !opened.fileId.isEmpty, !openingSearchSnapshotIDs.contains(id) else { return }
+        let attached = Attached(opened)
+        openingSearchSnapshotIDs.insert(id)
+        searchSnapshotProblems[id] = nil
+        searchSnapshotTasks[id]?.cancel()
+        searchSnapshotTasks[id] = Task { @MainActor in
+            defer {
+                openingSearchSnapshotIDs.remove(id)
+                searchSnapshotTasks[id] = nil
+            }
+            do throws(ServerError) {
+                let url = try await shion.file(attached)
+                guard !Task.isCancelled else { return }
+                CitationSupport.openCitationFile(attached, at: url, customHandler: openCitationFileAction)
+            } catch {
+                guard !Task.isCancelled else { return }
+                searchSnapshotProblems[id] = error.problem
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func searchLeadingIndicator(
+        for state: Search.State,
+        isPageOpen: Bool,
+        palette p: RebornPalette
+    ) -> some View {
         switch state {
         case .running:
             if reduceMotion {
-                Image(systemName: "magnifyingglass")
+                Image(systemName: isPageOpen ? "globe" : "magnifyingglass")
                     .font(.system(size: compact ? 11 : 11.5, weight: .semibold))
                     .foregroundStyle(p.accent)
                     .accessibilityHidden(true)
@@ -1072,45 +1368,20 @@ public struct ConversationLineRow: View {
                     .accessibilityHidden(true)
             }
         case .done, .unknown:
-            Image(systemName: "magnifyingglass")
+            Image(systemName: isPageOpen ? "globe" : "magnifyingglass")
                 .font(.system(size: compact ? 11 : 11.5, weight: .medium))
                 .foregroundStyle(p.inkMuted)
                 .accessibilityHidden(true)
         case .failed:
-            Image(systemName: "exclamationmark.magnifyingglass")
+            Image(systemName: isPageOpen ? "globe" : "exclamationmark.magnifyingglass")
                 .font(.system(size: compact ? 11 : 11.5, weight: .medium))
                 .foregroundStyle(p.accent)
                 .accessibilityHidden(true)
         case .stopped:
-            Image(systemName: "stop.circle")
+            Image(systemName: isPageOpen ? "globe" : "stop.circle")
                 .font(.system(size: compact ? 11 : 11.5, weight: .medium))
                 .foregroundStyle(p.inkMuted)
                 .accessibilityHidden(true)
-        }
-    }
-
-    private func localizedSearchText(state: Search.State, query: String, language lang: ShionLanguage) -> String {
-        switch (state, query.isEmpty) {
-        case (.running, false):
-            return ShionL10n.format("talk.search.running", query, language: lang)
-        case (.running, true):
-            return ShionL10n.string("talk.search.running_empty", language: lang)
-        case (.done, false):
-            return ShionL10n.format("talk.search.done", query, language: lang)
-        case (.done, true):
-            return ShionL10n.string("talk.search.done_empty", language: lang)
-        case (.failed, false):
-            return ShionL10n.format("talk.search.failed", query, language: lang)
-        case (.failed, true):
-            return ShionL10n.string("talk.search.failed_empty", language: lang)
-        case (.stopped, false):
-            return ShionL10n.format("talk.search.stopped", query, language: lang)
-        case (.stopped, true):
-            return ShionL10n.string("talk.search.stopped_empty", language: lang)
-        case (.unknown, false):
-            return ShionL10n.format("talk.search.unknown", query, language: lang)
-        case (.unknown, true):
-            return ShionL10n.string("talk.search.unknown_empty", language: lang)
         }
     }
 
