@@ -24,6 +24,7 @@ final class RebornLocalizationTests: XCTestCase {
         "request_id_conflict",
         "retry_unavailable",
         "session_exists",
+        "storage_full",
         "unavailable",
         "unsupported_effort"
     ]
@@ -296,6 +297,11 @@ final class RebornLocalizationTests: XCTestCase {
                 ShionL10n.effortDisplayName("xhigh", in: lang),
                 ShionL10n.effortDisplayName("max", in: lang),
                 "xhigh and max must have distinct localized labels in \(lang)"
+            )
+            XCTAssertEqual(
+                ShionL10n.string("talk.phase.running", language: lang),
+                ShionL10n.string("sidebar.busy", language: lang),
+                "Running status copy must stay unified between sidebar and answer rows in \(lang)"
             )
         }
     }
