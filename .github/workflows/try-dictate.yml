@@ -44,7 +44,7 @@ jobs:
         run: tar -xzf out/out.tgz -C out && bash scripts/dictate/app.sh out shots short
 
   mac26:
-    name: 短词、收尾、骂人的话、真人、吵的房间
+    name: 短词、骂人的话、吵的房间，再是收尾、真人
     needs: mac27
     runs-on: macos-26
     timeout-minutes: 100
@@ -57,12 +57,23 @@ jobs:
           name: probe
           path: out
       - run: bash scripts/dictate/setup.sh out voices
-      - if: always()
-        timeout-minutes: 80
-        run: bash scripts/dictate/round.sh out shots
+      - name: 先跑最要紧的四样
+        if: always()
+        timeout-minutes: 60
+        run: bash scripts/dictate/round.sh out shots first
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: round
+          name: first
+          path: shots
+          retention-days: 7
+      - name: 收尾、真人的声音
+        if: always()
+        timeout-minutes: 35
+        run: bash scripts/dictate/round.sh out shots rest
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: rest
           path: shots
           retention-days: 7
