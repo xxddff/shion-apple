@@ -1,0 +1,43 @@
+name: Try attachments
+on:
+  push:
+    branches: [claude/try-attach]
+permissions:
+  contents: read
+concurrency:
+  group: try-attach
+  cancel-in-progress: true
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+jobs:
+  walk:
+    name: 走一遍 ${{ matrix.group }}
+    runs-on: xcode-27
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [draft, system]
+    env:
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        id: built
+        with:
+          path: built
+          key: try-attach-${{ hashFiles('Sources/**', 'Core/Sources/**', 'Apps/**', 'Prose/Sources/**', 'project.yml', 'Package.swift', 'shots/fix.py', 'shots/build.sh', 'shots/hand.m', 'shots/ax.swift', 'shots/board.swift', 'shots/typing.swift') }}
+      - if: steps.built.outputs.cache-hit != 'true'
+        run: bash shots/build.sh
+        timeout-minutes: 18
+      - run: bash shots/attach.sh ${{ matrix.group }}
+        timeout-minutes: 20
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: attach-${{ matrix.group }}
+          path: out
+          retention-days: 7
+          compression-level: 0
