@@ -252,6 +252,22 @@ private struct Device {
         #expect(await recorder.unfinished(in: left).isEmpty)
     }
 
+    /// 一时读不出多长，不能就记成 0 秒，不然以后再也找不回来。
+    @Test func oneThatCannotBeReadNowIsTriedAgain() async throws {
+        let tape = try await tape(.computer)
+        var devices = [Recorder.Source.computer: Device()]
+        await play(tape, &devices, to: 3)
+        var left = await tape.finish(at: at(3))
+        left.seconds = nil; try left.save(in: folder)
+        let sound = left.sound(in: folder), away = folder.appending(path: "away"), recorder = await Recorder()
+        try FileManager.default.moveItem(at: sound, to: away); try Data("不是声音".utf8).write(to: sound)
+        #expect(await recorder.unfinished(in: folder) == [left])
+        try FileManager.default.removeItem(at: sound); try FileManager.default.moveItem(at: away, to: sound)
+        let found = await recorder.unfinished(in: folder)
+        #expect(found.count == 1 && abs((found.first?.seconds ?? 0) - 3) < 0.1)
+        #expect(await recorder.unfinished(in: folder).isEmpty)
+    }
+
     @Test func sleepTakesNoRoomButIsWrittenDown() async throws {
         let tape = try await tape(.computer)
         var devices = [Recorder.Source.computer: Device()]

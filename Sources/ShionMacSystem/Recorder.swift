@@ -30,7 +30,8 @@ import ShionKit
 
     @ObservationIgnored private let pickup: @Sendable (Source) -> any Pickup
     @ObservationIgnored private var tape: Tape?
-    @ObservationIgnored private var starting: Task<Void, Never>?, running: Task<Void, Never>?
+    @ObservationIgnored private var starting: Task<Void, Never>?
+    @ObservationIgnored private var running: Task<Void, Never>?
 
     public convenience init() { self.init { DevicePickup($0) } }
     init(pickup: @escaping @Sendable (Source) -> any Pickup) { self.pickup = pickup }
@@ -76,11 +77,11 @@ import ShionKit
     }
 
     /// 上次没停好的：App 被强行结束了，或者断电了。算好各有多长，以后就和正常停下的一样。
+    /// 这次读不出多长的，`seconds` 照旧空着，声音不动，下次再叫还会给。
     public func unfinished(in folder: URL) async -> [Recording] {
         var found: [Recording] = []
         for var one in Recording.all(in: folder) where one.seconds == nil && one.id != recording?.id {
-            one.seconds = (try? await AVURLAsset(url: one.sound(in: folder)).load(.duration).seconds) ?? 0
-            try? one.save(in: folder)
+            if let length = try? await AVURLAsset(url: one.sound(in: folder)).load(.duration), length.isNumeric { one.seconds = length.seconds; try? one.save(in: folder) }
             found.append(one)
         }
         return found
