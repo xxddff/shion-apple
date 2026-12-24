@@ -1,0 +1,99 @@
+name: Try record
+on:
+  push:
+    branches: [claude/try-record]
+permissions:
+  contents: read
+concurrency:
+  group: try-record
+  cancel-in-progress: true
+env:
+  NO_COLOR: 1
+jobs:
+  mac-27:
+    name: 编译、测试、在 macOS 27 上真录
+    runs-on: xcode-27
+    timeout-minutes: 40
+    outputs:
+      apps: ${{ steps.apps.outputs.made }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      OUT: ${{ github.workspace }}/out
+      APP: ${{ github.workspace }}/apps/RecordTry.app
+      PLAYER: ${{ github.workspace }}/apps/Player
+      PROBE: ${{ github.workspace }}/apps/Probe.app
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 编译
+        id: build
+        run: |
+          mkdir -p out apps
+          swift build --build-tests 2>&1 | grep -E 'error|warning: |Build'; test ${PIPESTATUS[0]} = 0
+      - name: 测试
+        id: test
+        run: swift test --skip-build --filter ShionMacSystemTests 2>&1 | tee out/test.log; test ${PIPESTATUS[0]} = 0
+      - name: 编好小应用
+        id: apps
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          OUT=$PWD/apps bash try/e2e/bundle.sh
+          bash try/app.sh "$PWD/apps" 2>&1 | grep -E 'error' || true; test -x apps/Probe.app/Contents/MacOS/Probe
+          ditto -c -k apps apps.zip; echo made=yes >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() && steps.apps.outputs.made == 'yes' }}
+        with:
+          name: apps
+          path: apps.zip
+          retention-days: 7
+          compression-level: 0
+      - name: 照人的样子点一遍小窗
+        if: ${{ !cancelled() && steps.apps.outputs.made == 'yes' }}
+        run: bash try/e2e-more.sh window
+      - name: 真录
+        if: ${{ !cancelled() && steps.apps.outputs.made == 'yes' }}
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install -q blackhole-2ch blackhole-16ch switchaudio-osx > /dev/null 2>&1
+          sudo launchctl kickstart -kp system/com.apple.audio.coreaudiod; sleep 4
+          bash try/e2e.sh both pauses kill 2>&1 | grep -v Terminated | tee out/e2e.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() && steps.apps.outputs.made == 'yes' }}
+        with:
+          name: mac-27
+          path: |
+            out
+            !out/*.wav
+          retention-days: 7
+  mac-26:
+    name: 在 macOS 26 上真录
+    needs: mac-27
+    if: ${{ !cancelled() && needs.mac-27.outputs.apps == 'yes' }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      OUT: ${{ github.workspace }}/out
+      APP: ${{ github.workspace }}/apps/RecordTry.app
+      PLAYER: ${{ github.workspace }}/apps/Player
+      PROBE: ${{ github.workspace }}/apps/Probe.app
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: apps
+      - run: |
+          mkdir -p out; ditto -x -k apps.zip apps
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install -q blackhole-2ch blackhole-16ch switchaudio-osx > /dev/null 2>&1
+          sudo launchctl kickstart -kp system/com.apple.audio.coreaudiod; sleep 4
+      - name: 真录，另录十分钟，坏了自己好不好得了
+        run: LONG=600 bash try/e2e.sh both pauses kill long 2>&1 | grep -v Terminated | tee out/e2e.log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: mac-26
+          path: |
+            out
+            !out/*.wav
+          retention-days: 7
