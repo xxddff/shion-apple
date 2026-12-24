@@ -636,6 +636,11 @@ private final class OneShotIndexThenDropConnection: Connection, @unchecked Senda
 
 // MARK: - Lightweight In-Memory Multi-Server & Device-Revocation Harness for Real-Window UI Tests
 
+/// 界面测试里的假服务端都不转写，不用各写一遍。只在测试里有，App 里的一个也不能漏。
+extension Server {
+    func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript { throw .unreachable(Problem(.serverNotFound)) }
+}
+
 actor UITestFakeServer: Server {
     static let validPairingCode = "654321"
     static let defaultModelID = "anthropic/claude-sonnet-4-6"
