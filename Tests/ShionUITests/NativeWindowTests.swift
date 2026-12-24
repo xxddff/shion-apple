@@ -1477,7 +1477,27 @@ final class NativeWindowTests: XCTestCase {
         )
         XCTAssertEqual(scrollTalk.head?.unread, true)
 
-        // Click "回到最新" (shion.talk.jumpToLatest) to scroll to the tail -> now seen() fires for tScrollDone!
+        // Sequence D1: Shrinking window height while the user has scrolled up MUST preserve their reading position
+        // (never yanking down to the bottom or clearing unread).
+        window.setContentSize(NSSize(width: 780, height: 600))
+        try await WindowPicture.settle(0.45)
+        host.layoutSubtreeIfNeeded()
+        let scrolledUpShrinkAX = collectAccessibilitySummary(window: window, rootView: window.contentView?.superview ?? host)
+        XCTAssertNotNil(
+            scrolledUpShrinkAX.screenFrame(for: "shion.talk.jumpToLatest"),
+            "Shrinking window while scrolled up must preserve scrolled-up state and keep Jump-to-Latest visible"
+        )
+        let receiptsAfterScrolledUpShrink = await server.readReceipts.filter { $0.session == "s-scroll" }
+        XCTAssertTrue(
+            receiptsAfterScrolledUpShrink.isEmpty,
+            "Shrinking window while scrolled up must NOT yank to bottom or mark unread lines seen"
+        )
+        XCTAssertEqual(scrollTalk.head?.unread, true)
+
+        // Restore 1080x735 and click "回到最新" (shion.talk.jumpToLatest) to scroll to the tail -> now seen() fires for tScrollDone!
+        window.setContentSize(NSSize(width: 1080, height: 735))
+        try await WindowPicture.settle(0.35)
+        host.layoutSubtreeIfNeeded()
         let clickedJumpToLatest = try await clickRealControl(
             identifiedBy: "shion.talk.jumpToLatest",
             in: window
@@ -1494,8 +1514,9 @@ final class NativeWindowTests: XCTestCase {
                 && scrollTalk.head?.unread == false
         }
 
-        // Sequence D: Shrinking window from 1080x735 down to 780x540 while pinned to bottom MUST keep the conversation
-        // pinned to the latest answer (never hiding the tail under the composer or unpinning)!
+        // Sequence D2: Shrinking window from 1080x735 down to 780x540 while pinned to bottom MUST keep the conversation
+        // pinned to the latest answer (directly verifying the 30th answer's bottom copy button stays visible above the composer
+        // BEFORE any subsequent message arrives)!
         window.setContentSize(NSSize(width: 780, height: 540))
         try await WindowPicture.settle(0.45)
         host.layoutSubtreeIfNeeded()
@@ -1504,6 +1525,24 @@ final class NativeWindowTests: XCTestCase {
         XCTAssertNil(
             afterShrinkAX.screenFrame(for: "shion.talk.jumpToLatest"),
             "Shrinking window height while pinned to bottom must keep viewport at bottom without showing Jump-to-Latest"
+        )
+        let lastAnswerCopyRect = try XCTUnwrap(
+            afterShrinkAX.windowFrame(for: "shion.talk.copy.a-scroll-new", in: window),
+            "Bottom of latest answer row ('shion.talk.copy.a-scroll-new') must remain materialized in viewport right after shrinking to 780x540"
+        )
+        let composerSendRect = try XCTUnwrap(
+            afterShrinkAX.windowFrame(for: "shion.composer.send", in: window),
+            "Expected 'shion.composer.send' in shrunk 780x540 window"
+        )
+        XCTAssertGreaterThan(
+            lastAnswerCopyRect.minY,
+            composerSendRect.maxY,
+            "Latest answer footer (\(lastAnswerCopyRect)) must remain visible above the composer (\(composerSendRect)) right after shrinking to 780x540"
+        )
+        XCTAssertLessThan(
+            lastAnswerCopyRect.maxY,
+            window.frame.height,
+            "Latest answer footer (\(lastAnswerCopyRect)) must be within the shrunk 780x540 window height"
         )
         let tAfterShrink = baseTime.addingTimeInterval(150)
         await server.startStreamingTurn(
@@ -1738,11 +1777,18 @@ final class NativeWindowTests: XCTestCase {
             )
         }
 
-        // Unit-verify exact leading indentation & trailing newline preservation after a search block
-        let searchThenIndentedBlocks: [Block] = [
-            Block(id: "s-only", kind: .search(Search(query: "缩进规范", tool: "demo_search", state: .done))),
-            Block(id: "t-indent", kind: .text("    print(1)\n    print(2)\n"))
+        // Unit-verify pure-search returns nil/false and exact leading indentation & trailing newline preservation after a search block
+        let pureSearchBlocks: [ShionKit.Block] = [
+            ShionKit.Block(id: "s-pure", kind: .search(Search(query: "仅搜索", tool: "demo_search", state: .done)))
         ]
+        XCTAssertFalse(ConversationLineRow.hasCopyableAnswerText(in: pureSearchBlocks))
+        XCTAssertNil(ConversationLineRow.copyableAnswerText(in: pureSearchBlocks))
+
+        let searchThenIndentedBlocks: [ShionKit.Block] = [
+            ShionKit.Block(id: "s-only", kind: .search(Search(query: "缩进规范", tool: "demo_search", state: .done))),
+            ShionKit.Block(id: "t-indent", kind: .text("    print(1)\n    print(2)\n"))
+        ]
+        XCTAssertTrue(ConversationLineRow.hasCopyableAnswerText(in: searchThenIndentedBlocks))
         XCTAssertEqual(
             ConversationLineRow.copyableAnswerText(in: searchThenIndentedBlocks),
             "    print(1)\n    print(2)\n",
