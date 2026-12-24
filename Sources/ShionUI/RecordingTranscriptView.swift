@@ -1,6 +1,9 @@
 import Foundation
 import SwiftUI
 import ShionKit
+#if os(macOS)
+import AppKit
+#endif
 
 // MARK: - Transcript Wall-Clock TimeZone Environment Hook
 
@@ -56,6 +59,32 @@ public enum RecordingTranscriptSupport: Sendable {
         formatter.dateFormat = "HH:mm:ss"
         return formatter.string(from: date)
     }
+
+    public static func formatCopyableTranscript(
+        segments: [TranscriptSegment],
+        language: ShionLanguage
+    ) -> String {
+        segments.map { seg in
+            let range = formatSegmentRange(startMs: seg.startMs, endMs: seg.endMs)
+            let sideLabel: String? = seg.side.flatMap { side in
+                switch side {
+                case .microphone:
+                    return ShionL10n.string("talk.audio.side_mic", language: language)
+                case .computer:
+                    return ShionL10n.string("talk.audio.side_computer", language: language)
+                case .unknown(let raw):
+                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : trimmed
+                }
+            }
+            if let sideLabel {
+                return "[\(range)] \(sideLabel): \(seg.text)"
+            } else {
+                return "[\(range)] \(seg.text)"
+            }
+        }
+        .joined(separator: "\n")
+    }
 }
 
 // MARK: - Audio & Dual-Channel Recording Attachment Card + Timed Transcript Drawer
@@ -72,6 +101,7 @@ public struct AudioRecordingAttachmentCardView: View {
 
     @Environment(\.shionTranscriptTimeZone) private var transcriptTimeZone
     @Environment(\.shionOpenAttachmentAction) private var openAttachmentAction
+    @Environment(\.shionPasteboardName) private var shionPasteboardName
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -82,6 +112,8 @@ public struct AudioRecordingAttachmentCardView: View {
     @State private var retryCounter = 0
     @State private var activeFetchID = 0
     @State private var fileFetchProblem: Problem?
+    @State private var didCopyTranscript = false
+    @State private var copyResetTask: Task<Void, Never>?
 
     private struct TranscriptFetchTrigger: Equatable {
         var hash: String
@@ -227,11 +259,18 @@ public struct AudioRecordingAttachmentCardView: View {
             loadProblem = nil
             retryCounter = 0
             fileFetchProblem = nil
+            didCopyTranscript = false
+            copyResetTask?.cancel()
+            copyResetTask = nil
         }
         .onChange(of: canToggleTranscript) { _, allowed in
             if !allowed && isExpanded {
                 isExpanded = false
             }
+        }
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
         }
     }
 
@@ -555,17 +594,27 @@ public struct AudioRecordingAttachmentCardView: View {
         )
 
         return Group {
-            if let loaded = loadedTranscript {
-                if loaded.segments.isEmpty {
-                    Text(tr("talk.audio.transcript_empty"))
-                        .font(.system(size: compact ? 12 : 12.5, weight: .regular))
-                        .foregroundStyle(palette.inkMuted)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, compact ? 10 : 12)
-                        .padding(.vertical, compact ? 9 : 11)
-                } else if loaded.segments.count > 6 {
-                    ScrollView(.vertical) {
-                        LazyVStack(alignment: .leading, spacing: compact ? 8 : 10) {
+            if let loaded = loadedTranscript, !loaded.segments.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    transcriptDrawerHeader(segments: loaded.segments)
+
+                    Rectangle()
+                        .fill(palette.hairline.opacity(0.65))
+                        .frame(height: 1)
+
+                    if loaded.segments.count > 6 {
+                        ScrollView(.vertical) {
+                            LazyVStack(alignment: .leading, spacing: compact ? 8 : 10) {
+                                ForEach(Array(loaded.segments.enumerated()), id: \.offset) { _, seg in
+                                    transcriptSegmentRow(seg)
+                                }
+                            }
+                            .padding(.horizontal, compact ? 10 : 12)
+                            .padding(.vertical, compact ? 9 : 11)
+                        }
+                        .frame(height: 240)
+                    } else {
+                        VStack(alignment: .leading, spacing: compact ? 8 : 10) {
                             ForEach(Array(loaded.segments.enumerated()), id: \.offset) { _, seg in
                                 transcriptSegmentRow(seg)
                             }
@@ -573,57 +622,24 @@ public struct AudioRecordingAttachmentCardView: View {
                         .padding(.horizontal, compact ? 10 : 12)
                         .padding(.vertical, compact ? 9 : 11)
                     }
-                    .frame(height: 240)
-                } else {
-                    VStack(alignment: .leading, spacing: compact ? 8 : 10) {
-                        ForEach(Array(loaded.segments.enumerated()), id: \.offset) { _, seg in
-                            transcriptSegmentRow(seg)
-                        }
+
+                    if !isLoading, let problem = loadProblem {
+                        Rectangle()
+                            .fill(palette.hairline.opacity(0.75))
+                            .frame(height: 1)
+
+                        transcriptLoadProblemRow(problem)
                     }
-                    .padding(.horizontal, compact ? 10 : 12)
-                    .padding(.vertical, compact ? 9 : 11)
                 }
             } else if !isLoading, let problem = loadProblem {
-                HStack(alignment: .center, spacing: 10) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(palette.accent)
-                            .accessibilityHidden(true)
-
-                        Text(problem.localizedDescription(in: language, models: shion.models))
-                            .font(.system(size: compact ? 12 : 12.5, weight: .regular))
-                            .foregroundStyle(palette.inkSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                transcriptLoadProblemRow(problem)
+            } else if let loaded = loadedTranscript, loaded.segments.isEmpty, !isLoading {
+                Text(tr("talk.audio.transcript_empty"))
+                    .font(.system(size: compact ? 12 : 12.5, weight: .regular))
+                    .foregroundStyle(palette.inkMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Button {
-                        loadProblem = nil
-                        isLoading = true
-                        retryCounter += 1
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .accessibilityHidden(true)
-                            Text(tr("talk.audio.transcript_retry_load"))
-                                .font(.system(size: 11.5, weight: .semibold))
-                        }
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4.5)
-                        .background(palette.userBubble, in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.75))
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .shionDebugFrameProbe("shion.talk.transcriptRetry.\(asked.id).\(index)")
-                    .accessibilityIdentifier("shion.talk.transcriptRetry.\(asked.id).\(index)")
-                }
-                .padding(.horizontal, compact ? 10 : 12)
-                .padding(.vertical, compact ? 9 : 11)
+                    .padding(.horizontal, compact ? 10 : 12)
+                    .padding(.vertical, compact ? 9 : 11)
             } else {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -649,6 +665,111 @@ public struct AudioRecordingAttachmentCardView: View {
         .task(id: trigger) {
             await loadTranscript()
         }
+    }
+
+    private func transcriptDrawerHeader(segments: [TranscriptSegment]) -> some View {
+        let copyTitle = tr("desk.record.copy_transcript")
+        let iconName = didCopyTranscript ? "checkmark" : "doc.on.doc"
+
+        return HStack(spacing: 8) {
+            Spacer(minLength: 0)
+
+            Button {
+                copyTranscriptToPasteboard(segments: segments)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: iconName)
+                        .font(.system(size: 10, weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text(verbatim: copyTitle)
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .foregroundStyle(didCopyTranscript ? palette.accent : palette.inkSecondary)
+                .padding(.horizontal, 8.5)
+                .padding(.vertical, 3.5)
+                .background(palette.userBubble, in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.75))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help(copyTitle)
+            .shionDebugFrameProbe("shion.talk.transcriptCopy.\(asked.id).\(index)")
+            .accessibilityLabel(copyTitle)
+            .accessibilityIdentifier("shion.talk.transcriptCopy.\(asked.id).\(index)")
+        }
+        .padding(.horizontal, compact ? 10 : 12)
+        .padding(.vertical, compact ? 6 : 7)
+    }
+
+    private func copyTranscriptToPasteboard(segments: [TranscriptSegment]) {
+        let text = RecordingTranscriptSupport.formatCopyableTranscript(
+            segments: segments,
+            language: language
+        )
+        guard !text.isEmpty else { return }
+        #if os(macOS)
+        let pasteboard: NSPasteboard = if let customName = shionPasteboardName {
+            NSPasteboard(name: NSPasteboard.Name(customName))
+        } else {
+            .general
+        }
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        #endif
+        didCopyTranscript = true
+        copyResetTask?.cancel()
+        copyResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1600))
+            guard !Task.isCancelled else { return }
+            didCopyTranscript = false
+        }
+    }
+
+    private func transcriptLoadProblemRow(_ problem: Problem) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(palette.accent)
+                    .accessibilityHidden(true)
+
+                Text(problem.localizedDescription(in: language, models: shion.models))
+                    .font(.system(size: compact ? 12 : 12.5, weight: .regular))
+                    .foregroundStyle(palette.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                loadProblem = nil
+                isLoading = true
+                retryCounter += 1
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text(tr("talk.audio.transcript_retry_load"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .foregroundStyle(palette.accent)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4.5)
+                .background(palette.userBubble, in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.75))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .shionDebugFrameProbe("shion.talk.transcriptRetry.\(asked.id).\(index)")
+            .accessibilityIdentifier("shion.talk.transcriptRetry.\(asked.id).\(index)")
+        }
+        .padding(.horizontal, compact ? 10 : 12)
+        .padding(.vertical, compact ? 9 : 11)
+        .shionDebugFrameProbe("shion.talk.transcriptProblem.\(asked.id).\(index)")
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shion.talk.transcriptProblem.\(asked.id).\(index)")
     }
 
     private func transcriptSegmentRow(_ seg: TranscriptSegment) -> some View {

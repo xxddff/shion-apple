@@ -3,9 +3,9 @@ import CoreAudio
 import Synchronization
 
 /// 收到的一小段：单声道，录于 from 到 to。时刻是开机以来的秒数，Mac 睡着的时候不走。
-@_spi(Testing) public struct Heard: Sendable {
-    public var samples: [Float], from: Double, to: Double
-    @_spi(Testing) public init(samples: [Float], from: Double, to: Double) {
+package struct Heard: Sendable {
+    package var samples: [Float], from: Double, to: Double
+    package init(samples: [Float], from: Double, to: Double) {
         self.samples = samples
         self.from = from
         self.to = to
@@ -29,7 +29,7 @@ struct Health: Sendable {
 }
 
 /// 一路声音从哪里来。App 里是真的设备，测试里是造出来的。
-@_spi(Testing) public protocol Pickup: AnyObject, Sendable {
+package protocol Pickup: AnyObject, Sendable {
     /// 开始收，来一段交一段。第一次会问权限，用户点了才回来。
     func open(_ hear: @escaping @Sendable (Heard) -> Void) async throws
     func close()

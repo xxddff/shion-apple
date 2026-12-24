@@ -35,7 +35,7 @@ import ShionKit
     @ObservationIgnored private var stopping: Task<Recording?, Never>?
 
     public convenience init() { self.init { DevicePickup($0) } }
-    @_spi(Testing) public init(pickup: @escaping @Sendable (Source) -> any Pickup) { self.pickup = pickup }
+    package init(pickup: @escaping @Sendable (Source) -> any Pickup) { self.pickup = pickup }
 
     /// 开始录，从这一刻起就写进 folder。第一次用某一路时系统会问权限，不等用户点完就返回。
     /// 上一段还在收尾的，等它收好再开始。

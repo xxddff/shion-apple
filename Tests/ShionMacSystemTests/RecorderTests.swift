@@ -2,7 +2,7 @@ import AVFoundation
 import CoreAudio
 import ShionKit
 import Testing
-@_spi(Testing) @testable import ShionMacSystem
+@testable import ShionMacSystem
 
 /// 造出来的一路声音：什么时候来了什么，由测试说。
 private final class FakePickup: Pickup, @unchecked Sendable {

@@ -227,25 +227,12 @@ struct ShionMacApp: App {
                 }
                 .keyboardShortcut(.space, modifiers: .option)
 
-                if recordingCoordinator.isRecording {
-                    Button(
-                        ShionL10n.format(
-                            "desk.record.menu_active",
-                            ShionRecordingCoordinator.formatElapsedSeconds(recordingCoordinator.recorder.seconds),
-                            language: lang
-                        )
-                    ) {
-                        openWindow(id: "workspace")
-                        NSApp.activate(ignoringOtherApps: true)
-                    }
-                } else {
-                    Button(tr("desk.record.menu_start")) {
-                        if !recordingCoordinator.hasAcknowledgedConsent {
-                            openWindow(id: "workspace")
-                            NSApp.activate(ignoringOtherApps: true)
-                        }
-                        recordingCoordinator.requestStartRecording()
-                    }
+                RecordingCommandsContent(
+                    recordingCoordinator: recordingCoordinator,
+                    language: lang
+                ) {
+                    openWindow(id: "workspace")
+                    NSApp.activate(ignoringOtherApps: true)
                 }
 
                 if sparkleUpdater.hasConfiguredFeedURL {
@@ -308,25 +295,12 @@ struct ShionMacApp: App {
             newDiscussionTrigger &+= 1
             NSApp.activate(ignoringOtherApps: true)
         }
-        if recordingCoordinator.isRecording {
-            Button(
-                ShionL10n.format(
-                    "desk.record.menu_active",
-                    ShionRecordingCoordinator.formatElapsedSeconds(recordingCoordinator.recorder.seconds),
-                    language: lang
-                )
-            ) {
-                opener(id: "workspace")
-                NSApp.activate(ignoringOtherApps: true)
-            }
-        } else {
-            Button(tr("desk.record.menu_start")) {
-                if !recordingCoordinator.hasAcknowledgedConsent {
-                    opener(id: "workspace")
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-                recordingCoordinator.requestStartRecording()
-            }
+        RecordingCommandsContent(
+            recordingCoordinator: recordingCoordinator,
+            language: lang
+        ) {
+            opener(id: "workspace")
+            NSApp.activate(ignoringOtherApps: true)
         }
         Divider()
         Button(tr("mac.menubar.pairing_settings")) {
@@ -361,6 +335,33 @@ struct ShionMacApp: App {
             NSApplication.shared.terminate(nil)
         }
         .keyboardShortcut("q")
+    }
+}
+
+private struct RecordingCommandsContent: View {
+    let recordingCoordinator: ShionRecordingCoordinator
+    let language: ShionLanguage
+    let onOpenWorkspace: @MainActor () -> Void
+
+    var body: some View {
+        if recordingCoordinator.isRecording {
+            Button(
+                ShionL10n.format(
+                    "desk.record.menu_active",
+                    ShionRecordingCoordinator.formatElapsedSeconds(recordingCoordinator.recorder.seconds),
+                    language: language
+                )
+            ) {
+                onOpenWorkspace()
+            }
+        } else {
+            Button(ShionL10n.string("desk.record.menu_start", language: language)) {
+                if !recordingCoordinator.hasAcknowledgedConsent {
+                    onOpenWorkspace()
+                }
+                recordingCoordinator.requestStartRecording()
+            }
+        }
     }
 }
 

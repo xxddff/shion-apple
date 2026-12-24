@@ -108,7 +108,7 @@ final class RebornLocalizationTests: XCTestCase {
         XCTAssertEqual(ShionL10n.string("desk.welcome.heading", language: .en), "What shall we work through today?")
         XCTAssertEqual(ShionL10n.string("desk.welcome.heading", language: .ja), "今日は何を一緒に整理しましょうか？")
 
-        // Verify all 29 M3 recording & transcript localization keys across en, ja, and zh-Hans
+        // Verify all 31 M3 recording & transcript localization keys across en, ja, and zh-Hans
         let expectedRecordingAndTranscriptTranslations: [String: (en: String, ja: String, zhHans: String)] = [
             "desk.record.consent_body": (
                 "Shion records from this Mac without joining your call. Please make sure others know before recording.",
@@ -122,6 +122,7 @@ final class RebornLocalizationTests: XCTestCase {
                 "録音の前に相手の同意を得てください",
                 "开始录音前请先征得对方同意"
             ),
+            "desk.record.copy_transcript": ("Copy Transcript", "全文をコピー", "复制全文"),
             "desk.record.discard": ("Discard", "破棄", "丢弃"),
             "desk.record.discard_confirm_action": ("Discard Recording", "録音を破棄", "确认丢弃"),
             "desk.record.discard_confirm_prompt": (
@@ -129,10 +130,11 @@ final class RebornLocalizationTests: XCTestCase {
                 "この録音を破棄しますか？元に戻せません。",
                 "确定丢弃这段录音吗？丢弃后无法找回。"
             ),
-            "desk.record.finish_to_draft": ("Finish into Draft", "完了して下書きへ", "录完进草稿"),
+            "desk.record.finish_to_draft": ("Finish into Draft", "完了して下書きへ", "录好了，放进草稿"),
             "desk.record.menu_active": ("Recording ({0})…", "録音中（{0}）…", "正在录音（{0}）…"),
-            "desk.record.menu_start": ("Record Audio…", "音声を録音…", "录课与讨论…"),
+            "desk.record.menu_start": ("Record Audio…", "音声を録音…", "录音…"),
             "desk.record.name_prefix": ("Recording", "録音", "录音"),
+            "desk.record.no_sound": ("No sound", "音が入っていません", "没有声音"),
             "desk.record.open_settings": ("Open System Settings", "システム設定を開く", "打开系统设置"),
             "desk.record.recovered_attach": ("Add to Draft", "下書きに入れる", "放入草稿"),
             "desk.record.recovered_title": (
@@ -164,7 +166,7 @@ final class RebornLocalizationTests: XCTestCase {
                 "正在转写（已到 {0}）…"
             )
         ]
-        XCTAssertEqual(expectedRecordingAndTranscriptTranslations.count, 29)
+        XCTAssertEqual(expectedRecordingAndTranscriptTranslations.count, 31)
         for (key, expected) in expectedRecordingAndTranscriptTranslations {
             XCTAssertEqual(ShionL10n.string(key, language: .en), expected.en, "EN mismatch for \(key)")
             XCTAssertEqual(ShionL10n.string(key, language: .ja), expected.ja, "JA mismatch for \(key)")

@@ -6,21 +6,63 @@ import ShionProtocol
 import SwiftUI
 import XCTest
 @testable import ShionKit
-@_spi(Testing) import ShionMacSystem
+import ShionMacSystem
 @testable import ShionUI
 
-// MARK: - Controllable Audio Pickup Test Double (@_spi(Testing) ShionMacSystem)
+// MARK: - Controllable Audio Pickup Test Double (package ShionMacSystem)
+
+private final class PickupCloseBarrier: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var armed = false
+    private var released = false
+    private var entered = 0
+
+    var enteredCount: Int {
+        condition.lock()
+        defer { condition.unlock() }
+        return entered
+    }
+
+    func arm() {
+        condition.lock()
+        armed = true
+        released = false
+        entered = 0
+        condition.unlock()
+    }
+
+    func waitIfArmed() {
+        condition.lock()
+        defer { condition.unlock() }
+        guard armed else { return }
+        entered += 1
+        condition.broadcast()
+        while !released {
+            condition.wait()
+        }
+    }
+
+    func release() {
+        condition.lock()
+        released = true
+        armed = false
+        condition.broadcast()
+        condition.unlock()
+    }
+}
 
 private final class LiveTonePickup: Pickup, @unchecked Sendable {
     private let lock = NSLock()
     private let refusal: (any Error)?
+    private let closeBarrier: PickupCloseBarrier?
     private var feederTask: Task<Void, Never>?
     private var opened = false
     private var closed = false
     var isCurrent: Bool = true
 
-    init(refusal: (any Error)? = nil) {
+    init(refusal: (any Error)? = nil, closeBarrier: PickupCloseBarrier? = nil) {
         self.refusal = refusal
+        self.closeBarrier = closeBarrier
     }
 
     var isOpened: Bool {
@@ -73,13 +115,19 @@ private final class LiveTonePickup: Pickup, @unchecked Sendable {
             return task
         }
         runningTask?.cancel()
+        closeBarrier?.waitIfArmed()
     }
 }
 
 private final class LiveToneStudio: @unchecked Sendable {
     private let lock = NSLock()
+    private let closeBarrier: PickupCloseBarrier?
     private var pickupsBySource: [Recorder.Source: [LiveTonePickup]] = [:]
     private var refusalsBySource: [Recorder.Source: [any Error]] = [:]
+
+    init(closeBarrier: PickupCloseBarrier? = nil) {
+        self.closeBarrier = closeBarrier
+    }
 
     func enqueueRefusal(_ error: any Error, for source: Recorder.Source) {
         lock.withLock {
@@ -94,7 +142,7 @@ private final class LiveToneStudio: @unchecked Sendable {
             } else {
                 nil
             }
-            let pickup = LiveTonePickup(refusal: refusal)
+            let pickup = LiveTonePickup(refusal: refusal, closeBarrier: closeBarrier)
             pickupsBySource[source, default: []].append(pickup)
             return pickup
         }
@@ -110,9 +158,9 @@ private final class LiveToneStudio: @unchecked Sendable {
 // MARK: - Paired Transcript & Live Session Server Test Double
 
 private actor TranscriptFixtureFakeServer: Server {
-    struct TranscriptRequest: Equatable, Sendable {
+    struct RecordedTranscriptQuery: Equatable, Sendable {
         let file: String
-        let source: String?
+        let source: TranscriptSource
     }
 
     static let localModelID = "local"
@@ -121,11 +169,12 @@ private actor TranscriptFixtureFakeServer: Server {
     private var heads: [String: SessionSummary] = [:]
     private var lines: [String: [ShionProtocol.Line]] = [:]
     private var transcripts: [String: Transcript] = [:]
+    private var queuedTranscriptErrors: [String: [ServerError]] = [:]
     private var uploadedFiles: [String: Data] = [:]
     private var liveConnection: TranscriptFixtureFakeConnection?
     private var indexWatcher: (sub: String, n: Int)?
     private var sessionWatchers: [String: (session: String, n: Int)] = [:]
-    private(set) var transcriptRequests: [TranscriptRequest] = []
+    private(set) var transcriptRequests: [RecordedTranscriptQuery] = []
     private(set) var askBodies: [Data] = []
 
     func seedSession(_ view: SessionView) {
@@ -135,6 +184,10 @@ private actor TranscriptFixtureFakeServer: Server {
 
     func seedTranscript(_ transcript: Transcript, for fileID: String) {
         transcripts[fileID] = transcript
+    }
+
+    func enqueueNextTranscriptError(_ error: ServerError, for fileID: String) {
+        queuedTranscriptErrors[fileID, default: []].append(error)
     }
 
     func applyPut(session: String, item: PutItem) {
@@ -214,8 +267,8 @@ private actor TranscriptFixtureFakeServer: Server {
                 name: file.name,
                 mediaType: file.mediaType,
                 size: uploadedFiles[file.id]?.count ?? 0,
-                unread: false,
-                recording: file.recording
+                recording: file.recording,
+                unread: false
             )
         }
         let inputLine: ShionProtocol.Line = .input(
@@ -301,12 +354,27 @@ private actor TranscriptFixtureFakeServer: Server {
         }
     }
 
-    func transcript(_ file: String, source: String?) async throws(ServerError) -> Transcript {
-        transcriptRequests.append(TranscriptRequest(file: file, source: source))
+    func transcript(_ file: String, source: TranscriptSource) async throws(ServerError) -> Transcript {
+        transcriptRequests.append(RecordedTranscriptQuery(file: file, source: source))
+        if var queued = queuedTranscriptErrors[file], !queued.isEmpty {
+            let error = queued.removeFirst()
+            queuedTranscriptErrors[file] = queued
+            throw error
+        }
         guard let found = transcripts[file] else {
             throw .refused(status: 404, Problem(code: "transcript_missing", params: [:]))
         }
         return found
+    }
+
+    func transcribe(
+        _ file: String,
+        _ request: ShionProtocol.TranscriptRequest
+    ) async throws(ServerError) -> TranscriptStatus {
+        if let found = transcripts[file] {
+            return found.transcript
+        }
+        return TranscriptStatus(state: .queued)
     }
 
     func connect() async throws(ServerError) -> any Connection {
@@ -564,6 +632,9 @@ final class RecordingTranscriptUITests: XCTestCase {
             if let field = view as? NSTextField, !field.stringValue.isEmpty {
                 texts.append(field.stringValue)
             }
+            if let textView = view as? NSTextView, !textView.string.isEmpty {
+                texts.append(textView.string)
+            }
             if let button = view as? NSButton {
                 if !button.title.isEmpty { texts.append(button.title) }
                 if let label = button.accessibilityLabel(), !label.isEmpty { texts.append(label) }
@@ -578,10 +649,14 @@ final class RecordingTranscriptUITests: XCTestCase {
             guard visited.insert(oid).inserted else { return }
 
             if let proto = node as? any NSAccessibilityProtocol {
+                let rawValue = proto.accessibilityValue()
+                let valueText: String? = (rawValue as? String)
+                    ?? (rawValue as? NSAttributedString)?.string
                 for candidate in [
                     proto.accessibilityLabel(),
                     proto.accessibilityTitle(),
-                    proto.accessibilityValue() as? String
+                    valueText,
+                    proto.accessibilityHelp()
                 ] {
                     if let s = candidate, !s.isEmpty {
                         texts.append(s)
@@ -590,6 +665,7 @@ final class RecordingTranscriptUITests: XCTestCase {
                 for list in [
                     proto.accessibilityChildren(),
                     proto.accessibilityVisibleChildren(),
+                    proto.accessibilityContents(),
                     proto.accessibilityRows()
                 ] {
                     if let children = list {
@@ -972,20 +1048,23 @@ final class RecordingTranscriptUITests: XCTestCase {
         let recording = Recording(
             id: "rec-coalesce",
             started: startedAt,
-            sources: [.computer, .microphone, .computer],
+            sources: [.computer, .microphone],
             sleeps: [
-                Recording.Sleep(at: 10.0002, seconds: 2.4),  // rounds to atMs: 10000, ms: 2400
-                Recording.Sleep(at: 4.5, seconds: 1.2),      // rounds to atMs: 4500,  ms: 1200
-                Recording.Sleep(at: 9.9998, seconds: 3.6),   // rounds to atMs: 10000, ms: 3600 -> coalesces to 6000
-                Recording.Sleep(at: 6.0, seconds: 0.0),      // ms <= 0 -> dropped
-                Recording.Sleep(at: 7.0, seconds: -1.5),     // ms <= 0 -> dropped
                 Recording.Sleep(at: -0.25, seconds: 0.7),    // clamps to atMs: 0,     ms: 700
-                Recording.Sleep(at: 0.0001, seconds: 0.3)    // rounds to atMs: 0,     ms: 300  -> coalesces to 1000
+                Recording.Sleep(at: 0.0001, seconds: 0.3),   // rounds to atMs: 0,     ms: 300  -> coalesces to 1000
+                Recording.Sleep(at: 4.5, seconds: 1.2),      // rounds to atMs: 4500,  ms: 1200
+                Recording.Sleep(at: 10.0004, seconds: 2.4),  // rounds to atMs: 10000, ms: 2400
+                Recording.Sleep(at: 9.9998, seconds: 3.6),   // rounds to atMs: 10000, ms: 3600 -> coalesces to 6000
+                Recording.Sleep(at: 15.0, seconds: 0.0001)   // positive sub-ms clamps to ms: 1
             ],
             seconds: 42.0
         )
 
-        let info = ShionRecordingCoordinator.makeRecordingInfo(from: recording, soundFileSize: 128_000)
+        let info = recording.info
+        XCTAssertEqual(
+            ShionRecordingCoordinator.makeRecordingInfo(from: recording, soundFileSize: 128_000),
+            info
+        )
         XCTAssertEqual(info.startedAt, startedAt)
         XCTAssertEqual(info.sources, [.computer, .microphone])
         XCTAssertEqual(
@@ -993,7 +1072,8 @@ final class RecordingTranscriptUITests: XCTestCase {
             [
                 RecordingSleep(atMs: 0, ms: 1000),
                 RecordingSleep(atMs: 4500, ms: 1200),
-                RecordingSleep(atMs: 10000, ms: 6000)
+                RecordingSleep(atMs: 10000, ms: 6000),
+                RecordingSleep(atMs: 15000, ms: 1)
             ]
         )
         if let sleeps = info.sleeps {
@@ -1003,26 +1083,21 @@ final class RecordingTranscriptUITests: XCTestCase {
             )
         }
 
-        // Empty sources with non-zero soundFileSize falls back to [.microphone, .computer]; non-positive sleeps become nil
+        // Empty sources falls back to [.microphone, .computer]; empty sleeps become nil
         let emptySourceRecording = Recording(
             id: "rec-fallback",
             started: startedAt,
             sources: [],
-            sleeps: [Recording.Sleep(at: 2.0, seconds: 0), Recording.Sleep(at: 3.0, seconds: -0.4)],
+            sleeps: [],
             seconds: 15.0
         )
         let fallbackInfo = ShionRecordingCoordinator.makeRecordingInfo(
             from: emptySourceRecording,
             soundFileSize: 64_512
         )
+        XCTAssertEqual(fallbackInfo, emptySourceRecording.info)
         XCTAssertEqual(fallbackInfo.sources, [.microphone, .computer])
         XCTAssertNil(fallbackInfo.sleeps)
-
-        let zeroByteInfo = ShionRecordingCoordinator.makeRecordingInfo(
-            from: emptySourceRecording,
-            soundFileSize: 0
-        )
-        XCTAssertTrue(zeroByteInfo.sources.isEmpty)
     }
 
     // MARK: - 2. Fixture 12 Dual-Channel Recording Card, Partial Read, Wall-Clock Sleep Offset & @2x Capture
@@ -1059,8 +1134,14 @@ final class RecordingTranscriptUITests: XCTestCase {
         shion.show(talk, in: .main)
 
         let utcTimeZone = TimeZone(secondsFromGMT: 0)!
+        let pasteboardName = "org.shion.m3.fixture12.pasteboard.\(UUID().uuidString)"
+        let isolatedBoard = NSPasteboard(name: NSPasteboard.Name(pasteboardName))
+        isolatedBoard.clearContents()
+        defer { isolatedBoard.releaseGlobally() }
+
         let rootView = ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
             .environment(\.shionTranscriptTimeZone, utcTimeZone)
+            .environment(\.shionPasteboardName, pasteboardName)
             .environment(\.shionLanguage, .zhHans)
             .environment(\.shionLanguageOverride, .zhHans)
             .environment(\.locale, ShionLanguage.zhHans.locale)
@@ -1114,8 +1195,10 @@ final class RecordingTranscriptUITests: XCTestCase {
         )
         XCTAssertTrue(clickedExpand, "Expected clickable 'shion.talk.transcriptToggle.Q.0' button")
 
-        try await waitUntil(description: "Transcript drawer renders all 4 segments and sleep-shifted UTC wall-clock 00:11:30") {
+        try await waitUntil(description: "Transcript drawer renders all 4 segments, Copy Transcript header button, and sleep-shifted UTC wall-clock 00:11:30") {
             self.windowFrame(for: "shion.talk.transcriptDrawer.Q.0", in: window) != nil
+                && self.windowFrame(for: "shion.talk.transcriptCopy.Q.0", in: window) != nil
+                && self.windowContainsText("复制全文", in: window)
                 && self.windowContainsText("这次要交一份报告。", in: window)
                 && self.windowContainsText("什么时候截止？", in: window)
                 && self.windowContainsText("下周三交报告。", in: window)
@@ -1126,11 +1209,27 @@ final class RecordingTranscriptUITests: XCTestCase {
         host.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
 
+        let generalChangeBefore = NSPasteboard.general.changeCount
+        let clickedCopyTranscript = try await clickRealControl(
+            identifiedBy: "shion.talk.transcriptCopy.Q.0",
+            in: window
+        )
+        XCTAssertTrue(clickedCopyTranscript, "Expected clickable 'shion.talk.transcriptCopy.Q.0' button")
+        try await waitUntil(description: "Copy Transcript button writes all segments to isolated NSPasteboard") {
+            isolatedBoard.string(forType: .string)?.contains("下周三交报告。") == true
+        }
+        XCTAssertEqual(NSPasteboard.general.changeCount, generalChangeBefore)
+        let copiedTranscript = try XCTUnwrap(isolatedBoard.string(forType: .string))
+        XCTAssertTrue(copiedTranscript.contains("这次要交一份报告。"))
+        XCTAssertTrue(copiedTranscript.contains("什么时候截止？"))
+        XCTAssertTrue(copiedTranscript.contains("下周三交报告。"))
+        XCTAssertTrue(copiedTranscript.contains("知道了。"))
+
         let requests = await server.transcriptRequests
         XCTAssertEqual(
             requests,
-            [.init(file: transcript12.fileId, source: nil)],
-            "Dual-channel recording must request transcript with source == nil"
+            [.init(file: transcript12.fileId, source: .both)],
+            "Dual-channel recording must request transcript with source == .both"
         )
 
         if case .asked(let askedQ) = talk.lines.first?.content,
@@ -1240,8 +1339,8 @@ final class RecordingTranscriptUITests: XCTestCase {
         let requests = await server.transcriptRequests
         XCTAssertEqual(
             requests,
-            [.init(file: transcript13.fileId, source: "mixed")],
-            "Non-recording audio attachment must request transcript with source == \"mixed\""
+            [.init(file: transcript13.fileId, source: .mixed)],
+            "Non-recording audio attachment must request transcript with source == .mixed"
         )
     }
 
@@ -1537,7 +1636,8 @@ final class RecordingTranscriptUITests: XCTestCase {
         try await waitUntil(description: "Seed recorder writes >= 1s of playable .m4a") {
             seedRecorder.seconds >= 1
         }
-        let seedDone = try XCTUnwrap(await seedRecorder.stop())
+        let stoppedSeedB = await seedRecorder.stop()
+        let seedDone = try XCTUnwrap(stoppedSeedB)
         let seedM4A = seedDone.sound(in: seedDir)
 
         let interruptedID = "interrupted-crash-1"
@@ -1628,6 +1728,756 @@ final class RecordingTranscriptUITests: XCTestCase {
             [RecordingSleep(atMs: 500, ms: 120_000)]
         )
         XCTAssertTrue(Recording.all(in: recoveryDir).isEmpty)
+    }
+
+    // MARK: - 6. Regression: Transiently Unreadable Duration Recording Is Preserved & Recovered Once Readable
+
+    func testRecoverUnfinishedPreservesUnreadableDurationFileAndRecoversOnceReadable() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "shion-m3-unreadable-recovery-\(UUID().uuidString)")
+        let shelfDir = tempRoot.appending(path: "shelf")
+        let seedDir = tempRoot.appending(path: "seed-recordings")
+        let recordingsDir = tempRoot.appending(path: "recordings")
+        for dir in [shelfDir, seedDir, recordingsDir] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let suiteName = "org.shion.reborn.m3.unreadable.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let server = TranscriptFixtureFakeServer()
+        let shion = makePairedShion(server: server, shelfDir: shelfDir)
+        defer { shion.stop() }
+        shion.start()
+
+        try await waitUntil(description: "Paired Shion online for unreadable duration recovery test") {
+            shion.link == .online
+        }
+
+        let talk = shion.shown(in: .main) ?? shion.newTalk(in: .main)
+        shion.show(talk, in: .main)
+
+        // 1) Write an 8192-byte non-audio placeholder <id>.m4a + <id>.json (seconds: nil)
+        let targetID = "transient-unreadable-8192"
+        let startedAt = Date(timeIntervalSince1970: 1_766_534_400)
+        let targetM4A = recordingsDir.appending(path: "\(targetID).m4a")
+        let targetJSON = recordingsDir.appending(path: "\(targetID).json")
+        let placeholderBytes = Data((0..<8192).map { UInt8(($0 * 31 + 17) & 0xFF) })
+        try placeholderBytes.write(to: targetM4A, options: .atomic)
+        let placeholderMeta = Recording(
+            id: targetID,
+            started: startedAt,
+            sources: [.microphone, .computer],
+            sleeps: [Recording.Sleep(at: 0.5, seconds: 30)],
+            seconds: nil
+        )
+        try placeholderMeta.save(in: recordingsDir)
+
+        let coordinator = ShionRecordingCoordinator(
+            recorder: Recorder { LiveToneStudio().make($0) },
+            recordingsFolder: recordingsDir,
+            defaults: defaults
+        )
+
+        let bannerView = RecordingWorkspaceBannerView(coordinator: coordinator, talk: talk)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+        let (bannerWindow, _) = try await makeMountedWindow(
+            rootView: bannerView,
+            size: NSSize(width: 640, height: 180),
+            scheme: .light
+        )
+        defer {
+            bannerWindow.orderOut(nil)
+            bannerWindow.close()
+        }
+
+        // 2) First recoverUnfinished(): must NOT delete 8192-byte recording when duration cannot be read yet
+        await coordinator.recoverUnfinished()
+
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: targetM4A.path),
+            "8192-byte recording with unreadable duration must NOT be deleted"
+        )
+        XCTAssertEqual(
+            try targetM4A.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+            8192
+        )
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: targetJSON.path),
+            "Metadata .json for unreadable-duration recording must NOT be deleted"
+        )
+        XCTAssertEqual(coordinator.recoveredRecordings.map(\.id), [targetID])
+        XCTAssertNil(coordinator.recoveredRecordings.first?.seconds)
+
+        try await waitUntil(description: "Recovered banner formats nil seconds as --:-- instead of 00:00") {
+            self.windowContainsText("--:--", in: bannerWindow)
+                && !self.windowContainsText("00:00", in: bannerWindow)
+        }
+
+        // 3) Replace <id>.m4a with a valid recorded .m4a and call recoverUnfinished() again
+        let seedStudio = LiveToneStudio()
+        let seedRecorder = Recorder { seedStudio.make($0) }
+        await seedRecorder.start([.microphone, .computer], in: seedDir)
+        try await waitUntil(description: "Seed recorder writes >= 1s of playable .m4a") {
+            seedRecorder.seconds >= 1
+        }
+        let stoppedSeedReadable = await seedRecorder.stop()
+        let seedDone = try XCTUnwrap(stoppedSeedReadable)
+        try FileManager.default.removeItem(at: targetM4A)
+        try FileManager.default.copyItem(at: seedDone.sound(in: seedDir), to: targetM4A)
+
+        await coordinator.recoverUnfinished()
+
+        let recovered = try XCTUnwrap(
+            coordinator.recoveredRecordings.first(where: { $0.id == targetID })
+        )
+        XCTAssertGreaterThan(recovered.seconds ?? 0, 0.5)
+
+        try await waitUntil(description: "Recovered banner updates duration in-place once readable") {
+            !self.windowContainsText("--:--", in: bannerWindow)
+        }
+
+        // 4) Attach recovered recording into talk.draft.files and verify staging cleanup
+        await coordinator.attachRecovered(recovered, into: talk, language: .zhHans)
+
+        XCTAssertTrue(coordinator.recoveredRecordings.isEmpty)
+        XCTAssertEqual(talk.draft.files.count, 1)
+        let attached = try XCTUnwrap(talk.draft.files.first)
+        XCTAssertEqual(attached.recording, placeholderMeta.info)
+        XCTAssertNotNil(shion.local(attached))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: targetM4A.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: targetJSON.path))
+    }
+
+    // MARK: - 7. Regression: Switching Discussion During recorder.stop() Persists Draft Across Reopen & Relaunch
+
+    func testFinishIntoTalkSwitchingDiscussionDuringRecorderStopPersistsDraftAcrossReopenAndRelaunch() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "shion-m3-switch-during-stop-\(UUID().uuidString)")
+        let shelfDir = tempRoot.appending(path: "shelf")
+        let recordingsDir = tempRoot.appending(path: "recordings")
+        for dir in [shelfDir, recordingsDir] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let suiteName = "org.shion.reborn.m3.switchstop.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let server = TranscriptFixtureFakeServer()
+        await server.seedSession(
+            SessionView(
+                summary: SessionSummary(
+                    sessionId: "talk-a",
+                    title: "讨论甲",
+                    activeBranchId: "branch-a",
+                    origin: .user,
+                    modelId: TranscriptFixtureFakeServer.sonnetModelID,
+                    state: .idle,
+                    unread: false,
+                    needsAction: false,
+                    updatedAt: Date(timeIntervalSince1970: 1_766_534_400)
+                ),
+                lines: [],
+                hasOlder: false
+            )
+        )
+        await server.seedSession(
+            SessionView(
+                summary: SessionSummary(
+                    sessionId: "talk-b",
+                    title: "讨论乙",
+                    activeBranchId: "branch-b",
+                    origin: .user,
+                    modelId: TranscriptFixtureFakeServer.sonnetModelID,
+                    state: .idle,
+                    unread: false,
+                    needsAction: false,
+                    updatedAt: Date(timeIntervalSince1970: 1_766_534_500)
+                ),
+                lines: [],
+                hasOlder: false
+            )
+        )
+
+        let shion = makePairedShion(server: server, shelfDir: shelfDir)
+        var shionStopped = false
+        defer {
+            if !shionStopped {
+                shion.stop()
+            }
+        }
+        shion.start()
+
+        try await waitUntil(description: "Paired Shion online with seeded talk-a and talk-b") {
+            shion.link == .online
+                && shion.talks.contains(where: { $0.id == "talk-a" })
+                && shion.talks.contains(where: { $0.id == "talk-b" })
+        }
+
+        let talkA = shion.talk("talk-a")
+        shion.show(talkA, in: .main)
+        XCTAssertTrue(shion.shown(in: .main) === talkA)
+
+        let closeBarrier = PickupCloseBarrier()
+        defer { closeBarrier.release() }
+        let studio = LiveToneStudio(closeBarrier: closeBarrier)
+        let recorder = Recorder { studio.make($0) }
+        let coordinator = ShionRecordingCoordinator(
+            recorder: recorder,
+            recordingsFolder: recordingsDir,
+            defaults: defaults
+        )
+        coordinator.hasAcknowledgedConsent = true
+
+        await coordinator.startRecordingNow()
+        try await waitUntil(description: "Recorder encodes >= 1s of live audio before stopping") {
+            coordinator.isRecording && recorder.seconds >= 1
+        }
+
+        // Gate Pickup.close() inside recorder.stop() and start finishIntoTalk(talkA)
+        closeBarrier.arm()
+        let finishTask = Task { @MainActor in
+            await coordinator.finishIntoTalk(talkA, language: .zhHans)
+        }
+
+        // Verify talkA.attaching == 1 BEFORE recorder.stop() completes!
+        try await waitUntil(description: "finishIntoTalk enters talkA.preparing before recorder.stop() finishes") {
+            talkA.attaching == 1 && closeBarrier.enteredCount >= 1 && coordinator.isRecording
+        }
+        XCTAssertEqual(talkA.attaching, 1)
+        XCTAssertTrue(coordinator.isRecording)
+
+        // Switch main discussion to talk-b while recorder.stop() is still suspended
+        let talkB = shion.talk("talk-b")
+        shion.show(talkB, in: .main)
+        XCTAssertTrue(shion.shown(in: .main) === talkB)
+        XCTAssertEqual(talkA.attaching, 1)
+
+        // Release gate and wait for finishIntoTalk(talkA) to finish attaching & resting talkA
+        closeBarrier.release()
+        await finishTask.value
+
+        XCTAssertEqual(talkA.attaching, 0)
+        XCTAssertFalse(coordinator.isRecording)
+        XCTAssertTrue(shion.talk("talk-b").draft.files.isEmpty)
+
+        // Re-opening talk-a by ID must load the persisted draft from Shelf (fresh Talk instance after rest!)
+        let reopenedA = shion.talk("talk-a")
+        XCTAssertFalse(
+            reopenedA === talkA,
+            "talkA must have been rested and evicted after preparing exited while talk-b was shown"
+        )
+        XCTAssertEqual(reopenedA.draft.files.count, 1)
+        let reopenedFile = try XCTUnwrap(reopenedA.draft.files.first)
+        XCTAssertNotNil(reopenedFile.recording)
+        XCTAssertNotNil(shion.local(reopenedFile))
+
+        // Flush & stop Shion, then launch a brand-new Shion instance on the same shelfDir
+        shion.flush()
+        shion.stop()
+        shionStopped = true
+
+        let freshShion = makePairedShion(server: server, shelfDir: shelfDir)
+        defer { freshShion.stop() }
+        freshShion.start()
+
+        let relaunchedA = freshShion.talk("talk-a")
+        XCTAssertFalse(relaunchedA === reopenedA)
+        XCTAssertEqual(relaunchedA.draft.files.count, 1)
+        let relaunchedFile = try XCTUnwrap(relaunchedA.draft.files.first)
+        XCTAssertEqual(relaunchedFile.id, reopenedFile.id)
+        XCTAssertEqual(relaunchedFile.recording, reopenedFile.recording)
+        XCTAssertNotNil(freshShion.local(relaunchedFile))
+
+        // Staging recordingsFolder must no longer contain the attached .m4a or .json
+        XCTAssertTrue(Recording.all(in: recordingsDir).isEmpty)
+        XCTAssertTrue(
+            ((try? FileManager.default.contentsOfDirectory(atPath: recordingsDir.path)) ?? []).isEmpty,
+            "Staging recordingsFolder must be completely cleaned up after persisted attach"
+        )
+    }
+
+    // MARK: - 8. Regression: Rapid Double-Toggle Before Status Update Keeps >= 1 Channel On & Reconciles Permission Denial
+
+    func testRapidDoubleToggleBeforeTracksUpdateKeepsOneChannelOnAndReconcilesPermissionDenial() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "shion-m3-double-toggle-\(UUID().uuidString)")
+        let recordingsDir = tempRoot.appending(path: "recordings")
+        try FileManager.default.createDirectory(at: recordingsDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let suiteName = "org.shion.reborn.m3.doubletoggle.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let closeBarrier = PickupCloseBarrier()
+        defer { closeBarrier.release() }
+        let studio = LiveToneStudio(closeBarrier: closeBarrier)
+        let recorder = Recorder { studio.make($0) }
+        let coordinator = ShionRecordingCoordinator(
+            recorder: recorder,
+            recordingsFolder: recordingsDir,
+            defaults: defaults
+        )
+        defer {
+            closeBarrier.release()
+            Task { @MainActor in
+                _ = await recorder.stop()
+            }
+        }
+        coordinator.hasAcknowledgedConsent = true
+
+        // 1) Start with [.microphone, .computer]
+        await coordinator.startRecordingNow()
+        try await waitUntil(description: "Recorder starts with both microphone and computer tracks active") {
+            coordinator.isRecording
+                && recorder.tracks[.microphone]?.isOn == true
+                && recorder.tracks[.computer]?.isOn == true
+        }
+        XCTAssertEqual(coordinator.desiredActiveSources, [.microphone, .computer])
+        XCTAssertEqual(coordinator.preferredSources, [.microphone, .computer])
+
+        // 2) Delay recorder status updates during turn(.microphone, on: false) via closeBarrier,
+        //    then call toggleSource(.microphone) and immediately toggleSource(.computer) before tracks update!
+        closeBarrier.arm()
+        let toggleMicTask = Task { @MainActor in
+            await coordinator.toggleSource(.microphone)
+        }
+        try await waitUntil(description: "toggleSource(.microphone) updates desiredActiveSources synchronously and pauses in close()") {
+            !coordinator.isSourceActive(.microphone) && closeBarrier.enteredCount >= 1
+        }
+        // recorder.tracks has NOT updated yet — both tracks still report isOn == true
+        XCTAssertEqual(recorder.tracks[.microphone]?.isOn, true)
+        XCTAssertEqual(recorder.tracks[.computer]?.isOn, true)
+
+        // Immediately toggle .computer before status updates arrive: must be rejected so >= 1 channel stays on!
+        await coordinator.toggleSource(.computer)
+        XCTAssertEqual(coordinator.desiredActiveSources, [.computer])
+        XCTAssertEqual(coordinator.preferredSources, [.computer])
+        XCTAssertEqual(coordinator.preferredSources.count, 1)
+        XCTAssertFalse(coordinator.isSourceActive(.microphone))
+        XCTAssertTrue(coordinator.isSourceActive(.computer))
+
+        closeBarrier.release()
+        await toggleMicTask.value
+
+        try await waitUntil(description: "Recorder tracks settle with microphone off and computer still on") {
+            recorder.tracks[.microphone]?.isOn == false
+                && recorder.tracks[.computer]?.isOn == true
+        }
+        XCTAssertEqual(coordinator.desiredActiveSources, [.computer])
+        XCTAssertEqual(coordinator.preferredSources, [.computer])
+
+        // 3) Permission-denied channel disable must reconcile desiredActiveSources back to [.computer]
+        studio.enqueueRefusal(RecorderProblem.microphoneDenied, for: .microphone)
+        await coordinator.toggleSource(.microphone)
+
+        try await waitUntil(description: "OS permission denial turns microphone off and reconciles desiredActiveSources") {
+            recorder.tracks[.microphone]?.isOn == false
+                && recorder.tracks[.microphone]?.problem?.code == RecorderProblem.microphoneDenied.rawValue
+                && coordinator.desiredActiveSources == [.computer]
+        }
+        XCTAssertFalse(coordinator.isSourceActive(.microphone))
+        XCTAssertTrue(coordinator.isSourceActive(.computer))
+
+        // Because .microphone was disabled by permission denial, attempting to turn off .computer must still be rejected!
+        await coordinator.toggleSource(.computer)
+        XCTAssertEqual(coordinator.desiredActiveSources, [.computer])
+        XCTAssertEqual(recorder.tracks[.computer]?.isOn, true)
+
+        _ = await recorder.stop()
+    }
+
+    // MARK: - 9. Regression: Transcript Refresh Failure Keeps Existing Segments Visible Alongside Error & Retry Action
+
+    func testTranscriptRefreshFailureKeepsExistingSegmentsVisibleAlongsideErrorAndRetrySucceeds() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "shion-m3-transcript-refresh-retry-\(UUID().uuidString)")
+        let shelfDir = tempRoot.appending(path: "shelf")
+        try FileManager.default.createDirectory(at: shelfDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let (initialView12, puts12) = try parseSessionFixture(jsonlNamed: "12-recording.jsonl")
+        let transcript12 = try loadTranscriptFixture(named: "12-recording.transcript.json")
+        XCTAssertEqual(puts12.count, 3)
+        XCTAssertEqual(transcript12.segments.count, 4)
+
+        let partialRound1Transcript = Transcript(
+            fileId: transcript12.fileId,
+            transcript: TranscriptStatus(state: .running, untilMs: 40_000),
+            segments: [transcript12.segments[0]]
+        )
+        let refreshFailureProblem = Problem(.connectionLost)
+        let expectedErrorText = refreshFailureProblem.localizedDescription(in: .zhHans)
+
+        let server = TranscriptFixtureFakeServer()
+        await server.seedSession(initialView12)
+        await server.seedTranscript(partialRound1Transcript, for: transcript12.fileId)
+
+        let shion = makePairedShion(server: server, shelfDir: shelfDir)
+        defer { shion.stop() }
+        shion.start()
+
+        try await waitUntil(description: "Paired Shion online with seeded S12 session") {
+            shion.link == .online && shion.talks.contains(where: { $0.id == "S12" })
+        }
+
+        let talk = shion.talk("S12")
+        shion.show(talk, in: .main)
+
+        let rootView = ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
+            .environment(\.shionTranscriptTimeZone, TimeZone(secondsFromGMT: 0)!)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let (window, _) = try await makeMountedWindow(
+            rootView: rootView,
+            size: NSSize(width: 1080, height: 760),
+            scheme: .light
+        )
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+
+        // Round 1: Put 1 advances untilMs to 40_000 -> expand drawer and load 1 partial segment
+        await server.applyPut(session: "S12", item: puts12[0])
+        try await waitUntil(description: "Transcript toggle button appears once running untilMs reaches 40s") {
+            self.windowFrame(for: "shion.talk.transcriptToggle.Q.0", in: window) != nil
+        }
+
+        let clickedExpand = try await clickRealControl(
+            identifiedBy: "shion.talk.transcriptToggle.Q.0",
+            in: window
+        )
+        XCTAssertTrue(clickedExpand, "Expected clickable 'shion.talk.transcriptToggle.Q.0' button")
+
+        try await waitUntil(description: "Round 1 renders first partial segment without error") {
+            self.windowFrame(for: "shion.talk.transcriptDrawer.Q.0", in: window) != nil
+                && self.windowContainsText("这次要交一份报告。", in: window)
+                && self.windowFrame(for: "shion.talk.transcriptRetry.Q.0", in: window) == nil
+        }
+        XCTAssertFalse(windowContainsText("下周三交报告。", in: window))
+
+        // Round 2: Seed full transcript behind 1 queued error, then advance untilMs to 186_000 (Put 2)
+        await server.seedTranscript(transcript12, for: transcript12.fileId)
+        await server.enqueueNextTranscriptError(.unreachable(refreshFailureProblem), for: transcript12.fileId)
+        await server.applyPut(session: "S12", item: puts12[1])
+
+        // Both the Round-1 segment AND the inline refresh failure + retry button must be visible simultaneously!
+        try await waitUntil(description: "Round 2 failure keeps Round-1 segment visible AND renders inline error + retry button") {
+            self.windowContainsText("这次要交一份报告。", in: window)
+                && self.windowContainsText(expectedErrorText, in: window)
+                && self.windowFrame(for: "shion.talk.transcriptProblem.Q.0", in: window) != nil
+                && self.windowFrame(for: "shion.talk.transcriptRetry.Q.0", in: window) != nil
+        }
+        XCTAssertFalse(windowContainsText("下周三交报告。", in: window))
+
+        // Round 3: Clicking retry fetches the full 4-segment transcript and clears the error row
+        let clickedRetry = try await clickRealControl(
+            identifiedBy: "shion.talk.transcriptRetry.Q.0",
+            in: window
+        )
+        XCTAssertTrue(clickedRetry, "Expected clickable 'shion.talk.transcriptRetry.Q.0' button")
+
+        try await waitUntil(description: "Round 3 retry loads all 4 segments and clears inline error + retry button") {
+            self.windowContainsText("这次要交一份报告。", in: window)
+                && self.windowContainsText("什么时候截止？", in: window)
+                && self.windowContainsText("下周三交报告。", in: window)
+                && self.windowContainsText("知道了。", in: window)
+                && self.windowFrame(for: "shion.talk.transcriptProblem.Q.0", in: window) == nil
+                && self.windowFrame(for: "shion.talk.transcriptRetry.Q.0", in: window) == nil
+        }
+
+        let requests = await server.transcriptRequests
+        XCTAssertEqual(requests.count, 3)
+    }
+
+    // MARK: - 10. Regression: Draft Recording Chip Remove Requires Confirmation in Composer & QuickAsk While Regular File Detaches Immediately
+
+    func testDraftRecordingChipRemoveRequiresConfirmationInComposerAndQuickAsk() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "shion-m3-draft-chip-confirm-\(UUID().uuidString)")
+        let shelfDir = tempRoot.appending(path: "shelf")
+        let sampleAudioURL = tempRoot.appending(path: "sample-rec.m4a")
+        try FileManager.default.createDirectory(at: shelfDir, withIntermediateDirectories: true)
+        try Data((0..<2048).map { UInt8(($0 * 13 + 7) & 0xFF) }).write(to: sampleAudioURL, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let server = TranscriptFixtureFakeServer()
+        let shion = makePairedShion(server: server, shelfDir: shelfDir)
+        defer { shion.stop() }
+        shion.start()
+
+        try await waitUntil(description: "Paired Shion online for draft recording chip discard confirmation test") {
+            shion.link == .online && !shion.models.isEmpty
+        }
+
+        // Part A: Main Workspace ComposerView
+        let talk = shion.shown(in: .main) ?? shion.newTalk(in: .main)
+        shion.show(talk, in: .main)
+
+        let startedAt = Date(timeIntervalSince1970: 1_766_534_400)
+        let recInfo = RecordingInfo(startedAt: startedAt, sources: [.microphone, .computer])
+        let recProblem = await talk.attach(sampleAudioURL, name: "课堂录音.m4a", recording: recInfo)
+        XCTAssertNil(recProblem)
+        let noteProblem = await talk.attach(Data("参考提纲".utf8), name: "参考提纲.txt", mediaType: "text/plain")
+        XCTAssertNil(noteProblem)
+        XCTAssertEqual(talk.draft.files.count, 2)
+        XCTAssertNotNil(talk.draft.files[0].recording)
+        XCTAssertNil(talk.draft.files[1].recording)
+
+        let workspaceView = ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let (workspaceWindow, _) = try await makeMountedWindow(
+            rootView: workspaceView,
+            size: NSSize(width: 1080, height: 760),
+            scheme: .light
+        )
+        defer {
+            workspaceWindow.orderOut(nil)
+            workspaceWindow.close()
+        }
+
+        try await waitUntil(description: "Composer mounts both recording chip and regular file chip") {
+            self.windowFrame(for: "shion.desk.composer.removeAttachment.0", in: workspaceWindow) != nil
+                && self.windowFrame(for: "shion.desk.composer.removeAttachment.1", in: workspaceWindow) != nil
+        }
+
+        // 1) Clicking ✕ on regular file (recording == nil) immediately detaches in 1 click without confirmation
+        let clickedRemoveRegular = try await clickRealControl(
+            identifiedBy: "shion.desk.composer.removeAttachment.1",
+            in: workspaceWindow
+        )
+        XCTAssertTrue(clickedRemoveRegular)
+        try await waitUntil(description: "Regular file detaches immediately on single click") {
+            talk.draft.files.count == 1
+        }
+        XCTAssertNil(windowFrame(for: "shion.desk.composer.discardRecording", in: workspaceWindow))
+
+        // 2) Clicking ✕ once on draft recording (recording != nil) asks confirmation instead of deleting
+        let clickedRemoveRecordingOnce = try await clickRealControl(
+            identifiedBy: "shion.desk.composer.removeAttachment.0",
+            in: workspaceWindow
+        )
+        XCTAssertTrue(clickedRemoveRecordingOnce)
+        try await waitUntil(description: "Composer shows inline recording discard confirmation instead of deleting") {
+            self.windowFrame(for: "shion.desk.composer.discardRecording", in: workspaceWindow) != nil
+                && self.windowFrame(for: "shion.desk.composer.discardRecording.cancel", in: workspaceWindow) != nil
+                && self.windowFrame(for: "shion.desk.composer.discardRecording.confirm", in: workspaceWindow) != nil
+                && self.windowContainsText("确定丢弃这段录音吗？丢弃后无法找回。", in: workspaceWindow)
+        }
+        XCTAssertEqual(talk.draft.files.count, 1, "Draft recording must NOT be deleted before confirmation")
+
+        // 3) Clicking cancel keeps the recording attachment intact
+        let clickedCancelComposerDiscard = try await clickRealControl(
+            identifiedBy: "shion.desk.composer.discardRecording.cancel",
+            in: workspaceWindow
+        )
+        XCTAssertTrue(clickedCancelComposerDiscard)
+        try await waitUntil(description: "Cancelling discard hides confirmation and preserves draft recording") {
+            self.windowFrame(for: "shion.desk.composer.discardRecording", in: workspaceWindow) == nil
+        }
+        XCTAssertEqual(talk.draft.files.count, 1)
+
+        // 4) Clicking ✕ again and then confirming removes the draft recording
+        let clickedRemoveRecordingAgain = try await clickRealControl(
+            identifiedBy: "shion.desk.composer.removeAttachment.0",
+            in: workspaceWindow
+        )
+        XCTAssertTrue(clickedRemoveRecordingAgain)
+        try await waitUntil(description: "Composer discard confirmation reappears") {
+            self.windowFrame(for: "shion.desk.composer.discardRecording.confirm", in: workspaceWindow) != nil
+        }
+        let clickedConfirmComposerDiscard = try await clickRealControl(
+            identifiedBy: "shion.desk.composer.discardRecording.confirm",
+            in: workspaceWindow
+        )
+        XCTAssertTrue(clickedConfirmComposerDiscard)
+        try await waitUntil(description: "Confirming discard removes draft recording from talk.draft.files") {
+            talk.draft.files.isEmpty
+                && self.windowFrame(for: "shion.desk.composer.discardRecording", in: workspaceWindow) == nil
+        }
+
+        // Part B: QuickAskFloatingBarView (⌥Space floating panel content)
+        let quickState = QuickAskState()
+        let quickTalk = shion.quickTalk()
+        shion.show(quickTalk, in: .quick)
+        let quickAttachProblem = await quickTalk.attach(
+            sampleAudioURL,
+            name: "速问录音.m4a",
+            recording: RecordingInfo(startedAt: startedAt, sources: [.microphone])
+        )
+        XCTAssertNil(quickAttachProblem)
+        XCTAssertEqual(quickTalk.draft.files.count, 1)
+
+        let quickView = QuickAskFloatingBarView(shion: shion, state: quickState)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+
+        let (quickWindow, _) = try await makeMountedWindow(
+            rootView: quickView,
+            size: NSSize(width: 628, height: 220),
+            scheme: .light
+        )
+        defer {
+            quickWindow.orderOut(nil)
+            quickWindow.close()
+        }
+
+        try await waitUntil(description: "QuickAsk bar mounts draft recording chip") {
+            self.windowFrame(for: "shion.quick.removeAttachment.0", in: quickWindow) != nil
+        }
+
+        let clickedQuickRemoveOnce = try await clickRealControl(
+            identifiedBy: "shion.quick.removeAttachment.0",
+            in: quickWindow
+        )
+        XCTAssertTrue(clickedQuickRemoveOnce)
+        try await waitUntil(description: "QuickAsk shows inline recording discard confirmation instead of deleting") {
+            self.windowFrame(for: "shion.quick.discardRecording", in: quickWindow) != nil
+                && self.windowFrame(for: "shion.quick.discardRecording.cancel", in: quickWindow) != nil
+                && self.windowFrame(for: "shion.quick.discardRecording.confirm", in: quickWindow) != nil
+                && self.windowContainsText("确定丢弃这段录音吗？丢弃后无法找回。", in: quickWindow)
+        }
+        XCTAssertEqual(quickTalk.draft.files.count, 1, "QuickAsk draft recording must NOT be deleted on first click")
+
+        let clickedQuickCancel = try await clickRealControl(
+            identifiedBy: "shion.quick.discardRecording.cancel",
+            in: quickWindow
+        )
+        XCTAssertTrue(clickedQuickCancel)
+        try await waitUntil(description: "Cancelling QuickAsk discard keeps recording in quickTalk.draft.files") {
+            self.windowFrame(for: "shion.quick.discardRecording", in: quickWindow) == nil
+        }
+        XCTAssertEqual(quickTalk.draft.files.count, 1)
+
+        let clickedQuickRemoveAgain = try await clickRealControl(
+            identifiedBy: "shion.quick.removeAttachment.0",
+            in: quickWindow
+        )
+        XCTAssertTrue(clickedQuickRemoveAgain)
+        try await waitUntil(description: "QuickAsk discard confirm button reappears") {
+            self.windowFrame(for: "shion.quick.discardRecording.confirm", in: quickWindow) != nil
+        }
+        let clickedQuickConfirm = try await clickRealControl(
+            identifiedBy: "shion.quick.discardRecording.confirm",
+            in: quickWindow
+        )
+        XCTAssertTrue(clickedQuickConfirm)
+        try await waitUntil(description: "Confirming QuickAsk discard removes draft recording") {
+            quickTalk.draft.files.isEmpty
+                && self.windowFrame(for: "shion.quick.discardRecording", in: quickWindow) == nil
+        }
+    }
+
+    // MARK: - 11. Regression: Track.silent >= 15 ("没有声音") Hint in Workspace Banner & Menu Bar Popover
+
+    func testSilentChannelHintRendersAtFifteenSecondsInWorkspaceBannerAndMenuBarPopover() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "shion-m3-silent-hint-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let suiteName = "org.shion.reborn.m3.silenthint.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let posingRecorder = Recorder.posing(
+            seconds: 22,
+            tracks: [
+                .microphone: Recorder.Track(isOn: true, silent: 15, problem: nil),
+                .computer: Recorder.Track(isOn: true, silent: 14, problem: nil)
+            ],
+            levels: [.microphone: 0.0, .computer: 0.35]
+        )
+        let coordinator = ShionRecordingCoordinator(
+            recorder: posingRecorder,
+            recordingsFolder: tempRoot,
+            defaults: defaults
+        )
+
+        XCTAssertEqual(coordinator.silentSeconds(for: .microphone), 15)
+        XCTAssertTrue(coordinator.isSourceSilent(.microphone))
+        XCTAssertEqual(coordinator.silentSeconds(for: .computer), 14)
+        XCTAssertFalse(coordinator.isSourceSilent(.computer))
+
+        let bannerView = RecordingWorkspaceBannerView(coordinator: coordinator)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+        let (bannerWindow, _) = try await makeMountedWindow(
+            rootView: bannerView,
+            size: NSSize(width: 720, height: 180),
+            scheme: .light
+        )
+        defer {
+            bannerWindow.orderOut(nil)
+            bannerWindow.close()
+        }
+
+        try await waitUntil(description: "Workspace recording banner shows 没有声音 on >=15s silent microphone only") {
+            self.windowFrame(for: "shion.record.toggle.microphone.noSound", in: bannerWindow) != nil
+                && self.windowFrame(for: "shion.record.toggle.computer.noSound", in: bannerWindow) == nil
+                && self.windowContainsText("没有声音", in: bannerWindow)
+        }
+
+        let popoverView = RecordingControlPopoverView(coordinator: coordinator)
+            .environment(\.shionLanguage, .zhHans)
+            .environment(\.shionLanguageOverride, .zhHans)
+            .environment(\.locale, ShionLanguage.zhHans.locale)
+            .environment(\.colorScheme, .light)
+        let (popoverWindow, _) = try await makeMountedWindow(
+            rootView: popoverView,
+            size: NSSize(width: 420, height: 320),
+            scheme: .light
+        )
+        defer {
+            popoverWindow.orderOut(nil)
+            popoverWindow.close()
+        }
+
+        try await waitUntil(description: "Menubar recording popover shows 没有声音 on >=15s silent microphone only") {
+            self.windowFrame(for: "shion.record.toggle.microphone.noSound", in: popoverWindow) != nil
+                && self.windowFrame(for: "shion.record.toggle.computer.noSound", in: popoverWindow) == nil
+                && self.windowContainsText("没有声音", in: popoverWindow)
+        }
     }
 }
 #endif

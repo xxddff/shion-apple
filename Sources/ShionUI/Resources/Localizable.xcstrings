@@ -921,6 +921,29 @@
         }
       }
     },
+    "desk.record.copy_transcript": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Transcript"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全文をコピー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制全文"
+          }
+        }
+      }
+    },
     "desk.record.discard": {
       "extractionState": "manual",
       "localizations": {
@@ -1008,7 +1031,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "录完进草稿"
+            "value": "录好了，放进草稿"
           }
         }
       }
@@ -1054,7 +1077,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "录课与讨论…"
+            "value": "录音…"
           }
         }
       }
@@ -1078,6 +1101,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "录音"
+          }
+        }
+      }
+    },
+    "desk.record.no_sound": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sound"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音が入っていません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有声音"
           }
         }
       }

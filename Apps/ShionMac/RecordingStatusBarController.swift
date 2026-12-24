@@ -78,7 +78,7 @@ final class RecordingStatusBarController: NSObject {
         if let existing = statusItem {
             item = existing
         } else {
-            let created = NSStatusBar.system.statusItem(withLength: NSStatusBar.variableLength)
+            let created = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             if let button = created.button {
                 button.font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
                 button.target = self
@@ -89,20 +89,31 @@ final class RecordingStatusBarController: NSObject {
             item = created
         }
 
-        let displayedSeconds: Int
-        if coordinator.isRecording {
-            displayedSeconds = coordinator.recorder.seconds
-        } else {
-            displayedSeconds = Int((coordinator.recoveredRecordings.last?.seconds ?? 0).rounded())
+        let nextTitle = Self.statusItemTitle(
+            isRecording: coordinator.isRecording,
+            recordingSeconds: coordinator.recorder.seconds,
+            recoveredRecordings: coordinator.recoveredRecordings
+        )
+        if let button = item.button, button.title != nextTitle {
+            button.title = nextTitle
         }
+    }
 
-        if let button = item.button {
-            let formatted = ShionRecordingCoordinator.formatElapsedSeconds(displayedSeconds)
-            let nextTitle = "● \(formatted)"
-            if button.title != nextTitle {
-                button.title = nextTitle
-            }
+    static func statusItemTitle(
+        isRecording: Bool,
+        recordingSeconds: Int,
+        recoveredRecordings: [Recording]
+    ) -> String {
+        if isRecording {
+            return "● \(ShionRecordingCoordinator.formatElapsedSeconds(recordingSeconds))"
         }
+        let formatted: String
+        if let seconds = recoveredRecordings.last?.seconds {
+            formatted = ShionRecordingCoordinator.formatElapsedSeconds(Int(seconds.rounded()))
+        } else {
+            formatted = "--:--"
+        }
+        return "◌ \(formatted)"
     }
 
     @objc private func togglePopover(_ sender: Any?) {

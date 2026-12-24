@@ -66,6 +66,14 @@ public final class ShionRecordingCoordinator {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let consentDefaultsKey: String
     @ObservationIgnored private let openSystemSettingsHandler: @MainActor (URL) -> Void
+    @ObservationIgnored private var finishingIntoDraftIDs = Set<String>()
+    @ObservationIgnored private var trackedRecordingID: String?
+    @ObservationIgnored private var pendingDesiredSources: Set<Recorder.Source> = []
+    @ObservationIgnored private var lastObservedTracks: [Recorder.Source: Recorder.Track] = [:]
+    @ObservationIgnored private var pendingToggleCounts: [Recorder.Source: Int] = [:]
+    @ObservationIgnored private var expectedTrackStateAfterTurn: [Recorder.Source: Bool] = [:]
+    @ObservationIgnored private var toggleChain: Task<Void, Never>?
+    private var desiredSourcesRevision: Int = 0
 
     public init(
         recorder: Recorder = Recorder(),
@@ -100,14 +108,118 @@ public final class ShionRecordingCoordinator {
 
     // MARK: - Recording Lifecycle & Source Controls
 
+    public var desiredActiveSources: Set<Recorder.Source> {
+        _ = desiredSourcesRevision
+        guard let recID = recorder.recording?.id else {
+            return []
+        }
+        let currentTracks = recorder.tracks
+        var result: Set<Recorder.Source>
+        let baselineTracks: [Recorder.Source: Recorder.Track]
+        if trackedRecordingID == recID {
+            result = pendingDesiredSources
+            baselineTracks = lastObservedTracks
+        } else if currentTracks.isEmpty {
+            result = preferredSources.isEmpty ? Set(Recorder.Source.allCases) : preferredSources
+            baselineTracks = [:]
+        } else {
+            result = Set(currentTracks.compactMap { $0.value.isOn ? $0.key : nil })
+            baselineTracks = currentTracks
+        }
+
+        for source in Recorder.Source.allCases {
+            guard (pendingToggleCounts[source] ?? 0) == 0 else { continue }
+            guard let track = currentTracks[source] else { continue }
+
+            if trackedRecordingID == recID, let expected = expectedTrackStateAfterTurn[source] {
+                if track.isOn == expected {
+                    if expected {
+                        result.insert(source)
+                    } else {
+                        result.remove(source)
+                    }
+                } else if expected == true && !track.isOn && track.problem != nil {
+                    result.remove(source)
+                }
+                continue
+            }
+
+            if trackedRecordingID != recID || baselineTracks[source] != track {
+                if track.isOn {
+                    result.insert(source)
+                } else {
+                    result.remove(source)
+                }
+            }
+        }
+        return result
+    }
+
+    private func reconcileDesiredActiveSources() {
+        guard let recID = recorder.recording?.id else {
+            let hadState = trackedRecordingID != nil || !pendingDesiredSources.isEmpty
+            trackedRecordingID = nil
+            pendingDesiredSources = []
+            lastObservedTracks = [:]
+            pendingToggleCounts = [:]
+            expectedTrackStateAfterTurn = [:]
+            if hadState {
+                desiredSourcesRevision &+= 1
+            }
+            return
+        }
+
+        let currentTracks = recorder.tracks
+        let reconciled = desiredActiveSources
+        let changed = (trackedRecordingID != recID) || (pendingDesiredSources != reconciled)
+
+        if trackedRecordingID != recID {
+            trackedRecordingID = recID
+            pendingToggleCounts = [:]
+            expectedTrackStateAfterTurn = [:]
+        }
+
+        pendingDesiredSources = reconciled
+
+        for source in Recorder.Source.allCases where (pendingToggleCounts[source] ?? 0) == 0 {
+            if let track = currentTracks[source] {
+                if let expected = expectedTrackStateAfterTurn[source] {
+                    if track.isOn == expected || (expected == true && !track.isOn && track.problem != nil) {
+                        expectedTrackStateAfterTurn.removeValue(forKey: source)
+                        lastObservedTracks[source] = track
+                    }
+                } else {
+                    lastObservedTracks[source] = track
+                }
+            }
+        }
+
+        if changed {
+            desiredSourcesRevision &+= 1
+        }
+    }
+
+    public static let silentHintThresholdSeconds = 15
+
     public func isSourceActive(_ source: Recorder.Source) -> Bool {
         if isRecording {
-            if recorder.tracks.isEmpty {
-                return preferredSources.contains(source)
-            }
-            return recorder.tracks[source]?.isOn ?? false
+            return desiredActiveSources.contains(source)
         }
         return preferredSources.contains(source)
+    }
+
+    public func silentSeconds(for source: Recorder.Source) -> Int {
+        guard isRecording,
+              isSourceActive(source),
+              let track = recorder.tracks[source],
+              track.isOn else {
+            return 0
+        }
+        return max(0, track.silent)
+    }
+
+    public func isSourceSilent(_ source: Recorder.Source) -> Bool {
+        silentSeconds(for: source) >= Self.silentHintThresholdSeconds
     }
 
     public func requestStartRecording() {
@@ -143,7 +255,23 @@ public final class ShionRecordingCoordinator {
         )
         let sources = preferredSources.isEmpty ? Set(Recorder.Source.allCases) : preferredSources
         preferredSources = sources
+        trackedRecordingID = nil
+        pendingDesiredSources = sources
+        lastObservedTracks = [:]
+        pendingToggleCounts = [:]
+        expectedTrackStateAfterTurn = [:]
+        toggleChain = nil
+        desiredSourcesRevision &+= 1
+
         await recorder.start(sources, in: recordingsFolder)
+        if let recID = recorder.recording?.id, trackedRecordingID != recID {
+            trackedRecordingID = recID
+            pendingDesiredSources = sources
+            lastObservedTracks = [:]
+            pendingToggleCounts = [:]
+            expectedTrackStateAfterTurn = [:]
+        }
+        reconcileDesiredActiveSources()
         if recorder.trouble != nil {
             await recoverUnfinished()
         }
@@ -151,23 +279,48 @@ public final class ShionRecordingCoordinator {
 
     public func toggleSource(_ source: Recorder.Source) async {
         if isRecording {
-            let currentlyOn = recorder.tracks.isEmpty
-                ? preferredSources.contains(source)
-                : (recorder.tracks[source]?.isOn ?? false)
+            reconcileDesiredActiveSources()
+            guard let targetRecordingID = recorder.recording?.id else { return }
+            let currentlyOn = pendingDesiredSources.contains(source)
+            let turnOn: Bool
             if currentlyOn {
-                let otherOn = Recorder.Source.allCases.contains { other in
-                    guard other != source else { return false }
-                    return recorder.tracks.isEmpty
-                        ? preferredSources.contains(other)
-                        : (recorder.tracks[other]?.isOn ?? false)
-                }
-                guard otherOn else { return }
+                let remaining = pendingDesiredSources.subtracting([source])
+                guard !remaining.isEmpty else { return }
+                pendingDesiredSources = remaining
                 preferredSources.remove(source)
-                await recorder.turn(source, on: false)
+                if preferredSources.isEmpty {
+                    preferredSources = remaining
+                }
+                turnOn = false
             } else {
+                pendingDesiredSources.insert(source)
                 preferredSources.insert(source)
-                await recorder.turn(source, on: true)
+                turnOn = true
             }
+            expectedTrackStateAfterTurn[source] = turnOn
+            pendingToggleCounts[source, default: 0] += 1
+            desiredSourcesRevision &+= 1
+
+            let previousTask = toggleChain
+            let task = Task { @MainActor [weak self] in
+                await previousTask?.value
+                guard let self else { return }
+                defer {
+                    if self.trackedRecordingID == targetRecordingID {
+                        let nextCount = (self.pendingToggleCounts[source] ?? 1) - 1
+                        if nextCount <= 0 {
+                            self.pendingToggleCounts.removeValue(forKey: source)
+                        } else {
+                            self.pendingToggleCounts[source] = nextCount
+                        }
+                        self.reconcileDesiredActiveSources()
+                    }
+                }
+                guard self.recorder.recording?.id == targetRecordingID else { return }
+                await self.recorder.turn(source, on: turnOn)
+            }
+            toggleChain = task
+            await task.value
         } else {
             if preferredSources.contains(source) {
                 guard preferredSources.count > 1 else { return }
@@ -186,47 +339,9 @@ public final class ShionRecordingCoordinator {
 
     // MARK: - Protocol Metadata & Formatting Helpers
 
-    public static func makeRecordingInfo(from recording: Recording, soundFileSize: Int) -> RecordingInfo {
-        var mappedSources: [RecordingSource] = []
-        for source in recording.sources {
-            let mapped: RecordingSource = switch source {
-            case .microphone: .microphone
-            case .computer: .computer
-            }
-            if !mappedSources.contains(mapped) {
-                mappedSources.append(mapped)
-            }
-        }
-        if mappedSources.isEmpty && soundFileSize > 0 {
-            mappedSources = [.microphone, .computer]
-        }
-
-        let validSleeps = recording.sleeps
-            .filter { $0.at.isFinite && $0.seconds.isFinite }
-            .map { s in
-                (
-                    atMs: max(0, Int((s.at * 1000).rounded())),
-                    ms: Int((s.seconds * 1000).rounded())
-                )
-            }
-            .filter { $0.ms > 0 }
-            .sorted { $0.atMs < $1.atMs }
-
-        var coalescedSleeps: [RecordingSleep] = []
-        for entry in validSleeps {
-            if let lastIndex = coalescedSleeps.indices.last,
-               coalescedSleeps[lastIndex].atMs == entry.atMs {
-                coalescedSleeps[lastIndex].ms += entry.ms
-            } else {
-                coalescedSleeps.append(RecordingSleep(atMs: entry.atMs, ms: entry.ms))
-            }
-        }
-
-        return RecordingInfo(
-            startedAt: recording.started,
-            sources: mappedSources,
-            sleeps: coalescedSleeps.isEmpty ? nil : coalescedSleeps
-        )
+    public static func makeRecordingInfo(from recording: Recording, soundFileSize: Int = 0) -> RecordingInfo {
+        _ = soundFileSize
+        return recording.info
     }
 
     public static func makeRecordingFileName(startedAt: Date, language: ShionLanguage) -> String {
@@ -253,44 +368,70 @@ public final class ShionRecordingCoordinator {
     // MARK: - Finish Into Draft, Recovery & Explicit Discard
 
     public func finishIntoTalk(_ talk: Talk, language: ShionLanguage = .system) async {
+        guard !talk.removed else { return }
         discardTarget = nil
-        guard let done = await recorder.stop() else {
-            await recoverUnfinished()
-            return
+        let verifiedForCleanup: Recording? = await talk.preparing {
+            guard let done = await recorder.stop() else {
+                await recoverUnfinished()
+                return nil
+            }
+            finishingIntoDraftIDs.insert(done.id)
+            defer { finishingIntoDraftIDs.remove(done.id) }
+            return await attachRecordingIntoPreparedTalk(done, into: talk, language: language) ? done : nil
         }
-        await attachCompletedRecording(done, into: talk, language: language)
+        if let done = verifiedForCleanup {
+            recoveredRecordings.removeAll { $0.id == done.id }
+            try? done.remove(in: recordingsFolder)
+        }
     }
 
     public func attachRecovered(_ recording: Recording, into talk: Talk, language: ShionLanguage = .system) async {
+        guard !talk.removed else { return }
         discardTarget = nil
-        await attachCompletedRecording(recording, into: talk, language: language)
-    }
-
-    private func attachCompletedRecording(_ done: Recording, into talk: Talk, language: ShionLanguage) async {
-        guard !talk.removed else {
-            let soundURL = done.sound(in: recordingsFolder)
-            if FileManager.default.fileExists(atPath: soundURL.path),
-               !recoveredRecordings.contains(where: { $0.id == done.id }) {
-                recoveredRecordings.append(done)
-            }
-            return
+        let verifiedForCleanup: Recording? = await talk.preparing {
+            finishingIntoDraftIDs.insert(recording.id)
+            defer { finishingIntoDraftIDs.remove(recording.id) }
+            return await attachRecordingIntoPreparedTalk(recording, into: talk, language: language) ? recording : nil
         }
-        let soundURL = done.sound(in: recordingsFolder)
-        let fileSize = ((try? FileManager.default.attributesOfItem(atPath: soundURL.path)[.size] as? NSNumber)?.intValue) ?? 0
-        let info = Self.makeRecordingInfo(from: done, soundFileSize: fileSize)
-        let name = Self.makeRecordingFileName(startedAt: done.started, language: language)
-        let problem = await talk.preparing {
-            await talk.attach(soundURL, name: name, recording: info)
-        }
-        if let problem {
-            attachProblem = problem
-            if !recoveredRecordings.contains(where: { $0.id == done.id }) {
-                recoveredRecordings.append(done)
-            }
-        } else {
-            attachProblem = nil
+        if let done = verifiedForCleanup {
             recoveredRecordings.removeAll { $0.id == done.id }
             try? done.remove(in: recordingsFolder)
+        }
+    }
+
+    private func attachRecordingIntoPreparedTalk(
+        _ done: Recording,
+        into talk: Talk,
+        language: ShionLanguage
+    ) async -> Bool {
+        let soundURL = done.sound(in: recordingsFolder)
+        guard !talk.removed else {
+            rememberRecoveredOnDisk(done, soundURL: soundURL)
+            return false
+        }
+        let info = done.info
+        let name = Self.makeRecordingFileName(startedAt: done.started, language: language)
+        let normalizedName = name.precomposedStringWithCanonicalMapping
+        let problem = await talk.attach(soundURL, name: name, recording: info)
+        let attachedInDraft = talk.draft.files.contains {
+            ($0.name == name || $0.name == normalizedName) && $0.recording == info
+        }
+        if problem == nil && !talk.removed && attachedInDraft {
+            attachProblem = nil
+            return true
+        } else {
+            attachProblem = problem
+            rememberRecoveredOnDisk(done, soundURL: soundURL)
+            return false
+        }
+    }
+
+    private func rememberRecoveredOnDisk(_ done: Recording, soundURL: URL) {
+        guard FileManager.default.fileExists(atPath: soundURL.path) else { return }
+        if let existingIndex = recoveredRecordings.firstIndex(where: { $0.id == done.id }) {
+            recoveredRecordings[existingIndex] = done
+        } else {
+            recoveredRecordings.append(done)
         }
     }
 
@@ -320,29 +461,59 @@ public final class ShionRecordingCoordinator {
     }
 
     public func recoverUnfinished() async {
-        _ = await recorder.unfinished(in: recordingsFolder)
+        let unfinished = await recorder.unfinished(in: recordingsFolder)
         let activeID = recorder.recording?.id
-        let allOnDisk = Recording.all(in: recordingsFolder).filter { $0.id != activeID }
+        let inFlightIDs = finishingIntoDraftIDs
+        let allOnDisk = Recording.all(in: recordingsFolder)
+        let onDiskIDs = Set(allOnDisk.map(\.id))
+
+        var candidatesByID: [String: Recording] = [:]
+        for one in unfinished where one.id != activeID && !inFlightIDs.contains(one.id) {
+            let soundURL = one.sound(in: recordingsFolder)
+            if onDiskIDs.contains(one.id) || FileManager.default.fileExists(atPath: soundURL.path) {
+                candidatesByID[one.id] = one
+            }
+        }
+        for one in allOnDisk where one.seconds != nil && one.id != activeID && !inFlightIDs.contains(one.id) {
+            if candidatesByID[one.id] == nil {
+                candidatesByID[one.id] = one
+            }
+        }
+
+        let orderedCandidates = candidatesByID.values.sorted {
+            if $0.started != $1.started { return $0.started < $1.started }
+            return $0.id < $1.id
+        }
 
         var validIDs = Set<String>()
-        for one in allOnDisk {
-            let soundURL = one.sound(in: recordingsFolder)
-            let fileSize = ((try? FileManager.default.attributesOfItem(atPath: soundURL.path)[.size] as? NSNumber)?.intValue) ?? 0
-            if fileSize <= 0 || (one.seconds ?? 0) <= 0 {
+        for one in orderedCandidates {
+            guard one.seconds == nil || (one.seconds ?? 0) > 0 else {
                 recoveredRecordings.removeAll { $0.id == one.id }
-                try? one.remove(in: recordingsFolder)
+                continue
+            }
+            validIDs.insert(one.id)
+            if let existingIndex = recoveredRecordings.firstIndex(where: { $0.id == one.id }) {
+                recoveredRecordings[existingIndex] = one
             } else {
-                validIDs.insert(one.id)
-                if let existingIndex = recoveredRecordings.firstIndex(where: { $0.id == one.id }) {
-                    recoveredRecordings[existingIndex] = one
-                } else {
-                    recoveredRecordings.append(one)
-                }
+                recoveredRecordings.append(one)
             }
         }
 
         recoveredRecordings.removeAll { rec in
-            !validIDs.contains(rec.id) && !FileManager.default.fileExists(atPath: rec.sound(in: recordingsFolder).path)
+            if rec.id == activeID { return true }
+            if inFlightIDs.contains(rec.id) { return false }
+            return !validIDs.contains(rec.id)
+                && !FileManager.default.fileExists(atPath: rec.sound(in: recordingsFolder).path)
+        }
+
+        if case .recovered(let target) = discardTarget {
+            if let updated = recoveredRecordings.first(where: { $0.id == target.id }) {
+                if updated != target {
+                    discardTarget = .recovered(updated)
+                }
+            } else if !inFlightIDs.contains(target.id) {
+                discardTarget = nil
+            }
         }
     }
 
@@ -753,23 +924,37 @@ private struct RecordingControlsStack: View {
     }
 
     private var sourceToggleRow: some View {
-        HStack(spacing: 6) {
-            sourceToggleButton(
-                source: .microphone,
-                label: tr("desk.record.source_mic"),
-                activeIcon: "mic.fill",
-                inactiveIcon: "mic.slash",
-                probeID: "shion.record.toggle.microphone"
-            )
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                microphoneToggleButton
+                computerToggleButton
+            }
 
-            sourceToggleButton(
-                source: .computer,
-                label: tr("desk.record.source_computer"),
-                activeIcon: "speaker.wave.2.fill",
-                inactiveIcon: "speaker.slash",
-                probeID: "shion.record.toggle.computer"
-            )
+            VStack(alignment: .leading, spacing: 6) {
+                microphoneToggleButton
+                computerToggleButton
+            }
         }
+    }
+
+    private var microphoneToggleButton: some View {
+        sourceToggleButton(
+            source: .microphone,
+            label: tr("desk.record.source_mic"),
+            activeIcon: "mic.fill",
+            inactiveIcon: "mic.slash",
+            probeID: "shion.record.toggle.microphone"
+        )
+    }
+
+    private var computerToggleButton: some View {
+        sourceToggleButton(
+            source: .computer,
+            label: tr("desk.record.source_computer"),
+            activeIcon: "speaker.wave.2.fill",
+            inactiveIcon: "speaker.slash",
+            probeID: "shion.record.toggle.computer"
+        )
     }
 
     private func sourceToggleButton(
@@ -780,6 +965,7 @@ private struct RecordingControlsStack: View {
         probeID: String
     ) -> some View {
         let isActive = coordinator.isSourceActive(source)
+        let isSilent = coordinator.isSourceSilent(source)
         let rawLevel = coordinator.isRecording ? (coordinator.recorder.levels[source] ?? 0) : 0
         let clampedLevel = min(1.0, max(0.0, rawLevel))
         let fill = isActive ? palette.accent.opacity(0.14) : palette.paper
@@ -803,10 +989,19 @@ private struct RecordingControlsStack: View {
                     .fixedSize(horizontal: true, vertical: false)
 
                 if coordinator.isRecording && isActive {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(palette.accent.opacity(0.30 + 0.70 * clampedLevel))
-                        .frame(width: 14, height: 4)
-                        .accessibilityHidden(true)
+                    if isSilent {
+                        Text(tr("desk.record.no_sound"))
+                            .font(.system(size: 10.5, weight: .regular))
+                            .foregroundStyle(palette.inkMuted)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .shionDebugFrameProbe("\(probeID).noSound")
+                    } else {
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(palette.accent.opacity(0.30 + 0.70 * clampedLevel))
+                            .frame(width: 14, height: 4)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
             .padding(.horizontal, 9)
@@ -1069,9 +1264,9 @@ private struct RecordingControlsStack: View {
 
     @ViewBuilder
     private func recoveredRecordingRow(recording: Recording, isPrimaryProbe: Bool) -> some View {
-        let elapsed = ShionRecordingCoordinator.formatElapsedSeconds(
-            Int((recording.seconds ?? 0).rounded())
-        )
+        let elapsed = recording.seconds.map {
+            ShionRecordingCoordinator.formatElapsedSeconds(Int($0.rounded()))
+        } ?? "--:--"
         let titleText = ShionL10n.format("desk.record.recovered_title", elapsed, language: language)
         let attachProbeID = isPrimaryProbe
             ? "shion.record.recovered.attach"
