@@ -27,7 +27,7 @@ disk() {
 }
 net() {
   mount_net; mounted smb || return; say "网络盘：别的电脑改的，收不收得到"; launch net --path /private/tmp/mnt/smb/论文; sleep 6; show net
-  echo "—— 在服务器那边改两处，等 20 秒"; echo 别处改的 | sudo tee /private/tmp/served/smb/论文/别处.txt > /dev/null; sleep 10; echo 深处改的 | sudo tee /private/tmp/served/smb/论文/第三章/深处.txt > /dev/null; sleep 10; show net; quit net
+  echo "—— 在服务器那边改两处，等 20 秒"; echo 别处改的 | sudo tee /private/tmp/served/smb/论文/别处.txt > /dev/null; sleep 10; echo 深处改的 | sudo tee /private/tmp/served/smb/论文/第三章/深处.txt > /dev/null; sleep 14; show net; quit net
 }
 netdown() {                                                                    # 碰过它的命令都会卡上十来分钟，单独跑
   mount_net; mounted smb || return; say "网络盘：盯着的时候服务器没了，再回来"; launch net --path /private/tmp/mnt/smb/论文; sleep 6

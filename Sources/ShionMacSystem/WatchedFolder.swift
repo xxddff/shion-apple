@@ -34,7 +34,7 @@ struct Seen: Equatable, Sendable {
     var size: Int, written: Int, created: Int
     /// 最近一次动它，改名、搬进来也算。拷来的、解压出来的，改动时间是老的，停没停笔要看这个。
     var touched: Int
-    /// 什么时候放到这里、叫上这个名字的。
+    /// 什么时候放进这个文件夹的。在同一个文件夹里改名不算。
     var placed: Int
 }
 
@@ -51,8 +51,8 @@ extension WatchedFolder {
             let old = files[path]
             guard now - new.touched >= quiet else { waiting.append(new); busy += 1; again = max(again ?? 0, new.touched + quiet); continue }
 
+            // 新名字先看是不是搬来的：存盘、改名都不动创建时间。解压出来的几份常是同一个整秒，光凭它会认错
             let from = old == nil ? lost.values.first { $0.created == new.created && $0.looksLike(new) }
-                // 解压出来的几份，创建时间常是同一个整秒，光凭它认会认错
                 ?? lost.values.first { $0.created == new.created && new.created % 1_000_000 != 0 } : nil
             guard let sha = from?.looksLike(new) == true ? from?.sha256 : read(path) else { waiting.append(new); continue }
 

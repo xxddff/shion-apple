@@ -2,8 +2,8 @@
 # 云盘里还没下载的文件：盯着的时候会不会替用户下载；别处改了、下载回来，几样标记变成什么。
 set -uo pipefail; source "$(dirname "$0")/../tools.sh"; build; watch_tcc
 say "做一个假云盘"; bash "$here/cloud/build.sh" || exit 0
-box=/private/tmp/cloud; mkdir -p "$box"; chmod 777 "$box"
-now=$(date +%s)
+/usr/bin/log stream --style compact --info --predicate 'subsystem == "org.example.cloud" OR process == "fileproviderd" OR process == "CloudExt" OR (process == "kernel" AND eventMessage CONTAINS "CloudExt")' > "$OUT/cloud-system.log" 2>&1 & sleep 2
+box=/private/tmp/cloud; mkdir -p "$box"; chmod 777 "$box"; now=$(date +%s)
 remote() {                                                                     # remote <甲的内容> <甲哪时候写的> <版本>
   cat > "$box/server.json" <<J
 [{"id":"d","name":"论文","written":$((now - 90000)),"created":$((now - 90000)),"version":1},
@@ -14,18 +14,17 @@ remote() {                                                                     #
  {"id":"c","parent":"s","name":"丙.txt","text":"丙的内容","written":$((now - 80000)),"created":$((now - 80000)),"version":1}]
 J
 }
-cloud() { : > "$W/host.log"; open -n /Applications/Cloud.app --args "$W/host.log" "$@"; for _ in $(seq 30); do [ -s "$W/host.log" ] && break; sleep 1; done; cat "$W/host.log"; }
-marks() { stat -f '  %N 编号 %i 创建 %SB 改动 %Sm 状态 %Sc 标志 %Xf 块 %b' -t '%H:%M:%S' "$root/论文"/*; mdls -raw -name kMDItemDateAdded "$root/论文/甲.txt" 2>/dev/null; echo; }
-fetched() { echo "  扩展记下的下载："; sed 's/^/    /' "$box/fetched.log" 2>/dev/null; }
+host() { : > "$W/host.log"; open -n /Applications/Cloud.app --args "$W/host.log" "$@"; for _ in $(seq 40); do grep -q '^完$' "$W/host.log" && break; sleep 0.5; done; grep -v '^完$' "$W/host.log"; }
+fetched() { echo "  真的下载过：$(cut -d' ' -f2- "$box/fetched.log" 2>/dev/null | grep 下载 | tr '\n' '；')"; }
 remote 甲的内容 $((now - 80000)) 1
-cloud add; root=$(sed -n 's/^加好了：//p' "$W/host.log"); [ -d "$root" ] || { ls -la ~/Library/CloudStorage; log show --last 1m --style compact --predicate 'process == "fileproviderd" OR process == "pkd"' 2>/dev/null | grep -i -E 'cloud|error' | tail -20; exit 0; }
-sleep 3; ls -lO "$root" "$root/论文"; marks; fetched
+host add; root=$(sed -n 's/^加好了：//p' "$W/host.log"); dir=$root/论文
+say "用户在访达里点开这个文件夹"; host list "$root"; host list "$dir"; fetched
+[ -n "$(grep 甲 "$W/host.log")" ] || { grep -iE 'cloud|deny|error' "$OUT/cloud-system.log" | tail -30 | cut -c1-300; host remove; exit 0; }
 say "用正式的代码盯着它：不该有下载"
-launch cloud --path "$root/论文"; prompts allow 6; show cloud; tcc cloud; ls -lO "$root/论文" "$root/论文/子文件夹"; fetched
-say "用户自己打开了甲和没有创建时间的那份"; cat "$root/论文/甲.txt" "$root/论文/没有创建时间.txt"; echo; sleep 8; show cloud; marks; fetched
-say "别的电脑上改了这两份（十分钟前写的）"; remote 甲在别处改过了 $((now - 600)) 2; cloud signal; sleep 12; show cloud; marks; fetched
-say "用户再打开一次"; cat "$root/论文/甲.txt" "$root/论文/没有创建时间.txt"; echo; sleep 8; show cloud; marks; fetched
-say "在这台上改甲"; echo 在这台上改的 > "$root/论文/甲.txt"; sleep 8; show cloud; marks
-say "移除下载"; cloud evict a; sleep 6; show cloud; marks; quit cloud
-say "对照：不关掉那个开关，直接读一份没下载的"; cat "$root/论文/乙.txt"; echo; fetched
-cloud remove; cp "$W"/*.log "$OUT/"; exit 0
+launch cloud --path "$dir"; prompts allow 6; show cloud; tcc cloud; host list "$dir"; fetched
+say "用户自己打开了甲和没有创建时间的那份"; host read "$dir/甲.txt" "$dir/没有创建时间.txt"; sleep 6; show cloud; host list "$dir"; fetched
+say "别的电脑上改了这两份（十分钟前写的）"; remote 甲在别处改过了 $((now - 600)) 2; host signal; sleep 12; show cloud; host list "$dir"; fetched
+say "用户再打开一次"; host read "$dir/甲.txt" "$dir/没有创建时间.txt"; sleep 6; show cloud; host list "$dir"; fetched
+say "移除下载"; host evict a; sleep 6; show cloud; host list "$dir"; quit cloud
+say "用户点开了子文件夹"; host list "$dir/子文件夹"; launch cloud --resume 1; sleep 6; show cloud; fetched; quit cloud
+host remove; cp "$W"/*.log "$OUT/"; exit 0

@@ -19,11 +19,16 @@ private struct Desk {
         disk[path] = (Seen(size: text.utf8.count, written: now, created: created ?? old?.created ?? now, touched: now,
                            placed: created == nil ? old?.placed ?? now : now + second), text)
     }
-    /// 改名、搬家、从别处拿来：什么时候写的不变，什么时候放进来的变。
+    /// 从别处拿来：什么时候写的不变，什么时候放进来的变。
     mutating func put(_ path: String, _ file: (Seen, text: String), at now: Int) {
         disk[path] = file; disk[path]!.0.touched = now; disk[path]!.0.placed = now
     }
-    mutating func rename(_ path: String, to new: String, at now: Int) { put(new, disk.removeValue(forKey: path)!, at: now) }
+    /// 在同一个文件夹里改名，不算重新放进来。
+    mutating func rename(_ path: String, to new: String, at now: Int) {
+        let file = disk.removeValue(forKey: path)!, folder = { ($0 as String).split(separator: "/").dropLast() }
+        put(new, file, at: now)
+        if folder(path) == folder(new) { disk[new]!.0.placed = file.0.placed }
+    }
 
     mutating func look(at now: Int, unreadable: Set<String> = []) -> [String] {
         var reads: [String] = []
@@ -113,6 +118,12 @@ private struct Desk {
         #expect(desk.look(at: nine + day) == [])
         desk.save("稿子.docx", "接着改", at: nine + day)
         #expect(desk.look(at: nine + day + 2 * minute) == ["改 稿子.docx 接着改"])
+        // 在这里另写了一份，改成它的名字，那就是用户自己定的新稿
+        desk = .withDraft()
+        desk.save("稿子 新.docx", "新稿", at: nine); desk.save("稿子 新.docx", "新稿改过", at: nine + minute)
+        #expect(desk.look(at: nine + 3 * minute) == ["新 稿子 新.docx"])
+        desk.rename("稿子 新.docx", to: "稿子.docx", at: nine + day)
+        #expect(desk.look(at: nine + day + 2 * minute) == ["改 稿子.docx 新稿改过"])
         // 拿来的是同一份的旧版，或者一字不差的一份，就不用问
         desk = .withDraft()
         desk.put("稿子.docx", (Seen(size: 9, written: born - day, created: born, touched: 0, placed: 0), "更早的稿"), at: nine)

@@ -125,6 +125,17 @@ import Testing
         #expect(watch.last?.problem == nil && watch.folder.files.count == 2)
     }
 
+    /// 用户说“现在就收”，或者正要问她这份稿子：不等停笔。
+    @Test func takesEverythingRightAwayWhenAsked() async throws {
+        defer { try? files.removeItem(at: base) }
+        try write("一", to: "一.txt")
+        var updates = try WatchedFolder(root).watch(quiet: .seconds(60)).makeAsyncIterator()
+        let waiting = try #require(await updates.next())
+        #expect(waiting.changes.isEmpty && waiting.waiting == 1)
+        updates = waiting.folder.watch(quiet: .zero).makeAsyncIterator()
+        #expect(await updates.next()?.changes.count == 1)
+    }
+
     /// 访达拷大文件的时候，改动时间一直是老的，也可能中途停一下。
     @Test func waitsForACopyToFinish() async throws {
         defer { try? files.removeItem(at: base) }

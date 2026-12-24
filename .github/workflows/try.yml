@@ -29,7 +29,11 @@ jobs:
       - name: 用正式的代码走一遍
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        run: bash try/probe.sh net disk huge churn office
+        run: bash try/probe.sh net
+      - name: 把错误放回去，看测试拦不拦得住
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: python3 try/mutate.py
       - uses: actions/upload-artifact@v6
         if: always()
         with:

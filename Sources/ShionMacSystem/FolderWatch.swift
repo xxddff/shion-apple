@@ -53,7 +53,7 @@ extension WatchedFolder {
         var folder = self, last: FolderUpdate?, stirrings: Stirrings?
         while !Thread.current.isCancelled {
             let wait: Double? = autoreleasepool {
-                var update = FolderUpdate(folder: folder), wait: Double? = 60          // 看不了就一分钟再试一次
+                var update = FolderUpdate(folder: folder), wait: Double? = max(1, quiet / 2)        // 看不了就过一会儿再试
                 do {
                     let root = try folder.locate()
                     // 先听着再扫，扫的时候改的才不会漏
@@ -69,6 +69,8 @@ extension WatchedFolder {
                     }
                     update.changes = changes; update.waiting = busy; update.leftOut = look.leftOut
                     wait = isCut ? 0 : again.map { Double($0) / 1e6 - Date.now.timeIntervalSince1970 }
+                    // 网络盘上，别的电脑在子文件夹里改了什么，系统不来说一声，隔一阵自己看一遍
+                    if try root.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal == false { wait = min(wait ?? .infinity, max(1, quiet * 5)) }
                 } catch { update.problem = Problem(FolderProblem(error)) }
                 update.folder = folder
                 if !update.changes.isEmpty || update != last { out.yield(update) }

@@ -1,10 +1,12 @@
 // 假云盘的扩展：东西都写在 /private/tmp/cloud/server.json，下载一次就在 fetched.log 里记一行。
 // iCloud 云盘、OneDrive、Dropbox 在 Mac 上走的都是这一套（File Provider）。
 import FileProvider
+import os
 import UniformTypeIdentifiers
 
 struct Remote: Codable { var id: String, parent: String?, name: String, text: String?, written: Double, created: Double?, version: Int }
 func note(_ line: String) {
+    Logger(subsystem: "org.example.cloud", category: "ext").notice("\(line, privacy: .public)")
     let file = URL(filePath: "/private/tmp/cloud/fetched.log"), data = Data("\(Date.now.formatted(.iso8601)) \(line)\n".utf8)
     if let handle = try? FileHandle(forWritingTo: file) { handle.seekToEndOfFile(); handle.write(data); try? handle.close() } else { try? data.write(to: file) }
 }
@@ -34,7 +36,7 @@ final class Listing: NSObject, NSFileProviderEnumerator {
     func invalidate() {}
     private var items: [Item] { server().filter { container == .workingSet || ($0.parent ?? NSFileProviderItemIdentifier.rootContainer.rawValue) == container.rawValue }.map(Item.init) }
     private var anchor: NSFileProviderSyncAnchor { .init(Data("\(server().map(\.version).reduce(0, +))".utf8)) }
-    func enumerateItems(for observer: any NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) { observer.didEnumerate(items); observer.finishEnumerating(upTo: nil) }
+    func enumerateItems(for observer: any NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) { note("列 \(container.rawValue)：\(items.map(\.filename))"); observer.didEnumerate(items); observer.finishEnumerating(upTo: nil) }
     func enumerateChanges(for observer: any NSFileProviderChangeObserver, from anchor: NSFileProviderSyncAnchor) { observer.didUpdate(items); observer.finishEnumeratingChanges(upTo: self.anchor, moreComing: false) }
     func currentSyncAnchor(completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void) { completionHandler(anchor) }
 }
