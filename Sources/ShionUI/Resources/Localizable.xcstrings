@@ -3290,6 +3290,52 @@
         }
       }
     },
+    "problem.model_credentials_missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server has no API key for this model yet. Add it to credentials.env on the server, then restart it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーにこのモデルの API キーがまだありません。サーバーの credentials.env に書いてから、再起動してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务端还没有填这个模型的密钥。在服务器的 credentials.env 里填好，再重启它。"
+          }
+        }
+      }
+    },
+    "problem.model_credentials_rejected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The model provider didn’t accept the server’s API key. Check it on the server, then restart it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデルの提供元が、サーバーの API キーを受け付けませんでした。サーバーでキーを確認してから、再起動してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型那边不认服务端填的密钥。请到服务器上核对，改好再重启。"
+          }
+        }
+      }
+    },
     "problem.model_missing": {
       "extractionState": "manual",
       "localizations": {

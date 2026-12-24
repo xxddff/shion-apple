@@ -21,6 +21,8 @@ final class RebornLocalizationTests: XCTestCase {
         "invalid_request",
         "invalid_session",
         "model_busy",
+        "model_credentials_missing",
+        "model_credentials_rejected",
         "native_client_only",
         "pairing_code_invalid",
         "provider_unavailable",
