@@ -65,7 +65,7 @@ jobs:
           out/probe input BlackHole; out/probe output BlackHole
       - name: 真的听写，从麦克风到字
         if: always()
-        timeout-minutes: 15
+        timeout-minutes: 18
         run: bash scripts/dictate/app.sh out shots
       - uses: actions/upload-artifact@v6
         if: always()

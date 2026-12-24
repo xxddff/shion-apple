@@ -19,7 +19,7 @@ import ShionKit
     public private(set) var pending = ""
     /// 没开成、断了，或者一直没听到声音。再开一次就清掉。
     public private(set) var problem: Problem?
-    /// 最近一段听出来的是哪种语言。
+    /// 最近一段主要是哪种语言。
     public private(set) var language: Locale?
 
     @ObservationIgnored private let tools: Tools
@@ -32,7 +32,7 @@ import ShionKit
     public convenience init() { self.init(tools: Tools()) { SystemRecognizer(languages: $0) } }
     init(tools: Tools, recognize: @escaping ([Locale]) -> any Recognizer) { self.tools = tools; self.recognize = recognize }
 
-    /// 开始听。给几种语言就几种一起听，每停一下留最有把握的那种，用户不用选。
+    /// 开始听。给几种语言就几种一起听，用户不用选，说到一半换也行。
     /// `hear` 每次收到一段定了的字：只给一次，以后不改，按次序接上就行。
     public func start(in languages: [Locale], hear: @escaping (String) -> Void) {
         guard state == .off else { return }
@@ -116,6 +116,6 @@ enum Heard: Equatable, Sendable {
     case downloading, listening
     /// 还会变的。
     case pending(String)
-    /// 定了的，和它是第几种语言。
+    /// 定了的，和它主要是第几种语言。
     case settled(String, language: Int = 0)
 }

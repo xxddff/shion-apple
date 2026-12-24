@@ -1,7 +1,7 @@
 @preconcurrency import AVFoundation
 import Speech
 
-/// 系统自带的识别，声音不出这台 Mac。给几种语言就几种一起听，每停一下留最有把握的那种。
+/// 系统自带的识别，声音不出这台 Mac。给几种语言就几种一起听，哪一截哪种更有把握就用哪种。
 @MainActor final class SystemRecognizer: Recognizer {
     let steps: AsyncThrowingStream<Heard, any Error>
     private let microphone: Microphone
@@ -79,18 +79,19 @@ private struct Voice: Sendable {
         // 只说“英文”不说哪国的，系统会随手给一个，27 上给过印度的。补全了再问
         let language = Locale(identifier: language.language.maximalIdentifier)
         guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: language) else { throw DictationProblem.languageUnsupported }
-        module = DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [.punctuation], reportingOptions: [.volatileResults], attributeOptions: [.transcriptionConfidence])
+        module = DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [.punctuation], reportingOptions: [.volatileResults], attributeOptions: [.transcriptionConfidence, .audioTimeRange])
         installed = await DictationTranscriber.installedLocales.contains(locale)
-        comma = switch locale.language.languageCode { case .chinese: "，"; case .japanese: "、"; default: "," }
+        comma = switch locale.language.languageCode { case .chinese: "，"; case .japanese: "、"; default: ", " }
     }
 
     /// 一直读到识别结束。
     func listen(hear: (Reading) -> Void) async throws {
         for try await result in module.results {
-            let known = result.text.runs.compactMap { run in run.transcriptionConfidence.map { (sure: $0, count: Double(result.text[run.range].characters.count)) } }
-            let count = known.map(\.count).reduce(0, +)
-            hear(Reading(words: String(result.text.characters), start: result.range.start.seconds, end: result.range.end.seconds,
-                         sure: count == 0 ? nil : known.map { $0.sure * $0.count }.reduce(0, +) / count, isFinal: result.isFinal))
+            let words = result.text.runs.map { run in
+                let time = run.audioTimeRange ?? result.range
+                return Word(text: String(result.text[run.range].characters), start: time.start.seconds, end: time.end.seconds, sure: run.transcriptionConfidence)
+            }
+            hear(Reading(words: words, start: result.range.start.seconds, end: result.range.end.seconds, isFinal: result.isFinal))
         }
     }
 }
