@@ -13,7 +13,7 @@ jobs:
   try:
     name: 太长的消息
     runs-on: xcode-27
-    timeout-minutes: 12
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v6
         with:
@@ -23,5 +23,5 @@ jobs:
       - run: swift build --package-path Core --build-tests 2>&1 | tail -3
       - name: 发
         run: |
-          mkfifo hold; (sleep 400 > hold &); (cd big && node server.mjs < ../hold > ../port &); sleep 2
-          BIG_SERVER="http://127.0.0.1:$(head -1 port)" swift test --skip-build --package-path Core --filter BigAskTests 2>&1 | grep -E "字节|Test run|✘"
+          mkfifo hold; (sleep 330 > hold &); (cd big && node server.mjs < ../hold > ../port &); sleep 2
+          BIG_SERVER="http://127.0.0.1:$(head -1 port)" swift test --skip-build --package-path Core --filter BigAskTests 2>&1 | grep --line-buffered -E "字节|Test run|✘"; kill %1 2>/dev/null; pkill -f server.mjs; true
