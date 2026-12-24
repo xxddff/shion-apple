@@ -2,7 +2,7 @@
 # 编出假云盘，装进 /Applications/Cloud.app
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); app=/Applications/Cloud.app; ext=$app/Contents/PlugIns/CloudExt.appex; target="-target arm64-apple-macosx26.0 -swift-version 5"
-mkdir -p "$app/Contents/MacOS" "$ext/Contents/MacOS"
+reader=/Applications/Reader.app; mkdir -p "$app/Contents/MacOS" "$ext/Contents/MacOS" "$reader/Contents/MacOS"
 swiftc $target "$here/Host.swift" -o "$app/Contents/MacOS/Cloud"
 swiftc $target -parse-as-library -application-extension -module-name CloudExt "$here/Ext.swift" -o "$ext/Contents/MacOS/CloudExt" -Xlinker -e -Xlinker _NSExtensionMain
 plist() { cat <<P
@@ -17,5 +17,6 @@ plist "$(common CloudExt org.example.cloud.ext 'XPC!')<key>NSExtension</key><dic
 rights='<key>com.apple.security.app-sandbox</key><true/><key>com.apple.security.application-groups</key><array><string>group.org.example.cloud</string></array><key>com.apple.security.temporary-exception.files.absolute-path.read-write</key><array><string>/private/tmp/cloud/</string></array>'
 plist "$rights" > "${RUNNER_TEMP:?}/ext.entitlements"
 codesign --force --sign - --entitlements "$RUNNER_TEMP/ext.entitlements" "$ext"; codesign --force --sign - "$app"
+cp "$app/Contents/MacOS/Cloud" "$reader/Contents/MacOS/Reader"; plist "$(common Reader org.example.reader APPL)<key>LSUIElement</key><true/>" > "$reader/Contents/Info.plist"; codesign --force --sign - "$reader"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
 pluginkit -a "$ext"; pluginkit -e use -i org.example.cloud.ext; sleep 1; pluginkit -m -v -i org.example.cloud.ext

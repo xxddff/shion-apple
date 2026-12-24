@@ -33,8 +33,11 @@ import Testing
 
         try files.moveItem(at: root.appending(path: "第三章"), to: root.appending(path: "第3章"))
         #expect(await watch.next(1) == ["搬 第三章/稿子.txt → 第3章/稿子.txt"])
+        // 改了名又接着写，还是同一份
+        try files.moveItem(at: root.appending(path: "第3章/稿子.txt"), to: root.appending(path: "第3章/定稿.txt")); try write("定稿", to: "第3章/定稿.txt")
+        #expect(await watch.next(2) == ["搬 第3章/稿子.txt → 第3章/定稿.txt", "改 第3章/定稿.txt"])
         try files.removeItem(at: root.appending(path: "第3章"))
-        #expect(await watch.next(1) == ["没 第3章/稿子.txt"])
+        #expect(await watch.next(1) == ["没 第3章/定稿.txt"])
     }
 
     /// 软件存盘的几种办法都是新的一版；从别处拿来换上的，另外报。

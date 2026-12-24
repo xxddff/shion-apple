@@ -1,4 +1,4 @@
-// 假云盘的壳，也替用户打开文件：命令行里的程序一概不许触发下载，正常打开的 App 才行。
+// 假云盘的壳。另抄一份叫 Reader，替用户打开文件：命令行里的程序一概不许触发下载，正常打开的 App 才行。
 // 用法：Cloud <日志> add | signal | evict <编号> | remove | list <文件夹> | read <文件…>
 import AppKit
 import FileProvider

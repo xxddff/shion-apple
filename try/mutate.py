@@ -1,5 +1,5 @@
-"""把要防的错误一处处放回去，看碰真文件夹的那几条测试拦不拦得住。在 Mac 上跑，只改另抄的一份。"""
-import os, re, shutil, subprocess, time
+"""把要防的错误一处处放回去，看碰真文件夹的那几条测试拦不拦得住。在 Mac 上跑，只改另抄的一份。用法：mutate.py [名字里的几个字…]"""
+import os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 HERE, WORK = Path.cwd(), Path(os.environ["RUNNER_TEMP"]) / "mutant"
@@ -41,6 +41,7 @@ def test(code):
 
 print("原样：", test(text), flush=True)
 for name, old, new in MUTATIONS:
+    if sys.argv[1:] and not any(word in name for word in sys.argv[1:]): continue
     assert text.count(old) == 1, (name, text.count(old))
     words, caught = test(text.replace(old, new))
     if not caught: survived.append(name)

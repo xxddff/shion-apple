@@ -1,5 +1,5 @@
 #!/bin/bash
-# 用正式的代码走一遍真的情形。用法：probe.sh <哪几题…>：places disk net netdown real office vscode many huge churn
+# 用正式的代码走一遍真的情形。用法：probe.sh <哪几题…>：places disk net netdown real office vscode many huge churn slow slowend
 set -uo pipefail; source "$(dirname "$0")/tools.sh"; source "$here/nets.sh"; build; watch_tcc
 
 place() {                                                                      # place <名字> <文件夹放在哪里>
@@ -71,5 +71,11 @@ huge() {
   echo "—— 正在算的时候叫停"; launch huge --path "$dir" --churn 1; sleep 4; show huge; for _ in 1 2; do echo "  处理器 $(ps -o cputime= -p "$(pgrep -x Probe-huge)")"; sleep 2; done; quit huge
 }
 churn() { say "开了又停两百次"; mkdir -p "$W/churn"; echo 一 > "$W/churn/一.txt"; launch churn --path "$W/churn" --churn 200; sleep 15; show churn; echo "  内存 $(ps -o rss= -p "$(pgrep -x Probe-churn)") KB，线程 $(ps -M -p "$(pgrep -x Probe-churn)" | tail -n +2 | wc -l)"; quit churn; }
+
+slow() {                                                                       # 默认的两分钟。先放着跑，别的题目做完再来看（slowend）
+  dir=$W/slow; mkdir -p "$dir"; echo 第一稿 > "$dir/稿子.txt"; touch "$dir/旧的.txt"; sleep 1; launch slow --path "$dir" --quiet 120
+  ( for i in 10 30 30 30; do sleep $i; echo "$(date +%T) 存了一次" >> "$dir/稿子.txt"; done ) > /dev/null 2>&1 &
+}
+slowend() { say "默认的两分钟：第 10、40、70、100 秒各存一次，该在第 220 秒左右收一版"; cat "$W/slow/稿子.txt"; echo "  现在 $(date +%T)"; show slow; echo "  处理器 $(ps -o cputime= -p "$(pgrep -x Probe-slow)")"; quit slow; }
 
 for topic in "$@"; do "$topic"; done; cp "$W"/*.log "$OUT/"; exit 0

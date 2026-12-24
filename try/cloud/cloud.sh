@@ -14,18 +14,19 @@ remote() {                                                                     #
  {"id":"c","parent":"s","name":"丙.txt","text":"丙的内容","written":$((now - 80000)),"created":$((now - 80000)),"version":1}]
 J
 }
-host() { : > "$W/host.log"; open -n /Applications/Cloud.app --args "$W/host.log" "$@"; for _ in $(seq 40); do grep -q '^完$' "$W/host.log" && break; sleep 0.5; done; grep -v '^完$' "$W/host.log"; }
+run() { local app=$1; shift; : > "$W/host.log"; open -n "/Applications/$app.app" --args "$W/host.log" "$@"; for _ in $(seq 40); do grep -q '^完$' "$W/host.log" && break; sleep 0.5; done; grep -v '^完$' "$W/host.log"; }
+host() { run Cloud "$@"; }; user() { run Reader "$@" | grep -v 开关; }
 fetched() { echo "  真的下载过：$(cut -d' ' -f2- "$box/fetched.log" 2>/dev/null | grep 下载 | tr '\n' '；')"; }
 remote 甲的内容 $((now - 80000)) 1
 host add; root=$(sed -n 's/^加好了：//p' "$W/host.log"); dir=$root/论文
 say "新的云盘要用户在访达里点一下才启用"; open "$root"; sleep 4; screencapture -x "$OUT/cloud-1.png"; osascript -l JavaScript "$here/press.js" Finder 'Enable|Turn On|Sync|Allow' 2>&1 | tail -30; sleep 4; screencapture -x "$OUT/cloud-2.png"; prompts allow 3
-say "用户在访达里点开这个文件夹"; host list "$root"; host list "$dir"; fetched
+say "用户在访达里点开这个文件夹"; user list "$root"; user list "$dir"; fetched
 [ -n "$(grep 甲 "$W/host.log")" ] || { grep -E '‼️|❌' "$OUT/cloud-system.log" | tail -6 | cut -c1-300; host remove; exit 0; }
-say "用正式的代码盯着它：不该有下载"
-launch cloud --path "$dir"; prompts allow 6; show cloud; tcc cloud; host list "$dir"; fetched
-say "用户自己打开了甲和没有创建时间的那份"; host read "$dir/甲.txt" "$dir/没有创建时间.txt"; sleep 6; show cloud; host list "$dir"; fetched
-say "别的电脑上改了这两份（十分钟前写的）"; remote 甲在别处改过了 $((now - 600)) 2; host signal; sleep 12; show cloud; host list "$dir"; fetched
-say "用户再打开一次"; host read "$dir/甲.txt" "$dir/没有创建时间.txt"; sleep 6; show cloud; host list "$dir"; fetched
-say "移除下载"; host evict a; sleep 6; show cloud; host list "$dir"; quit cloud
-say "用户点开了子文件夹"; host list "$dir/子文件夹"; launch cloud --resume 1; sleep 6; show cloud; fetched; quit cloud
+say "对照：没人盯着，用户打开乙"; user read "$dir/乙.txt"; user list "$dir"; fetched
+say "用正式的代码盯着它：不该有下载"; launch cloud --path "$dir"; sleep 7; show cloud; fetched
+say "盯着的时候，用户打开甲和没有创建时间的那份"; user read "$dir/甲.txt"; user read "$dir/没有创建时间.txt"; sleep 6; show cloud | tail -3; user list "$dir"; fetched
+say "别的电脑上改了这两份（十分钟前写的）"; remote 甲在别处改过了 $((now - 600)) 2; host signal; sleep 12; show cloud | tail -3; user list "$dir"; fetched
+say "用户再打开一次"; user read "$dir/甲.txt"; user read "$dir/没有创建时间.txt"; sleep 6; show cloud | tail -3; user list "$dir"; fetched
+say "移除下载"; host evict a; sleep 6; show cloud | tail -2; user list "$dir"
+say "用户点开了子文件夹，再打开里面的丙"; user list "$dir/子文件夹"; sleep 5; show cloud | tail -2; user read "$dir/子文件夹/丙.txt"; sleep 6; show cloud | tail -2; fetched; quit cloud
 host remove; cp "$W"/*.log "$OUT/"; exit 0

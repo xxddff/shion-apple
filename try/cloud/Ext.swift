@@ -23,7 +23,7 @@ final class Item: NSObject, NSFileProviderItem {
     var parentItemIdentifier: NSFileProviderItemIdentifier { remote.parent.map { .init($0) } ?? .rootContainer }
     var filename: String { remote.name }
     var contentType: UTType { remote.text == nil ? .folder : .plainText }
-    var capabilities: NSFileProviderItemCapabilities { [.allowsReading, .allowsWriting, .allowsRenaming, .allowsReparenting, .allowsDeleting, .allowsAddingSubItems, .allowsContentEnumerating] }
+    var capabilities: NSFileProviderItemCapabilities { [.allowsReading, .allowsWriting, .allowsRenaming, .allowsReparenting, .allowsDeleting, .allowsEvicting, .allowsAddingSubItems, .allowsContentEnumerating] }
     var itemVersion: NSFileProviderItemVersion { .init(contentVersion: Data("\(remote.version)".utf8), metadataVersion: Data("\(remote.version)".utf8)) }
     var documentSize: NSNumber? { remote.text.map { NSNumber(value: $0.utf8.count) } }
     var contentModificationDate: Date? { Date(timeIntervalSince1970: remote.written) }
