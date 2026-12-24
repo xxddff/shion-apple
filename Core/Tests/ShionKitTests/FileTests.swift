@@ -38,6 +38,26 @@ import Testing
         #expect(await server.done == nil)
     }
 
+    /// 任务取消了，下一段就不送了。
+    @Test func cancelledTasksStop() async throws {
+        let url = try file(noise(3_000_000, 4)), server = Shaky(seed: 4, calm: true), id = try Digest.sha256(of: url)
+        let carrying = Task { try await Carrier(server: server, tools: tools).carry(url, as: id) { if $0 > 0 { withUnsafeCurrentTask { $0?.cancel() } }; return true } }
+        await #expect(throws: ServerError.cancelled) { try await carrying.value }
+        #expect(await server.done == nil)
+        #expect(await server.part.count == 1 << 20)
+    }
+
+    /// 说的进度自相矛盾，不能信：不当成传完了，也不会一直问下去。
+    @Test(arguments: [(1, true), (4, false), (5, false), (-1, false), (0, true), (5, true)], ["四个字节", ""])
+    func progressThatMakesNoSense(_ said: (Int, Bool), _ which: String) async throws {
+        let data = Data((which.isEmpty ? "" : "abcd").utf8)
+        guard said != (0, true) || !data.isEmpty else { return }        // 空文件本来就是这样回的
+        let url = try file(data), server = Liar(state: UploadState(received: said.0, complete: said.1)), told = Told()
+        await #expect(throws: ServerError.unreachable(Problem(.notShion))) { try await Carrier(server: server, tools: tools).carry(url, as: "x") { await told.add($0); return true } }
+        #expect(await told.all.allSatisfy { 0...data.count ~= $0 })
+        #expect(await server.asked <= 6)
+    }
+
     @Test func aMissingFileSaysSo() async {
         await #expect(throws: ServerError.refused(status: 0, Problem(.fileUnreadable))) { try await Carrier(server: Shaky(seed: 3), tools: tools).carry(folder.appending(path: "没有"), as: "x") { _ in true } }
     }
@@ -59,9 +79,43 @@ extension NetworkTests {
             #expect(try Data(contentsOf: back) == data)
             #expect(try await server.send(Data(), of: id, from: 0, size: data.count) == UploadState(received: data.count, complete: true))
         }
+
+        /// 拿回来的不是那一份，或者根本放不进去：原来在那里的东西一样都不动。
+        @Test func whatIsAlreadyThereStays() async throws {
+            let folder = Scratch.folder(), place = folder.appending(path: "讲义.pdf"), good = Data("原来那份".utf8)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true); try good.write(to: place)
+            for (scene, id) in [("html200", String(repeating: "a", count: 64)), ("ok", String(repeating: "b", count: 64))] {
+                await #expect(throws: ServerError.unreachable(Problem(.notShion, ["status": "200"]))) { try await HTTPServer(base: TestServer.url(scene), token: TestServer.token).fetch(id, to: place) }
+            }
+            #expect(try Data(contentsOf: place) == good)
+
+            let server = HTTPServer(base: TestServer.url("ok"), token: TestServer.token), sent = folder.appending(path: "传过去的"), full = folder.appending(path: "文件夹")
+            try Data("新的一份".utf8).write(to: sent); let id = try Digest.sha256(of: sent)
+            try await Carrier(server: server, tools: Tools()).carry(sent, as: id) { _ in true }
+            try FileManager.default.createDirectory(at: full, withIntermediateDirectories: true); try good.write(to: full.appending(path: "里面的"))
+            await #expect(throws: ServerError.unreachable(Problem(.disk))) { try await server.fetch(id, to: full) }
+            #expect(try Data(contentsOf: full.appending(path: "里面的")) == good)
+            try await server.fetch(id, to: place)
+            #expect(try Data(contentsOf: place) == Data("新的一份".utf8))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["传过去的", "文件夹", "讲义.pdf"].sorted(), "没留下半成品")
+        }
     }
 }
 
+/// 不管问什么都这么回。
+private actor Liar: Server {
+    let state: UploadState
+    private(set) var asked = 0
+    init(state: UploadState) { self.state = state }
+    func send(_ part: Data, of file: String, from: Int, size: Int) async throws(ServerError) -> UploadState { asked += 1; if asked > 20 { throw .refused(status: 0, Problem(.disk)) }; return state }
+    func pair(code: String, deviceName: String) async throws(ServerError) -> PairResponse { throw .cancelled }
+    func ask(_ body: Data, session: String) async throws(ServerError) -> Accepted { throw .cancelled }
+    func stop(_ stop: Stop, session: String) async throws(ServerError) -> StopResult { throw .cancelled }
+    func retry(_ body: Data, session: String) async throws(ServerError) -> Accepted { throw .cancelled }
+    func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary { throw .cancelled }
+    func fetch(_ file: String, to place: URL) async throws(ServerError) { throw .cancelled }
+    func connect() async throws(ServerError) -> any Connection { throw .cancelled }
+}
 private actor Told { var all: [Int] = []; func add(_ n: Int) { all.append(n) } }
 private struct Dice: RandomNumberGenerator {
     var state: UInt64

@@ -2876,29 +2876,6 @@
         }
       }
     },
-    "problem.storage_full": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The server’s disk is full. Free up some space, then send again."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サーバーのディスクがいっぱいです。空きを作ってから、もう一度送信してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "服务端的磁盘满了，腾出空间后再发。"
-          }
-        }
-      }
-    },
     "problem.talk_removed": {
       "extractionState": "manual",
       "localizations": {

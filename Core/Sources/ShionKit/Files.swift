@@ -18,12 +18,15 @@ struct Carrier: Sendable {
         // 开头送空的，就是问一句有多少了；断过以后也这样问
         var part = Data(), at = 0, step = 1 << 20, failures = 0, startedOver = false
         while true {
+            if Task.isCancelled { throw .cancelled }
             do throws(ServerError) {
                 let there = try await server.send(part, of: id, from: at, size: data.count)
+                // 自相矛盾的不能信：当成传完了，本机那份就会被删掉
+                guard 0...data.count ~= there.received, there.complete == (there.received == data.count) else { throw .unreachable(Problem(.notShion)) }
                 if there.complete { return }
                 guard part.isEmpty || there.received > at else { throw .unreachable(Problem(.serverFault)) }     // 说收下了却没多，歇一歇再问
                 if !part.isEmpty { failures = 0; step = min(step * 2, Self.largest) }
-                at = min(there.received, data.count)
+                at = there.received
             } catch {
                 switch error {
                 // 那边攒的一份对不上编号，已经扔了：从头再来，只来一次
@@ -43,6 +46,8 @@ struct Carrier: Sendable {
 }
 
 enum Digest {
+    /// 大文件要算一两秒，不占着界面那条线。
+    @concurrent static func matches(_ file: URL, _ id: String) async -> Bool { (try? sha256(of: file)) == id }
     static func sha256(of file: URL) throws -> String {
         #if canImport(CryptoKit)
         let handle = try FileHandle(forReadingFrom: file)

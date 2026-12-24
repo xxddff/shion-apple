@@ -63,12 +63,21 @@ public struct HTTPServer: Server {
         do { (got, response) = try await Self.files.download(for: request) } catch { throw .unreachable(because: error) }
         defer { try? FileManager.default.removeItem(at: got) }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { let _: UploadState = try Self.answer(status: status, body: (try? Data(contentsOf: got)) ?? Data()); return }
-        do {
-            try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? FileManager.default.removeItem(at: place)
-            try FileManager.default.moveItem(at: got, to: place)
-        } catch { throw .unreachable(Problem(.disk)) }
+        guard status == 200 else {
+            let said = try? FileHandle(forReadingFrom: got).read(upToCount: 64 << 10)
+            _ = try Self.answer(status: status, body: said ?? Data()) as UploadState
+            throw .notShion(status)
+        }
+        // 编号就是内容的 SHA-256：代理拿登录页来顶替的、半路坏了的，都过不了
+        guard await Digest.matches(got, file) else { throw .notShion(status) }
+        do { try Self.put(got, at: place) } catch { throw .unreachable(Problem(.disk)) }
+    }
+    /// 先放到旁边再换名：换不成，原来那份还在；那里是个文件夹，也不会动它。
+    private static func put(_ got: URL, at place: URL) throws {
+        let folder = place.deletingLastPathComponent(), beside = folder.appending(path: ".new-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: got, to: beside)
+        guard rename(beside.path, place.path) == 0 else { try? FileManager.default.removeItem(at: beside); throw CocoaError(.fileWriteUnknown) }
     }
 
     public func connect() async throws(ServerError) -> any Connection {

@@ -42,6 +42,7 @@ const server = http.createServer(async (request, response) => {
   if (file) {
     if (authorization !== `Bearer ${token}`) return reply(401, { code: 'unpaired', params: {} });
     const had = files.get(file[1]);
+    if (request.method === 'GET' && file[1] === 'b'.repeat(64)) return response.writeHead(200, { 'content-type': 'application/octet-stream' }).end('不是这一份');
     if (request.method === 'GET') return had ? response.writeHead(200, { 'content-type': 'application/octet-stream' }).end(had) : reply(404, { code: 'file_missing', params: {} });
     if (request.headers['content-type'] !== 'application/octet-stream') return reply(400, { code: 'invalid_request', params: {} });
     const now = +file[3] === (had?.length ?? 0) ? Buffer.concat([had ?? Buffer.alloc(0), body]) : had;
