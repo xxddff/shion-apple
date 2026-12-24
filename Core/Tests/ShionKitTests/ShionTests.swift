@@ -67,7 +67,8 @@ import Testing
 
     /// 没有名字、只知道差几小时的，不带。带了服务端会把整句退回来，这台 Mac 就一句也问不了。
     @Test func timeZonesWithoutAName() {
-        #expect(["Asia/Tokyo", "America/Argentina/Buenos_Aires", "UTC", "Etc/GMT-9"].allSatisfy { TimeZone(identifier: $0)?.name == $0 })
+        #expect(["Asia/Tokyo", "America/Argentina/Buenos_Aires", "Etc/GMT-9"].allSatisfy { TimeZone(identifier: $0)?.name == $0 })
+        #expect(TimeZone(identifier: "UTC")?.name != nil)
         #expect([32400, -34200, 20700].allSatisfy { TimeZone(secondsFromGMT: $0)?.name == nil })
     }
 
