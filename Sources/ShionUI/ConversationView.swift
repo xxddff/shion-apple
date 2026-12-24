@@ -42,6 +42,7 @@ public struct ConversationLineRow: View {
     @State private var openingSearchSnapshotIDs: Set<String> = []
     @State private var searchSnapshotProblems: [String: Problem] = [:]
     @State private var searchSnapshotTasks: [String: Task<Void, Never>] = [:]
+    @State private var searchSnapshotTokens: [String: UUID] = [:]
     @State private var selectedCitationNumber: Int? = nil
     @State private var clickedCitation: IndexedCitationSource? = nil
     @State private var clickedSpot = CGRect.zero
@@ -97,19 +98,11 @@ public struct ConversationLineRow: View {
         }
         .onChange(of: line.id) { _, _ in
             fileFetchProblems = [:]
-            for task in searchSnapshotTasks.values {
-                task.cancel()
-            }
-            searchSnapshotTasks = [:]
-            openingSearchSnapshotIDs = []
+            cancelAllSearchSnapshots()
             searchSnapshotProblems = [:]
         }
         .onDisappear {
-            for task in searchSnapshotTasks.values {
-                task.cancel()
-            }
-            searchSnapshotTasks = [:]
-            openingSearchSnapshotIDs = []
+            cancelAllSearchSnapshots()
         }
     }
 
@@ -1006,6 +999,9 @@ public struct ConversationLineRow: View {
             Button {
                 if isExpanded {
                     expandedSearchGroupIDs.remove(groupID)
+                    for entry in searches {
+                        cancelSearchSnapshot(id: entry.id)
+                    }
                 } else {
                     expandedSearchGroupIDs.insert(groupID)
                 }
@@ -1326,23 +1322,44 @@ public struct ConversationLineRow: View {
         }
     }
 
+    private func cancelSearchSnapshot(id: String) {
+        searchSnapshotTasks[id]?.cancel()
+        searchSnapshotTasks[id] = nil
+        searchSnapshotTokens[id] = nil
+        openingSearchSnapshotIDs.remove(id)
+    }
+
+    private func cancelAllSearchSnapshots() {
+        for task in searchSnapshotTasks.values {
+            task.cancel()
+        }
+        searchSnapshotTasks = [:]
+        searchSnapshotTokens = [:]
+        openingSearchSnapshotIDs = []
+    }
+
     private func triggerOpenSearchSnapshot(id: String, opened: OpenedPage) {
         guard !opened.fileId.isEmpty, !openingSearchSnapshotIDs.contains(id) else { return }
         let attached = Attached(opened)
+        let token = UUID()
         openingSearchSnapshotIDs.insert(id)
         searchSnapshotProblems[id] = nil
         searchSnapshotTasks[id]?.cancel()
+        searchSnapshotTokens[id] = token
         searchSnapshotTasks[id] = Task { @MainActor in
             defer {
-                openingSearchSnapshotIDs.remove(id)
-                searchSnapshotTasks[id] = nil
+                if searchSnapshotTokens[id] == token {
+                    openingSearchSnapshotIDs.remove(id)
+                    searchSnapshotTasks[id] = nil
+                    searchSnapshotTokens[id] = nil
+                }
             }
             do throws(ServerError) {
                 let url = try await shion.file(attached)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, searchSnapshotTokens[id] == token else { return }
                 CitationSupport.openCitationFile(attached, at: url, customHandler: openCitationFileAction)
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, searchSnapshotTokens[id] == token else { return }
                 searchSnapshotProblems[id] = error.problem
             }
         }

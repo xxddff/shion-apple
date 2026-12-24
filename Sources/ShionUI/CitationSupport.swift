@@ -565,6 +565,7 @@ public struct CitationDetailPopoverView: View {
     @State private var isOpening = false
     @State private var openErrorMessage: String?
     @State private var openTask: Task<Void, Never>?
+    @State private var openToken = UUID()
 
     public init(
         answerID: String,
@@ -781,6 +782,8 @@ public struct CitationDetailPopoverView: View {
                 .onDisappear {
                     openTask?.cancel()
                     openTask = nil
+                    openToken = UUID()
+                    isOpening = false
                 }
         } else {
             content
@@ -798,6 +801,8 @@ public struct CitationDetailPopoverView: View {
                 .onDisappear {
                     openTask?.cancel()
                     openTask = nil
+                    openToken = UUID()
+                    isOpening = false
                 }
         }
     }
@@ -926,18 +931,25 @@ public struct CitationDetailPopoverView: View {
     private func triggerOpenOriginal() {
         guard !cite.fileId.isEmpty, !isOpening else { return }
         let attached = Attached(cite)
+        let token = UUID()
 
         isOpening = true
         openErrorMessage = nil
         openTask?.cancel()
+        openToken = token
         openTask = Task { @MainActor in
-            defer { isOpening = false }
+            defer {
+                if openToken == token {
+                    isOpening = false
+                    openTask = nil
+                }
+            }
             do throws(ServerError) {
                 let url = try await shion.file(attached)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, openToken == token else { return }
                 CitationSupport.openCitationFile(attached, at: url, customHandler: openCitationFileAction)
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, openToken == token else { return }
                 openErrorMessage = error.problem.localizedDescription(in: language, models: shion.models)
             }
         }

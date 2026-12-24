@@ -35,6 +35,8 @@ private actor WebSourcesTestServer: Server {
     private var indexSub: (sub: String, n: Int)?
     private var sessionWatchers: [String: Int] = [:]
     private(set) var fetchCounts: [String: Int] = [:]
+    private var gateFetches = false
+    private var fetchGates: [CheckedContinuation<Bool, Never>] = []
 
     init(
         sessionID: String,
@@ -74,6 +76,19 @@ private actor WebSourcesTestServer: Server {
 
     func fetchCount(for fileHash: String) -> Int {
         fetchCounts[fileHash, default: 0]
+    }
+
+    func setGateFetches(_ enabled: Bool) {
+        gateFetches = enabled
+    }
+
+    func gatedFetchCount() -> Int {
+        fetchGates.count
+    }
+
+    func releaseFetch(at index: Int, succeed: Bool) {
+        guard fetchGates.indices.contains(index) else { return }
+        fetchGates[index].resume(returning: succeed)
     }
 
     func pair(code: String, deviceName: String) async throws(ServerError) -> PairResponse {
@@ -118,6 +133,14 @@ private actor WebSourcesTestServer: Server {
 
     func fetch(_ file: String, to place: URL) async throws(ServerError) {
         fetchCounts[file, default: 0] += 1
+        if gateFetches {
+            let shouldSucceed = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                fetchGates.append(cont)
+            }
+            if !shouldSucceed {
+                throw .unreachable(Problem(.serverNotFound))
+            }
+        }
         guard availableFiles.contains(file), let data = files[file] else {
             throw .refused(status: 404, Problem(code: "file_missing", params: [:]))
         }
@@ -2303,6 +2326,282 @@ final class WebSourcesUITests: XCTestCase {
                 "Compact control \(compactID) overflowed 340pt container: \(rect)"
             )
         }
+    }
+
+    // MARK: - 5. Search Snapshot Token Ownership Across Disappear & Immediate Re-Click
+
+    @MainActor
+    @Observable
+    private final class SnapshotRowVisibilityToggle {
+        var isVisible = true
+    }
+
+    private struct ToggleableSnapshotRowHost: View {
+        let shion: Shion
+        let talk: Talk
+        let line: ShionKit.Line
+        @Bindable var toggle: SnapshotRowVisibilityToggle
+
+        var body: some View {
+            VStack {
+                if toggle.isVisible {
+                    ConversationLineRow(
+                        shion: shion,
+                        talk: talk,
+                        line: line,
+                        deskStyle: .flatEditorialPaper,
+                        compact: false
+                    )
+                }
+            }
+            .padding(16)
+            .frame(width: 640, height: 340)
+        }
+    }
+
+    func testSearchSnapshotDisappearAndImmediateReopenPreservesNewTaskCancellationAndOwnership() async throws {
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let shelfFolder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shion-websources-token-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: shelfFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: shelfFolder) }
+
+        let t0 = Date(timeIntervalSince1970: 1_798_115_300)
+        let t1 = Date(timeIntervalSince1970: 1_798_115_305)
+        let sessionLines: [ShionProtocol.Line] = [
+            .input(
+                Input(
+                    id: "QT-1",
+                    requestId: "RT-1",
+                    text: "核对快照取消与重开归属",
+                    phase: .done,
+                    at: t0
+                )
+            ),
+            .answer(
+                Answer(
+                    id: "AT-1",
+                    blocks: [
+                        .search(
+                            SearchData(
+                                id: "SG-OPEN-1",
+                                query: "馆藏开放公告",
+                                tool: "open_page",
+                                state: .done,
+                                url: "https://library.example.org/calendar",
+                                opened: OpenedPage(
+                                    fileId: Self.calendarSnapshotHash,
+                                    name: "示例图书馆开放时间",
+                                    at: t1
+                                )
+                            )
+                        ),
+                        .search(
+                            SearchData(
+                                id: "SG-OPEN-2",
+                                query: "周末讲座安排",
+                                tool: "open_page",
+                                state: .done,
+                                url: "https://library.example.org/events",
+                                opened: OpenedPage(
+                                    fileId: Self.eventsUncitedHash,
+                                    name: "周末专题讲座日程",
+                                    at: t1
+                                )
+                            )
+                        ),
+                        .search(
+                            SearchData(
+                                id: "SG-OPEN-3",
+                                query: "馆际互借规则",
+                                tool: "web_search",
+                                state: .done
+                            )
+                        ),
+                        .text(TextBlock(id: "TT-1", text: "已核对两份页面。", cites: []))
+                    ],
+                    phase: .done,
+                    at: t1
+                )
+            )
+        ]
+
+        let testServer = WebSourcesTestServer(
+            sessionID: "S-SNAPSHOT-TOKEN",
+            title: "快照重开归属测试",
+            files: [
+                Self.calendarSnapshotHash: Data(Self.calendarSnapshotText.utf8),
+                Self.eventsUncitedHash: Data(Self.eventsUncitedText.utf8)
+            ],
+            sessionLines: sessionLines
+        )
+        await testServer.setGateFetches(true)
+
+        let shion = Shion(
+            keys: PairedWebSourcesKeys(address: M2SampleFixtures.serverURL),
+            shelf: Shelf(folder: shelfFolder),
+            tools: Self.fastTools
+        ) { _ in
+            testServer
+        }
+        defer { shion.stop() }
+
+        shion.start()
+        try await waitUntil(description: "Shion loads S-SNAPSHOT-TOKEN") {
+            shion.link == .online && shion.talks.contains(where: { $0.id == "S-SNAPSHOT-TOKEN" })
+        }
+
+        let talk = shion.talk("S-SNAPSHOT-TOKEN")
+        shion.show(talk, in: .main)
+        try await waitUntil(description: "S-SNAPSHOT-TOKEN loads lines") {
+            talk.lines.count == 2
+        }
+        let answerLine = try XCTUnwrap(talk.lines.last)
+
+        let captured = CapturedWebSourceOpens()
+        let toggle = SnapshotRowVisibilityToggle()
+        let hostView = ToggleableSnapshotRowHost(
+            shion: shion,
+            talk: talk,
+            line: answerLine,
+            toggle: toggle
+        )
+        .environment(\.shionLanguage, .zhHans)
+        .environment(\.shionLanguageOverride, .zhHans)
+        .environment(\.locale, ShionLanguage.zhHans.locale)
+        .environment(\.colorScheme, .light)
+        .environment(\.shionOpenCitationFileAction) { attached, url in
+            captured.files.append((attached: attached, url: url))
+        }
+
+        let (window, host) = try await makeMountedWindow(
+            rootView: hostView,
+            size: NSSize(width: 640, height: 340),
+            scheme: .light
+        )
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+
+        let groupButtonID = "shion.talk.searchGroup.search-group-SG-OPEN-1"
+        try await waitUntil(description: "Folded search group button mounts") {
+            self.collectAccessibilitySummary(rootWindow: window)
+                .screenFrame(for: groupButtonID) != nil
+        }
+
+        // Expand folded group on the same ConversationLineRow @State instance
+        let expanded1 = try await clickRealControl(identifiedBy: groupButtonID, in: window)
+        XCTAssertTrue(expanded1)
+
+        // Case A ("第二次也离开时应为 0 次"):
+        // 1. Click SG-OPEN-1 -> fetch #0 suspended
+        try await waitUntil(description: "SG-OPEN-1 snapshot button mounts") {
+            self.collectAccessibilitySummary(rootWindow: window)
+                .screenFrame(for: "shion.talk.searchSnapshot.SG-OPEN-1") != nil
+        }
+        let clickedFirst = try await clickRealControl(
+            identifiedBy: "shion.talk.searchSnapshot.SG-OPEN-1",
+            in: window
+        )
+        XCTAssertTrue(clickedFirst)
+        try await waitUntil(description: "First fetch suspended at gate #0") {
+            await testServer.gatedFetchCount() == 1
+        }
+
+        // 2. Collapse folded group on the SAME ConversationLineRow @State instance (cancelling #0 and clearing active dictionary),
+        //    then re-expand and click SG-OPEN-1 again -> fetch #1 suspended on the SAME @State dictionary!
+        let collapsed1 = try await clickRealControl(identifiedBy: groupButtonID, in: window)
+        XCTAssertTrue(collapsed1)
+        try await waitUntil(description: "SG-OPEN-1 unmounts on first collapse") {
+            self.collectAccessibilitySummary(rootWindow: window)
+                .screenFrame(for: "shion.talk.searchSnapshot.SG-OPEN-1") == nil
+        }
+        let expanded2 = try await clickRealControl(identifiedBy: groupButtonID, in: window)
+        XCTAssertTrue(expanded2)
+        try await waitUntil(description: "SG-OPEN-1 remounts on re-expand") {
+            self.collectAccessibilitySummary(rootWindow: window)
+                .screenFrame(for: "shion.talk.searchSnapshot.SG-OPEN-1") != nil
+        }
+        let clickedSecond = try await clickRealControl(
+            identifiedBy: "shion.talk.searchSnapshot.SG-OPEN-1",
+            in: window
+        )
+        XCTAssertTrue(clickedSecond)
+        try await waitUntil(description: "Second fetch suspended at gate #1") {
+            await testServer.gatedFetchCount() == 2
+        }
+
+        // 3. Let stale fetch #0 finish late -> its defer MUST NOT evict active task #1 from ConversationLineRow's @State
+        await testServer.releaseFetch(at: 0, succeed: false)
+        try await Task.sleep(for: .milliseconds(80))
+
+        // 4. Leave the view (unmount ConversationLineRow via onDisappear) -> active task #1 MUST still be in searchSnapshotTasks, get cancelled, and open 0 files
+        toggle.isVisible = false
+        try await waitUntil(description: "Row unmounts on second leave") {
+            self.collectAccessibilitySummary(rootWindow: window)
+                .screenFrame(for: groupButtonID) == nil
+        }
+        await testServer.releaseFetch(at: 1, succeed: true)
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(
+            captured.files.count,
+            0,
+            "Leaving the view after stale task #0 exited late on the same @State must still cancel task #1 and open 0 snapshots"
+        )
+
+        // Case B ("留在页面时新快照打开一次"):
+        // Remount, expand, click SG-OPEN-2 (#2) -> collapse -> re-expand -> click SG-OPEN-2 (#3) -> release #2 late -> stay on view -> release #3 -> opens 1 file
+        toggle.isVisible = true
+        try await waitUntil(description: "Folded group remounts for control check") {
+            self.collectAccessibilitySummary(rootWindow: window)
+                .screenFrame(for: groupButtonID) != nil
+        }
+        _ = try await clickRealControl(identifiedBy: groupButtonID, in: window)
+        try await waitUntil(description: "SG-OPEN-2 mounts for third click") {
+            self.collectAccessibilitySummary(rootWindow: window)
+                .screenFrame(for: "shion.talk.searchSnapshot.SG-OPEN-2") != nil
+        }
+        let clickedThird = try await clickRealControl(
+            identifiedBy: "shion.talk.searchSnapshot.SG-OPEN-2",
+            in: window
+        )
+        XCTAssertTrue(clickedThird)
+        try await waitUntil(description: "Third fetch suspended at gate #2") {
+            await testServer.gatedFetchCount() == 3
+        }
+
+        _ = try await clickRealControl(identifiedBy: groupButtonID, in: window)
+        try await waitUntil(description: "SG-OPEN-2 unmounts on collapse before fourth click") {
+            self.collectAccessibilitySummary(rootWindow: window)
+                .screenFrame(for: "shion.talk.searchSnapshot.SG-OPEN-2") == nil
+        }
+        _ = try await clickRealControl(identifiedBy: groupButtonID, in: window)
+        try await waitUntil(description: "SG-OPEN-2 remounts for fourth click") {
+            self.collectAccessibilitySummary(rootWindow: window)
+                .screenFrame(for: "shion.talk.searchSnapshot.SG-OPEN-2") != nil
+        }
+        let clickedFourth = try await clickRealControl(
+            identifiedBy: "shion.talk.searchSnapshot.SG-OPEN-2",
+            in: window
+        )
+        XCTAssertTrue(clickedFourth)
+        try await waitUntil(description: "Fourth fetch suspended at gate #3") {
+            await testServer.gatedFetchCount() == 4
+        }
+
+        await testServer.releaseFetch(at: 2, succeed: false)
+        try await Task.sleep(for: .milliseconds(80))
+        await testServer.releaseFetch(at: 3, succeed: true)
+        try await waitUntil(description: "Staying on view opens new snapshot once") {
+            captured.files.count == 1
+        }
+        XCTAssertEqual(captured.files.first?.attached.hash, Self.eventsUncitedHash)
     }
 }
 #endif
