@@ -2,14 +2,13 @@
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import scripts.ci_plan as ci_plan
-from scripts.ci_plan import FULL, ROOT, WINDOWS, changed_files, select
+from scripts.ci_plan import FULL, ROOT, WINDOWS, changed_files, discover_swift_tests, for_path, select
 
 
 def manual(**kwargs):
@@ -35,21 +34,45 @@ class SelectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             select("workflow_dispatch", "refs/tags/v1.0.0", {"mac": True})
 
-    def test_swift_filter_scans_both_core_tests_and_root_tests(self):
+    def test_swift_filter_scans_xctest_and_swift_testing_across_packages(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake_root = Path(tmp)
             core_dir = fake_root / "Core/Tests/ShionProtocolTests"
+            kit_dir = fake_root / "Core/Tests/ShionKitTests"
             ui_dir = fake_root / "Tests/ShionUITests"
-            core_dir.mkdir(parents=True)
-            ui_dir.mkdir(parents=True)
+            sys_dir = fake_root / "Tests/ShionMacSystemTests"
+            for folder in (core_dir, kit_dir, ui_dir, sys_dir):
+                folder.mkdir(parents=True)
+
             (core_dir / "WireTests.swift").write_text(
                 "import XCTest\nfinal class WireTests: XCTestCase {\n    func testServerExchange() {}\n}\n"
+            )
+            (core_dir / "SampleTests.swift").write_text(
+                'import Testing\n@Suite struct SampleTests {\n'
+                '    @Test(arguments: ["01.jsonl"]) func everyLine(_ file: String) throws {}\n'
+                '    @Test func plainRoundtrip() {}\n'
+                '}\n'
+            )
+            (kit_dir / "NetworkTests.swift").write_text(
+                'import Testing\n'
+                '@Suite(.enabled(if: true, "ok"), .timeLimit(.minutes(1)))\n'
+                'enum NetworkTests {}\n'
+                'extension NetworkTests {\n'
+                '    @Suite struct HTTP {\n'
+                '        @Test(arguments: [("a", 1)])\n'
+                '        func pair(token: String?) async throws {}\n'
+                '    }\n'
+                '}\n'
             )
             (ui_dir / "NativeWindowTests.swift").write_text(
                 "import XCTest\nfinal class NativeWindowTests: XCTestCase {\n    func testDarkWindowCheck() {}\n}\n"
             )
+            (sys_dir / "ThisMacTests.swift").write_text(
+                "import Testing\n@MainActor @Suite struct ThisMacTests {\n    @Test func hasAName() {}\n}\n"
+            )
 
             with patch.object(ci_plan, "ROOT", fake_root):
+                # 1. XCTest matching
                 core_target = "ShionProtocolTests.WireTests/testServerExchange"
                 for selector in (
                     "WireTests/testServerExchange",
@@ -78,11 +101,53 @@ class SelectionTests(unittest.TestCase):
                         self.assertEqual(self.tasks(plan), {"swift"})
                         self.assertRegex(ui_target, plan["swift_filter"])
 
-                # Cross-module mismatches and invalid filters must fail closed.
+                # 2. Swift Testing (@Suite / @Test) matching, including parameterized & nested suites
+                st_param_target = "ShionProtocolTests.SampleTests/everyLine(_:)"
+                st_plain_target = "ShionProtocolTests.SampleTests/plainRoundtrip()"
+                for selector in (
+                    "SampleTests",
+                    "ShionProtocolTests.SampleTests",
+                    "SampleTests/everyLine",
+                    "ShionProtocolTests.SampleTests/everyLine",
+                    "everyLine",
+                ):
+                    with self.subTest(selector=selector):
+                        plan = manual(swift_filter=selector)
+                        self.assertEqual(self.tasks(plan), {"swift"})
+                        self.assertRegex(st_param_target, plan["swift_filter"])
+                self.assertNotRegex(
+                    "ShionProtocolTests.SampleTests/everyLineExtra(_:)",
+                    manual(swift_filter="SampleTests/everyLine")["swift_filter"],
+                )
+                self.assertRegex(st_plain_target, manual(swift_filter="plainRoundtrip")["swift_filter"])
+
+                nested_target = "ShionKitTests.NetworkTests/HTTP/pair(token:)"
+                for selector in (
+                    "NetworkTests",
+                    "HTTP",
+                    "NetworkTests/HTTP",
+                    "NetworkTests.HTTP",
+                    "HTTP/pair",
+                    "NetworkTests/HTTP/pair",
+                    "ShionKitTests.NetworkTests/HTTP/pair",
+                    "pair",
+                ):
+                    with self.subTest(selector=selector):
+                        plan = manual(swift_filter=selector)
+                        self.assertEqual(self.tasks(plan), {"swift"})
+                        self.assertRegex(nested_target, plan["swift_filter"])
+
+                mac_sys_target = "ShionMacSystemTests.ThisMacTests/hasAName()"
+                self.assertRegex(mac_sys_target, manual(swift_filter="ThisMacTests/hasAName")["swift_filter"])
+
+                # 3. Cross-module mismatches and invalid filters must fail closed.
                 for bad in (
                     {"swift_filter": "ShionUITests.WireTests"},
+                    {"swift_filter": "ShionUITests.SampleTests"},
                     {"swift_filter": "ShionProtocolTests.NativeWindowTests"},
+                    {"swift_filter": "ShionProtocolTests.ThisMacTests"},
                     {"swift_filter": "WireTests/testDoesNotExist"},
+                    {"swift_filter": "SampleTests/doesNotExist"},
                     {"swift_filter": "NoSuchTests"},
                     {"swift_filter": "a.*"},
                     {"swift_filter": "testBad\nmac=true"},
@@ -91,25 +156,23 @@ class SelectionTests(unittest.TestCase):
                     with self.subTest(bad=bad), self.assertRaises(ValueError):
                         manual(**bad)
 
-    def test_live_repo_swift_test_discovery(self):
-        sources = [
-            *(ROOT / "Core/Tests").glob("Shion*Tests/*.swift"),
-            *(ROOT / "Tests").glob("Shion*Tests/*.swift"),
-        ]
-        self.assertTrue(sources, "Expected at least one Swift XCTest file under Core/Tests or Tests")
-        discovered = None
-        for path in sources:
-            text = path.read_text()
-            cls_match = re.search(r"\bclass\s+(\w+)\b", text)
-            fn_match = re.search(r"\bfunc\s+(test\w+)\s*\(", text)
-            if cls_match and fn_match:
-                discovered = (path.parent.name, cls_match.group(1), fn_match.group(1))
-                break
-        self.assertIsNotNone(discovered, "Expected at least one XCTest class and test method in the repository")
-        module, cls, method = discovered
-        plan = manual(swift_filter=f"{cls}/{method}")
-        self.assertEqual(self.tasks(plan), {"swift"})
-        self.assertRegex(f"{module}.{cls}/{method}", plan["swift_filter"])
+    def test_live_repo_swift_test_discovery_covers_xctest_and_swift_testing(self):
+        suites, tests = discover_swift_tests(ROOT)
+        xctest_cases = [t for t in tests if t[4] == "xctest"]
+        testing_cases = [t for t in tests if t[4] == "testing"]
+        self.assertTrue(xctest_cases, "Expected XCTest cases in Tests/ShionUITests")
+        self.assertTrue(testing_cases, "Expected Swift Testing @Test cases in Core/Tests and Tests/ShionMacSystemTests")
+        self.assertTrue(suites, "Expected discovered Swift test suites")
+
+        _, xc_mod, xc_cls, xc_fn, _ = xctest_cases[0]
+        xc_plan = manual(swift_filter=f"{xc_cls}/{xc_fn}")
+        self.assertEqual(self.tasks(xc_plan), {"swift"})
+        self.assertRegex(f"{xc_mod}.{xc_cls}/{xc_fn}", xc_plan["swift_filter"])
+
+        _, st_mod, st_suite, st_fn, _ = testing_cases[0]
+        st_plan = manual(swift_filter=f"{st_suite}/{st_fn}")
+        self.assertEqual(self.tasks(st_plan), {"swift"})
+        self.assertRegex(f"{st_mod}.{st_suite}/{st_fn}()", st_plan["swift_filter"])
 
     def test_screenshots_manual_and_automatic_selection(self):
         windows = manual(capture_screenshots=True)
@@ -142,6 +205,9 @@ class SelectionTests(unittest.TestCase):
         def push_files(*names):
             return self.tasks(select("push", "refs/heads/reborn", {}, names))
 
+        self.assertEqual(for_path("scripts/vdisplay.m"), {"swift"})
+        self.assertEqual(for_path("scripts/stage_mac_display.sh"), {"swift"})
+
         self.assertEqual(pr_files("README.md", "docs/demo.png", ".gitignore", "LICENSE", "scripts/tests/test_ci_plan.py"), set())
         self.assertEqual(pr_files("scripts/codegen_swift.py"), {"protocol"})
         self.assertEqual(pr_files("protocol/v3/messages.json"), {"protocol", "core", "swift", "mac", "screenshots"})
@@ -154,6 +220,8 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(pr_files("Tests/ShionUITests/NativeWindowTests.swift"), {"swift", "screenshots"})
         self.assertEqual(pr_files("Tests/ShionMacSystemTests/ThisMacTests.swift"), {"swift", "screenshots"})
         self.assertEqual(pr_files("scripts/test_swift.sh"), {"swift", "screenshots"})
+        self.assertEqual(pr_files("scripts/vdisplay.m"), {"swift", "screenshots"})
+        self.assertEqual(pr_files("scripts/stage_mac_display.sh"), {"swift", "screenshots"})
         self.assertEqual(pr_files("Sources/ShionUI/MacMessageInput.swift"), {"swift", "mac", "screenshots"})
         self.assertEqual(pr_files("Sources/ShionMacSystem/Keychain.swift"), {"swift", "mac", "screenshots"})
         self.assertEqual(pr_files("scripts/package_xcode.sh"), {"xcode"})

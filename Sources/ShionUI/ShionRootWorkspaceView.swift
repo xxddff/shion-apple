@@ -3,81 +3,32 @@ import SwiftUI
 import ShionKit
 import ShionMacSystem
 
-// MARK: - Sample Turn Preview (Issue #2 Visual Style Variants)
-
-/// Sample editorial conversation turn used to visually compare `RebornDeskStyle.cardedWarmGradient`
-/// (2024.10–2025.03 boxed card style) against `RebornDeskStyle.flatEditorialPaper` (post-2025.03 unboxed paper style).
-public struct RebornPreviewTurn: Identifiable, Sendable, Equatable {
-    public let id: String
-    public let title: String
-    public let userPrompt: String
-    public let assistantIntro: String
-    public let assistantPoints: [String]
-    public let assistantOutro: String
-    public let previewModelTitle: String?
-
-    public init(
-        id: String = "sample-turn-1",
-        title: String,
-        userPrompt: String,
-        assistantIntro: String,
-        assistantPoints: [String],
-        assistantOutro: String,
-        previewModelTitle: String? = nil
-    ) {
-        self.id = id
-        self.title = title
-        self.userPrompt = userPrompt
-        self.assistantIntro = assistantIntro
-        self.assistantPoints = assistantPoints
-        self.assistantOutro = assistantOutro
-        self.previewModelTitle = previewModelTitle
-    }
-
-    public static func editorialSample(in language: ShionLanguage) -> RebornPreviewTurn {
-        RebornPreviewTurn(
-            title: ShionL10n.string("preview.turn.title", language: language),
-            userPrompt: ShionL10n.string("preview.turn.user", language: language),
-            assistantIntro: ShionL10n.string("preview.turn.assistant_intro", language: language),
-            assistantPoints: [
-                ShionL10n.string("preview.turn.assistant_point1", language: language),
-                ShionL10n.string("preview.turn.assistant_point2", language: language)
-            ],
-            assistantOutro: ShionL10n.string("preview.turn.assistant_outro", language: language),
-            previewModelTitle: "Claude Sonnet 4.6"
-        )
-    }
-}
-
 // MARK: - Reborn Root Workspace View
 
 public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
     public let shion: Shion
     public let deskStyle: RebornDeskStyle
-    public let previewTurns: [RebornPreviewTurn]
     public var newDiscussionTrigger: Int
     public var settingsOpenTrigger: Int
     private let onQuickAsk: (@MainActor () -> Void)?
     private let macPreferencesSection: MacPreferencesSection
 
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var columnVisibility: NavigationSplitViewVisibility
-    @State private var snapshotSidebarOpen: Bool
     @State private var showPairingSheet: Bool
-    @State private var draftText: String = ""
+    @State private var showFoldedQuickAsks: Bool = false
     @State private var composerFocusCounter: Int = 1
-    @State private var deskNoticeKey: String?
+    @State private var fallbackTalk: Talk
+    @State private var graceClock: Date = .now
 
+    @MainActor
     public init(
         shion: Shion,
         deskStyle: RebornDeskStyle = .flatEditorialPaper,
-        previewTurns: [RebornPreviewTurn] = [],
         initialSidebarOpen: Bool = true,
         initialShowPairingSheet: Bool = false,
         newDiscussionTrigger: Int = 0,
@@ -87,20 +38,24 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
     ) {
         self.shion = shion
         self.deskStyle = deskStyle
-        self.previewTurns = previewTurns
         self.newDiscussionTrigger = newDiscussionTrigger
         self.settingsOpenTrigger = settingsOpenTrigger
         self.onQuickAsk = onQuickAsk
         self.macPreferencesSection = macPreferencesSection()
         self._columnVisibility = State(initialValue: initialSidebarOpen ? .all : .detailOnly)
-        self._snapshotSidebarOpen = State(initialValue: initialSidebarOpen)
         self._showPairingSheet = State(initialValue: initialShowPairingSheet)
+
+        let initialTalk = shion.shown(in: .main) ?? shion.newTalk(in: .main)
+        if shion.shown(in: .main) == nil {
+            shion.show(initialTalk, in: .main)
+        }
+        self._fallbackTalk = State(initialValue: initialTalk)
     }
 
+    @MainActor
     public init(
         shion: Shion,
         deskStyle: RebornDeskStyle = .flatEditorialPaper,
-        previewTurns: [RebornPreviewTurn] = [],
         initialSidebarOpen: Bool = true,
         initialShowPairingSheet: Bool = false,
         newDiscussionTrigger: Int = 0,
@@ -110,7 +65,6 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         self.init(
             shion: shion,
             deskStyle: deskStyle,
-            previewTurns: previewTurns,
             initialSidebarOpen: initialSidebarOpen,
             initialShowPairingSheet: initialShowPairingSheet,
             newDiscussionTrigger: newDiscussionTrigger,
@@ -133,53 +87,81 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         ShionL10n.string(key, language: activeLanguage)
     }
 
-    private var hasDraftContent: Bool {
-        !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    internal var currentTalk: Talk {
+        shion.shown(in: .main) ?? fallbackTalk
+    }
+
+    private var displayedLink: LinkState {
+        shion.link.effectiveState(at: max(graceClock, .now))
+    }
+
+    private var selectedTalkIDBinding: Binding<String?> {
+        Binding(
+            get: {
+                let activeID = currentTalk.id
+                return shion.talks.contains(where: { $0.id == activeID }) ? activeID : nil
+            },
+            set: { newID in
+                guard let newID else { return }
+                selectTalk(id: newID)
+            }
+        )
     }
 
     public var body: some View {
         let lang = activeLanguage
         let p = palette
 
-        Group {
-            if isSnapshot {
-                snapshotSplitWorkspace(palette: p)
-            } else {
-                liveSystemSplitWorkspace(palette: p)
-            }
-        }
-        .tint(p.accent)
-        .environment(\.shionDeskStyle, deskStyle)
-        .environment(\.shionLanguage, lang)
-        .environment(\.locale, lang.locale)
-        .onChange(of: newDiscussionTrigger) { _, _ in
-            guard !isSnapshot else { return }
-            startNewDiscussion()
-        }
-        .onChange(of: settingsOpenTrigger) { _, _ in
-            guard !isSnapshot else { return }
-            showPairingSheet = true
-        }
-        .sheet(isPresented: $showPairingSheet) {
-            PairingSettingsSheet(
-                shion: shion,
-                onDismiss: { showPairingSheet = false }
-            ) {
-                macPreferencesSection
-            }
+        liveSystemSplitWorkspace(palette: p)
+            .tint(p.accent)
+            .environment(\.shionDeskStyle, deskStyle)
             .environment(\.shionLanguage, lang)
             .environment(\.locale, lang.locale)
-            #if os(macOS)
-            .frame(minWidth: 500, idealWidth: 540, minHeight: 480, idealHeight: 530)
-            #endif
-        }
+            .onAppear {
+                reconcileMainTalk()
+            }
+            .onChange(of: shion.link) { _, _ in
+                reconcileMainTalk()
+            }
+            .onChange(of: shion.serverAddress) { _, _ in
+                reconcileMainTalk()
+            }
+            .onChange(of: shion.shown(in: .main)?.id) { _, _ in
+                reconcileMainTalk()
+            }
+            .task(id: shion.link) {
+                graceClock = .now
+                if let wait = shion.link.remainingOfflineGrace(at: .now) {
+                    try? await Task.sleep(for: .seconds(wait + 0.05))
+                    if !Task.isCancelled { graceClock = .now }
+                }
+            }
+            .onChange(of: newDiscussionTrigger) { _, _ in
+                startNewDiscussion()
+            }
+            .onChange(of: settingsOpenTrigger) { _, _ in
+                showPairingSheet = true
+            }
+            .sheet(isPresented: $showPairingSheet) {
+                PairingSettingsSheet(
+                    shion: shion,
+                    onDismiss: { showPairingSheet = false }
+                ) {
+                    macPreferencesSection
+                }
+                .environment(\.shionLanguage, lang)
+                .environment(\.locale, lang.locale)
+                #if os(macOS)
+                .frame(minWidth: 500, idealWidth: 540, minHeight: 480, idealHeight: 530)
+                #endif
+            }
     }
 
     // MARK: - Live System NavigationSplitView (Genuine macOS 26/27 Sidebar & Toolbar Material)
 
     private func liveSystemSplitWorkspace(palette p: RebornPalette) -> some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            List {
+            List(selection: selectedTalkIDBinding) {
                 Section {
                     HStack(spacing: 9) {
                         ShionMark(size: 22)
@@ -205,32 +187,54 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .shionDebugFrameProbe("shion.sidebar.newDiscussion")
                     .accessibilityIdentifier("shion.sidebar.newDiscussion")
                 }
 
                 Section(tr("sidebar.recents_header")) {
-                    if previewTurns.isEmpty {
+                    if shion.talks.isEmpty {
                         Text(tr("sidebar.recents_empty"))
                             .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
                             .padding(.vertical, 4)
                     } else {
-                        ForEach(previewTurns) { turn in
-                            Label(turn.title, systemImage: "bubble.left")
-                                .font(.system(size: 13, weight: .medium))
+                        let unfolded = shion.talks.filter { !$0.folded }
+                        let folded = shion.talks.filter { $0.folded }
+
+                        ForEach(unfolded) { head in
+                            sidebarTalkRow(head: head, palette: p)
+                                .tag(Optional(head.id))
+                        }
+
+                        if !folded.isEmpty {
+                            DisclosureGroup(
+                                ShionL10n.format("sidebar.folded_quick_asks", folded.count, language: activeLanguage),
+                                isExpanded: $showFoldedQuickAsks
+                            ) {
+                                ForEach(folded) { head in
+                                    sidebarTalkRow(head: head, palette: p)
+                                        .tag(Optional(head.id))
+                                }
+                            }
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("shion.sidebar.foldedQuickAsks")
                         }
                     }
                 }
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 206, ideal: 228, max: 264)
+            .navigationSplitViewColumnWidth(min: 206, ideal: 232, max: 272)
             .safeAreaBar(edge: .bottom) {
-                pairingStatusCapsuleButton(palette: p, useGlassInLiveMode: false)
+                pairingStatusCapsuleButton(palette: p)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
             }
         } detail: {
-            deskDetailCanvas(palette: p, includeSnapshotChromeBar: false)
+            deskDetailCanvas(palette: p)
+                .frame(minHeight: 0)
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
                         Button(action: startNewDiscussion) {
@@ -245,9 +249,9 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                             } label: {
                                 HStack(spacing: 6) {
                                     Circle()
-                                        .fill(linkIndicatorColor(palette: p))
+                                        .fill(linkIndicatorColor(for: displayedLink, palette: p))
                                         .frame(width: 7, height: 7)
-                                    Text(shion.link.shortTitle(in: activeLanguage))
+                                    Text(displayedLink.shortTitle(in: activeLanguage))
                                         .font(.system(size: 12, weight: .medium))
                                 }
                             }
@@ -258,128 +262,92 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         }
     }
 
-    // MARK: - Snapshot Split Preview (Headless ImageRenderer Schematic Layout for NSSplitView)
+    private func sidebarTalkRow(head: TalkHead, palette p: RebornPalette) -> some View {
+        let trimmedTitle = head.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayTitle = (trimmedTitle?.isEmpty == false ? trimmedTitle : nil) ?? tr("sidebar.untitled")
+        let isSelected = currentTalk.id == head.id
+        let isShionOpened = head.origin == .shion
+        let titleWeight: Font.Weight = head.unread ? .semibold : (isSelected ? .medium : .regular)
+        let hasBadges = isShionOpened || head.needsAction || head.busy
 
-    private func snapshotSplitWorkspace(palette p: RebornPalette) -> some View {
-        HStack(spacing: 0) {
-            if snapshotSidebarOpen {
-                snapshotSidebarColumn(palette: p)
-                    .frame(width: 228)
-                Rectangle()
-                    .fill(p.hairline)
-                    .frame(width: 1)
-            }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if head.unread {
+                    Circle()
+                        .fill(p.accent)
+                        .frame(width: 6.5, height: 6.5)
+                        .accessibilityLabel(tr("sidebar.unread"))
+                }
 
-            deskDetailCanvas(palette: p, includeSnapshotChromeBar: true)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
+                Text(displayTitle)
+                    .font(.system(size: 13, weight: titleWeight))
+                    .lineLimit(1)
 
-    private func snapshotSidebarColumn(palette p: RebornPalette) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Spacer()
-                .frame(height: 44)
-
-            HStack(spacing: 10) {
-                ShionMark(size: 25)
-                Text(tr("workspace.app_name"))
-                    .shionEditorialSerif(size: 19.5, weight: .semibold, language: activeLanguage)
-                    .foregroundStyle(p.inkPrimary)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 16)
 
-            Button(action: startNewDiscussion) {
-                HStack(spacing: 9) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(p.accent)
-                        .frame(width: 22, height: 22)
-                        .background(p.accent.opacity(0.14), in: Circle())
-                    Text(tr("sidebar.new_discussion"))
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(p.inkPrimary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text("⌘N")
-                        .font(.system(size: 11))
-                        .foregroundStyle(p.inkMuted)
-                }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
-                .background(p.composerCard, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(p.composerHairline, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 14)
-            .padding(.bottom, 18)
+            if hasBadges {
+                HStack(spacing: 5) {
+                    if head.needsAction {
+                        Text(tr("sidebar.needs_action"))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(p.accent)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(p.accent.opacity(0.18), in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(p.accent.opacity(0.42), lineWidth: 0.75)
+                            )
+                    }
 
-            ShionScrollArea {
-                VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text(tr("sidebar.recents_header"))
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(p.inkMuted)
-                            .padding(.horizontal, 8)
+                    if isShionOpened {
+                        Text(tr("sidebar.opened_by_shion"))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(p.accent)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(p.accent.opacity(0.11), in: Capsule())
+                    }
 
-                        if previewTurns.isEmpty {
-                            Text(tr("sidebar.recents_empty"))
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(p.inkSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(
-                                    p.userBubble.opacity(0.75),
-                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                )
-                        } else {
-                            ForEach(previewTurns) { turn in
-                                HStack(spacing: 8) {
-                                    Image(systemName: "bubble.left")
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(p.accent)
-                                    Text(turn.title)
-                                        .font(.system(size: 13, weight: .medium))
-                                        .foregroundStyle(p.inkPrimary)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .background(
-                                    p.userBubble,
-                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                )
-                            }
+                    if head.busy {
+                        HStack(spacing: 4) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text(tr("sidebar.busy"))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                     }
+
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 12)
             }
-
-            Spacer(minLength: 8)
-
-            pairingStatusCapsuleButton(palette: p, useGlassInLiveMode: false)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 14)
         }
-        .background(p.snapshotSidebar)
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAction {
+            selectTalk(id: head.id)
+        }
+        .accessibilityIdentifier("shion.sidebar.talk.\(head.id)")
     }
 
-    private func pairingStatusCapsuleButton(palette p: RebornPalette, useGlassInLiveMode: Bool) -> some View {
-        Button {
+    private func pairingStatusCapsuleButton(palette p: RebornPalette) -> some View {
+        let link = displayedLink
+
+        return Button {
             showPairingSheet = true
         } label: {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(linkIndicatorColor(palette: p))
+                    .fill(linkIndicatorColor(for: link, palette: p))
                     .frame(width: 7.5, height: 7.5)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(shion.link.shortTitle(in: activeLanguage))
+                    Text(link.shortTitle(in: activeLanguage))
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(p.inkPrimary)
                         .lineLimit(1)
@@ -397,23 +365,16 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(
-                useGlassInLiveMode ? Color.clear : p.userBubble,
-                in: Capsule()
-            )
-            .overlay(
-                Capsule().strokeBorder(
-                    useGlassInLiveMode ? Color.clear : p.hairline,
-                    lineWidth: 1
-                )
-            )
+            .background(p.userBubble, in: Capsule())
+            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
         }
         .buttonStyle(.plain)
+        .shionDebugFrameProbe("shion.sidebar.pairingStatus")
         .accessibilityLabel(tr("sidebar.pairing_hint"))
         .accessibilityIdentifier("shion.sidebar.pairingStatus")
     }
 
-    // MARK: - Warm Linen-Paper Detail Canvas (Empty Desk + 1-Turn Editorial Previews)
+    // MARK: - Warm Linen-Paper Detail Canvas (Empty Desk + Live ConversationView)
 
     @ViewBuilder
     private func deskPaperBackground(palette p: RebornPalette) -> some View {
@@ -429,25 +390,39 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         }
     }
 
-    private func deskDetailCanvas(palette p: RebornPalette, includeSnapshotChromeBar: Bool) -> some View {
-        ZStack(alignment: .topLeading) {
+    private func deskDetailCanvas(palette p: RebornPalette) -> some View {
+        let talk = currentTalk
+
+        return ZStack(alignment: .topLeading) {
             deskPaperBackground(palette: p)
 
-            if previewTurns.isEmpty {
-                emptyDeskCenterpiece(palette: p)
+            if talk.isNew && talk.lines.isEmpty && !talk.removed && talk.problem == nil {
+                emptyDeskCenterpiece(talk: talk, palette: p)
             } else {
-                conversationPreviewCanvas(palette: p, includeTopClearance: includeSnapshotChromeBar)
-            }
-
-            if includeSnapshotChromeBar {
-                snapshotTopFloatingBar(palette: p)
+                ConversationView(
+                    shion: shion,
+                    talk: talk,
+                    deskStyle: deskStyle,
+                    focusTrigger: composerFocusCounter,
+                    topBanner: statusBannerView(palette: p),
+                    onNewDiscussion: { startNewDiscussion() },
+                    onQuickAsk: onQuickAsk,
+                    onRequestPairing: { showPairingSheet = true }
+                )
             }
         }
     }
 
-    private func emptyDeskCenterpiece(palette p: RebornPalette) -> some View {
+    private func emptyDeskCenterpiece(talk: Talk, palette p: RebornPalette) -> some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 64)
+            if let banner = statusBannerView(palette: p) {
+                banner
+                    .frame(maxWidth: 680)
+                    .padding(.horizontal, 32)
+                    .padding(.top, 14)
+            }
+
+            Spacer(minLength: 16)
 
             VStack(spacing: 24) {
                 VStack(spacing: 12) {
@@ -467,386 +442,92 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 16)
+                .shionDebugFrameProbe("shion.desk.emptyWelcome")
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("shion.desk.emptyWelcome")
 
-                composerCard(palette: p, isReplyMode: false)
+                ComposerView(
+                    shion: shion,
+                    talk: talk,
+                    isReplyMode: false,
+                    focusTrigger: composerFocusCounter,
+                    onQuickAsk: onQuickAsk,
+                    onRequestPairing: { showPairingSheet = true }
+                )
 
-                starterPromptRow(palette: p)
-
-                if let noticeKey = deskNoticeKey {
-                    inlineDeskBanner(noticeKey: noticeKey, palette: p)
-                }
+                starterPromptRow(talk: talk, palette: p)
             }
             .frame(maxWidth: 680)
             .padding(.horizontal, 32)
 
-            Spacer(minLength: 78)
+            Spacer(minLength: 20)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
     }
 
-    // MARK: - 1-Turn Editorial Preview Canvas (cardedWarmGradient vs flatEditorialPaper)
+    // MARK: - Responsive Starter Prompt Chips (Zero Truncation at 780pt Minimum Width)
 
-    @ViewBuilder
-    private func conversationPreviewCanvas(palette p: RebornPalette, includeTopClearance: Bool) -> some View {
-        let turnsScroll = ShionScrollArea {
-            VStack(alignment: .leading, spacing: 26) {
-                ForEach(previewTurns) { turn in
-                    editorialTurnView(turn: turn, palette: p)
-                }
-            }
-            .frame(maxWidth: 680, alignment: .leading)
-            .padding(.horizontal, 32)
-            .padding(.top, includeTopClearance ? 58 : 28)
-            .padding(.bottom, 20)
-            .frame(maxWidth: .infinity)
-        }
+    private func starterPromptRow(talk: Talk, palette p: RebornPalette) -> some View {
+        let notesChip = starterChip(
+            talk: talk,
+            icon: "doc.text",
+            titleKey: "desk.starter.notes",
+            promptKey: "desk.starter.notes_prompt",
+            palette: p
+        )
+        let draftChip = starterChip(
+            talk: talk,
+            icon: "text.quote",
+            titleKey: "desk.starter.draft",
+            promptKey: "desk.starter.draft_prompt",
+            palette: p
+        )
+        let breakdownChip = starterChip(
+            talk: talk,
+            icon: "list.bullet.indent",
+            titleKey: "desk.starter.breakdown",
+            promptKey: "desk.starter.breakdown_prompt",
+            palette: p
+        )
 
-        let bottomBar = VStack(spacing: 8) {
-            if let noticeKey = deskNoticeKey {
-                inlineDeskBanner(noticeKey: noticeKey, palette: p)
-                    .frame(maxWidth: 680)
-            }
-            composerCard(palette: p, isReplyMode: true)
-        }
-        .padding(.horizontal, 32)
-        .padding(.top, 8)
-        .padding(.bottom, 18)
-        .frame(maxWidth: .infinity)
-
-        if isSnapshot {
-            VStack(spacing: 0) {
-                turnsScroll
-                bottomBar
-            }
-        } else {
-            turnsScroll
-                .safeAreaBar(edge: .bottom) {
-                    bottomBar
-                }
-        }
-    }
-
-    private func editorialTurnView(turn: RebornPreviewTurn, palette p: RebornPalette) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
-            // User Prompt in warm rounded pill (#EFE9DE light / #2A2622 dark)
-            HStack(alignment: .top, spacing: 11) {
-                Circle()
-                    .fill(p.accent.opacity(0.18))
-                    .frame(width: 26, height: 26)
-                    .overlay(
-                        Text("S")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(p.accent)
-                    )
-
-                Text(turn.userPrompt)
-                    .font(.system(size: 15, weight: .regular))
-                    .lineSpacing(5)
-                    .foregroundStyle(p.inkPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 13)
-            .background(p.userBubble, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(p.hairline, lineWidth: colorSchemeContrast == .increased ? 1.5 : 1)
-            )
-
-            // Assistant Editorial Serif Reply:
-            // - cardedWarmGradient (2024.10–2025.03): inside a soft warm card (#FFFDF9 / #23201D) with 1pt hairline
-            // - flatEditorialPaper (post-2025.03): unboxed directly on the warm linen paper
-            if deskStyle == .cardedWarmGradient {
-                assistantEditorialProse(turn: turn, palette: p)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 20)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(p.composerCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(p.composerHairline, lineWidth: colorSchemeContrast == .increased ? 1.5 : 1)
-                    )
-                    .shadow(color: p.composerShadow, radius: 10, x: 0, y: 3)
-            } else {
-                assistantEditorialProse(turn: turn, palette: p)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-
-    private func assistantEditorialProse(turn: RebornPreviewTurn, palette p: RebornPalette) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                ShionMark(size: 20)
-                Text(tr("workspace.app_name"))
-                    .shionEditorialSerif(size: 14, weight: .semibold, language: activeLanguage)
-                    .foregroundStyle(p.inkSecondary)
+                notesChip
+                draftChip
+                breakdownChip
             }
 
-            Text(turn.assistantIntro)
-                .shionEditorialSerif(size: 15.5, weight: .regular, language: activeLanguage)
-                .foregroundStyle(p.inkPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(turn.assistantPoints.enumerated()), id: \.offset) { _, point in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Circle()
-                            .fill(p.accent)
-                            .frame(width: 5.5, height: 5.5)
-                            .padding(.top, 7)
-                        Text(point)
-                            .shionEditorialSerif(size: 15.5, weight: .regular, language: activeLanguage)
-                            .foregroundStyle(p.inkPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    notesChip
+                    draftChip
                 }
+                breakdownChip
             }
-            .padding(.leading, 4)
 
-            Text(turn.assistantOutro)
-                .shionEditorialSerif(size: 15.5, weight: .regular, language: activeLanguage)
-                .foregroundStyle(p.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    // MARK: - Snapshot Floating Top Chrome (GlassEffectContainer)
-
-    private func snapshotTopFloatingBar(palette p: RebornPalette) -> some View {
-        ShionFloatingGlassGroup(spacing: 12) {
-            HStack(spacing: 10) {
-                HStack(spacing: 2) {
-                    Button {
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
-                            snapshotSidebarOpen.toggle()
-                        }
-                    } label: {
-                        Image(systemName: "sidebar.left")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(p.inkPrimary)
-                            .frame(width: 30, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(tr("sidebar.toggle"))
-
-                    Rectangle()
-                        .fill(p.hairline)
-                        .frame(width: 1, height: 14)
-
-                    Button(action: startNewDiscussion) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "square.and.pencil")
-                                .font(.system(size: 12.5, weight: .medium))
-                            Text(tr("desk.new"))
-                                .font(.system(size: 12.5, weight: .medium))
-                        }
-                        .foregroundStyle(p.inkPrimary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 28)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 3)
-                .shionFloatingGlassPill()
-
-                Spacer(minLength: 8)
-
-                if !snapshotSidebarOpen {
-                    Button {
-                        showPairingSheet = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(linkIndicatorColor(palette: p))
-                                .frame(width: 7, height: 7)
-                            Text(shion.link.shortTitle(in: activeLanguage))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(p.inkPrimary)
-                        }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .shionFloatingGlassPill()
-                    }
-                    .buttonStyle(.plain)
-                }
+            VStack(spacing: 8) {
+                notesChip
+                draftChip
+                breakdownChip
             }
-        }
-        .padding(.leading, snapshotSidebarOpen ? 18 : 82)
-        .padding(.trailing, 18)
-        .padding(.top, 10)
-    }
-
-    // MARK: - Concentric Rounded Composer Card (maxWidth: 680pt, 18pt Continuous Container)
-
-    private func composerCard(palette p: RebornPalette, isReplyMode: Bool) -> some View {
-        let outerShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        let borderWidth: CGFloat = colorSchemeContrast == .increased ? 1.5 : 1.0
-
-        return VStack(alignment: .leading, spacing: 10) {
-            composerEditor(palette: p, isReplyMode: isReplyMode)
-
-            HStack(spacing: 8) {
-                Button {
-                    composerFocusCounter &+= 1
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(p.inkSecondary)
-                        .frame(width: 28, height: 28)
-                        .background(p.paper, in: Circle())
-                        .overlay(Circle().strokeBorder(p.hairline, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .help(tr("desk.composer.attach"))
-                .accessibilityLabel(tr("desk.composer.attach"))
-
-                if let onQuickAsk {
-                    Button(action: onQuickAsk) {
-                        Text(tr("quickask.shortcut_hint"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(p.inkMuted)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(p.paper, in: Capsule())
-                            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Spacer(minLength: 8)
-
-                modelSelectorPill(palette: p)
-
-                Button(action: handleSend) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(p.onAccent.opacity(hasDraftContent ? 1.0 : 0.94))
-                        .frame(width: 32, height: 32)
-                        .background(
-                            p.accent.opacity(hasDraftContent ? 1.0 : 0.84),
-                            in: Circle()
-                        )
-                }
-                .buttonStyle(.plain)
-                .help(tr("desk.composer.send"))
-                .accessibilityLabel(tr("desk.composer.send"))
-                .accessibilityIdentifier("shion.desk.composer.send")
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 11)
-        .frame(maxWidth: 680)
-        .clipShape(outerShape)
-        .background(p.composerCard, in: outerShape)
-        .overlay(outerShape.strokeBorder(p.composerHairline, lineWidth: borderWidth))
-        .shadow(color: p.composerShadow, radius: 14, x: 0, y: 5)
-    }
-
-    @ViewBuilder
-    private func composerEditor(palette p: RebornPalette, isReplyMode: Bool) -> some View {
-        let placeholder = tr(isReplyMode ? "desk.composer.reply_placeholder" : "desk.composer.placeholder")
-        if isSnapshot {
-            Text(draftText.isEmpty ? placeholder : draftText)
-                .font(.system(size: 15, weight: .regular))
-                .foregroundStyle(draftText.isEmpty ? p.inkMuted : p.inkPrimary)
-                .lineLimit(4)
-                .frame(maxWidth: .infinity, minHeight: isReplyMode ? 36 : 46, alignment: .topLeading)
-                .padding(.vertical, 2)
-        } else {
-            #if os(macOS)
-            MacMessageInput(
-                text: $draftText,
-                placeholder: placeholder,
-                compact: false,
-                enabled: true,
-                focus: composerFocusCounter,
-                submit: handleSend
-            )
-            .frame(maxWidth: .infinity, minHeight: isReplyMode ? 36 : 42)
-            .accessibilityIdentifier("shion.desk.composer.input")
-            #else
-            TextField(placeholder, text: $draftText, axis: .vertical)
-                .lineLimit(2...6)
-                .font(.system(size: 15))
-                .foregroundStyle(p.inkPrimary)
-                .textFieldStyle(.plain)
-                .onSubmit(handleSend)
-                .accessibilityIdentifier("shion.desk.composer.input")
-            #endif
-        }
-    }
-
-    @ViewBuilder
-    private func modelSelectorPill(palette p: RebornPalette) -> some View {
-        let previewModel = previewTurns.last?.previewModelTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasPreviewModel = (previewModel?.isEmpty == false)
-        let displayTitle: String = {
-            if let previewModel, !previewModel.isEmpty {
-                return previewModel
-            }
-            return shion.link == .online
-                ? tr("desk.composer.model_catalog_pending")
-                : tr("desk.composer.model_unpaired")
-        }()
-
-        HStack(spacing: 5) {
-            Text(displayTitle)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(hasPreviewModel ? p.inkSecondary : p.inkMuted)
-                .lineLimit(1)
-            Image(systemName: "chevron.down")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(p.inkMuted.opacity(hasPreviewModel ? 1.0 : 0.7))
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5.5)
-        .background(p.paper.opacity(hasPreviewModel ? 1.0 : 0.72), in: Capsule())
-        .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(tr("desk.composer.model_picker")): \(displayTitle)")
-        .accessibilityIdentifier("shion.desk.composer.model")
-    }
-
-    private func starterPromptRow(palette p: RebornPalette) -> some View {
-        HStack(spacing: 8) {
-            starterChip(
-                icon: "doc.text",
-                titleKey: "desk.starter.notes",
-                promptKey: "desk.starter.notes_prompt",
-                palette: p
-            )
-            starterChip(
-                icon: "text.quote",
-                titleKey: "desk.starter.draft",
-                promptKey: "desk.starter.draft_prompt",
-                palette: p
-            )
-            starterChip(
-                icon: "list.bullet.indent",
-                titleKey: "desk.starter.breakdown",
-                promptKey: "desk.starter.breakdown_prompt",
-                palette: p
-            )
         }
     }
 
     private func starterChip(
+        talk: Talk,
         icon: String,
         titleKey: String,
         promptKey: String,
         palette p: RebornPalette
     ) -> some View {
         Button {
-            draftText = tr(promptKey)
-            deskNoticeKey = nil
+            let suggestion = tr(promptKey)
+            let trimmed = talk.draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                talk.draft.text = suggestion
+            } else if !trimmed.hasPrefix(suggestion) {
+                talk.draft.text = suggestion + "\n\n" + talk.draft.text
+            }
             composerFocusCounter &+= 1
         } label: {
             HStack(spacing: 6) {
@@ -857,6 +538,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                     .font(.system(size: 12.5, weight: .regular))
                     .foregroundStyle(p.inkSecondary)
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6.5)
@@ -866,59 +548,161 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         .buttonStyle(.plain)
     }
 
-    private func inlineDeskBanner(noticeKey: String, palette p: RebornPalette) -> some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(p.accent)
-                .frame(width: 7, height: 7)
-            Text(tr(noticeKey))
-                .font(.system(size: 12.5, weight: .regular))
-                .foregroundStyle(p.inkSecondary)
-                .lineLimit(2)
-            Spacer(minLength: 6)
-            if shion.link != .online {
-                Button(tr("desk.open_pairing")) {
-                    showPairingSheet = true
-                }
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(p.accent)
-                .buttonStyle(.plain)
-            }
-            Button(tr("desk.dismiss")) {
-                deskNoticeKey = nil
-            }
-            .font(.system(size: 12, weight: .regular))
-            .foregroundStyle(p.inkMuted)
-            .buttonStyle(.plain)
+    // MARK: - Status Banner (Trouble, Needs Update, Offline Reconnect, Unpaired Problem)
+
+    private struct StatusBannerItem: Identifiable {
+        enum ActionKind {
+            case reconnect
+            case openPairing
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(p.userBubble, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(p.hairline, lineWidth: 1))
+
+        let id: String
+        let message: String
+        let actionTitle: String?
+        let actionKind: ActionKind?
+        let actionIdentifier: String?
     }
 
-    // MARK: - Actions & Helpers
+    private func activeStatusBanners() -> [StatusBannerItem] {
+        var items: [StatusBannerItem] = []
+        let lang = activeLanguage
+        let link = displayedLink
 
-    private func startNewDiscussion() {
-        draftText = ""
-        deskNoticeKey = nil
+        if let trouble = shion.trouble {
+            let needsPairing = trouble.code == LocalProblem.keychain.rawValue
+            items.append(
+                StatusBannerItem(
+                    id: "banner-trouble-\(trouble.code)",
+                    message: trouble.localizedDescription(in: lang, models: shion.models),
+                    actionTitle: needsPairing ? tr("desk.open_pairing") : nil,
+                    actionKind: needsPairing ? .openPairing : nil,
+                    actionIdentifier: needsPairing ? "shion.desk.bannerOpenPairing" : nil
+                )
+            )
+        }
+
+        switch link {
+        case .needsUpdate:
+            items.append(
+                StatusBannerItem(
+                    id: "banner-needs-update",
+                    message: tr("link.detail.needs_update"),
+                    actionTitle: nil,
+                    actionKind: nil,
+                    actionIdentifier: nil
+                )
+            )
+        case .offline(_, let problem):
+            items.append(
+                StatusBannerItem(
+                    id: "banner-offline-\(problem.code)",
+                    message: problem.localizedDescription(in: lang, models: shion.models),
+                    actionTitle: tr("pairing.reconnect_button"),
+                    actionKind: .reconnect,
+                    actionIdentifier: "shion.desk.bannerReconnect"
+                )
+            )
+        case .unpaired(let problem?):
+            items.append(
+                StatusBannerItem(
+                    id: "banner-unpaired-\(problem.code)",
+                    message: problem.localizedDescription(in: lang, models: shion.models),
+                    actionTitle: tr("desk.open_pairing"),
+                    actionKind: .openPairing,
+                    actionIdentifier: "shion.desk.bannerOpenPairing"
+                )
+            )
+        case .unpaired(nil), .connecting, .online:
+            break
+        }
+
+        return items
+    }
+
+    private func statusBannerView(palette p: RebornPalette) -> AnyView? {
+        let items = activeStatusBanners()
+        guard !items.isEmpty else { return nil }
+        let borderWidth: CGFloat = colorSchemeContrast == .increased ? 1.5 : 1.0
+
+        return AnyView(
+            VStack(spacing: 8) {
+                ForEach(items) { item in
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(p.accent)
+
+                        Text(item.message)
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(p.inkPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Spacer(minLength: 6)
+
+                        if let actionTitle = item.actionTitle, let actionKind = item.actionKind {
+                            Button(actionTitle) {
+                                switch actionKind {
+                                case .reconnect:
+                                    shion.reconnect()
+                                case .openPairing:
+                                    showPairingSheet = true
+                                }
+                            }
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(p.accent)
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier(item.actionIdentifier ?? "")
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(p.userBubble, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(p.hairline, lineWidth: borderWidth)
+                    )
+                }
+            }
+            .accessibilityIdentifier("shion.desk.statusBanner")
+        )
+    }
+
+    // MARK: - Actions & Draft Reconciliation
+
+    internal func selectTalk(id: String) {
+        if case .unpaired = shion.link { return }
+        let talk = shion.talk(id)
+        shion.show(talk, in: .main)
+        fallbackTalk = talk
+    }
+
+    internal func startNewDiscussion() {
+        let talk = shion.newTalk(in: .main)
+        shion.show(talk, in: .main)
+        fallbackTalk = talk
         composerFocusCounter &+= 1
     }
 
-    private func handleSend() {
-        guard hasDraftContent else {
-            composerFocusCounter &+= 1
-            return
-        }
-        if shion.link == .online {
-            deskNoticeKey = "desk.staged_banner"
+    internal func reconcileMainTalk() {
+        let active: Talk
+        if let shown = shion.shown(in: .main) {
+            active = shown
         } else {
-            deskNoticeKey = "desk.unpaired_banner"
+            let fresh = shion.newTalk(in: .main)
+            shion.show(fresh, in: .main)
+            active = fresh
+        }
+
+        if fallbackTalk !== active {
+            fallbackTalk = active
+        }
+        if shion.talks.first(where: { $0.id == active.id })?.folded == true {
+            showFoldedQuickAsks = true
         }
     }
 
-    private func linkIndicatorColor(palette p: RebornPalette) -> Color {
-        switch shion.link {
+    private func linkIndicatorColor(for link: LinkState, palette p: RebornPalette) -> Color {
+        switch link {
         case .online:
             return Color(.sRGB, red: 0.22, green: 0.62, blue: 0.38, opacity: 1.0)
         case .connecting:
@@ -943,26 +727,31 @@ public struct PairingSettingsView<ExtraSection: View>: View {
     public var onDismiss: (@MainActor () -> Void)?
     private let extraSection: ExtraSection
 
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     @State private var addressInput: String = ""
     @State private var pairingCodeInput: String = ""
+    @State private var showProxyHeaders: Bool = false
+    @State private var cfClientId: String = ""
+    @State private var cfClientSecret: String = ""
     @State private var feedbackProblem: Problem?
     @State private var pairedSuccessMessage: String?
     @State private var isWorking: Bool = false
+    @State private var graceClock: Date = .now
 
     @MainActor
     public init(
         shion: Shion,
         localeManager: ShionLocaleManager = .shared,
+        expandProxyByDefault: Bool = false,
         onDismiss: (@MainActor () -> Void)? = nil,
         @ViewBuilder extraSection: () -> ExtraSection
     ) {
         self.shion = shion
         self.localeManager = localeManager
+        self._showProxyHeaders = State(initialValue: expandProxyByDefault)
         self.onDismiss = onDismiss
         self.extraSection = extraSection()
     }
@@ -971,9 +760,15 @@ public struct PairingSettingsView<ExtraSection: View>: View {
     public init(
         shion: Shion,
         localeManager: ShionLocaleManager = .shared,
+        expandProxyByDefault: Bool = false,
         onDismiss: (@MainActor () -> Void)? = nil
     ) where ExtraSection == EmptyView {
-        self.init(shion: shion, localeManager: localeManager, onDismiss: onDismiss) {
+        self.init(
+            shion: shion,
+            localeManager: localeManager,
+            expandProxyByDefault: expandProxyByDefault,
+            onDismiss: onDismiss
+        ) {
             EmptyView()
         }
     }
@@ -986,36 +781,42 @@ public struct PairingSettingsView<ExtraSection: View>: View {
         RebornPalette(colorScheme, contrast: colorSchemeContrast)
     }
 
+    private var displayedLink: LinkState {
+        shion.link.effectiveState(at: max(graceClock, .now))
+    }
+
     private func tr(_ key: String) -> String {
         ShionL10n.string(key, language: activeLanguage)
     }
 
     public var body: some View {
+        @Bindable var bindableLocale = localeManager
         let lang = activeLanguage
         let p = palette
-
-        if isSnapshot {
-            snapshotCardBody(palette: p, language: lang)
-        } else {
-            liveFormBody(palette: p, language: lang)
-        }
-    }
-
-    private func liveFormBody(palette p: RebornPalette, language lang: ShionLanguage) -> some View {
-        @Bindable var bindableLocale = localeManager
+        let link = displayedLink
         let systemName = ShionLanguage.system.resolved().displayName(in: lang)
 
-        return NavigationStack {
+        NavigationStack {
             Form {
+                if let trouble = shion.trouble {
+                    Section(tr("pairing.trouble_section")) {
+                        Label(
+                            trouble.localizedDescription(in: lang),
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .foregroundStyle(.orange)
+                    }
+                }
+
                 Section(tr("pairing.status_section")) {
                     HStack(spacing: 10) {
                         Circle()
-                            .fill(statusDotColor(palette: p))
+                            .fill(statusDotColor(for: link, palette: p))
                             .frame(width: 9, height: 9)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(shion.link.shortTitle(in: lang))
+                            Text(link.shortTitle(in: lang))
                                 .font(.headline)
-                            Text(shion.link.detailDescription(serverAddress: shion.serverAddress, in: lang))
+                            Text(link.detailDescription(serverAddress: shion.serverAddress, in: lang))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -1039,13 +840,44 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                 }
 
                 Section {
-                    TextField(tr("pairing.address_label"), text: $addressInput, prompt: Text(verbatim: tr("pairing.address_placeholder")))
-                        .shionTechnicalFieldStyle()
-                        .accessibilityIdentifier("shion.pairing.address")
+                    TextField(
+                        tr("pairing.address_label"),
+                        text: $addressInput,
+                        prompt: Text(verbatim: tr("pairing.address_placeholder"))
+                    )
+                    .shionTechnicalFieldStyle()
+                    .accessibilityIdentifier("shion.pairing.address")
 
-                    SecureField(tr("pairing.code_label"), text: $pairingCodeInput, prompt: Text(tr("pairing.code_placeholder")))
+                    SecureField(
+                        tr("pairing.code_label"),
+                        text: $pairingCodeInput,
+                        prompt: Text(tr("pairing.code_placeholder"))
+                    )
+                    .shionTechnicalFieldStyle()
+                    .accessibilityIdentifier("shion.pairing.code")
+
+                    DisclosureGroup(tr("pairing.proxy_disclosure"), isExpanded: $showProxyHeaders) {
+                        TextField(
+                            tr("pairing.proxy_client_id"),
+                            text: $cfClientId,
+                            prompt: Text(tr("pairing.proxy_client_id_placeholder"))
+                        )
                         .shionTechnicalFieldStyle()
-                        .accessibilityIdentifier("shion.pairing.code")
+                        .accessibilityIdentifier("shion.pairing.cfClientId")
+
+                        SecureField(
+                            tr("pairing.proxy_client_secret"),
+                            text: $cfClientSecret,
+                            prompt: Text(tr("pairing.proxy_client_secret_placeholder"))
+                        )
+                        .shionTechnicalFieldStyle()
+                        .accessibilityIdentifier("shion.pairing.cfClientSecret")
+
+                        Text(tr("pairing.proxy_footer"))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityIdentifier("shion.pairing.proxyDisclosure")
 
                     if let feedbackProblem {
                         Label(feedbackProblem.localizedDescription(in: lang), systemImage: "exclamationmark.triangle.fill")
@@ -1094,8 +926,11 @@ public struct PairingSettingsView<ExtraSection: View>: View {
             .toolbar {
                 if let onDismiss {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(tr("pairing.done_button")) {
+                        Button {
                             onDismiss()
+                        } label: {
+                            Text(tr("pairing.done_button"))
+                                .shionDebugFrameProbe("shion.pairing.done")
                         }
                         .accessibilityIdentifier("shion.pairing.done")
                     }
@@ -1105,130 +940,25 @@ public struct PairingSettingsView<ExtraSection: View>: View {
                 if addressInput.isEmpty, let existing = shion.serverAddress?.absoluteString {
                     addressInput = existing
                 }
+                switch shion.link {
+                case .offline(_, let problem) where problem.code == LocalProblem.signInRequired.rawValue,
+                     .unpaired(let problem?) where problem.code == LocalProblem.signInRequired.rawValue:
+                    showProxyHeaders = true
+                default:
+                    break
+                }
+            }
+            .task(id: shion.link) {
+                graceClock = .now
+                if let wait = shion.link.remainingOfflineGrace(at: .now) {
+                    try? await Task.sleep(for: .seconds(wait + 0.05))
+                    if !Task.isCancelled { graceClock = .now }
+                }
             }
         }
         .tint(p.accent)
         .environment(\.shionLanguage, lang)
         .environment(\.locale, lang.locale)
-    }
-
-    /// Snapshot-safe rendering of `PairingSettingsView` for headless `ImageRenderer` verification.
-    private func snapshotCardBody(palette p: RebornPalette, language lang: ShionLanguage) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 10) {
-                ShionMark(size: 26)
-                Text(tr("pairing.title"))
-                    .shionEditorialSerif(size: 19, weight: .semibold, language: lang)
-                    .foregroundStyle(p.inkPrimary)
-                Spacer()
-                if onDismiss != nil {
-                    Text(tr("pairing.done_button"))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(p.accent)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text(tr("pairing.status_section"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(p.inkMuted)
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(statusDotColor(palette: p))
-                        .frame(width: 9, height: 9)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(shion.link.shortTitle(in: lang))
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(p.inkPrimary)
-                        Text(shion.link.detailDescription(serverAddress: shion.serverAddress, in: lang))
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(p.inkSecondary)
-                    }
-                    Spacer()
-                }
-                .padding(14)
-                .background(p.composerCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.composerHairline, lineWidth: 1))
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text(tr("pairing.form_section"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(p.inkMuted)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    snapshotFieldRow(
-                        label: tr("pairing.address_label"),
-                        value: shion.serverAddress?.absoluteString ?? tr("pairing.address_placeholder"),
-                        isPlaceholder: shion.serverAddress == nil,
-                        palette: p
-                    )
-                    Divider()
-                    snapshotFieldRow(
-                        label: tr("pairing.code_label"),
-                        value: tr("pairing.code_placeholder"),
-                        isPlaceholder: true,
-                        palette: p
-                    )
-                    HStack {
-                        Spacer()
-                        Text(tr("pairing.pair_button"))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(p.onAccent.opacity(0.85))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .background(p.accent.opacity(0.45), in: Capsule())
-                    }
-                    .padding(.top, 4)
-                }
-                .padding(14)
-                .background(p.composerCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.composerHairline, lineWidth: 1))
-
-                Text(tr("pairing.form_footer"))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(p.inkMuted)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text(tr("language.section_title"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(p.inkMuted)
-                HStack {
-                    Text(tr("language.picker_label"))
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(p.inkPrimary)
-                    Spacer()
-                    Text(lang.displayName(in: lang))
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(p.inkSecondary)
-                }
-                .padding(14)
-                .background(p.composerCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.composerHairline, lineWidth: 1))
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(p.paper)
-    }
-
-    private func snapshotFieldRow(
-        label: String,
-        value: String,
-        isPlaceholder: Bool,
-        palette p: RebornPalette
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(p.inkSecondary)
-            Text(verbatim: value)
-                .font(.system(size: 13.5))
-                .foregroundStyle(isPlaceholder ? p.inkMuted : p.inkPrimary)
-        }
     }
 
     private var trimmedCode: String { pairingCodeInput.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -1242,21 +972,34 @@ public struct PairingSettingsView<ExtraSection: View>: View {
             return
         }
 
+        let headers = Access.cloudflare(id: cfClientId, secret: cfClientSecret)
         isWorking = true
         Task {
             do throws(ServerError) {
-                try await shion.pair(address: address, code: trimmedCode, deviceName: ThisMac.name)
+                try await shion.pair(
+                    address: address,
+                    code: trimmedCode,
+                    deviceName: ThisMac.name,
+                    headers: headers
+                )
                 pairingCodeInput = ""
-                pairedSuccessMessage = ShionL10n.format("pairing.paired_success", address.host() ?? address.absoluteString, language: activeLanguage)
+                pairedSuccessMessage = ShionL10n.format(
+                    "pairing.paired_success",
+                    address.host() ?? address.absoluteString,
+                    language: activeLanguage
+                )
             } catch {
+                if error.problem.code == LocalProblem.signInRequired.rawValue {
+                    showProxyHeaders = true
+                }
                 feedbackProblem = error.problem
             }
             isWorking = false
         }
     }
 
-    private func statusDotColor(palette p: RebornPalette) -> Color {
-        switch shion.link {
+    private func statusDotColor(for link: LinkState, palette p: RebornPalette) -> Color {
+        switch link {
         case .online:
             return Color(.sRGB, red: 0.22, green: 0.62, blue: 0.38, opacity: 1.0)
         case .connecting, .offline:

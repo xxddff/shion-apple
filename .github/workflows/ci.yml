@@ -163,6 +163,8 @@ jobs:
       - uses: ./.github/actions/apple-setup
         with:
           project: 'false'
+      - name: Stage @2x HiDPI virtual display and macOS transparency defaults
+        run: bash scripts/stage_mac_display.sh
       - name: Run selected Swift tests
         env:
           SWIFT_FILTER: ${{ needs.plan.outputs.swift_filter }}

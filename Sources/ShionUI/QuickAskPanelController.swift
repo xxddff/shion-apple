@@ -9,12 +9,33 @@ import ShionKit
 @MainActor
 @Observable
 public final class QuickAskState {
-    public var promptText: String = ""
+    fileprivate weak var activeTalk: Talk?
+    fileprivate var isPanelHidden: Bool = false
+    private var initialSeedText: String
+
+    public var promptText: String {
+        get { activeTalk?.draft.text ?? initialSeedText }
+        set {
+            initialSeedText = newValue
+            if let activeTalk, activeTalk.draft.text != newValue {
+                activeTalk.draft.text = newValue
+            }
+        }
+    }
+
     public var focusTrigger: Int = 0
     public var colorSchemeOverride: ColorScheme?
 
     public init(promptText: String = "") {
-        self.promptText = promptText
+        self.initialSeedText = promptText
+    }
+
+    fileprivate func applyInitialSeedIfNeeded(to talk: Talk) {
+        guard !initialSeedText.isEmpty else { return }
+        if talk.lines.isEmpty && talk.draft.isEmpty {
+            talk.draft.text = initialSeedText
+        }
+        initialSeedText = ""
     }
 }
 
@@ -23,28 +44,59 @@ public struct QuickAskFloatingBarView: View {
     public let state: QuickAskState
     private let onSubmit: (@MainActor () -> Void)?
     private let onOpenWorkspace: (@MainActor () -> Void)?
+    private let onRequestPairing: (@MainActor () -> Void)?
     private let onClosePanel: (@MainActor () -> Void)?
     private let onHeightChange: (@MainActor (CGFloat) -> Void)?
+    private let onActiveTalkChanged: (@MainActor (Talk) -> Void)?
 
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.colorScheme) private var environmentColorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
+    @State private var fallbackTalk: Talk
+    @State private var showSendNotice: Bool = false
+    @State private var linesContentHeight: CGFloat = 64
+    @State private var isHostWindowKey: Bool = false
+    @State private var isTailVisibleInViewport: Bool = false
+    @State private var isQuickPinnedToBottom: Bool = true
+
+    private struct QuickScrollMetrics: Equatable {
+        let distanceFromBottom: CGFloat
+        let isTailInViewport: Bool
+    }
+
+    @MainActor
     public init(
         shion: Shion,
         state: QuickAskState,
         onSubmit: (@MainActor () -> Void)? = nil,
         onOpenWorkspace: (@MainActor () -> Void)? = nil,
+        onRequestPairing: (@MainActor () -> Void)? = nil,
         onClosePanel: (@MainActor () -> Void)? = nil,
-        onHeightChange: (@MainActor (CGFloat) -> Void)? = nil
+        onHeightChange: (@MainActor (CGFloat) -> Void)? = nil,
+        onActiveTalkChanged: (@MainActor (Talk) -> Void)? = nil
     ) {
         self.shion = shion
         self.state = state
         self.onSubmit = onSubmit
         self.onOpenWorkspace = onOpenWorkspace
+        self.onRequestPairing = onRequestPairing
         self.onClosePanel = onClosePanel
         self.onHeightChange = onHeightChange
+        self.onActiveTalkChanged = onActiveTalkChanged
+
+        let initialTalk: Talk
+        if let shown = shion.shown(in: .quick) {
+            initialTalk = shown
+        } else {
+            initialTalk = shion.quickTalk()
+            if !state.isPanelHidden {
+                shion.show(initialTalk, in: .quick)
+            }
+        }
+        state.applyInitialSeedIfNeeded(to: initialTalk)
+        state.activeTalk = initialTalk
+        self._fallbackTalk = State(initialValue: initialTalk)
     }
 
     private var effectiveColorScheme: ColorScheme {
@@ -63,41 +115,63 @@ public struct QuickAskFloatingBarView: View {
         ShionL10n.string(key, language: activeLanguage)
     }
 
-    private var hasText: Bool {
-        !state.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    internal var currentTalk: Talk {
+        shion.shown(in: .quick) ?? fallbackTalk
     }
 
     public var body: some View {
-        @Bindable var bindableState = state
+        let talk = currentTalk
+        @Bindable var bindableTalk = talk
         let p = palette
         let placeholder = tr("quickask.placeholder")
         let outerShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         let borderWidth: CGFloat = colorSchemeContrast == .increased ? 1.5 : 1.0
+        let seenGate = TalkSeenGate.make(
+            shion: shion,
+            talk: talk,
+            isHostWindowFrontmostKey: isHostWindowKey && !state.isPanelHidden,
+            isTailVisibleInViewport: !talk.lines.isEmpty && isTailVisibleInViewport
+        )
+        let hasText = !talk.draft.isEmpty
+        let isUnpaired: Bool = if case .unpaired = shion.link { true } else { false }
+        let activeSendProblem = talk.sendProblem
+        let shouldShowNotice = showSendNotice && (isUnpaired || activeSendProblem != nil)
 
-        HStack(alignment: .center, spacing: 10) {
-            ShionMark(size: 26)
+        VStack(alignment: .leading, spacing: 0) {
+            // P210: Zero status/context chrome above the ⌥Space input row.
+            HStack(alignment: .center, spacing: 10) {
+                ShionMark(size: 26)
 
-            if isSnapshot {
-                Text(state.promptText.isEmpty ? placeholder : state.promptText)
-                    .font(.system(size: 16.5, weight: .regular))
-                    .foregroundStyle(state.promptText.isEmpty ? p.inkMuted : p.inkPrimary)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity, minHeight: MacMessageInput.minimumHeight, alignment: .leading)
-            } else {
                 MacMessageInput(
-                    text: $bindableState.promptText,
+                    text: $bindableTalk.draft.text,
                     placeholder: placeholder,
                     compact: true,
-                    enabled: true,
+                    enabled: !talk.removed,
                     focus: state.focusTrigger,
-                    submit: { handleSend() }
+                    submit: { handleSend(talk: talk) }
                 )
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("shion.quick.input")
-            }
 
-            if let onOpenWorkspace {
-                Button(action: onOpenWorkspace) {
+                if !talk.lines.isEmpty {
+                    Button {
+                        startFreshQuickTalk()
+                    } label: {
+                        Image(systemName: "plus.bubble")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(p.inkSecondary)
+                            .frame(width: 28, height: 28)
+                            .background(p.userBubble, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(tr("quickask.new_talk"))
+                    .accessibilityLabel(tr("quickask.new_talk"))
+                    .accessibilityIdentifier("shion.quick.newTalk")
+                }
+
+                Button {
+                    handleOpenDesk(talk: talk)
+                } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(p.inkSecondary)
@@ -108,53 +182,290 @@ public struct QuickAskFloatingBarView: View {
                 .help(tr("quickask.open_desk"))
                 .accessibilityLabel(tr("quickask.open_desk"))
                 .accessibilityIdentifier("shion.quick.openDesk")
-            }
 
-            Button(action: handleSend) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(p.onAccent.opacity(hasText ? 1.0 : 0.94))
-                    .frame(width: 31, height: 31)
-                    .background(p.accent.opacity(hasText ? 1.0 : 0.84), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(tr("desk.composer.send"))
-            .accessibilityIdentifier("shion.quick.send")
-
-            if let onClosePanel {
-                Button(action: onClosePanel) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(p.inkMuted)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Circle())
+                if let stopId = talk.stopTarget, talk.draft.isEmpty {
+                    Button {
+                        talk.stop(stopId)
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(p.onAccent)
+                            .frame(width: 31, height: 31)
+                            .background(p.accent, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(tr("desk.composer.stop"))
+                    .accessibilityLabel(tr("desk.composer.stop"))
+                    .accessibilityIdentifier("shion.quick.stop")
+                } else {
+                    let isSteering = talk.stopTarget != nil
+                    Button {
+                        handleSend(talk: talk)
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(p.onAccent.opacity(hasText ? 1.0 : 0.94))
+                            .frame(width: 31, height: 31)
+                            .background(p.accent.opacity(hasText ? 1.0 : 0.84), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(tr(isSteering ? "desk.composer.steer_help" : "desk.composer.send"))
+                    .accessibilityLabel(tr(isSteering ? "desk.composer.steer" : "desk.composer.send"))
+                    .accessibilityIdentifier("shion.quick.send")
                 }
-                .buttonStyle(.plain)
-                .help(tr("quickask.close"))
-                .accessibilityLabel(tr("quickask.close"))
-                .accessibilityIdentifier("shion.quick.close")
+
+                if let onClosePanel {
+                    Button(action: onClosePanel) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(p.inkMuted)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(tr("quickask.close"))
+                    .accessibilityLabel(tr("quickask.close"))
+                    .accessibilityIdentifier("shion.quick.close")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 15)
+
+            if shouldShowNotice {
+                Rectangle()
+                    .fill(p.hairline)
+                    .frame(height: 1)
+
+                HStack(spacing: 8) {
+                    Image(systemName: isUnpaired ? "link.badge.plus" : "exclamationmark.circle")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(p.accent)
+
+                    Text(
+                        (activeSendProblem ?? Problem(.notPaired)).localizedDescription(in: activeLanguage, models: shion.models)
+                    )
+                    .font(.system(size: 12))
+                    .foregroundStyle(p.inkSecondary)
+                    .lineLimit(1)
+
+                    Spacer(minLength: 6)
+
+                    if isUnpaired {
+                        Button(tr("quickask.pair_first")) {
+                            handlePairFirst(talk: talk)
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(p.accent)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("shion.quick.pairFirst")
+                    } else {
+                        Button(tr("quickask.open_desk")) {
+                            handleOpenDesk(talk: talk)
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(p.accent)
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .accessibilityIdentifier("shion.quick.notice")
+            }
+
+            if !talk.lines.isEmpty {
+                Rectangle()
+                    .fill(p.hairline)
+                    .frame(height: 1)
+
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(talk.lines) { line in
+                                ConversationLineRow(
+                                    shion: shion,
+                                    talk: talk,
+                                    line: line,
+                                    compact: true
+                                )
+                            }
+                            Color.clear
+                                .frame(height: 1)
+                                .id("shion.quick.streamBottom")
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { geo in
+                            geo.size.height
+                        } action: { oldHeight, measured in
+                            linesContentHeight = measured
+                            if isQuickPinnedToBottom && measured > oldHeight {
+                                proxy.scrollTo("shion.quick.streamBottom", anchor: .bottom)
+                            }
+                        }
+                    }
+                    .onScrollGeometryChange(for: QuickScrollMetrics.self) { geometry in
+                        let distance = max(0, geometry.contentSize.height - geometry.visibleRect.maxY)
+                        let tailVisible = geometry.contentSize.height > 0
+                            && geometry.visibleRect.height > 0
+                            && distance <= 4.0
+                        return QuickScrollMetrics(
+                            distanceFromBottom: round(distance),
+                            isTailInViewport: tailVisible
+                        )
+                    } action: { _, metrics in
+                        isQuickPinnedToBottom = metrics.distanceFromBottom <= 40
+                        if isTailVisibleInViewport != metrics.isTailInViewport {
+                            isTailVisibleInViewport = metrics.isTailInViewport
+                        }
+                    }
+                    .frame(height: min(max(linesContentHeight, 44), 280))
+                    .accessibilityIdentifier("shion.quick.lines")
+                    .onChange(of: talk.lines.count) { oldCount, newCount in
+                        if newCount > oldCount && isQuickPinnedToBottom {
+                            proxy.scrollTo("shion.quick.streamBottom", anchor: .bottom)
+                        }
+                    }
+                }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 15)
+        .background(
+            HostWindowKeyProbe(isFrontmostKeyWindow: $isHostWindowKey)
+                .frame(width: 0, height: 0)
+        )
+        .clipShape(outerShape)
         .background(p.composerCard, in: outerShape)
         .overlay(outerShape.strokeBorder(p.composerHairline, lineWidth: borderWidth))
         .tint(p.accent)
         .environment(\.colorScheme, effectiveColorScheme)
         .fixedSize(horizontal: false, vertical: true)
+        .onAppear {
+            syncActiveTalk()
+            if seenGate.shouldMarkSeen {
+                talk.seen()
+            }
+        }
+        .onChange(of: seenGate) { _, newGate in
+            if newGate.shouldMarkSeen {
+                talk.seen()
+            }
+        }
+        .onChange(of: talk.id) { _, _ in
+            isTailVisibleInViewport = false
+            isQuickPinnedToBottom = true
+        }
+        .onChange(of: talk.lines.isEmpty) { _, empty in
+            if empty {
+                isTailVisibleInViewport = false
+                isQuickPinnedToBottom = true
+            }
+        }
+        .onChange(of: shion.shown(in: .quick)?.id) { _, _ in
+            syncActiveTalk()
+        }
+        .onChange(of: shion.link) { _, newLink in
+            syncActiveTalk()
+            if case .online = newLink, currentTalk.sendProblem == nil {
+                showSendNotice = false
+            }
+        }
+        .onChange(of: shion.serverAddress) { _, _ in
+            syncActiveTalk()
+        }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
         } action: { height in
-            if !isSnapshot {
-                onHeightChange?(height)
-            }
+            onHeightChange?(height)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
     }
 
-    private func handleSend() {
+    internal func syncActiveTalk() {
+        if let shown = shion.shown(in: .quick) {
+            state.activeTalk = shown
+            if fallbackTalk !== shown {
+                fallbackTalk = shown
+            }
+            if shown.lines.isEmpty {
+                linesContentHeight = 44
+                if shown.draft.isEmpty {
+                    onHeightChange?(QuickAskPanelController.minimumBarHeight)
+                }
+            }
+            onActiveTalkChanged?(shown)
+            return
+        }
+
+        guard !state.isPanelHidden else { return }
+        let fresh = shion.quickTalk()
+        shion.show(fresh, in: .quick)
+        state.activeTalk = fresh
+        fallbackTalk = fresh
+        if fresh.lines.isEmpty {
+            linesContentHeight = 44
+            showSendNotice = false
+            if fresh.draft.isEmpty {
+                onHeightChange?(QuickAskPanelController.minimumBarHeight)
+            }
+        }
+        onActiveTalkChanged?(fresh)
+    }
+
+    private func startFreshQuickTalk() {
+        let fresh = shion.newTalk(in: .quick)
+        shion.show(fresh, in: .quick)
+        state.activeTalk = fresh
+        fallbackTalk = fresh
+        onActiveTalkChanged?(fresh)
+        showSendNotice = false
+        linesContentHeight = 44
+        state.focusTrigger &+= 1
+    }
+
+    private func handleSend(talk: Talk) {
+        let trimmed = talk.draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            state.focusTrigger &+= 1
+            return
+        }
+        if case .unpaired = shion.link {
+            showSendNotice = true
+            return
+        }
+        if talk.sendProblem != nil {
+            showSendNotice = true
+            return
+        }
+        showSendNotice = false
+        talk.send(steering: talk.stopTarget != nil)
         onSubmit?()
+    }
+
+    private func handleOpenDesk(talk: Talk) {
+        let isUnpaired: Bool = {
+            if case .unpaired = shion.link { return true }
+            return false
+        }()
+        if !isUnpaired {
+            shion.show(talk, in: .main)
+        }
+        onOpenWorkspace?()
+    }
+
+    private func handlePairFirst(talk: Talk) {
+        let isUnpaired: Bool = {
+            if case .unpaired = shion.link { return true }
+            return false
+        }()
+        if !isUnpaired {
+            shion.show(talk, in: .main)
+        }
+        if let onRequestPairing {
+            onRequestPairing()
+        } else {
+            onOpenWorkspace?()
+        }
     }
 }
 
@@ -186,27 +497,36 @@ public final class QuickAskPanelController {
     public let shion: Shion
     public let state = QuickAskState()
     public private(set) var isVisible = false
+    public private(set) var activeTalk: Talk?
 
     private var preferredHeight: CGFloat = 66
     private var openWorkspaceHandler: (@MainActor () -> Void)?
+    private var requestPairingHandler: (@MainActor () -> Void)?
     private var submitHandler: (@MainActor (String) -> Void)?
     private(set) var panel: QuickAskVibrancyPanel?
 
     public static let minimumBarHeight: CGFloat = 64
-    public static let maximumBarHeight: CGFloat = 216
+    public static let maximumBarHeight: CGFloat = 420
 
     public init(
         shion: Shion,
         onOpenWorkspace: (@MainActor () -> Void)? = nil,
+        onRequestPairing: (@MainActor () -> Void)? = nil,
         onSubmit: (@MainActor (String) -> Void)? = nil
     ) {
         self.shion = shion
         self.openWorkspaceHandler = onOpenWorkspace
+        self.requestPairingHandler = onRequestPairing
         self.submitHandler = onSubmit
+        self.state.isPanelHidden = true
     }
 
     public func setOpenWorkspaceHandler(_ handler: @escaping @MainActor () -> Void) {
         self.openWorkspaceHandler = handler
+    }
+
+    public func setRequestPairingHandler(_ handler: @escaping @MainActor () -> Void) {
+        self.requestPairingHandler = handler
     }
 
     public func setAppearanceOverride(_ scheme: ColorScheme?) {
@@ -231,6 +551,8 @@ public final class QuickAskPanelController {
             panel?.attachedSheet?.makeKeyAndOrderFront(nil)
             return
         }
+        state.isPanelHidden = true
+        shion.show(nil, in: .quick)
         panel?.orderOut(nil)
         isVisible = false
     }
@@ -243,8 +565,15 @@ public final class QuickAskPanelController {
     }
 
     public func showPanel() {
+        state.isPanelHidden = false
+        let talk = shion.shown(in: .quick) ?? shion.quickTalk()
+        state.applyInitialSeedIfNeeded(to: talk)
+        shion.show(talk, in: .quick)
+        state.activeTalk = talk
+        activeTalk = talk
+
         let p = ensurePanel()
-        if state.promptText.isEmpty {
+        if talk.draft.isEmpty && talk.lines.isEmpty {
             fitContent(Self.minimumBarHeight)
         }
         refreshPanelLocalization()
@@ -263,7 +592,6 @@ public final class QuickAskPanelController {
             )
         }
 
-        NSApp.activate(ignoringOtherApps: true)
         p.makeKeyAndOrderFront(nil)
         isVisible = true
         state.focusTrigger &+= 1
@@ -293,7 +621,7 @@ public final class QuickAskPanelController {
         let rect = NSRect(x: 0, y: 0, width: 628, height: Self.minimumBarHeight)
         let p = QuickAskVibrancyPanel(
             contentRect: rect,
-            styleMask: [.titled, .closable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -323,16 +651,39 @@ public final class QuickAskPanelController {
             state: state,
             onSubmit: { [weak self] in
                 guard let self else { return }
-                let trimmed = self.state.promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { return }
-                self.submitHandler?(trimmed)
-                self.openWorkspaceHandler?()
-                self.hidePanel()
+                if let lastAsked = self.activeTalk?.lines.last,
+                   case .asked(let asked) = lastAsked.content {
+                    self.submitHandler?(asked.text)
+                }
             },
             onOpenWorkspace: { [weak self] in
                 guard let self else { return }
-                self.hidePanel()
+                let isUnpaired: Bool = {
+                    if case .unpaired = self.shion.link { return true }
+                    return false
+                }()
+                if !isUnpaired, let talk = self.shion.shown(in: .quick) ?? self.activeTalk {
+                    self.shion.show(talk, in: .main)
+                }
                 self.openWorkspaceHandler?()
+                self.hidePanel()
+                NSApp.activate(ignoringOtherApps: true)
+            },
+            onRequestPairing: { [weak self] in
+                guard let self else { return }
+                let isUnpaired: Bool = {
+                    if case .unpaired = self.shion.link { return true }
+                    return false
+                }()
+                if !isUnpaired, let talk = self.shion.shown(in: .quick) ?? self.activeTalk {
+                    self.shion.show(talk, in: .main)
+                }
+                if let requestPairingHandler = self.requestPairingHandler {
+                    requestPairingHandler()
+                } else {
+                    self.openWorkspaceHandler?()
+                }
+                self.hidePanel()
                 NSApp.activate(ignoringOtherApps: true)
             },
             onClosePanel: { [weak self] in
@@ -342,6 +693,9 @@ public final class QuickAskPanelController {
                 Task { @MainActor [weak self] in
                     self?.fitContent(value)
                 }
+            },
+            onActiveTalkChanged: { [weak self] talk in
+                self?.activeTalk = talk
             }
         )
         .shionLocaleScope()

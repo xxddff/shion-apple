@@ -168,7 +168,11 @@ public enum ShionL10n: Sendable {
         if !stringsMapped.isEmpty { return stringsMapped }
 
         if let xcURL = Bundle.module.url(forResource: "Localizable", withExtension: "xcstrings")
-            ?? Bundle.module.url(forResource: "Localizable", withExtension: "xcstrings", subdirectory: "Resources"),
+            ?? Bundle.module.url(forResource: "Localizable", withExtension: "Resources"),
+           let parsed = parseStringCatalog(at: xcURL) {
+            return parsed
+        }
+        if let xcURL = Bundle.module.url(forResource: "Localizable", withExtension: "xcstrings", subdirectory: "Resources"),
            let parsed = parseStringCatalog(at: xcURL) {
             return parsed
         }
@@ -214,21 +218,99 @@ public enum ShionL10n: Sendable {
             partial.replacingOccurrences(of: "{\(pair.offset)}", with: pair.element.description)
         }
     }
+
+    public static func effortDisplayName(_ effort: String?, in language: ShionLanguage) -> String {
+        guard let raw = effort?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return string("talk.effort.default", language: language)
+        }
+        switch raw.lowercased() {
+        case "off", "none":
+            return string("talk.effort.off", language: language)
+        case "minimal":
+            return string("talk.effort.minimal", language: language)
+        case "low":
+            return string("talk.effort.low", language: language)
+        case "medium":
+            return string("talk.effort.medium", language: language)
+        case "high":
+            return string("talk.effort.high", language: language)
+        case "xhigh":
+            return string("talk.effort.xhigh", language: language)
+        case "max":
+            return string("talk.effort.max", language: language)
+        default:
+            return raw
+        }
+    }
 }
 
 // MARK: - Link & Problem Localization Helpers
 
 extension Problem {
-    /// 每种原因一句，写在 `problem.<code>` 里，`{名字}` 换成 `params` 里的值。没写过的给一句通用的。
-    public func localizedDescription(in language: ShionLanguage) -> String {
+    /// 每种原因一句，写在 `problem.<code>` 里，`{名字}` 换成 `params` 里的值（有模型目录时把 `modelId` 换成模型名字，缺参数时不把 `{名字}` 原样露出来）。没写过的给一句通用的。
+    public func localizedDescription(in language: ShionLanguage, models: [Model] = []) -> String {
         let key = "problem." + code
         let text = ShionL10n.string(key, language: language)
         guard text != key else { return ShionL10n.format("problem.generic", code, language: language) }
-        return params.reduce(text) { $0.replacingOccurrences(of: "{\($1.key)}", with: $1.value) }
+
+        var resolvedParams = params
+        if let rawModelID = resolvedParams["modelId"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawModelID.isEmpty {
+            if let matched = models.first(where: { $0.id == rawModelID }),
+               !matched.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                resolvedParams["modelId"] = matched.name
+            }
+        } else if text.contains("{modelId}") {
+            resolvedParams["modelId"] = ShionL10n.string("problem.fallback.model", language: language)
+        }
+
+        var output = resolvedParams.reduce(text) {
+            $0.replacingOccurrences(of: "{\($1.key)}", with: $1.value)
+        }
+
+        if output.contains("{") {
+            output = output
+                .replacingOccurrences(of: "（\\{[A-Za-z0-9_]+\\}）", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\\s*\\(\\{[A-Za-z0-9_]+\\}\\)", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "「\\{[A-Za-z0-9_]+\\}」", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "“\\{[A-Za-z0-9_]+\\}”", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\\{[A-Za-z0-9_]+\\}", with: "", options: .regularExpression)
+        }
+        return output
     }
 }
 
 extension LinkState {
+    /// Wake & network-switch reconnect grace window (`Values.swift`: suppress offline chrome during the first ~2s).
+    public static let offlineGraceInterval: TimeInterval = 2.0
+
+    public func isWithinOfflineGrace(
+        at now: Date = .now,
+        graceInterval: TimeInterval = Self.offlineGraceInterval
+    ) -> Bool {
+        guard case .offline(let since, _) = self else { return false }
+        let elapsed = now.timeIntervalSince(since)
+        return elapsed >= -0.25 && elapsed < graceInterval
+    }
+
+    public func remainingOfflineGrace(
+        at now: Date = .now,
+        graceInterval: TimeInterval = Self.offlineGraceInterval
+    ) -> TimeInterval? {
+        guard case .offline(let since, _) = self else { return nil }
+        let remaining = graceInterval - max(0, now.timeIntervalSince(since))
+        return remaining > 0 ? remaining : nil
+    }
+
+    /// Returns `.online` while within the 2-second offline reconnect grace window so brief wake/network switches
+    /// never flash offline badges; returns `self` once the grace window has elapsed.
+    public func effectiveState(
+        at now: Date = .now,
+        graceInterval: TimeInterval = Self.offlineGraceInterval
+    ) -> LinkState {
+        isWithinOfflineGrace(at: now, graceInterval: graceInterval) ? .online : self
+    }
+
     public func shortTitle(in language: ShionLanguage) -> String {
         switch self {
         case .unpaired:
