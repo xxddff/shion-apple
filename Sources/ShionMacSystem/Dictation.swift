@@ -66,7 +66,7 @@ import ShionKit
         switch step {
         case .downloading: state = .downloading
         case .listening: state = .listening; waitForWords(heardAny: false)
-        case .pending(let words): pending = words; waitForWords()
+        case .pending(let words): if words != pending { pending = words; waitForWords() }        // 有点声响、没有字，不算有人在说
         case .settled(let words, let i): pending = ""; language = languages[i]; hear(words); waitForWords()
         }
     }
