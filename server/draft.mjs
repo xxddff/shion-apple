@@ -10,6 +10,10 @@ fs.mkdirSync(dir, { recursive: true })
 const say = (event, more) => console.log(JSON.stringify({ t: Date.now(), draft: event, ...more }))
 const size = (path) => fs.statSync(path, { throwIfNoEntry: false })?.size
 const sha = (path) => createHash('sha256').update(fs.readFileSync(path)).digest('hex').slice(0, 16)
+// 同一份上传同时只留一个请求：新的来了先掐掉旧的，等它把手上的字节写完，再报进度。
+// 少了这一步，客户端问到的进度会比接着发的时候旧，得到 409，系统就不再重试了。
+const busy = new Map()
+async function takeOver(id) { const old = busy.get(id); if (old) { old.req.destroy(); await old.written } }
 const interesting = /^(upload-|content-|expect|transfer-|user-agent|repr-|want-|if-)/
 
 const server = http.createServer(async (req, res) => {
@@ -21,6 +25,7 @@ const server = http.createServer(async (req, res) => {
   const common = { 'Upload-Draft-Interop-Version': String(version) }
   let id = req.url.match(/^\/uploads\/([0-9a-f-]+)$/)?.[1]
   const part = () => join(dir, id + '.part'), done = () => join(dir, id)
+  if (id) await takeOver(id)
   const finish = (status, headers) => { say('answer', { status, headers }); res.writeHead(status, headers).end() }
 
   if (req.method === 'HEAD' && id) {
@@ -42,10 +47,14 @@ const server = http.createServer(async (req, res) => {
   }
   const start = size(part())
   const last = old ? req.headers['upload-incomplete'] !== '?1' : req.headers['upload-complete'] !== '?0'
+  const file = fs.createWriteStream(part(), { flags: 'r+', start })
+  busy.set(id, { req, written: new Promise((resolve) => file.once('close', resolve)) })
   try {
-    await pipeline(req, fs.createWriteStream(part(), { flags: 'r+', start }))
+    await pipeline(req, file)
   } catch (error) {
     return say('broken', { id, start, have: size(part()), error: error.code })
+  } finally {
+    if (busy.get(id)?.req === req) busy.delete(id)
   }
   const have = size(part())
   if (last) { fs.renameSync(part(), done()); say('stored', { id, bytes: have, sha: sha(done()) }) }
