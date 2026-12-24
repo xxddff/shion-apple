@@ -61,6 +61,8 @@ for scene in "$@"; do
   pauses)     # 响一秒停两秒多，停的长短正好撞上重新接的那一下：每次响都要完整的一秒
               python3 "$here/noise.py" "$OUT/noise-pauses.wav" 2 75 1 2.05 2.15 2.25 2.35 2.45; "$PLAYER" "$OUT/noise-pauses.wav" - 2 > "$OUT/pauses-other.txt" &
               run pauses "start:computer,wait:76,stop";;
+  steady)     # 两路一起录 40 秒，中间什么都不动：声音的位置跳不跳
+              other 1 steady; run steady "mic:BlackHole 2ch,start:microphone+computer,wait:2,play:$OUT/noise1.wav:BlackHole 2ch,wait:38,stop" | grep -v ' 静了 0 秒 ｜麦克风的时钟';;
   long)       # 录久一点，中间几次把机器压满（EASY=1 不压），看会不会突然全是死静，自己好不好得了。别的程序一直在放
               python3 "$here/noise.py" "$OUT/noise-long.wav" 2 "${LONG:-480}"; "$PLAYER" "$OUT/noise-long.wav" - 1 > "$OUT/long-other.txt" &
               { [ -n "${EASY:-}" ] || while sleep 25; do for i in $(seq 12); do yes > /dev/null & done; sleep 3; pkill -x yes; done; } & busy=$!
