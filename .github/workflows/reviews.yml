@@ -9,6 +9,7 @@ on:
 permissions:
   actions: read
   pull-requests: read
+  statuses: write
 
 concurrency:
   group: shion-reviews-${{ github.event.pull_request.number }}
@@ -16,7 +17,7 @@ concurrency:
 
 jobs:
   reviews:
-    name: Two reviews on current commit
+    name: Refresh PR review status
     if: github.event.pull_request.base.ref == 'reborn'
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -38,11 +39,24 @@ jobs:
           head = pr["head"]["sha"]
           repo = os.environ["GITHUB_REPOSITORY"]
 
+          # A check run belongs to its triggering event. Publish a single status on
+          # the actual PR head so a second review can update an earlier pending result.
+          def publish(state, description):
+              url = f"{os.environ['GITHUB_SERVER_URL']}/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+              subprocess.run([
+                  "gh", "api", "--method", "POST", "--silent", f"repos/{repo}/statuses/{head}",
+                  "-f", "context=shion/current-reviews", "-f", f"state={state}",
+                  "-f", f"description={description}", "-f", f"target_url={url}"
+              ], check=True)
+
           def records(route, selector):
               output = subprocess.check_output([
                   "gh", "api", f"repos/{repo}/{route}", "--paginate", "--jq", selector + " | @json"
               ])
               return [json.loads(row) for row in output.splitlines()]
+
+          # A failed or interrupted refresh must not leave the previous green vote.
+          publish("pending", "Checking the latest reviews")
 
           # GitHub can reattach an old approval to a new SHA on a branch update.
           # Use the first PR run for this head, not a local commit date or a rerun.
@@ -72,6 +86,8 @@ jobs:
               if review["state"] == "APPROVED" and review["commit_id"] == head
               and review["submitted_at"] > first
           ]
-          print(f"{head[:12]} · {len(approved)}/2 · {', '.join(approved)}")
-          if len(approved) < 2:
-              raise SystemExit("Waiting for two distinct approvals of this commit. Reviews rerun this check.")
+          result = f"{len(approved)}/2 approvals for {head[:12]}"
+          if approved:
+              result += " · " + ", ".join(sorted(approved))
+          publish("success" if len(approved) >= 2 else "pending", result)
+          print(result)
