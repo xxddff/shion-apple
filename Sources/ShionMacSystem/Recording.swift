@@ -54,10 +54,10 @@ public struct Recording: Codable, Identifiable, Equatable, Sendable {
             var size = number(at, 4), head = 8
             if size == 1, at + 16 <= data.count, data[at + 8] == 0 { size = number(at + 8, 8); head = 16 } else if size == 0 { size = data.count - at }
             let name = String(decoding: data[at + 4..<at + 8], as: UTF8.self)
-            guard size >= head, ["ftyp", "free", "wide", "skip", "moov"].contains(name) || name == "mdat" && size == head else { return false }
+            guard size >= head, size <= data.count - at, ["ftyp", "free", "wide", "skip", "moov"].contains(name) || name == "mdat" && size == head else { return false }
             at += size
         }
-        return at >= data.count
+        return at == data.count
     }
 
     /// 文件夹里的全部，从旧到新。说明丢了或者读不懂的，声音还在就还算一段。

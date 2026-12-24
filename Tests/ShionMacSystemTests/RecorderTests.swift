@@ -338,7 +338,8 @@ private struct Device {
         #expect(try isBare() && isBare(box("ftyp", 20), box("free", 0)) && isBare(box("ftyp", 20), box("wide"), box("mdat")) && isBare(box("ftyp", 20), box("moov", 600)) && isBare(box("ftyp", 20), box("mdat", long: true)))
         #expect(try !isBare(box("ftyp", 20), box("mdat", 100)) && !isBare(box("ftyp", 20), box("moov", 600), box("moof", 90), box("mdat", 100)) && !isBare(box("ftyp", 20), box("mdat", 100, long: true)))
         #expect(try !isBare(box("ftyp", 20), box("mdat", 50, size: 0)), "写着一直到末尾的，里面有东西")
-        #expect(try !isBare(Data("不是声音".utf8)) && !isBare(box("ftyp", 20), Data([0, 0, 0])), "看不懂的、只剩半截的")
+        #expect(try !isBare(Data("不是声音".utf8)) && !isBare(box("ftyp", 20), Data([0, 0, 0])), "看不懂的、头只剩半截的")
+        #expect(try !isBare(box("ftyp", 20), box("moov", 10, size: 600)) && !isBare(box("ftyp", 20), box("free", 4, long: true, size: 900)), "正文只写了一半的")
         #expect(!Recording.isBare(folder.appending(path: "没有这个文件")))
     }
 
