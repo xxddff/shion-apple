@@ -21,10 +21,17 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
     @State private var columnVisibility: NavigationSplitViewVisibility
     @State private var showPairingSheet: Bool
     @State private var composerFocusCounter: Int = 1
+    @State private var unpairedScratchTalk: Talk
     @State private var fallbackTalk: Talk
-    @State private var lastUnpairedDraft: Draft
+    @State private var hasEverPaired: Bool
+    @State private var prePairingDraft: Draft
     @State private var wasUnpaired: Bool
     @State private var graceClock: Date = .now
+
+    @MainActor
+    private static func makeDetachedScratchTalk() -> Talk {
+        (try! Shion.replay()).newTalk(in: .main)
+    }
 
     @MainActor
     public init(
@@ -46,13 +53,26 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         self._columnVisibility = State(initialValue: initialSidebarOpen ? .all : .detailOnly)
         self._showPairingSheet = State(initialValue: initialShowPairingSheet)
 
-        let initialTalk = shion.shown(in: .main) ?? shion.newTalk(in: .main)
-        let unpaired: Bool = if case .unpaired = shion.link { true } else { false }
-        let initialUnpairedDraft = (unpaired && initialTalk.lines.isEmpty && !initialTalk.draft.isEmpty)
-            ? initialTalk.draft
-            : Draft()
-        self._fallbackTalk = State(initialValue: initialTalk)
-        self._lastUnpairedDraft = State(initialValue: initialUnpairedDraft)
+        let unpaired: Bool = {
+            if case .unpaired = shion.link { return true }
+            return false
+        }()
+        let cleanNeverPairedLink: Bool = {
+            if case .unpaired(nil) = shion.link { return true }
+            return false
+        }()
+        let everPaired = (shion.serverAddress != nil) || !cleanNeverPairedLink
+        let scratch = Self.makeDetachedScratchTalk()
+        let initialFallback: Talk
+        if unpaired {
+            initialFallback = scratch
+        } else {
+            initialFallback = shion.shown(in: .main) ?? shion.newTalk(in: .main)
+        }
+        self._unpairedScratchTalk = State(initialValue: scratch)
+        self._fallbackTalk = State(initialValue: initialFallback)
+        self._hasEverPaired = State(initialValue: everPaired)
+        self._prePairingDraft = State(initialValue: Draft())
         self._wasUnpaired = State(initialValue: unpaired)
     }
 
@@ -91,8 +111,11 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         ShionL10n.string(key, language: activeLanguage)
     }
 
-    private var currentTalk: Talk {
-        shion.shown(in: .main) ?? fallbackTalk
+    internal var currentTalk: Talk {
+        if case .unpaired = shion.link {
+            return unpairedScratchTalk
+        }
+        return shion.shown(in: .main) ?? fallbackTalk
     }
 
     private var displayedLink: LinkState {
@@ -127,14 +150,15 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             .onChange(of: shion.link) { _, _ in
                 reconcileMainTalk()
             }
+            .onChange(of: shion.serverAddress) { _, _ in
+                reconcileMainTalk()
+            }
             .onChange(of: shion.shown(in: .main)?.id) { _, _ in
                 reconcileMainTalk()
             }
-            .onChange(of: currentTalk.draft) { _, newDraft in
-                if case .unpaired = shion.link,
-                   shion.shown(in: .main)?.id == currentTalk.id,
-                   currentTalk.lines.isEmpty {
-                    lastUnpairedDraft = newDraft
+            .onChange(of: unpairedScratchTalk.draft) { _, newDraft in
+                if !hasEverPaired, case .unpaired = shion.link {
+                    prePairingDraft = newDraft
                 }
             }
             .task(id: shion.link) {
@@ -647,70 +671,100 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
 
     // MARK: - Actions & Draft Reconciliation
 
-    private func selectTalk(id: String) {
+    internal func selectTalk(id: String) {
+        if case .unpaired = shion.link { return }
         let talk = shion.talk(id)
         shion.show(talk, in: .main)
         fallbackTalk = talk
     }
 
-    private func startNewDiscussion() {
+    internal func startNewDiscussion() {
+        if case .unpaired = shion.link {
+            let freshScratch = Self.makeDetachedScratchTalk()
+            unpairedScratchTalk = freshScratch
+            fallbackTalk = freshScratch
+            if !hasEverPaired {
+                prePairingDraft = Draft()
+            }
+            composerFocusCounter &+= 1
+            return
+        }
         let talk = shion.newTalk(in: .main)
         shion.show(talk, in: .main)
         fallbackTalk = talk
-        if case .unpaired = shion.link, talk.draft.isEmpty {
-            lastUnpairedDraft = Draft()
-        }
         composerFocusCounter &+= 1
     }
 
-    private func reconcileMainTalk() {
-        let currentlyUnpaired: Bool = if case .unpaired = shion.link { true } else { false }
-        let involuntaryUnpair: Bool = if case .unpaired(let problem) = shion.link { problem != nil } else { false }
+    internal func reconcileMainTalk() {
+        let currentlyUnpaired: Bool = {
+            if case .unpaired = shion.link { return true }
+            return false
+        }()
+        let involuntaryUnpair: Bool = {
+            if case .unpaired(let problem) = shion.link { return problem != nil }
+            return false
+        }()
 
-        var carriedDraft = lastUnpairedDraft
-        if (wasUnpaired || involuntaryUnpair), fallbackTalk.lines.isEmpty, !fallbackTalk.draft.isEmpty {
-            carriedDraft = fallbackTalk.draft
+        if currentlyUnpaired {
+            if !wasUnpaired {
+                hasEverPaired = true
+                prePairingDraft = Draft()
+                let freshScratch = Self.makeDetachedScratchTalk()
+                unpairedScratchTalk = freshScratch
+                fallbackTalk = freshScratch
+            } else if involuntaryUnpair {
+                hasEverPaired = true
+                prePairingDraft = Draft()
+                if unpairedScratchTalk.draft != Draft() {
+                    unpairedScratchTalk = Self.makeDetachedScratchTalk()
+                }
+                fallbackTalk = unpairedScratchTalk
+            } else {
+                if shion.serverAddress != nil {
+                    hasEverPaired = true
+                    prePairingDraft = Draft()
+                } else if !hasEverPaired {
+                    prePairingDraft = unpairedScratchTalk.draft
+                }
+                fallbackTalk = unpairedScratchTalk
+            }
+            wasUnpaired = true
+            return
+        }
+
+        let carry: Draft
+        if !hasEverPaired && wasUnpaired {
+            carry = !unpairedScratchTalk.draft.isEmpty ? unpairedScratchTalk.draft : prePairingDraft
+        } else {
+            carry = Draft()
         }
 
         let active: Talk
         if let shown = shion.shown(in: .main) {
             active = shown
         } else {
-            shion.show(fallbackTalk, in: .main)
-            if let shown = shion.shown(in: .main) {
-                active = shown
-            } else {
-                let fresh = shion.newTalk(in: .main)
-                shion.show(fresh, in: .main)
-                active = fresh
-            }
+            let fresh = shion.newTalk(in: .main)
+            shion.show(fresh, in: .main)
+            active = fresh
         }
 
-        if fallbackTalk !== active {
-            fallbackTalk = active
+        if !carry.isEmpty,
+           active.lines.isEmpty,
+           active.draft.isEmpty,
+           !shion.talks.contains(where: { $0.id == active.id }) {
+            var merged = active.draft
+            merged.text = carry.text
+            merged.withoutMemory = carry.withoutMemory
+            active.draft = merged
         }
 
-        if currentlyUnpaired {
-            if involuntaryUnpair, !carriedDraft.isEmpty, active.lines.isEmpty, active.draft.isEmpty {
-                var merged = active.draft
-                merged.text = carriedDraft.text
-                merged.withoutMemory = carriedDraft.withoutMemory
-                active.draft = merged
-            }
-            if active.lines.isEmpty {
-                lastUnpairedDraft = active.draft
-            }
-        } else {
-            if !carriedDraft.isEmpty, active.draft.isEmpty {
-                var merged = active.draft
-                merged.text = carriedDraft.text
-                merged.withoutMemory = carriedDraft.withoutMemory
-                active.draft = merged
-            }
-            lastUnpairedDraft = Draft()
+        hasEverPaired = true
+        prePairingDraft = Draft()
+        if unpairedScratchTalk.draft != Draft() {
+            unpairedScratchTalk = Self.makeDetachedScratchTalk()
         }
-
-        wasUnpaired = currentlyUnpaired
+        fallbackTalk = active
+        wasUnpaired = false
     }
 
     private func linkIndicatorColor(for link: LinkState, palette p: RebornPalette) -> Color {

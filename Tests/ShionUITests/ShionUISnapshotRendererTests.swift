@@ -85,13 +85,8 @@ final class ShionUISnapshotRendererTests: XCTestCase {
     }
 
     @MainActor
-    func testCaptureRealWindowServerHighDPISnapshots() async throws {
-        WindowPicture.activateApp()
-        let previousLang = ShionLocaleManager.shared.selectedLanguage
-        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
-
-        let specs: [WindowSnapshotSpec] = [
-            // 01 & 02: Unpaired empty desk (zh-Hans Light & Dark) over warm desktop backdrop showing real sidebar material
+    func testCapture01And02UnpairedEmptyDesk() async throws {
+        try await runSnapshotBatch([
             WindowSnapshotSpec(
                 filename: "01-reborn-unpaired-empty-light.png",
                 language: .zhHans,
@@ -117,8 +112,13 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                     let shion = try Shion.replay()
                     return (AnyView(ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)), nil)
                 }
-            ),
-            // 03 & 04: Online populated editorial conversation — Variant B: flatEditorialPaper (Light & Dark)
+            )
+        ])
+    }
+
+    @MainActor
+    func testCapture03And04OnlineFlatEditorialPaper() async throws {
+        try await runSnapshotBatch([
             WindowSnapshotSpec(
                 filename: "03-reborn-online-flat-paper-light.png",
                 language: .zhHans,
@@ -150,8 +150,13 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                     )
                     return (AnyView(ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)), nil)
                 }
-            ),
-            // 06 & 07: Online populated editorial conversation — Variant A: cardedWarmGradient (Light & Dark)
+            )
+        ])
+    }
+
+    @MainActor
+    func testCapture06And07OnlineCardedWarmGradient() async throws {
+        try await runSnapshotBatch([
             WindowSnapshotSpec(
                 filename: "06-reborn-online-carded-gradient-light.png",
                 language: .zhHans,
@@ -183,8 +188,13 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                     )
                     return (AnyView(ShionRootWorkspaceView(shion: shion, deskStyle: .cardedWarmGradient)), nil)
                 }
-            ),
-            // 08: Paired offline past 2s grace window with reconnect action & preserved composer draft
+            )
+        ])
+    }
+
+    @MainActor
+    func testCapture08OfflineDraftPreserved() async throws {
+        try await runSnapshotBatch([
             WindowSnapshotSpec(
                 filename: "08-reborn-offline-draft-preserved-light.png",
                 language: .zhHans,
@@ -203,8 +213,13 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                         { shion.stop() }
                     )
                 }
-            ),
-            // 09: Minimum window size (780x540) in English verifying wrapped starter chips & intact sidebar
+            )
+        ])
+    }
+
+    @MainActor
+    func testCapture09And10MinimumEnglishAndJapaneseDark() async throws {
+        try await runSnapshotBatch([
             WindowSnapshotSpec(
                 filename: "09-reborn-empty-en-minwindow-light.png",
                 language: .en,
@@ -222,7 +237,6 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                     return (AnyView(ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)), nil)
                 }
             ),
-            // 10: Japanese dark editorial conversation verifying Hiragino Mincho ProN & dark sidebar vibrancy
             WindowSnapshotSpec(
                 filename: "10-reborn-online-ja-dark.png",
                 language: .ja,
@@ -238,8 +252,13 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                     )
                     return (AnyView(ShionRootWorkspaceView(shion: shion, deskStyle: .flatEditorialPaper)), nil)
                 }
-            ),
-            // 11: Pairing & proxy settings view in a real NSWindow
+            )
+        ])
+    }
+
+    @MainActor
+    func testCapture11PairingSheetProxy() async throws {
+        try await runSnapshotBatch([
             WindowSnapshotSpec(
                 filename: "11-reborn-pairing-sheet-proxy-light.png",
                 language: .zhHans,
@@ -256,8 +275,14 @@ final class ShionUISnapshotRendererTests: XCTestCase {
                     )
                 }
             )
-        ]
+        ])
+    }
 
+    @MainActor
+    private func runSnapshotBatch(_ specs: [WindowSnapshotSpec]) async throws {
+        WindowPicture.activateApp()
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
         for spec in specs {
             try await captureAndVerifyWindowSnapshot(spec)
         }
@@ -265,6 +290,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
 
     @MainActor
     private func captureAndVerifyWindowSnapshot(_ spec: WindowSnapshotSpec) async throws {
+        WindowPicture.log("[start] \(spec.filename)")
         ShionLocaleManager.shared.selectedLanguage = spec.language
         let (baseView, cleanup) = try await spec.prepareView()
         defer { cleanup?() }
@@ -311,6 +337,7 @@ final class ShionUISnapshotRendererTests: XCTestCase {
         window.displayIfNeeded()
         window.makeFirstResponder(nil)
         try await WindowPicture.settle(0.2)
+        WindowPicture.log("[window-ready] \(spec.filename) window=\(window.windowNumber) frame=\(NSStringFromRect(window.frame))")
 
         let capturedImage: CGImage
         let captureRegion: NSRect

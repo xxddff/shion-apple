@@ -19,6 +19,21 @@ final class QuickAskPanelTests: XCTestCase {
         return nil
     }
 
+    private func waitUntil(
+        timeout: TimeInterval = 4.0,
+        description: String,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        condition: @MainActor () -> Bool
+    ) async throws {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while Date() < deadline {
+            if condition() { return }
+            try await WindowPicture.settle(0.03)
+        }
+        XCTAssertTrue(condition(), "Timed out waiting for: \(description)", file: file, line: line)
+    }
+
     func testQuickAskPanelTalkBindingCJKCompositionMultilineResizeAndWindowServerScreenshot() async throws {
         WindowPicture.activateApp()
         let previousLang = ShionLocaleManager.shared.selectedLanguage
@@ -30,6 +45,7 @@ final class QuickAskPanelTests: XCTestCase {
             M2SampleFixtures.quickAskConversation(),
             address: M2SampleFixtures.serverURL
         )
+        defer { replayQuick.stop() }
         XCTAssertEqual(replayQuick.shown(in: .main)?.lines.count, 2)
 
         // Mount real main workspace window + warm desktop backdrop so floating QuickAsk Liquid Glass refracts real content
@@ -37,6 +53,7 @@ final class QuickAskPanelTests: XCTestCase {
             M2SampleFixtures.onlineEditorialConversation(language: .zhHans),
             address: M2SampleFixtures.serverURL
         )
+        defer { shion.stop() }
         let workspaceSize = NSSize(width: 1080, height: 735)
         let workspaceWindow = NSWindow(
             contentRect: NSRect(origin: .zero, size: workspaceSize),
@@ -171,6 +188,177 @@ final class QuickAskPanelTests: XCTestCase {
         controller.togglePanel()
         XCTAssertFalse(panel.isVisible)
         XCTAssertNil(shion.shown(in: .quick))
+    }
+
+    func testQuickAskEvictsRevokedAndSwitchedServerTalksWhilePreservingOfflineAndHiddenDrafts() async throws {
+        WindowPicture.activateApp()
+        let previousLang = ShionLocaleManager.shared.selectedLanguage
+        ShionLocaleManager.shared.selectedLanguage = .zhHans
+        defer { ShionLocaleManager.shared.selectedLanguage = previousLang }
+
+        let tempFolder = FileManager.default.temporaryDirectory
+            .appending(path: "shion-quickask-multiserver-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempFolder) }
+
+        let serverA = UITestFakeServer(tokenPrefix: "quick-a")
+        let serverB = UITestFakeServer(tokenPrefix: "quick-b")
+        await serverA.seed("q-4lines", turns: 2)
+
+        let shion = M2SampleFixtures.makeMultiServerShion(
+            servers: [
+                M2SampleFixtures.serverAURL: serverA,
+                M2SampleFixtures.serverBURL: serverB
+            ],
+            shelfFolder: tempFolder
+        )
+        defer { shion.stop() }
+
+        // 1) Pair to Server A, open Quick Ask, show 4-line seeded talk "q-4lines" in .quick
+        try await shion.pair(
+            address: M2SampleFixtures.serverAURL,
+            code: UITestFakeServer.validPairingCode,
+            deviceName: "Test Mac"
+        )
+        try await waitUntil(description: "Paired online to Server A") {
+            shion.link == .online
+        }
+
+        let controller = QuickAskPanelController(shion: shion)
+        controller.setAppearanceOverride(.light)
+        defer { controller.hidePanel() }
+
+        controller.showPanel()
+        try await WindowPicture.settle(0.35)
+        let panel = try XCTUnwrap(controller.panel, "Expected QuickAskVibrancyPanel after showPanel()")
+        let panelRootView = try XCTUnwrap(panel.contentView)
+
+        let talk4 = shion.talk("q-4lines")
+        shion.show(talk4, in: .quick)
+        try await waitUntil(description: "4-line session snapshot arrives in Quick Ask") {
+            talk4.lines.count == 4 && controller.activeTalk === talk4
+        }
+        try await WindowPicture.settle(0.35)
+        panelRootView.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(controller.activeTalk?.lines.count, 4)
+        XCTAssertGreaterThan(panel.frame.height, 128, "Quick Ask panel must expand to render 4-line session")
+
+        // 2) Device revocation on Server A immediately evicts the 4-line talk and collapses panel back to compact bar
+        await serverA.revoke()
+        try await waitUntil(description: "Server A revocation clears .quick and transitions to .unpaired") {
+            if case .unpaired(let problem) = shion.link {
+                return problem?.code == "revoked" && shion.shown(in: .quick) == nil
+            }
+            return false
+        }
+        try await WindowPicture.settle(0.35)
+        panelRootView.layoutSubtreeIfNeeded()
+
+        XCTAssertNil(shion.shown(in: .quick))
+        XCTAssertTrue(controller.activeTalk !== talk4, "Revoked Server A talk must be evicted immediately")
+        XCTAssertEqual(controller.activeTalk?.lines.count, 0, "Revoked 4 lines must disappear immediately")
+        XCTAssertLessThanOrEqual(panel.frame.height, 128, "Panel height must shrink back to single-line compact bar")
+
+        // 3) Pair to Server B while Quick Ask remains open -> binds fresh empty Server B quick talk
+        try await shion.pair(
+            address: M2SampleFixtures.serverBURL,
+            code: UITestFakeServer.validPairingCode,
+            deviceName: "Test Mac"
+        )
+        try await waitUntil(description: "Paired online to Server B while Quick Ask open") {
+            shion.link == .online && shion.shown(in: .quick) != nil
+        }
+        try await WindowPicture.settle(0.35)
+        panelRootView.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(shion.serverAddress, M2SampleFixtures.serverBURL)
+        XCTAssertNotNil(shion.shown(in: .quick))
+        XCTAssertTrue(controller.activeTalk === shion.shown(in: .quick))
+        XCTAssertTrue(controller.activeTalk !== talk4)
+        XCTAssertEqual(controller.activeTalk?.lines.count, 0)
+
+        // 4) Type unsent draft on Server B -> preserved across hide/show AND network drop offline; never leaks on unpair or pair back to Server A
+        let serverBDraft = "暂存随手问草稿"
+        let editorB = try XCTUnwrap(findEditor(in: panelRootView), "Expected MacMessageInput.Editor in Quick Ask panel")
+        panel.makeFirstResponder(editorB)
+        editorB.insertText(
+            serverBDraft,
+            replacementRange: NSRange(location: 0, length: (editorB.string as NSString).length)
+        )
+        try await WindowPicture.settle(0.25)
+        panelRootView.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(controller.activeTalk?.draft.text, serverBDraft)
+        XCTAssertEqual(shion.shown(in: .quick)?.draft.text, serverBDraft)
+        XCTAssertEqual(try XCTUnwrap(findEditor(in: panelRootView)).string, serverBDraft)
+
+        // Hide and re-show on Server B preserves unsent draft
+        controller.hidePanel()
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNil(shion.shown(in: .quick))
+
+        controller.showPanel()
+        try await WindowPicture.settle(0.25)
+        panelRootView.layoutSubtreeIfNeeded()
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(controller.activeTalk?.draft.text, serverBDraft)
+        XCTAssertEqual(shion.shown(in: .quick)?.draft.text, serverBDraft)
+        XCTAssertEqual(try XCTUnwrap(findEditor(in: panelRootView)).string, serverBDraft)
+
+        // Cutting network offline on Server B (without revoking) also preserves unsent draft
+        await serverB.setUp(false)
+        await serverB.drop()
+        try await waitUntil(description: "Server B drops offline without revoking") {
+            if case .offline = shion.link { return true }
+            return false
+        }
+        try await WindowPicture.settle(0.25)
+        panelRootView.layoutSubtreeIfNeeded()
+        XCTAssertEqual(controller.activeTalk?.draft.text, serverBDraft)
+        XCTAssertEqual(shion.shown(in: .quick)?.draft.text, serverBDraft)
+        XCTAssertEqual(try XCTUnwrap(findEditor(in: panelRootView)).string, serverBDraft)
+
+        // Calling shion.unpair() while hidden and re-opening Quick Ask shows an empty detached scratch draft
+        controller.hidePanel()
+        shion.unpair()
+        if case .unpaired = shion.link {} else {
+            XCTFail("Expected .unpaired after shion.unpair()")
+        }
+        XCTAssertNil(shion.shown(in: .quick))
+
+        controller.showPanel()
+        try await WindowPicture.settle(0.25)
+        panelRootView.layoutSubtreeIfNeeded()
+        XCTAssertNil(shion.shown(in: .quick))
+        XCTAssertEqual(controller.activeTalk?.draft.text, "")
+        XCTAssertEqual(try XCTUnwrap(findEditor(in: panelRootView)).string, "")
+
+        // Pairing back to Server A never shows Server B's draft
+        await serverA.setRevoked(false)
+        try await shion.pair(
+            address: M2SampleFixtures.serverAURL,
+            code: UITestFakeServer.validPairingCode,
+            deviceName: "Test Mac"
+        )
+        try await waitUntil(description: "Re-paired online to Server A") {
+            shion.link == .online && shion.shown(in: .quick) != nil
+        }
+        try await WindowPicture.settle(0.3)
+        panelRootView.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(shion.serverAddress, M2SampleFixtures.serverAURL)
+        XCTAssertNotNil(shion.shown(in: .quick))
+        XCTAssertTrue(controller.activeTalk === shion.shown(in: .quick))
+        XCTAssertEqual(controller.activeTalk?.draft.text, "")
+        XCTAssertNotEqual(controller.activeTalk?.draft.text, serverBDraft)
+        XCTAssertEqual(try XCTUnwrap(findEditor(in: panelRootView)).string, "")
+
+        controller.hidePanel()
+        controller.showPanel()
+        try await WindowPicture.settle(0.25)
+        panelRootView.layoutSubtreeIfNeeded()
+        XCTAssertEqual(controller.activeTalk?.draft.text, "")
+        XCTAssertEqual(try XCTUnwrap(findEditor(in: panelRootView)).string, "")
     }
 }
 #endif

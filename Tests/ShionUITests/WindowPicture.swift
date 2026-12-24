@@ -32,11 +32,16 @@ enum WindowPicture {
         var children: [AnyObject] = []
     }
 
+    static func log(_ message: String) {
+        print("[WindowPicture] \(message)")
+        fflush(stdout)
+    }
+
     /// Reads legacy Objective-C `NSAccessibility` attributes (`accessibilityAttributeNames` / `accessibilityAttributeValue:`)
     /// from SwiftUI `AccessibilityNode` objects without triggering deprecated Swift method warnings.
     static func legacyAXSnapshot(of object: NSObject) -> LegacyAXNode? {
-        let namesSel = Selector(("accessibilityAttributeNames"))
-        let valueSel = Selector(("accessibilityAttributeValue:"))
+        let namesSel = NSSelectorFromString("accessibilityAttributeNames")
+        let valueSel = NSSelectorFromString("accessibilityAttributeValue:")
         guard object.responds(to: namesSel), object.responds(to: valueSel),
               let rawNames = object.perform(namesSel)?.takeUnretainedValue() as? [String],
               !rawNames.isEmpty
@@ -172,7 +177,36 @@ enum WindowPicture {
         config.ignoreShadowsSingleWindow = (sourceRect == nil)
         config.showsCursor = false
         config.colorSpaceName = CGColorSpace.sRGB
-        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+
+        var lastError: (any Error)?
+        for attempt in 0..<2 {
+            do {
+                return try await withThrowingTaskGroup(of: CGImage.self) { group in
+                    group.addTask {
+                        try await SCScreenshotManager.captureImage(
+                            contentFilter: filter,
+                            configuration: config
+                        )
+                    }
+                    group.addTask {
+                        try await Task.sleep(for: .seconds(8))
+                        throw CocoaError(.coderReadCorrupt)
+                    }
+                    guard let first = try await group.next() else {
+                        throw CocoaError(.featureUnsupported)
+                    }
+                    group.cancelAll()
+                    return first
+                }
+            } catch {
+                lastError = error
+                log("captureImage attempt \(attempt + 1) timed out or failed (\(error)); retrying after settle...")
+                if attempt < 1 {
+                    try await settle(0.35)
+                }
+            }
+        }
+        throw lastError ?? CocoaError(.featureUnsupported)
     }
 
     /// Creates a warm editorial desktop wallpaper `NSWindow` ordered directly behind `anchorWindow`
@@ -294,6 +328,7 @@ enum WindowPicture {
         )
         XCTAssertGreaterThan(pngData.count, 8_000, "\(filename) PNG unexpectedly small", file: file, line: line)
 
+        log("saved \(filename) (\(image.width)x\(image.height) px, \(pngData.count) bytes)")
         guard let dir = try snapshotsOutputDirectory() else { return nil }
         let destination = dir.appendingPathComponent(filename)
         try pngData.write(to: destination, options: .atomic)

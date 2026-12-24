@@ -1,10 +1,13 @@
 import Foundation
+import ShionProtocol
 @testable import ShionKit
 @testable import ShionUI
 
 /// Realistic Protocol v1 JSONL replay scenarios and paired-offline test harnesses for M2 UI verification.
 enum M2SampleFixtures {
     static let serverURL = URL(string: "https://shion.local:8443")!
+    static let serverAURL = URL(string: "https://a.shion.test")!
+    static let serverBURL = URL(string: "https://b.shion.test")!
 
     static func unknownBlockFallbackText(for language: ShionLanguage) -> String {
         switch language.resolved() {
@@ -465,6 +468,35 @@ enum M2SampleFixtures {
         return shion
     }
 
+    /// Constructs a `Shion` instance backed by a real temporary on-disk `Shelf` and an in-memory
+    /// multi-server dictionary (`https://a.shion.test`, `https://b.shion.test`, etc.) with fast test timers.
+    /// Caller should call `shion.stop()` and remove `shelfFolder` in `defer`.
+    @MainActor
+    static func makeMultiServerShion(
+        servers: [URL: UITestFakeServer],
+        keys: UITestMemoryKeys = UITestMemoryKeys(),
+        shelfFolder: URL
+    ) -> Shion {
+        let unmappedServer = UITestFakeServer(tokenPrefix: "unmapped", initiallyUp: false)
+        let tools = Tools(
+            sleep: { wait in
+                if wait == .seconds(20) {
+                    try? await Task.sleep(for: .seconds(3600))
+                } else if wait == .seconds(3) {
+                    try? await Task.sleep(for: .milliseconds(150))
+                } else {
+                    try? await Task.sleep(for: .milliseconds(15))
+                }
+            }
+        )
+        return Shion(keys: keys, shelf: Shelf(folder: shelfFolder), tools: tools) { access in
+            if let exact = servers[access.address] {
+                return exact
+            }
+            return servers.first(where: { $0.key.host() == access.address.host() })?.value ?? unmappedServer
+        }
+    }
+
     private static func encodeJSONL(_ steps: [[String: Any]]) -> String {
         steps.compactMap { step in
             guard let data = try? JSONSerialization.data(withJSONObject: step, options: [.sortedKeys]) else {
@@ -581,5 +613,340 @@ private final class OneShotIndexThenDropConnection: Connection, @unchecked Senda
             return cont
         }
         waiter?.resume(throwing: ServerError.unreachable(Problem(.connectionLost)))
+    }
+}
+
+// MARK: - Lightweight In-Memory Multi-Server & Device-Revocation Harness for Real-Window UI Tests
+
+actor UITestFakeServer: Server {
+    static let validPairingCode = "654321"
+    static let defaultModelID = "anthropic/claude-sonnet-4-6"
+
+    private(set) var lines: [String: [ShionProtocol.Line]] = [:]
+    private(set) var heads: [String: SessionSummary] = [:]
+    private(set) var bodies: [Data] = []
+    private(set) var connects = 0
+    private var cancelled = Set<String>()
+    private var live: UITestFakeConnection?
+    private var watching: (sub: String, session: String, n: Int)?
+    private var index: (sub: String, n: Int)?
+    private var pairCount = 0
+
+    let tokenPrefix: String
+    var up: Bool
+    var revoked = false
+    var answersAtOnce = true
+
+    init(tokenPrefix: String = "uitest-token", initiallyUp: Bool = true) {
+        self.tokenPrefix = tokenPrefix
+        self.up = initiallyUp
+    }
+
+    func setUp(_ value: Bool) { up = value }
+    func setRevoked(_ value: Bool) { revoked = value }
+    func setAnswersAtOnce(_ value: Bool) { answersAtOnce = value }
+
+    func pair(code: String, deviceName: String) async throws(ServerError) -> PairResponse {
+        guard up else { throw .unreachable(Problem(.serverNotFound)) }
+        guard !revoked else { throw .unpaired(Problem(.revoked)) }
+        guard code == Self.validPairingCode else {
+            throw .refused(status: 403, Problem(code: "pairing_code_invalid", params: [:]))
+        }
+        pairCount += 1
+        return PairResponse(deviceId: "dev-\(pairCount)", deviceToken: "\(tokenPrefix)-\(pairCount)")
+    }
+
+    func ask(_ body: Data, session: String) async throws(ServerError) -> Accepted {
+        guard up else { throw .unreachable(Problem(.serverNotFound)) }
+        if revoked { throw .unpaired(Problem(.revoked)) }
+        bodies.append(body)
+        guard let ask = try? Wire.decode(Ask.self, from: body) else {
+            throw .unreachable(Problem(.notShion))
+        }
+        if ask.branchId.isEmpty {
+            throw .refused(status: 400, Problem(code: "invalid_request", params: [:]))
+        }
+        if let head = heads[session], head.activeBranchId != ask.branchId {
+            throw .refused(status: 409, Problem(code: "branch_changed", params: [:]))
+        }
+        let known = lines[session]?.contains { line in
+            switch line {
+            case .input(let input): input.inputId == ask.inputId
+            case .answer(let answer): answer.answerId == ask.inputId
+            case .unknown: false
+            }
+        } ?? false
+        if !known {
+            guard heads[session] != nil || ask.create == true else {
+                throw .refused(status: 404, Problem(code: "unavailable", params: [:]))
+            }
+            let summary = SessionSummary(
+                sessionId: session,
+                title: heads[session]?.title ?? String(ask.text.prefix(24)),
+                activeBranchId: ask.branchId,
+                origin: .user,
+                modelId: ask.modelId,
+                state: answersAtOnce ? .idle : .running,
+                unread: false,
+                needsAction: false,
+                updatedAt: .now
+            )
+            heads[session] = summary
+            let stopped = cancelled.contains(ask.inputId)
+            let inputLine: ShionProtocol.Line = .input(
+                Input(
+                    inputId: ask.inputId,
+                    text: ask.text,
+                    phase: stopped ? .stopped : (answersAtOnce ? .done : .running),
+                    at: .now
+                )
+            )
+            lines[session, default: []].append(inputLine)
+            pushIndex(.summary(summary))
+            push(session, inputLine)
+            if answersAtOnce, !stopped {
+                let answerLine: ShionProtocol.Line = .answer(
+                    Answer(
+                        answerId: "a-\(ask.inputId)",
+                        runId: "r-\(ask.inputId)",
+                        inputIds: [ask.inputId],
+                        modelId: ask.modelId,
+                        blocks: [.text(TextBlock(id: "b-\(ask.inputId)", text: "收到：\(ask.text)"))],
+                        phase: .done,
+                        at: .now
+                    )
+                )
+                lines[session, default: []].append(answerLine)
+                push(session, answerLine)
+            }
+        }
+        return Accepted(
+            sessionId: session,
+            branchId: ask.branchId,
+            inputId: ask.inputId,
+            phase: answersAtOnce ? .done : .running,
+            deduplicated: known
+        )
+    }
+
+    func stop(_ stop: Stop, session: String) async throws(ServerError) -> StopResult {
+        guard up else { throw .unreachable(Problem(.serverNotFound)) }
+        if revoked { throw .unpaired(Problem(.revoked)) }
+        cancelled.insert(stop.target.id)
+        return StopResult(
+            requestId: stop.requestId,
+            target: stop.target,
+            stopApplied: true,
+            outcome: .stopping
+        )
+    }
+
+    func connect() async throws(ServerError) -> any Connection {
+        connects += 1
+        if revoked { throw .unpaired(Problem(.revoked)) }
+        guard up else { throw .unreachable(Problem(.serverNotFound)) }
+        let connection = UITestFakeConnection(server: self)
+        live = connection
+        watching = nil
+        index = nil
+        return connection
+    }
+
+    func seed(_ session: String, turns: Int, title: String = "历史讨论") {
+        heads[session] = SessionSummary(
+            sessionId: session,
+            title: title,
+            activeBranchId: "b-\(session)",
+            origin: .user,
+            modelId: Self.defaultModelID,
+            state: .idle,
+            unread: false,
+            needsAction: false,
+            updatedAt: .now
+        )
+        lines[session] = (0..<turns).flatMap { i -> [ShionProtocol.Line] in
+            [
+                .input(Input(inputId: "\(session)-q\(i)", text: "第\(i + 1)问", phase: .done, at: .now)),
+                .answer(
+                    Answer(
+                        answerId: "\(session)-a\(i)",
+                        runId: "r-\(session)-\(i)",
+                        inputIds: ["\(session)-q\(i)"],
+                        modelId: Self.defaultModelID,
+                        blocks: [.text(TextBlock(id: "b-\(i)", text: "第\(i + 1)答"))],
+                        phase: .done,
+                        at: .now
+                    )
+                )
+            ]
+        }
+    }
+
+    func drop() {
+        live?.close()
+        live = nil
+        watching = nil
+        index = nil
+    }
+
+    func revoke() {
+        revoked = true
+        if var currentIndex = index {
+            currentIndex.n += 1
+            index = currentIndex
+            send(.gone(Gone(sub: currentIndex.sub, n: currentIndex.n, reason: .revoked)))
+        } else {
+            live?.close()
+            live = nil
+        }
+    }
+
+    fileprivate func heard(_ data: Data) {
+        guard let frame = try? Wire.decode(ClientFrame.self, from: data) else { return }
+        switch frame {
+        case .subscribeIndex(let ask):
+            index = (ask.sub, 0)
+            let models: [Model] = [
+                Model(
+                    id: Self.defaultModelID,
+                    name: "Claude Sonnet 4.6",
+                    provider: "Anthropic",
+                    account: "研究组",
+                    billing: "subscription",
+                    supportsImages: true,
+                    efforts: ["low", "medium", "high"],
+                    available: true
+                ),
+                Model(
+                    id: "openai/gpt-5-4",
+                    name: "GPT-5.4",
+                    provider: "OpenAI",
+                    account: "API",
+                    billing: "api",
+                    supportsImages: true,
+                    efforts: ["low", "medium", "high"],
+                    available: true
+                )
+            ]
+            let bootstrap = Bootstrap(
+                serverVersion: "0.2.0",
+                models: models,
+                sessions: Array(heads.values),
+                pendingActionCount: 0
+            )
+            send(.snapshot(Snapshot(sub: ask.sub, n: 0, value: .index(bootstrap))))
+
+        case .subscribeSession(let ask):
+            guard let all = lines[ask.sessionId], let head = heads[ask.sessionId] else {
+                send(.gone(Gone(sub: ask.sub, n: 0, reason: .unavailable)))
+                return
+            }
+            let pageLimit = 50
+            var from = max(0, all.count - pageLimit)
+            if let id = ask.from, let idx = all.firstIndex(where: { line in
+                switch line {
+                case .input(let input): input.inputId == id
+                case .answer(let answer): answer.answerId == id
+                case .unknown: false
+                }
+            }) {
+                from = min(from, max(0, idx - (ask.older ?? 0)))
+            }
+            watching = (ask.sub, ask.sessionId, 0)
+            send(
+                .snapshot(
+                    Snapshot(
+                        sub: ask.sub,
+                        n: 0,
+                        value: .session(SessionView(summary: head, lines: Array(all[from...]), hasOlder: from > 0))
+                    )
+                )
+            )
+
+        case .unsubscribe(let ask):
+            if watching?.sub == ask.sub {
+                watching = nil
+            }
+
+        case .unknown:
+            break
+        }
+    }
+
+    private func push(_ session: String, _ line: ShionProtocol.Line) {
+        guard var now = watching, now.session == session else { return }
+        now.n += 1
+        watching = now
+        let item: PutItem = switch line {
+        case .input(let input): .input(input)
+        case .answer(let answer): .answer(answer)
+        case .unknown(let unknown): .unknown(unknown)
+        }
+        send(.put(Put(sub: now.sub, n: now.n, item: item)))
+    }
+
+    private func pushIndex(_ item: PutItem) {
+        guard var now = index else { return }
+        now.n += 1
+        index = now
+        send(.put(Put(sub: now.sub, n: now.n, item: item)))
+    }
+
+    private func send(_ frame: ServerFrame) {
+        if let data = try? Wire.encode(frame) {
+            live?.deliver(data)
+        }
+    }
+}
+
+final class UITestFakeConnection: Connection {
+    private let server: UITestFakeServer
+    private let stream: AsyncStream<Data>
+    private let input: AsyncStream<Data>.Continuation
+    private let reader: Reader
+
+    actor Reader {
+        var next: AsyncStream<Data>.Iterator
+        init(_ s: AsyncStream<Data>) { next = s.makeAsyncIterator() }
+        func read() async -> Data? {
+            var i = next
+            let d = await i.next(isolation: self)
+            next = i
+            return d
+        }
+    }
+
+    init(server: UITestFakeServer) {
+        self.server = server
+        (stream, input) = AsyncStream.makeStream()
+        reader = Reader(stream)
+    }
+
+    func deliver(_ data: Data) { input.yield(data) }
+    func send(_ message: Data) async throws(ServerError) { await server.heard(message) }
+    func receive() async throws(ServerError) -> Data {
+        guard let data = await reader.read() else {
+            throw .unreachable(Problem(.connectionLost))
+        }
+        return data
+    }
+    func ping() async throws(ServerError) {}
+    func close() { input.finish() }
+}
+
+final class UITestMemoryKeys: Keys, @unchecked Sendable {
+    private let lock = NSLock()
+    private var access: Access?
+
+    init(_ access: Access? = nil) {
+        self.access = access
+    }
+
+    func load() throws -> Access? {
+        lock.withLock { access }
+    }
+
+    func save(_ access: Access?) throws {
+        lock.withLock { self.access = access }
     }
 }

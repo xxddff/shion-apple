@@ -594,7 +594,10 @@ public struct ConversationView: View {
                     .padding(.bottom, 10)
             }
         }
-        .safeAreaBar(edge: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            let edgePaper = (deskStyle == .cardedWarmGradient && !reduceTransparency)
+                ? p.paperGradientBottom
+                : p.paper
             HStack {
                 Spacer(minLength: 0)
                 ComposerView(
@@ -608,8 +611,20 @@ public struct ConversationView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 28)
-            .padding(.top, 6)
+            .padding(.top, 10)
             .padding(.bottom, 16)
+            .background(
+                LinearGradient(
+                    colors: [
+                        edgePaper.opacity(0.0),
+                        edgePaper.opacity(0.88),
+                        edgePaper
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .allowsHitTesting(false)
+            )
         }
         .onAppear {
             if !talk.lines.isEmpty {
