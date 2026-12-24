@@ -20,21 +20,27 @@ Shion 是放在自己服务器上的 AI 助手：模型用自己的 API，对话
 
 要一台 Apple 芯片、macOS 26 以上的 Mac，和一台跑着 Shion Reborn 服务端的机器。
 
-1. 登录 GitHub，打开 [`reborn` 的构建](https://github.com/xxddff/shion-apple/actions/workflows/ci.yml?query=branch%3Areborn+is%3Asuccess)，点最新的一次，下载 `ShionReborn-macOS-Release`。
-2. 解压，打开 `ShionReborn.dmg`，把 App 拖进“应用程序”。
-3. 安装包没有经过 Apple 公证，第一次打开会被拦下。到“系统设置 > 隐私与安全性”，在下方点“仍要打开”。
+1. 登录 GitHub，打开 [`reborn` 的构建](https://github.com/xxddff/shion-apple/actions/workflows/ci.yml?query=branch%3Areborn+is%3Asuccess)，从上往下找最近一次页面底部有 `ShionReborn-macOS-Release` 的，下载它。只改了测试的那几次没有安装包。
+2. 解压，打开 `ShionReborn.dmg`，把 App 拖进“应用程序”。换新版时先按 `⌘Q` 退出旧的，只关窗口它还在菜单栏里开着。
+3. 安装包没有经过 Apple 公证，每一版第一次打开都要走四步：
+   1. 打开 App，弹出“未打开”，点“完成”。别点“移到废纸篓”，那会把 App 删掉。
+   2. 到“系统设置 > 隐私与安全性”，翻到最下面，点“仍要打开”。
+   3. 再弹一次，还是点“仍要打开”。
+   4. 输入这台 Mac 的管理员密码。
+
+   常用终端的，拖进去以后运行 `xattr -dr com.apple.quarantine /Applications/ShionReborn.app`，就不用走这四步。
 
 想先核对有没有下坏，在解压出来的文件夹里运行 `shasum -a 256 -c SHA256SUMS.txt`。
 
 ## 连上服务端
 
 1. 在服务器上生成配对码。它 10 分钟内有效，只能用一次。
-2. 在 App 左下角点“未配对”，填地址和配对码，点“连接并配对”。
+2. 在 App 左下角点“未配对”，填地址和配对码，点“连接并配对”。配好就能问；用哪个模型在输入框右下角换，没选过的用服务端列的第一个。
 
 | 怎么连 | 地址填什么 |
 |---|---|
 | 服务端有 HTTPS 网址 | `https://shion.example.com` |
-| 用 SSH 转到这台 Mac：`ssh -L 8790:127.0.0.1:8790 你的服务器` | `http://127.0.0.1:8790` |
+| 用 SSH 转到这台 Mac：`ssh -L 8790:127.0.0.1:8790 你的服务器` | `127.0.0.1:8790` |
 
 服务端前面有 Cloudflare Access 的，在“前置代理请求头”里填服务令牌的 ID 和密钥。模型的 API 密钥只放在服务器上，App 里不用填，也别填。
 
