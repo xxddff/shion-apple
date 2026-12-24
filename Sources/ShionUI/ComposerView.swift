@@ -670,49 +670,50 @@ public struct ComposerView: View {
 
             withoutMemoryTogglePill(palette: p, iconOnly: compactMemoryIcon)
 
-            if showQuickAskHint {
-                if shionQuickAskShortcutConflict, let openSettings = onRequestPairing ?? onQuickAsk {
-                    Button(action: openSettings) {
-                        HStack(spacing: 4.5) {
-                            Image(systemName: "exclamationmark.triangle")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(p.accent)
+            if shionQuickAskShortcutConflict, let openSettings = onRequestPairing ?? onQuickAsk {
+                // 窄窗放不下字，也留着图标：没有它，用户不知道快捷键为什么没反应。
+                Button(action: openSettings) {
+                    HStack(spacing: 4.5) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(p.accent)
+                        if showQuickAskHint {
                             Text(tr("quickask.shortcut_conflict_hint"))
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(p.accent)
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
+                    }
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 5)
+                    .background(p.accent.opacity(0.10), in: Capsule())
+                    .overlay(Capsule().strokeBorder(p.accent.opacity(0.55), lineWidth: borderWidth))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .shionDebugFrameProbe("shion.desk.composer.quickAskConflictHint")
+                .help(showQuickAskHint ? tr("mac.settings.hotkey_already_claimed") : tr("quickask.shortcut_conflict_hint"))
+                .accessibilityLabel(tr("quickask.shortcut_conflict_hint"))
+                .accessibilityIdentifier("shion.desk.composer.quickAskConflictHint")
+            } else if showQuickAskHint, let onQuickAsk {
+                Button(action: onQuickAsk) {
+                    Text(tr("quickask.shortcut_hint"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(p.inkMuted)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 8.5)
                         .padding(.vertical, 5)
-                        .background(p.accent.opacity(0.10), in: Capsule())
-                        .overlay(Capsule().strokeBorder(p.accent.opacity(0.55), lineWidth: borderWidth))
+                        .background(p.paper, in: Capsule())
+                        .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
                         .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .shionDebugFrameProbe("shion.desk.composer.quickAskConflictHint")
-                    .help(tr("mac.settings.hotkey_already_claimed"))
-                    .accessibilityLabel(tr("quickask.shortcut_conflict_hint"))
-                    .accessibilityIdentifier("shion.desk.composer.quickAskConflictHint")
-                } else if let onQuickAsk {
-                    Button(action: onQuickAsk) {
-                        Text(tr("quickask.shortcut_hint"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(p.inkMuted)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 8.5)
-                            .padding(.vertical, 5)
-                            .background(p.paper, in: Capsule())
-                            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .shionDebugFrameProbe("shion.desk.composer.quickAskHint")
-                    .accessibilityIdentifier("shion.desk.composer.quickAskHint")
                 }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .shionDebugFrameProbe("shion.desk.composer.quickAskHint")
+                .accessibilityIdentifier("shion.desk.composer.quickAskHint")
             }
 
             Spacer(minLength: compactMemoryIcon ? 6 : 8)
@@ -754,16 +755,17 @@ public struct ComposerView: View {
             Image(systemName: "plus")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(p.inkSecondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(p.paper, in: Capsule())
+                .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
+                .contentShape(Capsule())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        .menuStyle(.button)
         .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .disabled(talk.removed)
         .fixedSize(horizontal: true, vertical: false)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .background(p.paper, in: Capsule())
-        .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
         .shionDebugFrameProbe("shion.desk.composer.attach")
         .help(tr("desk.composer.attach"))
         .accessibilityLabel(tr("desk.composer.attach"))
@@ -923,7 +925,7 @@ public struct ComposerView: View {
         if shion.models.isEmpty {
             let isNoModelsProblem = (activeSendProblem?.code == "no_models")
             let staticTitle = isNoModelsProblem
-                ? (talk.model ?? tr("desk.composer.model_none"))
+                ? tr("desk.composer.model_none")
                 : (talk.model ?? (
                     shion.link == .online
                         ? tr("desk.composer.model_catalog_pending")
@@ -1124,14 +1126,15 @@ public struct ComposerView: View {
                 Text(verbatim: "▾")
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(p.onAccent)
+                    .padding(.leading, 6)
+                    .padding(.trailing, 8)
+                    .frame(height: 30)
+                    .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
+            .menuStyle(.button)
             .buttonStyle(.plain)
+            .menuIndicator(.hidden)
             .fixedSize(horizontal: true, vertical: false)
-            .padding(.leading, 6)
-            .padding(.trailing, 8)
-            .frame(height: 30)
             .help(tr("desk.composer.queue_followup"))
             .accessibilityLabel(tr("desk.composer.queue_followup"))
         }
