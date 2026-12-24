@@ -14,6 +14,18 @@ import Testing
         #expect(settling.finish() == [.settled("好")])
     }
 
+    /// 听错了的声响后来收回去：画着的要擦掉，也不留下一个孤零零的逗号。
+    @Test func aRetractedNoiseLeavesNothing() {
+        var settling = Settling(commas: ["，"])
+        #expect(settling.take(Reading(words: "好", start: 0, end: 1, isFinal: true)) == [.settled("好")])
+        #expect(settling.pause(at: 1).isEmpty)
+        #expect(settling.take(Reading(words: "嗯", start: 2, end: 3)) == [.pending("，嗯")])
+        #expect(settling.take(Reading(words: "", start: 2, end: 3)) == [.pending("")])
+        #expect(settling.take(Reading(words: "", start: 2, end: 3, isFinal: true)).isEmpty)
+        #expect(settling.finish().isEmpty)
+        #expect(settling.take(Reading(words: "行", start: 4, end: 5, isFinal: true)) == [.settled("，行")])
+    }
+
     /// 停过的地方没有标点，下一段开头补一个；系统自己断开的不补，那可能在一句话中间。
     @Test func aPauseLeavesAComma() {
         var settling = Settling(commas: [","])
@@ -40,5 +52,16 @@ import Testing
         #expect(settling.take(Reading(words: "ま", start: 4, end: 5)).isEmpty)
         #expect(settling.take(Reading(words: "Many people", start: 4, end: 6, sure: 0.9, isFinal: true), from: 2).isEmpty)
         #expect(settling.finish() == [.settled(",Many people", language: 2)])
+    }
+
+    /// 真机上见过：听对的那种，定了却没说几分把握。不能因此输给听错的。
+    @Test func unknownConfidenceStillBeatsAWrongGuess() {
+        var settling = Settling(commas: ["，", "、", ","])
+        #expect(settling.take(Reading(words: "就是你已经想好了吗？", start: 0, end: 3, isFinal: true)) == [.pending("就是你已经想好了吗？")])
+        #expect(settling.take(Reading(words: "お茶、香港", start: 0, end: 3, sure: 0.32, isFinal: true), from: 1).isEmpty)
+        #expect(settling.finish() == [.settled("就是你已经想好了吗？")])
+        #expect(settling.take(Reading(words: "to the north", start: 3, end: 6, isFinal: true)) == [.pending("to the north")])
+        #expect(settling.take(Reading(words: "To the north", start: 3, end: 6, sure: 0.72, isFinal: true), from: 2).isEmpty)
+        #expect(settling.finish() == [.settled("To the north", language: 2)])
     }
 }

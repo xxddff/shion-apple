@@ -8,7 +8,7 @@ import ShionKit
 @MainActor @Observable public final class Dictation {
     public enum State: Equatable, Sendable {
         case off, preparing
-        /// 这台 Mac 第一次听这种语言，系统在下识别资源，几百 MB，报不出进度。
+        /// 这台 Mac 第一次听这些语言，系统在下识别资源，一种半个多 GB，报不出进度。
         case downloading
         case listening
         /// 不听了，等最后几个字定下来。

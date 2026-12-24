@@ -28,14 +28,21 @@ asked() {                                                           # 这个包�
   done
 }
 
-load() { sleep "$1"; echo "  这时候的占用（CPU%，内存 KB）："; ps -Ao pcpu,rss,comm | grep -iE 'speech|MacOS/Hear' | grep -v grep; }      # 听到一半看一眼
+load() { sleep "$1"; echo "  这时候识别用的（CPU%，内存 KB）：$(ps -Ao pcpu,rss,comm | grep -E 'XPCServices/localspeechrecognition' | sort -rn | head -1 | awk '{print $1, $2}')"; }      # 听到一半看一眼
+speak() { sleep "$1"; say -v Tingting "明天下午三点和田中开会。 [[slnc 1800]] 我想先把预算定下来，然后再给山田写邮件。"; }
+three=zh_CN,ja_JP,en_US
+
 echo "== 听麦克风，第一次"; press first & run Hear first --mic 2 --in zh_CN; asked hear
 [ "${3:-}" = short ] && exit 0
-three=zh_CN,ja_JP,en_US
+echo "== 还没开始听就不要了"; run Hear cancel --cancel 0.03 --in $three
+echo "== 只听中文，同时有另一路在录"; speak 4 & load 9 & run Hear both --mic 17 --in zh_CN --record "$shots/record.caf"
+afinfo "$shots/record.caf" | grep -E 'duration'
+afconvert -f WAVE -d LEI16@16000 -c 1 "$shots/record.caf" "$shots/record.wav" && run Hear recorded --file "$shots/record.wav" --in zh_CN
 echo "== 三种语言轮着说，不告诉它是哪种"
-( sleep 4; say -v Tingting "明天下午三点和田中开会。 [[slnc 1800]] 我想先把预算定下来，然后再给山田写邮件。"; sleep 1.6; say -v Kyoko "明日の三時に田中さんと会います。 [[slnc 1800]] まず予算を決めてから、山田さんにメールを書きます。"; sleep 1.6; say -v Samantha "By the way, what do you think of the last plan? [[slnc 1800]] I want to settle the budget first." ) &
-load 12 & run Hear turns --mic 38 --in $three
-for f in human-all:36 human-zh:46 short:62; do
-  echo "== ${f%%:*}，三种一起听"; ( sleep 3; afplay "sound/${f%%:*}.wav" ) & run Hear "${f%%:*}" --mic "${f##*:}" --in $three --quiet
-done
-echo "== human-zh，只听中文"; load 20 & ( sleep 3; afplay sound/human-zh.wav ) & run Hear only-zh --mic 46 --in zh_CN --quiet
+( sleep 4; say -v Tingting "明天下午三点和田中开会。 [[slnc 2000]] 我想先把预算定下来，然后再给山田写邮件。"; sleep 1.8; say -v Kyoko "明日の三時に田中さんと会います。 [[slnc 2000]] まず予算を決めてから、山田さんにメールを書きます。"; sleep 1.8; say -v Samantha "By the way, what do you think of the last plan? [[slnc 2000]] I want to settle the budget first." ) &
+load 12 & run Hear turns --mic 40 --in $three --quiet
+echo "== 真人的，中日英各一句，再一句夹英文的"; ( sleep 3; afplay sound/human-all.wav ) & run Hear human-all --mic 36 --in $three --quiet
+echo "== 短句，两秒半一句"; ( sleep 3; afplay sound/short.wav ) & run Hear short --mic 58 --in $three --quiet
+echo "== 说完就忘了关"; speak 4 & run Hear forgot --mic 80 --in $three --quiet
+echo "== 一直没人说话"; run Hear silent --mic 80 --in $three
+echo "== 听到一半麦克风没了"; speak 4 & ( sleep 8; sudo mv /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver "$shots/"; sudo killall coreaudiod ) & run Hear gone --mic 14 --in $three --quiet
