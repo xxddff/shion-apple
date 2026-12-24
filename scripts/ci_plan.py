@@ -38,7 +38,9 @@ def for_path(path):
         return {"protocol"}
     if path.startswith("protocol/"):
         return {"protocol", "core", "swift", "mac"}
-    if path.startswith(("Core/Tests/", "Prose/Tests/")):
+    if path.startswith("Core/Tests/"):
+        return {"core", "swift"}  # some of these tests only exist on the Mac
+    if path.startswith("Prose/Tests/"):
         return {"core"}
     if path.startswith(("Core/", "Prose/")):
         return {"core", "swift", "mac"}
@@ -401,12 +403,14 @@ def select(event, ref, inputs, paths=()):
         shots = True
     else:
         tasks = set().union(*(for_path(path) for path in paths)) if paths else set(FULL)
-        shots = event in ("push", "pull_request") and "swift" in tasks
         relevant = [path for path in paths if for_path(path)]
         if event == "pull_request" and relevant and all(path.startswith(LIBRARIES) for path in relevant if "mac" in for_path(path)):
             tasks.discard("mac")
         if relevant and all(path.startswith(ABOVE_CORE) for path in relevant):
             packages = "."
+        elif relevant and all(path.startswith("Core/Tests/") for path in relevant):
+            packages = "Core"
+        shots = event in ("push", "pull_request") and "swift" in tasks and packages != "Core"
 
     return {
         "protocol": "protocol" in tasks,

@@ -211,7 +211,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(pr_files("README.md", "docs/demo.png", ".gitignore", "LICENSE", "scripts/tests/test_ci_plan.py"), set())
         self.assertEqual(pr_files("scripts/codegen_swift.py"), {"protocol"})
         self.assertEqual(pr_files("protocol/v3/messages.json"), {"protocol", "core", "swift", "screenshots"})
-        self.assertEqual(pr_files("Core/Tests/ShionProtocolTests/CoreBootstrapTests.swift"), {"core"})
+        self.assertEqual(pr_files("Core/Tests/ShionProtocolTests/CoreBootstrapTests.swift"), {"core", "swift"})
         self.assertEqual(pr_files("Core/Sources/ShionKit/Shion.swift"), {"core", "swift", "screenshots"})
         self.assertEqual(pr_files("Core/Package.swift"), {"core", "swift", "screenshots"})
         self.assertEqual(pr_files("Prose/Tests/ProseTests/ProseTests.swift"), {"core"})
@@ -229,7 +229,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(pr_files("scripts/package_xcode.sh"), {"xcode"})
 
         self.assertEqual(push_files("Sources/ShionUI/WorkspaceView.swift"), {"swift", "mac", "screenshots"})
-        self.assertEqual(push_files("Core/Tests/ShionProtocolTests/WireTests.swift"), {"core"})
+        self.assertEqual(push_files("Core/Tests/ShionProtocolTests/WireTests.swift"), {"core", "swift"})
 
         full_with_shots = FULL | {"screenshots"}
         for fallback in ((), ("Package.swift",), ("Package.resolved",), ("project.yml",), (".github/workflows/ci.yml",), ("docs.config",)):
@@ -251,6 +251,9 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan("pull_request", "Core/Sources/ShionKit/Shion.swift", "Tests/ShionUITests/NativeWindowTests.swift", "README.md"), (False, everything))
         self.assertEqual(plan("push", "Core/Sources/ShionKit/Shion.swift"), (True, everything))
         self.assertEqual(plan("push", "Sources/ShionUI/ComposerView.swift", "docs/demo.png"), (True, "."))
+        # Some Core tests only exist on the Mac: run them there, without the window tests.
+        self.assertEqual(plan("pull_request", "Core/Tests/ShionKitTests/PictureTests.swift", "README.md"), (False, "Core"))
+        self.assertEqual(plan("pull_request", "Core/Tests/ShionKitTests/PictureTests.swift", "Tests/ShionUITests/NativeWindowTests.swift"), (False, everything))
         # The scripts that run the tests are checked with all of them.
         self.assertEqual(plan("pull_request", "scripts/test_swift.sh"), (False, everything))
         self.assertEqual(plan("pull_request"), (True, everything))
@@ -283,7 +286,7 @@ class SelectionTests(unittest.TestCase):
                 ci_plan.main()
             green.assert_called_once_with("reborn")
             changed.assert_called_once_with("a" * 40)
-            self.assertIn("core=true\nswift=false\nmac=false", (Path(tmp) / "output.txt").read_text())
+            self.assertIn("core=true\nswift=true\nmac=false", (Path(tmp) / "output.txt").read_text())
 
     def test_release_tag_runs_protocol_core_swift_and_mac(self):
         self.assertEqual(
