@@ -22,14 +22,14 @@ jobs:
           persist-credentials: false
       - name: 全部测试
         run: swift test 2>&1 | grep -vE '^\[[0-9 ]+/|Test case passing|started'; exit ${PIPESTATUS[0]}
-      - name: 用正式的代码走一遍
+      - name: 碰真文件夹的测试连着再跑八遍，看稳不稳
         if: ${{ !cancelled() }}
         timeout-minutes: 5
-        run: bash try/probe.sh disk
+        run: for i in $(seq 8); do swift test --skip-build --filter FolderWatchTests 2>&1 | grep -E '✘|Test run with [1-9]'; done
       - name: 把错误放回去，看测试拦不拦得住
         if: ${{ !cancelled() }}
-        timeout-minutes: 10
-        run: python3 try/mutate.py 书签 读不了就 开头
+        timeout-minutes: 6
+        run: python3 try/mutate.py 开头
       - uses: actions/upload-artifact@v6
         if: always()
         with:

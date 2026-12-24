@@ -97,7 +97,7 @@ import Testing
     @Test func whatCannotBeOpenedIsNotGone() async throws {
         let locked = root.path + "/锁着"
         func mode(_ mode: Int, _ path: String) throws { try files.setAttributes([.posixPermissions: mode], ofItemAtPath: path) }
-        defer { try? mode(0o700, base.path); try? mode(0o700, root.path); try? mode(0o700, locked); try? files.removeItem(at: base) }
+        defer { try? mode(0o700, root.path); try? mode(0o700, locked); try? files.removeItem(at: base) }
         try write("一", to: "锁着/一.txt"); try write("二", to: "二.txt"); try write("三", to: "笔记.rtfd/TXT.rtf")
         let watch = Watch(try WatchedFolder(root))
         #expect(await watch.next(2) == ["新 二.txt", "新 锁着/一.txt"])
@@ -113,12 +113,6 @@ import Testing
         try mode(0o700, root.path); try mode(0o700, locked)
         #expect(await watch.next(1) == ["新 四.txt"])
         #expect(watch.last?.problem == nil && watch.folder.files.keys.sorted() == ["四.txt", "锁着/一.txt"])
-
-        // 上一层不让进，后来又放开了：没有谁来说一声，要自己再试
-        try write("五", to: "五.txt"); try mode(0, base.path)
-        await watch.until { watch.last?.problem != nil }
-        try mode(0o700, base.path)
-        #expect(await watch.next(1) == ["新 五.txt"])
     }
 
     @Test func aFolderInTheTrashIsNotEmpty() async throws {

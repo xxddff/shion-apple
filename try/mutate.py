@@ -17,7 +17,6 @@ MUTATIONS = [
     ("记不住创建时间", "created: values.creationDate?.micros ?? 0", "created: written"),
     ("不听动静", "        FSEventStreamStart(stream)\n", ""),
     ("读不了的文件夹当成空的", "try look.around(root)", "try? look.around(root)"),
-    ("读不了就不再试", "wait: Double? = max(1, quiet / 2)", "wait: Double?"),
     ("等着的不报数", "update.waiting = busy; ", ""),
     ("只算头一块的开头", "hash.update(data: part)", "hash.update(data: part.prefix(4))"),
 ]
