@@ -22,6 +22,9 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import ci_plan  # noqa: E402
+
 IDLE, LIFE = 20 * 60, 5.4 * 3600        # 闲多久就关；一台最多开六小时，留一点收尾
 # 日志里要紧的那几行
 WORTH = re.compile(r"\berror:|✘|recorded an issue|Fatal error|unexpected signal|Executed \d+ tests|Test run with|Verified \d+|Build complete|^ERROR|No matching")
@@ -68,6 +71,10 @@ def running():
 
 
 def ask(name, pictures):
+    try:
+        name = ci_plan.swift_match(name)
+    except ValueError as problem:
+        raise SystemExit(str(problem))
     missed = git("ls-files", "--others", "--exclude-standard").splitlines()
     if missed:
         print(f"没带上的新文件，要带就先 git add：{'、'.join(missed[:5])}{' 等' if len(missed) > 5 else ''}")
@@ -138,14 +145,9 @@ def work(stamp):
         env = {**os.environ, "RUNNER_TEMP": folder, "SWIFT_FILTER": request["filter"], "CAPTURE_SCREENSHOTS": str(request["pictures"]).lower()}
         env.pop("GITHUB_STEP_SUMMARY", None)
         try:
-            if request["filter"]:
-                import ci_plan
-                env["SWIFT_FILTER"] = ci_plan.swift_match(request["filter"])
             do = ["bash", "scripts/test_swift.sh"] if request["filter"] else ["swift", "build", "--build-tests"]
             done = subprocess.run(do, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=20 * 60)
             log, ok = done.stdout, done.returncode == 0
-        except ValueError as problem:
-            log, ok = f"ERROR: {problem}", False
         except subprocess.TimeoutExpired as slow:
             log, ok = (slow.stdout or b"").decode(errors="replace") + "\nERROR: 二十分钟还没做完，停了。", False
         out = Path(folder) / "out"
