@@ -3365,19 +3365,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a model first."
+            "value": "Not connected to the server yet, so its models are not known. Send again once connected."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "先にモデルを選んでください。"
+            "value": "まだサーバーに接続できていないため、使えるモデルがわかりません。接続してから、もう一度送ってください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请先选一个模型。"
+            "value": "还没连上服务端，不知道有哪些模型。连上以后再发，写好的字会留着。"
           }
         }
       }

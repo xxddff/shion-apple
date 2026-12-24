@@ -136,7 +136,9 @@ import Testing
                       // 没写开头的，近处的当成 http
                       ("127.0.0.1:8790", "http://127.0.0.1:8790"), ("localhost:8790/", "http://localhost:8790/"), ("Mac-mini.local", "http://Mac-mini.local"), ("nas:8790", "http://nas:8790"),
                       ("192.168.1.5:8790", "http://192.168.1.5:8790"), ("172.20.0.3", "http://172.20.0.3"), ("100.101.2.3:8790", "http://100.101.2.3:8790"), ("[::1]:8790", "http://[::1]:8790"),
-                      ("https://192.168.1.5", "https://192.168.1.5"), ("172.40.0.3", "https://172.40.0.3"), ("203.0.113.7", "https://203.0.113.7"), ("10.example.com", "https://10.example.com"), ("[2001:db8::1]", "https://[2001:db8::1]")])
+                      ("https://192.168.1.5", "https://192.168.1.5"), ("172.40.0.3", "https://172.40.0.3"), ("203.0.113.7", "https://203.0.113.7"), ("10.example.com", "https://10.example.com"), ("[2001:db8::1]", "https://[2001:db8::1]"),
+                      // 看着近，系统会连到外面去的
+                      ("010.0.0.1:8790", "https://010.0.0.1:8790"), ("134744072", "https://134744072"), ("0x08080808", "https://0x08080808"), ("nas..local", "https://nas..local")])
     func typedAddress(_ typed: String, _ address: String?) {
         #expect(Access.address(from: typed)?.absoluteString == address)
     }
@@ -190,6 +192,27 @@ import Testing
         gate.signal()
         if allowed { await until("连上") { shion.link == .online }; #expect(shion.trouble == nil); #expect(await server.connects == 1) }
         else { await until("说要重新配对") { shion.trouble == Problem(.keychain) }; #expect(shion.link == .unpaired()) }
+    }
+
+    /// 系统还在问的时候就打开的讨论：答完以后发得出去。写了字的字都在，哪怕刚敲下、还没来得及存。
+    @Test(arguments: [true, false]) func talksOpenedWhileTheKeychainAsks(typed: Bool) async {
+        let gate = DispatchSemaphore(value: 0), keys = keys
+        let tools = Tools(sleep: { wait in try? await Task.sleep(for: [.seconds(20), .milliseconds(500)].contains(wait) ? .seconds(3600) : .milliseconds(2)) })
+        let shion = Shion(keys: keys, shelf: Shelf(folder: folder), tools: tools) { [server] _ in server }
+        func open(_ place: Shion.Place) -> Talk {       // 界面就是这么取的
+            let talk = shion.shown(in: place) ?? (place == .quick ? shion.quickTalk() : shion.newTalk(in: place))
+            shion.show(talk, in: place)
+            return talk
+        }
+        keys.gate = gate; shion.launch()
+        for place in Shion.Place.allCases { let talk = open(place); if typed { talk.draft.text = "写给\(place)" } }
+        gate.signal(); await until("连上") { shion.link == .online }
+        for place in Shion.Place.allCases {
+            let talk = open(place)
+            #expect(talk.draft.text == (typed ? "写给\(place)" : ""))
+            talk.draft.text = "写给\(place)"; talk.send()
+            await until("答完") { texts(talk) == ["问 写给\(place) done", "答 收到 done"] }
+        }
     }
 
     /// 没答之前就重新配了一台：迟到的旧凭据不能把新的顶掉；等待的提示马上收掉，之后也不再冒出来，更不能盖掉“没存成”的警告。

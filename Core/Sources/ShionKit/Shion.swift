@@ -23,11 +23,14 @@ public struct Access: Codable, Equatable, Sendable {
         return typed.contains("://") || !isNearby(host.lowercased()) ? url : URL(string: "http://" + typed)
     }
 
-    /// 本机、局域网、VPN 里的地址，和只有一个词的机器名。
+    /// 本机、局域网、VPN 里的地址，和只有一个词的机器名。`010.0.0.1`、`0x08080808` 这样写的数字，系统会连到外面去，不算。
     private static func isNearby(_ host: String) -> Bool {
         if host.contains(":") { return host == "::1" || ["fe80", "fc", "fd"].contains(where: host.hasPrefix) }
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4, case let n = parts.compactMap({ UInt8($0) }), n.count == 4 else { return parts.count == 1 || host.hasSuffix(".local") }
+        let n = parts.compactMap { part in UInt8(part).flatMap { String($0) == part ? $0 : nil } }
+        guard parts.count == 4, n.count == 4 else {
+            return !parts.contains("") && (parts.count == 1 || parts.last == "local") && host.wholeMatch(of: /[0-9]+|0x[0-9a-f]+/) == nil
+        }
         return switch (n[0], n[1]) { case (127, _), (10, _), (192, 168), (169, 254), (172, 16...31), (100, 64...127): true; default: false }
     }
 }
@@ -140,9 +143,11 @@ extension TimeZone {
     }
 
     private func begin(with found: Result<Access?, any Error>) {
+        flush()                                         // 等的时候写的字先存好，用着的文件才不会被清掉
         tidyFiles(cap: 1 << 30)
         do {
             guard let access = try found.get() else { return }
+            stop()                                      // 等的时候打开的讨论不归这台管，发不出去：都放下，写的字带过去
             begin(access)
         } catch { trouble = Problem(.keychain) }
     }
