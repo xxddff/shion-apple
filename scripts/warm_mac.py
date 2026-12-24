@@ -3,7 +3,7 @@
 
   scripts/warm_mac.py                                  编一遍：核心、界面、App 和全部测试代码
   scripts/warm_mac.py ComposerTests                    跑这一组测试，名字的写法和 CI 的 swift_filter 一样
-  scripts/warm_mac.py NativeWindowTests --pictures 目录  真窗口的截图也带回来
+  scripts/warm_mac.py CitationUITests --pictures 目录    测试里存的真窗口截图也带回来
 
 拿去的是手上现在的样子，改了没提交的也算；新加的文件要先 `git add`，免得把不该公开的一起推上去。
 没有开着的 Mac 就开一台，这一次要排队。二十分钟没人用，它自己关。只图快，合并还是看 PR 自己的检查。
@@ -25,6 +25,10 @@ ROOT = Path(__file__).resolve().parents[1]
 IDLE, LIFE = 20 * 60, 5.4 * 3600        # 闲多久就关；一台最多开六小时，留一点收尾
 # 日志里要紧的那几行
 WORTH = re.compile(r"\berror:|✘|recorded an issue|Fatal error|unexpected signal|Executed \d+ tests|Test run with|Verified \d+|Build complete|^ERROR|No matching")
+
+# 同一个错又说一遍的
+DOUBLE = re.compile(r"^error: (SwiftCompile|Build failed|fatalError)|^\s*\|")
+RUNNER = "/Users/runner/work/shion-apple/shion-apple/"
 
 
 def git(*args, env=None, cwd=ROOT, check=True):
@@ -49,9 +53,9 @@ def snapshot(request, cwd=ROOT):
 
 
 def worth_reading(log, most=60):
-    """日志里要紧的行，重复的只留一次。"""
-    lines = dict.fromkeys(line.strip() for line in re.sub(r"\x1b\[[0-9;]*m", "", log).splitlines() if WORTH.search(line))
-    return "\n".join([line[:300] for line in lines][-most:])
+    """日志里要紧的行，重复的只留一次，路径从仓库算起。"""
+    lines = (line.strip().removeprefix(RUNNER) for line in re.sub(r"\x1b\[[0-9;]*m", "", log).splitlines() if WORTH.search(line) and not DOUBLE.search(line))
+    return "\n".join([line[:300] for line in dict.fromkeys(lines)][-most:])
 
 
 # ---------- 这一头：推过去，等结果
@@ -91,14 +95,14 @@ def ask(name, pictures):
     folder = Path(tempfile.gettempdir()) / f"warm-mac-{os.getuid()}"
     folder.mkdir(exist_ok=True)
     (folder / "log.txt").write_text(log)
+    print(worth_reading(log) or log[-2000:])
     if pictures:
         Path(pictures).mkdir(parents=True, exist_ok=True)
-        for one in git("ls-tree", "-r", "--name-only", "-z", "FETCH_HEAD", "pictures/", check=False).split("\0"):
-            if one:
-                data = subprocess.check_output(["git", "show", f"FETCH_HEAD:{one}"], cwd=ROOT)
-                (Path(pictures) / Path(one).name).write_bytes(data)
+        shots = [one for one in git("ls-tree", "-r", "--name-only", "-z", "FETCH_HEAD", "pictures/").split("\0") if one]
+        for one in shots:
+            (Path(pictures) / Path(one).name).write_bytes(subprocess.check_output(["git", "show", f"FETCH_HEAD:{one}"], cwd=ROOT))
+        print(f"{len(shots)} 张截图在 {pictures}" if shots else "这组测试没有存截图。")
     git("push", "-q", "origin", f":refs/warm/out/{stamp}", check=False)
-    print(worth_reading(log) or log[-2000:])
     print(f"{'过了' if answer['ok'] else '没过'}：在 Mac 上用了 {answer['seconds']} 秒，一共等了 {time.time() - began:.0f} 秒。整份日志：{folder / 'log.txt'}")
     return 0 if answer["ok"] else 1
 

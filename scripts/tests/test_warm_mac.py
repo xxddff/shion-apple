@@ -30,8 +30,10 @@ class WarmMacTests(unittest.TestCase):
             self.assertEqual(git("status", "--porcelain"), before)
 
     def test_only_the_lines_that_matter_once_each(self):
-        log = "[12 / 40] ShionUI\n\x1b[1;31m/a/B.swift:3:4: error: 少了一个括号\x1b[0m\n/a/B.swift:3:4: error: 少了一个括号\n✔ Test 好的() passed\n✘ Test 坏的() failed\n"
-        self.assertEqual(warm.worth_reading(log), "/a/B.swift:3:4: error: 少了一个括号\n✘ Test 坏的() failed")
+        path = "/Users/runner/work/shion-apple/shion-apple/Sources/A.swift"
+        log = (f"[12 / 40] ShionUI\nerror: SwiftCompile normal arm64 {path} failed with a nonzero exit code.\n\x1b[1;31m{path}:3:4: error: 少了一个括号\x1b[0m\n"
+               f"  |   `- error: 少了一个括号\n{path}:3:4: error: 少了一个括号\nerror: Build failed\n✔ Test 好的() passed\n✘ Test 坏的() failed\n")
+        self.assertEqual(warm.worth_reading(log), "Sources/A.swift:3:4: error: 少了一个括号\n✘ Test 坏的() failed")
 
 
 if __name__ == "__main__":
