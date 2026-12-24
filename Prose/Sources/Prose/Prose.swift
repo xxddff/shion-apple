@@ -9,10 +9,33 @@ public enum Prose {
     /// 停了、断了也算 finished，不然那几个字就一直不露面。
     /// cites 是服务端给了出处的那几个标记：正文里的 `[^a]` 变成小标。没给的脚注、代码和公式里的，照原样。
     public static func parse(_ markdown: String, finished: Bool, cites: Set<String> = []) -> [Block] {
-        Tree.blocks(Document(parsing: Mask.cover(markdown, finished: finished, cites: cites), options: .disableSmartOpts))
+        tree(Mask.cover(markdown, finished: finished, cites: cites))
+    }
+    static func tree(_ covered: String) -> [Block] { Tree.blocks(Document(parsing: covered, options: .disableSmartOpts)) }
+
+    /// 画出来的小标，按读到的次序，引几次就有几个。
+    public static func marks(_ blocks: [Block]) -> [String] {
+        func marks(_ line: [Inline]) -> [String] {
+            line.flatMap { inline -> [String] in
+                switch inline {
+                case .cite(let mark): [mark]
+                case .strong(let line), .emphasis(let line), .strikethrough(let line), .link(let line, _, _), .image(let line, _, _): marks(line)
+                case .text, .code, .math, .lineBreak: []
+                }
+            }
+        }
+        return blocks.flatMap { block -> [String] in
+            switch block {
+            case .heading(_, let line), .paragraph(let line): marks(line)
+            case .quote(let blocks): self.marks(blocks)
+            case .list(_, let items): items.flatMap { self.marks($0.blocks) }
+            case .table(let table): (table.header + table.rows.joined()).flatMap(marks)
+            case .code, .math, .rule: []
+            }
+        }
     }
 
-    /// 写完了的原文，小标按表换个写法，别的一个字不动。复制原文时用：表里写 `["a": "[1]"]`，`[^a]` 就成了 `[1]`。
+    /// 写完了的原文，画成小标的按表换个写法，别的一个字不动。复制原文时用：表里写 `["a": "[1]"]`，`[^a]` 就成了 `[1]`。
     public static func relabel(_ markdown: String, _ labels: [String: String]) -> String { Mask.relabel(markdown, labels) }
 
     public indirect enum Block: Equatable, Sendable {

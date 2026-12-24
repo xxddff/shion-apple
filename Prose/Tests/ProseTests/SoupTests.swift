@@ -30,10 +30,16 @@ import Testing
         }
     }
 
+    /// 画出几个小标，原文就换几处，别的不动。
+    private static func relabels(_ source: String, _ blocks: [Prose.Block]) -> Bool {
+        let copy = Prose.relabel(source, ["1": "§"])
+        return copy.count { $0 == "§" } == Prose.marks(blocks).count && copy.replacing("§", with: "[^1]") == source
+    }
+
     @Test func nothingIsLost() {
         for seed in 0..<5000 {
             let source = Self.soup(seed), blocks = Prose.parse(source, finished: true, cites: ["1"]), words = blocks.words
-            guard words.letters == source.letters, words.isDrawn(from: source), Self.isEven(blocks), Prose.relabel(source, ["1": "[^1]"]) == source else {
+            guard words.letters == source.letters, words.isDrawn(from: source), Self.isEven(blocks), Self.relabels(source, blocks) else {
                 Issue.record("第 \(seed) 份：\n\(source.debugDescription)\n变成\n\(blocks)")
                 return
             }

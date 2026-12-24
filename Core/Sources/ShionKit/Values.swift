@@ -67,20 +67,17 @@ public struct Source: Equatable, Sendable {
 
 extension Answered {
     /// 整条回答的出处，按读到的次序，第几条就是第几号。同一处再引一次还是那一条，中间查过资料也不重新排。
-    public var sources: [Source] {
-        blocks.reduce(into: []) { sources, block in
-            guard case .text(let text) = block.kind else { return }
-            for cite in block.cites.sorted(by: { text.place(of: $0) < text.place(of: $1) }) {
-                if let i = sources.firstIndex(where: { $0.cite.isSamePlace(as: cite) }) { sources[i].marks.append(cite.mark) }
-                else { sources.append(Source(marks: [cite.mark], cite: cite)) }
-            }
+    ///
+    /// shown 说一段文字里画出了哪几个小标，依次给出来，用 `Prose.marks`。只写在代码、公式里没画出来的，排在最后，不占前面的号。
+    public func sources(shown: (Block) -> [String]) -> [Source] {
+        let cites = blocks.flatMap(\.cites), marks = blocks.filter { !$0.cites.isEmpty }.flatMap(shown)
+        return (marks.compactMap { mark in cites.first { $0.mark == mark } } + cites).reduce(into: []) { sources, cite in
+            guard let i = sources.firstIndex(where: { $0.cite.isSamePlace(as: cite) }) else { return sources.append(Source(marks: [cite.mark], cite: cite)) }
+            if !sources[i].marks.contains(cite.mark) { sources[i].marks.append(cite.mark) }
         }
     }
 }
 
-private extension String {
-    func place(of cite: Cite) -> Index { range(of: "[^\(cite.mark)]")?.lowerBound ?? endIndex }
-}
 private extension Cite {
     func isSamePlace(as other: Cite) -> Bool { var other = other; other.mark = mark; return self == other }
 }

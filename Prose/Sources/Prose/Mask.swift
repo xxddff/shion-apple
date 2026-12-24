@@ -29,27 +29,37 @@ struct Mask {
     }
 
     static func cover(_ markdown: String, finished: Bool, cites: Set<String> = []) -> String {
-        // 遮住用的那些字，原文里真有的先换掉，不然分不清
-        var mask = Mask(s: markdown.unicodeScalars.filter { $0 != "\r" }.map { $0.value == 0 || $0.value >= 0x10FF00 ? "\u{FFFD}" : $0 }, finished: finished, cites: cites)
-        if !finished {
-            // `&nbsp;` 写到一半，或者符号刚冒头，等后面的字来了再说
-            if let and = mask.s.lastIndex(of: "&"), mask.s[(and + 1)...].allSatisfy({ $0.isWord || $0 == "#" }) { mask.s.removeSubrange(and...) }
-            while let c = mask.s.last, c.isOne(of: "*_~`$\\[!<| \t") { mask.s.removeLast() }
+        var mask = Mask(markdown, finished: finished, cites: cites)
+        return mask.cover()
+    }
+
+    /// 给每个小标编上号再解析一遍，画出来的才换。代码、网址里的 `[^a]` 本来就是普通的字。
+    static func relabel(_ markdown: String, _ labels: [String: String]) -> String {
+        let source = Array(markdown.unicodeScalars), at = source.indices.filter { source[$0] != "\r" }
+        var mask = Mask(markdown, finished: true, cites: Set(labels.keys)), out = "", done = 0
+        mask.isNumbered = true
+        let shown = Set(Prose.marks(Prose.tree(mask.cover())))
+        for (n, range) in mask.found.enumerated() where shown.contains("\(n)") {
+            out.unicodeScalars += source[done..<at[range.lowerBound]]
+            out += labels[mask.text(range)]!
+            done = at[range.upperBound - 1] + 1
         }
-        while mask.i < mask.s.count { mask.line() }
-        if !finished { mask.mend() }
-        // `[注]: 这一步不能省` 会被当成引用链接的定义，整行吃掉。隔开就不是了
-        return String(String.UnicodeScalarView(mask.out)).replacing("]:", with: "]\(pad):")
+        out.unicodeScalars += source[done...]
+        return out
     }
 
     /// 原文，和看到了哪里。
     private var s: [Unicode.Scalar], i = 0
     private var out: [Unicode.Scalar] = []
     private let finished: Bool, cites: Set<String>
-    /// 认出来的小标，在原文里的位置。
-    private var found: [Range<Int>] = []
+    /// 认出来的小标，在原文里的位置。isNumbered：遮住的不是原来的标记，是第几个。
+    private var found: [Range<Int>] = [], isNumbered = false
     /// 这一行开头的引用、列表记号，在 out 里的位置。
     private var lead = 0..<0
+    /// 还开着的列表，里面的字从第几格开始，在几层引用里。
+    private var items: [(at: Int, quotes: Int)] = []
+    /// 这一行的字在第几格，按最里面那层引用、列表该从第几格开始。
+    private var column = 0, inner = 0
     /// 上一行是正文或者表格，在几层引用里。这一行可能接着它。
     private var isText = false, quotes = 0
     /// 这一段从 out 的哪里开始。强调不会跨出去。
@@ -57,19 +67,22 @@ struct Mask {
     /// 正在一张几列的表里；这一行像是表头，分隔行还没到。
     private var columns = 0, isHead = false
 
-    private init(s: [Unicode.Scalar], finished: Bool, cites: Set<String>) { self.s = s; self.finished = finished; self.cites = cites }
+    private init(_ markdown: String, finished: Bool, cites: Set<String>) {
+        // 遮住用的那些字，原文里真有的先换掉，不然分不清
+        s = markdown.unicodeScalars.filter { $0 != "\r" }.map { $0.value == 0 || $0.value >= 0x10FF00 ? "\u{FFFD}" : $0 }
+        self.finished = finished; self.cites = cites
+    }
 
-    static func relabel(_ markdown: String, _ labels: [String: String]) -> String {
-        let s = Array(markdown.unicodeScalars)
-        var mask = Mask(s: s, finished: true, cites: Set(labels.keys)), out = "", done = 0
-        while mask.i < s.count { mask.line() }
-        for range in mask.found {
-            out.unicodeScalars += s[done..<range.lowerBound]
-            out += labels[String(String.UnicodeScalarView(s[range].dropFirst(2).dropLast()))]!
-            done = range.upperBound
+    private mutating func cover() -> String {
+        if !finished {
+            // `&nbsp;` 写到一半，或者符号刚冒头，等后面的字来了再说
+            if let and = s.lastIndex(of: "&"), s[(and + 1)...].allSatisfy({ $0.isWord || $0 == "#" }) { s.removeSubrange(and...) }
+            while let c = s.last, c.isOne(of: "*_~`$\\[!<| \t") { s.removeLast() }
         }
-        out.unicodeScalars += s[done...]
-        return out
+        while i < s.count { line() }
+        if !finished { mend() }
+        // `[注]: 这一步不能省` 会被当成引用链接的定义，整行吃掉。隔开就不是了
+        return String(String.UnicodeScalarView(out)).replacing("]:", with: "]\(Self.pad):")
     }
 
     // MARK: 一行
@@ -82,7 +95,6 @@ struct Mask {
         let start = out.count, isItem = out[lead].contains { $0 != ">" && !$0.isSpace }
         // 标题和分割线自成一行，下一行不会接着它
         let isAlone = isHeading(to: end) || isRule(to: end)
-        quotes = out[lead].count { $0 == ">" }
         // 另起了一块，前面的强调和表格都到头了
         if !isText || isItem || quotes != above { block = start; columns = 0 }
         (isText, isHead) = (false, false)
@@ -98,18 +110,29 @@ struct Mask {
     /// 行首的引用、列表记号原样过去。
     private mutating func markers() {
         let start = out.count
-        var column = 0
+        /// 上一个记号，和它后面是第几格。
+        var last: Unicode.Scalar = "\n", after = 0
+        (column, inner, quotes) = (0, 0, 0)
         defer { lead = start..<out.count }
         for depth in 0... {
-            while i < s.count, s[i] == " " || s[i] == "\t" { column += s[i].width; copy() }
+            while i < s.count, s[i] == " " || s[i] == "\t" { column = s[i].next(column); copy() }
+            // 记号后面空了五格以上的，多出来的是代码的缩进
+            if last == ">" { inner = min(column, after + 1) } else if last != "\n" { items.append((column - after > 4 ? after + 1 : column, quotes)) }
             let digits = s[i...].prefix(while: \.isDigit).count, next = i + digits + 1
             let mark = next <= s.count ? s[next - 1] : "\n", isFollowed = next >= s.count || s[next].isSpace
-            guard digits > 0 ? mark.isOne(of: ".)") && isFollowed : mark == ">" || mark.isOne(of: "-+*") && isFollowed else { return }
+            guard digits > 0 ? mark.isOne(of: ".)") && isFollowed : mark == ">" || mark.isOne(of: "-+*") && isFollowed else { break }
             // 套得太深，库和界面都会把栈撑爆，整个闪退
             if depth == 10 || column >= 40 { return hide(digits + 1) }
+            items.removeAll { $0.quotes == quotes && $0.at > column }
             copy(digits + 1)
             column += digits + 1
+            (last, after) = (mark, column)
+            if mark == ">" { quotes += 1 }
         }
+        // 没缩进到里面的，列表就到这里
+        let isBlank = i == s.count || s[i] == "\n"
+        items.removeAll { $0.quotes > quotes || $0.quotes == quotes && $0.at > column && !isBlank }
+        inner = max(inner, items.last?.at ?? 0)
     }
 
     private func isHeading(to end: Int) -> Bool {
@@ -121,28 +144,27 @@ struct Mask {
         return marks.count > 2 && marks[0].isOne(of: "-*_") && marks.allSatisfy { $0 == marks[0] }
     }
 
-    /// 围栏里的代码原样过去。没收尾的，在语言后面做个记号。
+    /// 围栏里的代码原样过去。没收尾的，在语言后面做个记号。多缩进了四格的不是围栏，是普通的代码。
     private mutating func fence() -> Bool {
         let mark = s[i], count = run(at: i)
-        guard mark == "`" || mark == "~", count >= 3, mark == "~" || !s[(i + count)..<lineEnd(i)].contains("`") else { return false }
+        guard column - inner < 4, mark == "`" || mark == "~", count >= 3, mark == "~" || !s[(i + count)..<lineEnd(i)].contains("`") else { return false }
         // 语言还没写完
         if !finished, lineEnd(i) == s.count { hold(); return true }
         copy(lineEnd(i) - i)
         let label = out.count
         while i < s.count {
-            let end = lineEnd(i + 1), indent = s[(i + 1)..<end].prefix { $0 == " " || $0 == "\t" }.count, body = s[(i + 1 + indent)..<end]
+            let from = i + 1, end = lineEnd(from), indent = s[from..<end].prefix { $0 == " " || $0 == "\t" }.count, body = s[(from + indent)..<end]
             // 这一行才来了个开头
             if !finished, end == s.count, body.allSatisfy({ $0 == ">" || $0 == " " }) { hold(); break }
-            // 引用到头，代码也就到头了
-            if quotes > 0, i + 1 < s.count, body.first != ">" { return true }
+            let rest = body.drop { $0.isOne(of: quotes > 0 ? " \t>" : " \t") }, tail = rest.drop { $0 == mark }
+            let column = s[from..<rest.startIndex].reduce(0) { $1.next($0) }
+            // 引用到头，代码也就到头了。引用里的列表也一样
+            if quotes > 0, from < s.count, body.first != ">" || !rest.isEmpty && column < items.last?.at ?? 0 { return true }
             copy()
             // 缩进不够的补上，不然列表从这里断开，后面的代码和正文全反了
             if quotes == 0, !body.isEmpty { out += repeatElement(" ", count: max(0, lead.count - indent)) }
             copy(end - i)
-            let rest = body.drop { $0.isOne(of: " \t>") }, tail = rest.drop { $0 == mark }
-            // 比外面多缩进了四格的，是代码里的围栏
-            let gap = s[..<rest.startIndex].reversed().prefix { $0 == " " || $0 == "\t" }.reduce(0) { $0 + $1.width }
-            if gap < 4 + (quotes > 0 ? 1 : lead.count), rest.count - tail.count >= count, tail.allSatisfy(\.isSpace) { return true }
+            if column - inner < 4, rest.count - tail.count >= count, tail.allSatisfy(\.isSpace) { return true }
         }
         out.insert(Self.open, at: label)
         return true
@@ -214,12 +236,18 @@ struct Mask {
     }
 
     private mutating func cite() -> Bool {
-        guard !cites.isEmpty, s[i...].starts(with: ["[", "^"]), let close = s[i...].firstIndex(of: "]") else { return false }
-        guard cites.contains(String(String.UnicodeScalarView(s[(i + 2)..<close]))) else { return false }
-        found.append(i..<(close + 1))
-        atom(to: close + 1)
+        guard let range = mark(at: i) else { return false }
+        found.append(range)
+        if isNumbered { i = range.upperBound; out += [Self.start] + "[^\(found.count - 1)]".unicodeScalars.map(Self.hide) + [Self.end] }
+        else { atom(to: range.upperBound) }
         return true
     }
+    /// 这里的 `[^a]`，给了出处的才算。
+    private func mark(at i: Int) -> Range<Int>? {
+        guard !cites.isEmpty, s[i...].starts(with: ["[", "^"]), let close = s[i...].prefix(40).firstIndex(of: "]"), cites.contains(text(i..<(close + 1))) else { return nil }
+        return i..<(close + 1)
+    }
+    private func text(_ mark: Range<Int>) -> String { String(String.UnicodeScalarView(s[mark].dropFirst(2).dropLast())) }
 
     /// 链接写到一半：字还没完，先不给；字完了、网址还在来，先画成链接的样子。
     private mutating func bracket() {
@@ -277,18 +305,19 @@ struct Mask {
         }
         if close >= s.count {
             // 太长的也不像，不等了
-            guard !finished, isDisplay && out.count == lead.upperBound || s.count - body < 200 && !hasWords(s[min(body, s.count)...], isOpen: true) else { return false }
+            guard !finished, isDisplay && out.count == lead.upperBound || s.count - body < 200 && !hasWords(s[min(body, s.count)...], isOpen: true) && !(isDollar && hasMark(body..<s.count)) else { return false }
             if isDisplay, s.dropFirst(body).contains(where: { !$0.isSpace }) { atom(to: s.count, isOpen: true) } else { hold() }
             return true
         }
-        let tex = s[body..<close]
-        // `$5 和 $10`、`$5 in US$` 是钱，`$HOME/$USER` 是变量名
-        if isDollar, tex.last!.isSpace || close + 1 < s.count && (s[close + 1].isDigit || "A"..."Z" ~= s[close + 1]) || tex.first!.isDigit && hasWords(tex) { return false }
+        let tex = s[body..<close], after = close + 1 < s.count ? s[close + 1] : " "
+        // `$5 和 $10`、`$5 in US$`、`$5[^a]，US$` 是钱，`$HOME/$USER`、`$foo和$bar` 是变量名；`第 $n$th 个` 是公式
+        if isDollar, tex.last!.isSpace || after.isDigit || "A"..."Z" ~= after || (tex.first!.isDigit || after.isWord) && hasWords(tex) || hasMark(body..<close) { return false }
         if tex.allSatisfy(\.isSpace) { return false }
         atom(to: close + closer.count)
         return true
     }
 
+    private func hasMark(_ range: Range<Int>) -> Bool { range.contains { mark(at: $0) != nil } }
     /// 括号外面有汉字、假名，或者连着两个词：是钱或者变量名，不是公式。没收尾的，数字后面跟着词也算。
     private func hasWords(_ tex: ArraySlice<Unicode.Scalar>, isOpen: Bool = false) -> Bool {
         let bare = String(String.UnicodeScalarView(tex)).replacing(/^[^\x00-\x7F]+|\\[A-Za-z]+|[({][^(){}]*[)}]?/, with: "")
@@ -361,8 +390,8 @@ struct Mask {
 private extension Unicode.Scalar {
     func isOne(of text: String) -> Bool { text.unicodeScalars.contains(self) }
     var isSpace: Bool { properties.isWhitespace }
-    /// 缩进时占几格。
-    var width: Int { self == "\t" ? 4 : 1 }
+    /// 从第几格写它，写完在第几格。制表符对齐到四的倍数。
+    func next(_ column: Int) -> Int { self == "\t" ? column / 4 * 4 + 4 : column + 1 }
     var isDigit: Bool { "0"..."9" ~= self }
     var isWord: Bool { isDigit || "a"..."z" ~= self || "A"..."Z" ~= self }
     /// 前面加了反斜杠就只是它自己的。
