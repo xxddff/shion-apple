@@ -246,6 +246,75 @@ import Testing
         #expect(await asks().map(\.create) == [true, true, true])
     }
 
+    /// 前一句在画面里都答完了，回音才到：排在后面的那句要马上接着发，不能一直停在“发送中”。
+    @Test func lateReplyDoesNotHoldUpTheNextQuestion() async {
+        let shion = await online(), talk = shion.newTalk(in: .main)
+        shion.show(talk, in: .main); talk.draft.model = "m1"; talk.draft.text = "先建起来"; talk.send()
+        await until("答完") { texts(talk).last == "答 收到 done" }
+        await server.set { $0.slowReplies = true }
+        talk.draft.text = "回音慢的"; talk.send()
+        await until("画面先到") { texts(talk).suffix(2) == ["问 回音慢的 done", "答 收到 done"] }
+        talk.draft.text = "后一句"; talk.send()
+        #expect(texts(talk).last == "问 后一句 sending")
+        await server.set { $0.slowReplies = false }
+        await until("接着发") { texts(talk).suffix(2) == ["问 后一句 done", "答 收到 done"] }
+    }
+
+    /// 刚点了发送就撤回：不能再发出去。
+    @Test func takingBackRightAwaySendsNothing() async {
+        let shion = await online(), talk = shion.newTalk(in: .main)
+        shion.show(talk, in: .main); talk.draft.model = "m1"; talk.draft.text = "收回的"; talk.send()
+        talk.stop(talk.lines[0].id)
+        #expect(talk.draft.text == "收回的" && talk.lines.isEmpty)
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(await server.bodies.isEmpty)
+        talk.draft.text = "改好了"; talk.send()
+        await until("只发改好的") { texts(talk) == ["问 改好了 done", "答 收到 done"] }
+        #expect(await server.bodies.count == 1)
+    }
+
+    /// 断着网新起一段，连写三句，撤下第一句，重开 App 再连上：由第二句来新建讨论。
+    @Test func theNextQuestionCreatesTheTalk() async {
+        await server.set { $0.up = false }
+        let before = make(); before.start()
+        let first = before.newTalk(in: .main)
+        before.show(first, in: .main); first.draft.model = "m1"
+        for text in ["甲", "乙", "丙"] { first.draft.text = text; first.send() }
+        first.stop(first.lines[0].id)
+        #expect(first.draft.text == "甲" && texts(first) == ["问 乙 sending", "问 丙 sending"])
+        before.stop(); await server.set { $0.up = true }
+        let after = await online(), talk = after.shown(in: .main)!
+        await until("都答了") { texts(talk) == ["问 乙 done", "答 收到 done", "问 丙 done", "答 收到 done"] }
+        #expect(await server.bodies.compactMap { try? Wire.decode(Ask.self, from: $0) }.map(\.create) == [true, nil])
+        #expect(talk.draft.text == "甲")
+    }
+
+    /// 第一句没被答应，也由后一句来新建。
+    @Test func aRefusedFirstQuestionDoesNotBlockTheNext() async {
+        let shion = await online(), talk = shion.newTalk(in: .main)
+        await server.set { $0.refuses = Problem(code: "model_unavailable", params: [:]) }
+        shion.show(talk, in: .main); talk.draft.model = "m1"; talk.draft.text = "甲"; talk.send()
+        await until("没答应") { texts(talk) == ["问 甲 failed"] }
+        await server.set { $0.refuses = nil }
+        talk.draft.text = "乙"; talk.send()
+        await until("乙答了") { texts(talk) == ["问 甲 failed", "问 乙 done", "答 收到 done"] }
+    }
+
+    /// 第一句发出去没有回音，断了很久，这期间点了停又写了一句。连上之后停要再说一遍，后一句才知道该不该新建。
+    @Test(arguments: [false, true]) func stopIsRepeatedAfterALongBreak(_ arrived: Bool) async {
+        await server.set { $0.losesReplies = true; $0.answersAtOnce = false; $0.dropsAsks = !arrived }
+        let shion = await online(), talk = shion.newTalk(in: .main)
+        shion.show(talk, in: .main); talk.draft.model = "m1"; talk.draft.text = "甲"; talk.send()
+        await until("发过") { await server.bodies.count >= 1 }
+        await server.set { $0.up = false }; await server.drop()
+        await until("断了") { if case .offline = shion.link { true } else { false } }
+        talk.stop(talk.lines[0].id); talk.draft.text = "乙"; talk.send()
+        try? await Task.sleep(for: .milliseconds(60))       // 停试了几次都没说出去，不再试了
+        await server.set { $0.up = true; $0.losesReplies = false; $0.dropsAsks = false }
+        await until("乙送到，甲停了") { texts(talk) == (arrived ? ["问 甲 stopped", "问 乙 running"] : ["问 乙 running"]) }
+        #expect(talk.draft.text == (arrived ? "" : "甲"))
+    }
+
     @Test func lostReplyIsNotAskedTwice() async {
         await server.set { $0.losesReplies = true }
         let shion = await online(), talk = shion.newTalk(in: .main)
@@ -505,6 +574,19 @@ import Testing
     @Test func emptyReplayIsUnpaired() throws {
         let shion = try Shion.replay()
         #expect(shion.link == .unpaired() && shion.talks.isEmpty && shion.serverAddress == nil)
+    }
+
+    /// 截图和预览要能摆出没被答应的样子；只有一段讨论、没有目录的样例也算连上。
+    @Test func replayShowsARefusedQuestion() throws {
+        let shion = try Shion.replay("""
+            {"step":"send","frame":{"type":"subscribe","sub":"s","scope":"session","sessionId":"S"}}
+            {"step":"receive","frame":{"type":"snapshot","sub":"s","n":0,"value":{"type":"session","summary":{"type":"summary","sessionId":"S","activeBranchId":"B","origin":"user","modelId":"m","state":"idle","unread":false,"needsAction":false,"updatedAt":"2026-12-24T08:30:00Z"},"hasOlder":false,"lines":[{"type":"input","inputId":"Q1","phase":"done","at":"2026-12-24T08:30:00Z","text":"问过的"}]}}}
+            {"step":"request","key":"a","op":"ask","sessionId":"S","body":{"branchId":"B","inputId":"Q2","modelId":"m","text":"没被答应的"}}
+            {"step":"reply","key":"a","status":422,"body":{"code":"model_unknown","params":{"modelId":"m"}}}
+            """)
+        let talk = try #require(shion.shown(in: .main))
+        #expect(shion.link == .online && texts(talk) == ["问 问过的 done", "问 没被答应的 failed"])
+        if case .asked(let asked)? = talk.lines.last?.content { #expect(asked.problem == Problem(.modelUnknown, ["modelId": "m"])) }
     }
 
     @Test func wrongPairingCode() async {
