@@ -186,14 +186,15 @@ final class NativeWindowTests: XCTestCase {
         description: String,
         file: StaticString = #filePath,
         line: UInt = #line,
-        condition: @MainActor () -> Bool
+        condition: @MainActor () async -> Bool
     ) async throws {
         let deadline = Date(timeIntervalSinceNow: timeout)
         while Date() < deadline {
-            if condition() { return }
+            if await condition() { return }
             try await WindowPicture.settle(0.03)
         }
-        XCTAssertTrue(condition(), "Timed out waiting for: \(description)", file: file, line: line)
+        let satisfied = await condition()
+        XCTAssertTrue(satisfied, "Timed out waiting for: \(description)", file: file, line: line)
     }
 
     private func replaceEditorText(
