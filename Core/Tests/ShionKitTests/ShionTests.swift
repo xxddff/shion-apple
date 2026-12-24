@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import ShionProtocol
+import Synchronization
 import Testing
 @testable import ShionKit
 
@@ -10,9 +11,10 @@ import Testing
     let folder = Scratch.folder()
 
     /// 等待都当场过，只有心跳那 20 秒一直等到取消。
-    func make(now: @escaping @Sendable () -> Date = { .now }, convert: @escaping @Sendable (URL, String, URL) -> ReadableImageMediaType? = { _, _, _ in nil }) -> Shion {
+    func make(now: @escaping @Sendable () -> Date = { .now }, convert: @escaping @Sendable (URL, String, URL) -> ReadableImageMediaType? = { _, _, _ in nil },
+              timeZone: @escaping @Sendable () -> String? = { "Asia/Tokyo" }) -> Shion {
         var tools = Tools(sleep: { wait in if wait == .seconds(20) { try? await Task.sleep(for: .seconds(3600)) } else { try? await Task.sleep(for: .milliseconds(2)) } }, now: now)
-        tools.convert = convert
+        tools.convert = convert; tools.timeZone = timeZone
         return Shion(keys: keys, shelf: Shelf(folder: folder), tools: tools) { [server] _ in server }
     }
     func until(_ what: Comment, _ met: @MainActor () async -> Bool) async {
@@ -46,6 +48,28 @@ import Testing
         await until("答完") { texts(talk).last == "答 报名表📝 done" }
         #expect(talk.stopTarget == nil && shion.talks.map(\.id) == [talk.id])
         #expect(await server.bodies.count == 1)
+    }
+
+    /// 每句带着问的时候在哪个时区。断网时说的，网好了再送，还是说的那时候的。
+    @Test func eachQuestionKnowsWhereItWasAsked() async throws {
+        await server.seed("s", turns: 1)
+        let zone = Mutex("Asia/Tokyo")
+        let shion = make(timeZone: { zone.withLock { $0 } }); shion.start(); await until("连上") { shion.link == .online }
+        let talk = shion.talk("s"); shion.show(talk, in: .main); await until("旧的到了") { talk.lines.count == 2 }
+        await server.set { $0.up = false }; await server.drop()
+        await until("断了") { if case .offline = shion.link { true } else { false } }
+        talk.draft.text = "在东京说的"; talk.send(); zone.withLock { $0 = "Europe/Paris" }; talk.draft.text = "落地以后说的"; talk.send()
+        await server.set { $0.up = true }
+        await until("都送到了") { texts(talk).filter { $0.hasPrefix("问") && $0.hasSuffix("done") }.count == 3 }
+        let asked = try await server.bodies.map { try Wire.decode(Ask.self, from: $0) }
+        #expect(asked.first { $0.text == "在东京说的" }?.timeZone == "Asia/Tokyo" && asked.last { $0.text == "落地以后说的" }?.timeZone == "Europe/Paris")
+    }
+
+    /// 没有名字、只知道差几小时的，不带。带了服务端会把整句退回来，这台 Mac 就一句也问不了。
+    @Test func timeZonesWithoutAName() {
+        #expect(["Asia/Tokyo", "America/Argentina/Buenos_Aires", "Etc/GMT-9"].allSatisfy { TimeZone(identifier: $0)?.name == $0 })
+        #expect(TimeZone(identifier: "UTC")?.name != nil)
+        #expect([32400, -34200, 20700].allSatisfy { TimeZone(secondsFromGMT: $0)?.name == nil })
     }
 
     @Test func onlyTheAnsweringLineChanges() async {

@@ -1,6 +1,11 @@
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 import ShionKit
+import ShionMacSystem
+#if os(macOS)
+import AppKit
+#endif
 
 // MARK: - Concentric Editorial Composer Card
 
@@ -14,10 +19,12 @@ public struct ComposerView: View {
 
     @Environment(\.shionLanguage) private var environmentLanguage
     @Environment(\.shionLanguageOverride) private var languageOverride
+    @Environment(\.shionOpenAttachmentAction) private var openAttachmentAction
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     @State private var showSendProblemHint = false
+    private let attachmentStage = AttachmentStage.shared
 
     public init(
         shion: Shion,
@@ -62,6 +69,24 @@ public struct ComposerView: View {
         return shion.models.first { $0.id == modelId }
     }
 
+    private var isPreparingAttachments: Bool {
+        attachmentStage.isPreparing(talk)
+    }
+
+    private var canSendDraft: Bool {
+        !talk.draft.isEmpty && !isPreparingAttachments
+    }
+
+    private var visionUnsupportedModel: Model? {
+        guard !talk.removed,
+              let model = selectedModel,
+              !model.supportsImages,
+              talk.draft.files.contains(where: { AttachmentSupport.isImageMediaType($0.mediaType) }) else {
+            return nil
+        }
+        return model
+    }
+
     private var inlineSendProblem: Problem? {
         guard !talk.removed, let problem = talk.sendProblem else { return nil }
         let quietWhenEmpty = problem.code == LocalProblem.modelMissing.rawValue
@@ -80,7 +105,19 @@ public struct ComposerView: View {
         let outerShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
 
         VStack(alignment: .leading, spacing: 10) {
+            if !talk.draft.files.isEmpty || isPreparingAttachments {
+                draftAttachmentStrip(palette: p, language: lang)
+            }
+
             composerInputField(palette: p)
+
+            if let model = visionUnsupportedModel {
+                visionHintRow(for: model, palette: p, language: lang)
+            }
+
+            if let problem = attachmentStage.problem(for: talk) {
+                attachmentProblemNoticeRow(problem: problem, palette: p, language: lang)
+            }
 
             if let problem = inlineSendProblem {
                 sendProblemNoticeRow(problem: problem, palette: p, language: lang)
@@ -95,6 +132,9 @@ public struct ComposerView: View {
         .background(p.composerCard, in: outerShape)
         .overlay(outerShape.strokeBorder(p.composerHairline, lineWidth: borderWidth))
         .shadow(color: p.composerShadow, radius: 14, x: 0, y: 5)
+        .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
+            attachmentStage.acceptDroppedProviders(providers, into: talk)
+        }
         .onChange(of: talk.id) { _, _ in
             showSendProblemHint = false
         }
@@ -120,7 +160,9 @@ public struct ComposerView: View {
             compact: false,
             enabled: !talk.removed,
             focus: focusTrigger,
-            submit: { handlePrimarySubmit() }
+            submit: { handlePrimarySubmit() },
+            onAttachURLs: { urls in attachURLs(urls) },
+            onAttachImageData: { pngData in attachImageData(pngData) }
         )
         .frame(maxWidth: .infinity, minHeight: isReplyMode ? 36 : 42)
         .accessibilityIdentifier("shion.desk.composer.input")
@@ -134,6 +176,216 @@ public struct ComposerView: View {
             .onSubmit { handlePrimarySubmit() }
             .accessibilityIdentifier("shion.desk.composer.input")
         #endif
+    }
+
+    // MARK: - Draft Attachment Strip, Vision Hint & Attachment Problem Row
+
+    private func draftAttachmentStrip(
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Array(talk.draft.files.enumerated()), id: \.offset) { offset, file in
+                    draftAttachmentChip(
+                        file: file,
+                        offset: offset,
+                        palette: p,
+                        language: lang
+                    )
+                }
+
+                if isPreparingAttachments {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(tr("desk.composer.attaching"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(p.inkMuted)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(p.userBubble, in: Capsule())
+                    .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
+                    .shionDebugFrameProbe("shion.desk.composer.attaching")
+                    .accessibilityIdentifier("shion.desk.composer.attaching")
+                }
+            }
+            .padding(.vertical, 1)
+        }
+        .shionDebugFrameProbe("shion.desk.composer.attachments")
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shion.desk.composer.attachments")
+    }
+
+    private func draftAttachmentChip(
+        file: Attached,
+        offset: Int,
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        let chipShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        let openHelp = ShionL10n.format("talk.file.open_help", file.name, language: lang)
+        let removeHelp = ShionL10n.format("desk.composer.remove_attachment", file.name, language: lang)
+        let byteText = AttachmentSupport.formatByteCount(file.size)
+
+        let targetTalk = talk
+        return HStack(spacing: 4) {
+            Button {
+                Task { @MainActor in
+                    do throws(ServerError) {
+                        _ = try await AttachmentSupport.openAttachment(
+                            file,
+                            using: shion,
+                            customHandler: openAttachmentAction
+                        )
+                    } catch {
+                        attachmentStage.setProblem(error.problem, for: targetTalk)
+                    }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    draftAttachmentThumbnail(for: file, palette: p)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: file.name)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(p.inkPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: 180, alignment: .leading)
+
+                        if !byteText.isEmpty {
+                            Text(verbatim: byteText)
+                                .font(.system(size: 11))
+                                .foregroundStyle(p.inkMuted)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .shionDebugFrameProbe("shion.desk.composer.attachment.\(offset)")
+            .help(openHelp)
+            .accessibilityLabel(openHelp)
+            .accessibilityIdentifier("shion.desk.composer.attachment.\(offset)")
+
+            Button {
+                if talk.draft.files.indices.contains(offset) {
+                    talk.draft.files.remove(at: offset)
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(p.inkMuted)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(talk.removed)
+            .shionDebugFrameProbe("shion.desk.composer.removeAttachment.\(offset)")
+            .help(removeHelp)
+            .accessibilityLabel(removeHelp)
+            .accessibilityIdentifier("shion.desk.composer.removeAttachment.\(offset)")
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 5)
+        .padding(.vertical, 5)
+        .background(p.userBubble, in: chipShape)
+        .overlay(chipShape.strokeBorder(p.hairline, lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private func draftAttachmentThumbnail(for file: Attached, palette p: RebornPalette) -> some View {
+        let thumbShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        #if os(macOS)
+        if let thumb = AttachmentSupport.localThumbnail(for: file, in: shion) {
+            Image(nsImage: thumb)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 28, height: 28)
+                .clipShape(thumbShape)
+        } else {
+            Image(systemName: AttachmentSupport.symbolName(for: file.mediaType, fileName: file.name))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(p.inkSecondary)
+                .frame(width: 28, height: 28)
+                .background(p.codeBlock, in: thumbShape)
+        }
+        #else
+        Image(systemName: AttachmentSupport.symbolName(for: file.mediaType, fileName: file.name))
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(p.inkSecondary)
+            .frame(width: 28, height: 28)
+            .background(p.codeBlock, in: thumbShape)
+        #endif
+    }
+
+    private func visionHintRow(
+        for model: Model,
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "photo")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(p.inkMuted)
+                .accessibilityHidden(true)
+
+            Text(ShionL10n.format("desk.composer.model_no_vision", model.name, language: lang))
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(p.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .shionDebugFrameProbe("shion.desk.composer.visionHint")
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("shion.desk.composer.visionHint")
+    }
+
+    private func attachmentProblemNoticeRow(
+        problem: Problem,
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        HStack(spacing: 9) {
+            Circle()
+                .fill(p.accent)
+                .frame(width: 6.5, height: 6.5)
+                .accessibilityHidden(true)
+
+            Text(problem.localizedDescription(in: lang, models: shion.models))
+                .font(.system(size: 12.5, weight: .regular))
+                .foregroundStyle(p.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 6)
+
+            Button {
+                attachmentStage.setProblem(nil, for: talk)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(p.inkMuted)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(tr("desk.dismiss"))
+            .accessibilityLabel(tr("desk.dismiss"))
+            .accessibilityIdentifier("shion.desk.composer.dismissAttachProblem")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(p.userBubble, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(p.hairline, lineWidth: 1)
+        )
+        .shionDebugFrameProbe("shion.desk.composer.attachProblem")
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shion.desk.composer.attachProblem")
     }
 
     // MARK: - Inline Send-Problem Notice
@@ -217,6 +469,8 @@ public struct ComposerView: View {
         compressibleModelPill: Bool
     ) -> some View {
         HStack(spacing: compactMemoryIcon ? 6 : 8) {
+            attachAndCaptureMenuPill(palette: p, language: lang)
+
             withoutMemoryTogglePill(palette: p, iconOnly: compactMemoryIcon)
 
             if showQuickAskHint, let onQuickAsk {
@@ -249,6 +503,62 @@ public struct ComposerView: View {
 
             actionControls(palette: p)
         }
+    }
+
+    // MARK: - Attach & ThisMac Context Capture Menu Pill
+
+    @ViewBuilder
+    private func attachAndCaptureMenuPill(
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        #if os(macOS)
+        AttachMenu(language: lang, choose: presentAttachFilesPanel, capture: captureFromMac) {
+            Image(systemName: "plus")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(p.inkSecondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .disabled(talk.removed)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(p.paper, in: Capsule())
+        .overlay(Capsule().strokeBorder(p.hairline, lineWidth: borderWidth))
+        .shionDebugFrameProbe("shion.desk.composer.attach")
+        .help(tr("desk.composer.attach"))
+        .accessibilityLabel(tr("desk.composer.attach"))
+        .accessibilityIdentifier("shion.desk.composer.attach")
+        #endif
+    }
+
+    #if os(macOS)
+    private func presentAttachFilesPanel() {
+        let targetTalk = talk
+        guard !targetTalk.removed else { return }
+        AttachmentSupport.presentFilePicker { urls in
+            attachmentStage.attachURLs(urls, into: targetTalk)
+        }
+    }
+
+    private func captureFromMac(_ source: ThisMac.Source) {
+        let targetTalk = talk
+        let lang = activeLanguage
+        attachmentStage.capture(into: targetTalk, language: lang) {
+            try await ThisMac.take(source)
+        }
+    }
+    #endif
+
+    private func attachURLs(_ urls: [URL]) {
+        attachmentStage.attachURLs(urls, into: talk)
+    }
+
+    private func attachImageData(_ pngData: Data) {
+        let name = "\(tr("desk.capture.name.screenshot")).png"
+        attachmentStage.attachImageData(pngData, name: name, into: talk)
     }
 
     // MARK: - Per-Turn Without-Memory Toggle Pill
@@ -494,25 +804,27 @@ public struct ComposerView: View {
 
     @ViewBuilder
     private func actionControls(palette p: RebornPalette) -> some View {
-        let hasText = !talk.draft.isEmpty
+        let canSend = canSendDraft
 
         if let stopId = talk.stopTarget {
             HStack(spacing: 6) {
-                if hasText && talk.sendProblem == nil {
+                if canSend && talk.sendProblem == nil {
                     steerAndQueueSplitControl(palette: p)
                 }
 
                 stopCircleButton(stopId: stopId, palette: p)
             }
         } else {
-            sendCircleButton(hasText: hasText, palette: p)
+            sendCircleButton(canSend: canSend, palette: p)
         }
     }
 
     private func steerAndQueueSplitControl(palette p: RebornPalette) -> some View {
         HStack(spacing: 0) {
             Button {
+                guard canSendDraft else { return }
                 showSendProblemHint = false
+                attachmentStage.setProblem(nil, for: talk)
                 talk.send(steering: true)
             } label: {
                 Text(tr("desk.composer.steer"))
@@ -527,16 +839,21 @@ public struct ComposerView: View {
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: true, vertical: false)
+            .shionDebugFrameProbe("shion.desk.composer.steer")
             .help(tr("desk.composer.steer_help"))
             .accessibilityLabel(tr("desk.composer.steer"))
             .accessibilityIdentifier("shion.desk.composer.steer")
             .contextMenu {
                 Button(tr("desk.composer.steer")) {
+                    guard canSendDraft else { return }
                     showSendProblemHint = false
+                    attachmentStage.setProblem(nil, for: talk)
                     talk.send(steering: true)
                 }
                 Button(tr("desk.composer.queue_followup")) {
+                    guard canSendDraft else { return }
                     showSendProblemHint = false
+                    attachmentStage.setProblem(nil, for: talk)
                     talk.send(steering: false)
                 }
             }
@@ -547,11 +864,15 @@ public struct ComposerView: View {
 
             Menu {
                 Button(tr("desk.composer.steer")) {
+                    guard canSendDraft else { return }
                     showSendProblemHint = false
+                    attachmentStage.setProblem(nil, for: talk)
                     talk.send(steering: true)
                 }
                 Button(tr("desk.composer.queue_followup")) {
+                    guard canSendDraft else { return }
                     showSendProblemHint = false
+                    attachmentStage.setProblem(nil, for: talk)
                     talk.send(steering: false)
                 }
             } label: {
@@ -570,7 +891,7 @@ public struct ComposerView: View {
             .accessibilityLabel(tr("desk.composer.queue_followup"))
         }
         .background(p.accent, in: Capsule())
-        .disabled(talk.removed)
+        .disabled(talk.removed || !canSendDraft)
     }
 
     private func stopCircleButton(stopId: Line.ID, palette p: RebornPalette) -> some View {
@@ -586,13 +907,14 @@ public struct ComposerView: View {
         }
         .buttonStyle(.plain)
         .disabled(talk.removed)
+        .shionDebugFrameProbe("shion.desk.composer.stop")
         .help(tr("desk.composer.stop"))
         .accessibilityLabel(tr("desk.composer.stop"))
         .accessibilityIdentifier("shion.desk.composer.stop")
     }
 
-    private func sendCircleButton(hasText: Bool, palette p: RebornPalette) -> some View {
-        let isActive = hasText && !talk.removed
+    private func sendCircleButton(canSend: Bool, palette p: RebornPalette) -> some View {
+        let isActive = canSend && !talk.removed
 
         return Button(action: handlePrimarySubmit) {
             Image(systemName: "arrow.up")
@@ -605,7 +927,8 @@ public struct ComposerView: View {
                 )
         }
         .buttonStyle(.plain)
-        .disabled(talk.removed)
+        .disabled(talk.removed || isPreparingAttachments)
+        .shionDebugFrameProbe("shion.desk.composer.send")
         .help(tr("desk.composer.send"))
         .accessibilityLabel(tr("desk.composer.send"))
         .accessibilityIdentifier("shion.desk.composer.send")
@@ -614,7 +937,7 @@ public struct ComposerView: View {
     // MARK: - Primary Submit Handling
 
     private func handlePrimarySubmit() {
-        guard !talk.removed, !talk.draft.isEmpty else { return }
+        guard !talk.removed, canSendDraft else { return }
         if case .unpaired = shion.link {
             showSendProblemHint = true
             onRequestPairing?()
@@ -625,6 +948,7 @@ public struct ComposerView: View {
             return
         }
         showSendProblemHint = false
+        attachmentStage.setProblem(nil, for: talk)
         if talk.stopTarget != nil {
             talk.send(steering: true)
         } else {

@@ -67,6 +67,11 @@ struct ShionMacApp: App {
         let rootShion = Self.sample(info.arguments) ?? Shion.onThisMac()
         rootShion.start()
         let panelController = QuickAskPanelController(shion: rootShion)
+        if !info.arguments.contains("--shion-sample") {
+            ThisMac.onSelection { taken in
+                panelController.receiveExternalCapture(taken)
+            }
+        }
         _shion = State(initialValue: rootShion)
         _quickAskController = State(initialValue: panelController)
         _globalHotKey = State(initialValue: GlobalHotKeyController {

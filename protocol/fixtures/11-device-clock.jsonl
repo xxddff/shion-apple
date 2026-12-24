@@ -1,0 +1,10 @@
+{"step":"request","op":"ask","key":"tokyo","sessionId":"S11","body":{"branchId":"B","inputId":"Q1","create":true,"text":"今日は何曜日？","modelId":"local","timeZone":"Asia/Tokyo"}}
+{"step":"reply","key":"tokyo","status":202,"body":{"sessionId":"S11","branchId":"B","inputId":"Q1","phase":"running","runId":"R","deduplicated":false}}
+{"step":"send","frame":{"type":"subscribe","scope":"session","sub":"z","sessionId":"S11"}}
+{"step":"receive","frame":{"type":"snapshot","sub":"z","n":0,"value":{"type":"session","summary":{"type":"summary","sessionId":"S11","activeBranchId":"B","origin":"user","title":"今日は何曜日？","modelId":"local","state":"idle","unread":true,"needsAction":false,"updatedAt":"2026-12-24T16:30:02Z"},"hasOlder":false,"lines":[{"type":"input","inputId":"Q1","text":"今日は何曜日？","at":"2026-12-24T16:30:00Z","phase":"done"},{"type":"answer","answerId":"A","inputIds":["Q1"],"modelId":"local","runId":"R","blocks":[{"type":"text","id":"T","text":"今日は12月25日、金曜日です。"}],"at":"2026-12-24T16:30:00Z","phase":"done"}]}}}
+{"step":"expect","state":{"lines":["Q1","A"],"phases":{"Q1":"done","A":"done"},"texts":{"T":"今日は12月25日、金曜日です。"},"optimistic":[]}}
+{"step":"request","op":"ask","key":"repeat","sessionId":"S11","body":{"branchId":"B","inputId":"Q1","create":true,"text":"今日は何曜日？","modelId":"local","timeZone":"Asia/Tokyo"}}
+{"step":"reply","key":"repeat","status":202,"body":{"sessionId":"S11","branchId":"B","inputId":"Q1","phase":"running","runId":"R","deduplicated":true}}
+{"step":"request","op":"ask","key":"different","sessionId":"S11","body":{"branchId":"B","inputId":"Q1","create":true,"text":"今日は何曜日？","modelId":"local","timeZone":"UTC"}}
+{"step":"reply","key":"different","status":409,"body":{"code":"request_id_conflict","params":{}}}
+{"step":"expect","state":{"lines":["Q1","A"],"phases":{"Q1":"done","A":"done"},"texts":{"T":"今日は12月25日、金曜日です。"},"optimistic":[]}}

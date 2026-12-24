@@ -189,6 +189,11 @@
         "origin": { "enum": ["user", "quick"] },
         "text": { "type": "string" },
         "files": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/AskFile" } },
+        "timeZone": {
+          "type": "string", "maxLength": 128,
+          "pattern": "^[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*$",
+          "description": "Device IANA time zone at submission. Omit if unknown."
+        },
         "modelId": { "$ref": "#/$defs/ModelId" },
         "effort": { "type": "string", "minLength": 1 },
         "withoutMemory": { "type": "boolean", "default": false },
