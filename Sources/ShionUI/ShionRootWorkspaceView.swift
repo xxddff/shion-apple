@@ -14,6 +14,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
     private let macPreferencesSection: MacPreferencesSection
 
     @Environment(\.shionLanguageOverride) private var languageOverride
+    @Environment(\.shionRecordingCoordinator) private var recordingCoordinator
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -410,19 +411,41 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
         return ZStack(alignment: .topLeading) {
             deskPaperBackground(palette: p)
 
-            if talk.isNew && talk.lines.isEmpty && !talk.removed && talk.problem == nil {
-                emptyDeskCenterpiece(talk: talk, palette: p)
-            } else {
-                ConversationView(
-                    shion: shion,
-                    talk: talk,
-                    deskStyle: deskStyle,
-                    focusTrigger: composerFocusCounter,
-                    topBanner: statusBannerView(palette: p),
-                    onNewDiscussion: { startNewDiscussion() },
-                    onQuickAsk: onQuickAsk,
-                    onRequestPairing: { showPairingSheet = true }
-                )
+            VStack(spacing: 0) {
+                if let coordinator = recordingCoordinator, coordinator.hasVisibleBanner {
+                    RecordingWorkspaceBannerView(
+                        coordinator: coordinator,
+                        talk: talk,
+                        compact: false
+                    )
+                    .frame(maxWidth: 680)
+                    .padding(.horizontal, 32)
+                    .padding(.top, 12)
+                    .padding(.bottom, 4)
+                }
+
+                if talk.isNew && talk.lines.isEmpty && !talk.removed && talk.problem == nil {
+                    emptyDeskCenterpiece(talk: talk, palette: p)
+                } else {
+                    ConversationView(
+                        shion: shion,
+                        talk: talk,
+                        deskStyle: deskStyle,
+                        focusTrigger: composerFocusCounter,
+                        topBanner: statusBannerView(palette: p),
+                        onNewDiscussion: { startNewDiscussion() },
+                        onQuickAsk: onQuickAsk,
+                        onRequestPairing: { showPairingSheet = true }
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .onChange(of: recordingCoordinator?.recorder.trouble) { _, newTrouble in
+            if newTrouble != nil, let coordinator = recordingCoordinator {
+                Task { @MainActor in
+                    await coordinator.recoverUnfinished()
+                }
             }
         }
     }
@@ -753,6 +776,7 @@ public struct PairingSettingsView<ExtraSection: View>: View {
     private let extraSection: ExtraSection
 
     @Environment(\.shionLanguageOverride) private var languageOverride
+    @Environment(\.shionRecordingCoordinator) private var recordingCoordinator
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 

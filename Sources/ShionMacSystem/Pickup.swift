@@ -3,7 +3,14 @@ import CoreAudio
 import Synchronization
 
 /// 收到的一小段：单声道，录于 from 到 to。时刻是开机以来的秒数，Mac 睡着的时候不走。
-struct Heard: Sendable { var samples: [Float], from: Double, to: Double }
+@_spi(Testing) public struct Heard: Sendable {
+    public var samples: [Float], from: Double, to: Double
+    @_spi(Testing) public init(samples: [Float], from: Double, to: Double) {
+        self.samples = samples
+        self.from = from
+        self.to = to
+    }
+}
 
 /// 交来的声音是不是好好的。好声音很少有成片的零；断断续续的、全是死静的，连不满半秒。
 struct Health: Sendable {
@@ -22,7 +29,7 @@ struct Health: Sendable {
 }
 
 /// 一路声音从哪里来。App 里是真的设备，测试里是造出来的。
-protocol Pickup: AnyObject, Sendable {
+@_spi(Testing) public protocol Pickup: AnyObject, Sendable {
     /// 开始收，来一段交一段。第一次会问权限，用户点了才回来。
     func open(_ hear: @escaping @Sendable (Heard) -> Void) async throws
     func close()

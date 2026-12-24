@@ -160,7 +160,7 @@ final class OnboardingWalkthroughUITests: XCTestCase {
             guard visited.insert(oid).inserted else { return }
 
             if let proto = node as? any NSAccessibilityProtocol {
-                let ident = proto.accessibilityIdentifier()
+                let ident = proto.accessibilityIdentifier() ?? ""
                 let frame = proto.accessibilityFrame()
                 if !ident.isEmpty, frame.width > 0, frame.height > 0 {
                     summary.axWindowFrames[ident] = window.convertFromScreen(frame)

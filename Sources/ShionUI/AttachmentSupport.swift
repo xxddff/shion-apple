@@ -511,6 +511,7 @@ struct AttachMenu<Title: View>: View {
     let capture: @MainActor (ThisMac.Source) -> Void
     @ViewBuilder let title: () -> Title
 
+    @Environment(\.shionRecordingCoordinator) private var recordingCoordinator
     @State private var browser: String?
     @State private var clip: ThisMac.Clip?
 
@@ -522,6 +523,30 @@ struct AttachMenu<Title: View>: View {
             Button { capture(.page) } label: { Label(pageLabel, systemImage: "globe") }
             Button { capture(.clipboard) } label: { Label(clipLabel, systemImage: "doc.on.clipboard") }
                 .disabled(clip == nil)
+            if let recordingCoordinator {
+                Divider()
+                if recordingCoordinator.isRecording {
+                    Button {} label: {
+                        Label(
+                            ShionL10n.format(
+                                "desk.record.menu_active",
+                                ShionRecordingCoordinator.formatElapsedSeconds(recordingCoordinator.recorder.seconds),
+                                language: language
+                            ),
+                            systemImage: "waveform.circle.fill"
+                        )
+                    }
+                    .disabled(true)
+                    .accessibilityIdentifier("shion.attach.record")
+                } else {
+                    Button {
+                        recordingCoordinator.requestStartRecording()
+                    } label: {
+                        Label(tr("desk.record.menu_start"), systemImage: "waveform.circle")
+                    }
+                    .accessibilityIdentifier("shion.attach.record")
+                }
+            }
             Divider()
             Text(tr("desk.capture.region_hint"))
         } label: {

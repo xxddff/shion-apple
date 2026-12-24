@@ -2,7 +2,7 @@
 import AppKit
 import SwiftUI
 import XCTest
-import ShionKit
+@testable import ShionKit
 import ShionMacSystem
 @testable import ShionUI
 

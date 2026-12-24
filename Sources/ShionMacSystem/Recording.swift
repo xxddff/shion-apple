@@ -6,6 +6,7 @@ public struct Recording: Codable, Identifiable, Equatable, Sendable {
     public struct Sleep: Codable, Equatable, Sendable {
         /// 录到第几秒时睡的，睡了多少秒。
         public var at: Double, seconds: Double
+        public init(at: Double, seconds: Double) { self.at = at; self.seconds = seconds }
     }
     public let id: String
     public var started: Date
@@ -16,9 +17,23 @@ public struct Recording: Codable, Identifiable, Equatable, Sendable {
     /// 一共多少秒。空着的是没停好。
     public var seconds: Double?
 
+    @_spi(Testing) public init(
+        id: String,
+        started: Date,
+        sources: [Recorder.Source] = [],
+        sleeps: [Sleep] = [],
+        seconds: Double? = nil
+    ) {
+        self.id = id
+        self.started = started
+        self.sources = sources
+        self.sleeps = sleeps
+        self.seconds = seconds
+    }
+
     public func sound(in folder: URL) -> URL { folder.appending(path: id + ".m4a") }
 
-    func save(in folder: URL) throws {
+    @_spi(Testing) public func save(in folder: URL) throws {
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(self).write(to: folder.appending(path: id + ".json"), options: .atomic)
     }

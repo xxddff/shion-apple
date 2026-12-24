@@ -27,6 +27,7 @@ public final class QuickAskState {
 
     public var focusTrigger: Int = 0
     public var colorSchemeOverride: ColorScheme?
+    fileprivate var recordingCoordinator: ShionRecordingCoordinator?
 
     public init(promptText: String = "") {
         self.initialSeedText = promptText
@@ -55,6 +56,7 @@ public struct QuickAskFloatingBarView: View {
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.shionOpenAttachmentAction) private var openAttachmentAction
     @Environment(\.shionMakeDictation) private var makeDictation
+    @Environment(\.shionRecordingCoordinator) private var environmentRecordingCoordinator
     @Environment(\.colorScheme) private var environmentColorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
@@ -112,6 +114,10 @@ public struct QuickAskFloatingBarView: View {
 
     private var effectiveColorScheme: ColorScheme {
         state.colorSchemeOverride ?? environmentColorScheme
+    }
+
+    private var recordingCoordinator: ShionRecordingCoordinator? {
+        environmentRecordingCoordinator ?? state.recordingCoordinator
     }
 
     private var activeLanguage: ShionLanguage {
@@ -323,6 +329,18 @@ public struct QuickAskFloatingBarView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 15)
+
+            if let coordinator = recordingCoordinator, coordinator.hasVisibleBanner {
+                Rectangle()
+                    .fill(p.hairline)
+                    .frame(height: 1)
+
+                RecordingWorkspaceBannerView(
+                    coordinator: coordinator,
+                    talk: talk,
+                    compact: true
+                )
+            }
 
             if !talk.draft.files.isEmpty || isPreparing {
                 Rectangle()
@@ -617,6 +635,13 @@ public struct QuickAskFloatingBarView: View {
         .onChange(of: shion.serverAddress) { _, _ in
             syncActiveTalk()
         }
+        .onChange(of: recordingCoordinator?.recorder.trouble) { _, newTrouble in
+            if newTrouble != nil, let coordinator = recordingCoordinator {
+                Task { @MainActor in
+                    await coordinator.recoverUnfinished()
+                }
+            }
+        }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
         } action: { height in
@@ -634,7 +659,7 @@ public struct QuickAskFloatingBarView: View {
             }
             if shown.lines.isEmpty {
                 linesContentHeight = 44
-                if shown.draft.isEmpty {
+                if shown.draft.isEmpty && !(recordingCoordinator?.hasVisibleBanner ?? false) {
                     onHeightChange?(QuickAskPanelController.minimumBarHeight)
                 }
             }
@@ -650,7 +675,7 @@ public struct QuickAskFloatingBarView: View {
         if fresh.lines.isEmpty {
             linesContentHeight = 44
             showSendNotice = false
-            if fresh.draft.isEmpty {
+            if fresh.draft.isEmpty && !(recordingCoordinator?.hasVisibleBanner ?? false) {
                 onHeightChange?(QuickAskPanelController.minimumBarHeight)
             }
         }
@@ -944,6 +969,7 @@ public final class QuickAskPanelController {
     private var requestPairingHandler: (@MainActor () -> Void)?
     private var submitHandler: (@MainActor (String) -> Void)?
     private var makeDictationHandler: ShionMakeDictationHandler?
+    private var recordingCoordinator: ShionRecordingCoordinator?
     private(set) var panel: QuickAskVibrancyPanel?
 
     public static let minimumBarHeight: CGFloat = 64
@@ -972,6 +998,11 @@ public final class QuickAskPanelController {
 
     public func setMakeDictationHandler(_ handler: @escaping ShionMakeDictationHandler) {
         self.makeDictationHandler = handler
+    }
+
+    public func setRecordingCoordinator(_ coordinator: ShionRecordingCoordinator?) {
+        self.recordingCoordinator = coordinator
+        self.state.recordingCoordinator = coordinator
     }
 
     public func setAppearanceOverride(_ scheme: ColorScheme?) {
@@ -1018,7 +1049,7 @@ public final class QuickAskPanelController {
         activeTalk = talk
 
         let p = ensurePanel()
-        if talk.draft.isEmpty && talk.lines.isEmpty {
+        if talk.draft.isEmpty && talk.lines.isEmpty && !(recordingCoordinator?.hasVisibleBanner ?? false) {
             fitContent(Self.minimumBarHeight)
         }
         refreshPanelLocalization()
@@ -1198,13 +1229,24 @@ public final class QuickAskPanelController {
         })
         .shionLocaleScope()
 
-        let host = NSHostingView(rootView: root)
+        let hosted = QuickAskCoordinatorHostView(state: state, content: root)
+        let host = NSHostingView(rootView: hosted)
         host.sizingOptions = []
         host.frame = rect
         host.autoresizingMask = [.width, .height]
         p.contentView = host
         panel = p
         return p
+    }
+}
+
+private struct QuickAskCoordinatorHostView<Content: View>: View {
+    let state: QuickAskState
+    let content: Content
+
+    var body: some View {
+        content
+            .environment(\.shionRecordingCoordinator, state.recordingCoordinator)
     }
 }
 #endif
