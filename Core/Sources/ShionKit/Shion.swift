@@ -33,6 +33,8 @@ public struct Tools: Sendable {
     public var sleep: @Sendable (Duration) async -> Void
     public var newID: @Sendable () -> String
     public var now: @Sendable () -> Date
+    /// 用户现在在哪个时区，IANA 的名字。出门在外也跟着变。
+    var timeZone: @Sendable () -> String = { TimeZone.current.identifier }
     /// 模型读不了的图，转一份放到第三个参数那里，回转成了哪一种；不用转、转不了的回空的。
     var convert: @Sendable (_ file: URL, _ mediaType: String, _ place: URL) -> ReadableImageMediaType? = Picture.convert
     public init(sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
