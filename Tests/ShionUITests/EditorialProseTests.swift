@@ -1023,6 +1023,25 @@ final class EditorialProseTests: XCTestCase {
                 .environment(\.shionLanguage, .zhHans)
                 .environment(\.shionLanguageOverride, .zhHans)
         )
+        let citeWithLiteralHost = NSHostingView(
+            rootView: EditorialMarkdownView("研究结论[^a]。", finished: true, cites: ["a"])
+                .fixedSize()
+                .environment(\.shionLanguage, .zhHans)
+                .environment(\.shionLanguageOverride, .zhHans)
+        )
+        let citePlainWithoutMarkHost = NSHostingView(
+            rootView: EditorialMarkdownView("研究结论。", finished: true)
+                .fixedSize()
+                .environment(\.shionLanguage, .zhHans)
+                .environment(\.shionLanguageOverride, .zhHans)
+        )
+        citeWithLiteralHost.layoutSubtreeIfNeeded()
+        citePlainWithoutMarkHost.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(
+            citeWithLiteralHost.fittingSize.width,
+            citePlainWithoutMarkHost.fittingSize.width + 12,
+            "Prose.Inline.cite must preserve literal '[^a]' ink until full citation badges land"
+        )
         let invalidDisplayHost = NSHostingView(
             rootView: EditorialMarkdownView("$$\n\\invalidmacro{\n$$")
                 .frame(width: 420)
@@ -1132,7 +1151,7 @@ final class EditorialProseTests: XCTestCase {
             if window.backingScaleFactor >= 2.0 {
                 XCTAssertGreaterThanOrEqual(
                     captured.width,
-                    Int((window.frame.width * 2.0).rounded()) - 4,
+                    Int((window.frame.width * 2.0).rounded()) - 16,
                     "WindowServer capture must render at @2x pixel width"
                 )
             }

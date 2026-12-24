@@ -240,16 +240,18 @@ public struct EditorialMarkdownView: View {
     public let markdown: String
     public var finished: Bool
     public var compact: Bool
+    public var cites: Set<String>
 
     @Environment(\.shionLanguage) private var environmentLanguage
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
-    public init(_ markdown: String, finished: Bool = true, compact: Bool = false) {
+    public init(_ markdown: String, finished: Bool = true, compact: Bool = false, cites: Set<String> = []) {
         self.markdown = markdown
         self.finished = finished
         self.compact = compact
+        self.cites = cites
     }
 
     private var activeLanguage: ShionLanguage {
@@ -269,7 +271,7 @@ public struct EditorialMarkdownView: View {
     public var body: some View {
         let lang = activeLanguage
         let p = palette
-        let blocks = Prose.parse(markdown, finished: finished)
+        let blocks = Prose.parse(markdown, finished: finished, cites: cites)
 
         EditorialBlockStackView(
             blocks: blocks,
@@ -1114,6 +1116,17 @@ private struct EditorialInlineTextView: View {
                     } else if !tex.isEmpty {
                         currentAttributed.append(styledRun(tex, style: style, isCode: true))
                     }
+
+                case .cite(let mark):
+                    guard !mark.isEmpty else { continue }
+                    currentAttributed.append(
+                        styledRun(
+                            "[^\(mark)]",
+                            style: style,
+                            isCode: false,
+                            foregroundOverride: palette.inkMuted
+                        )
+                    )
                 }
             }
         }
@@ -1235,6 +1248,8 @@ private struct EditorialInlineTextView: View {
             switch inline {
             case .text(let s), .code(let s), .math(let s):
                 result += s
+            case .cite(let mark):
+                result += "[^\(mark)]"
             case .lineBreak:
                 result += " "
             case .strong(let inner),
