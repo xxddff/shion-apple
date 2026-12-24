@@ -264,8 +264,10 @@ final class MemoryKeys: Keys, @unchecked Sendable {
     private let lock = NSLock(); private var access: Access?
     /// 存不进去，像用户在系统的询问里点了拒绝。
     var broken = false
+    /// 放了它，读就卡在那里，直到测试放行：系统的询问还在屏幕上。
+    var gate: DispatchSemaphore?
     init(_ access: Access?) { self.access = access }
-    func load() throws -> Access? { lock.withLock { access } }
+    func load() throws -> Access? { gate?.wait(); if broken { throw CocoaError(.fileReadNoPermission) }; return lock.withLock { access } }
     func save(_ access: Access?) throws { if broken { throw CocoaError(.fileWriteNoPermission) }; lock.withLock { self.access = access } }
 }
 

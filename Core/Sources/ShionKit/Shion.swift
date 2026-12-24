@@ -84,6 +84,7 @@ extension TimeZone {
     @ObservationIgnored private var trying: Task<Result<any Connection, ServerError>, Never>?
     @ObservationIgnored private var resting: Task<Void, Never>?
     @ObservationIgnored private var hurry = false
+    @ObservationIgnored private var isLaunching = false
     /// 每次配对换一个号。上一次配对留下的请求、重试和讨论，回来得再晚也只认得旧号，碰不到现在的。
     @ObservationIgnored private(set) var pairing = 0
     @ObservationIgnored private var index = IndexFeed()
@@ -110,11 +111,37 @@ extension TimeZone {
     // MARK: 配对和连接
 
     /// App 启动时叫一次。配过对就开始连，上次没送到的接着送。
+    ///
+    /// 换了一版 App，系统会问能不能读钥匙串，用户答完才读得到。窗口先出来，不跟着等，也说清楚在等什么。
+    public func launch() {
+        guard staying == nil, !isLaunching, case .unpaired = link else { return }
+        let before = link, keys = keys, tools = tools, now = pairing
+        isLaunching = true; link = .connecting
+        let telling = Task { [weak self] in
+            await tools.sleep(.seconds(1))
+            if !Task.isCancelled { self?.trouble = Problem(.keychainAsking) }
+        }
+        Task { [weak self] in
+            let found = await withCheckedContinuation { done in DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: Result { try keys.load() }) } }
+            telling.cancel()
+            guard let self else { return }
+            isLaunching = false
+            if trouble == Problem(.keychainAsking) { trouble = nil }
+            guard pairing == now else { return }         // 等的时候重新配过对了，旧的不要
+            link = before; begin(with: found)
+        }
+    }
+
+    /// 和 `launch()` 一样，只是当场读凭据。预览、测试用，断开以后重连也用。
     public func start() {
-        guard staying == nil else { return }
+        guard staying == nil, !isLaunching else { return }
+        begin(with: Result { try keys.load() })
+    }
+
+    private func begin(with found: Result<Access?, any Error>) {
         tidyFiles(cap: 1 << 30)
         do {
-            guard let access = try keys.load() else { return }
+            guard let access = try found.get() else { return }
             begin(access)
         } catch { trouble = Problem(.keychain) }
     }

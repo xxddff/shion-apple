@@ -172,6 +172,33 @@ import Testing
         #expect(try shion.trouble == nil && keys.load()?.token == "t1")
     }
 
+    /// 换了一版，系统问能不能读钥匙串：窗口照样出来，说清在等什么；答应了就连上，拒绝了就说要重新配对。
+    @Test(arguments: [true, false]) func theWindowDoesNotWaitForTheKeychain(allowed: Bool) async {
+        let gate = DispatchSemaphore(value: 0), shion = make()
+        keys.gate = gate; keys.broken = !allowed
+        shion.launch(); shion.launch()
+        #expect(shion.link == .connecting && shion.trouble == nil)
+        await until("说清在等什么") { shion.trouble == Problem(.keychainAsking) }
+        gate.signal()
+        if allowed { await until("连上") { shion.link == .online }; #expect(shion.trouble == nil); #expect(await server.connects == 1) }
+        else { await until("说要重新配对") { shion.trouble == Problem(.keychain) }; #expect(shion.link == .unpaired()) }
+    }
+
+    /// 没答之前就重新配了一台：迟到的旧凭据不能把新的顶掉。没配过对的，照旧是没配对。
+    @Test func pairingWhileTheKeychainAsks() async throws {
+        let gate = DispatchSemaphore(value: 0), shion = make()
+        keys.gate = gate; shion.launch()
+        try await shion.pair(address: URL(string: "http://new.example")!, code: "对的码", deviceName: "测试")
+        await until("连上新的") { shion.link == .online }
+        gate.signal(); try await Task.sleep(for: .milliseconds(100))
+        #expect(shion.serverAddress?.absoluteString == "http://new.example" && shion.link == .online && shion.trouble == nil)
+
+        let fresh = Shion(keys: MemoryKeys(nil), shelf: Shelf(folder: nil)) { [server] _ in server }
+        fresh.launch(); await until("没配对") { fresh.link == .unpaired() }
+        let sample = try Shion.replay(#"{"step":"receive","frame":{"type":"snapshot","sub":"x","n":0}}"#); let shown = sample.link
+        sample.launch(); #expect(sample.link == shown)
+    }
+
     @Test func newTalksKeepTheLastModelAndEffort() async {
         let shion = await online(), talk = shion.newTalk(in: .main)
         shion.show(talk, in: .main)

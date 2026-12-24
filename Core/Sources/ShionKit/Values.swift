@@ -166,6 +166,7 @@ public enum LocalProblem: String, CaseIterable, Sendable {
     case notPaired = "not_paired"                     // 还没配对就想发
     // 本机
     case keychain, disk
+    case keychainAsking = "keychain_asking"           // 系统正在问能不能读钥匙串，等用户答
     case fileUnreadable = "file_unreadable"           // 要传的文件读不了，或者没了
     // 讨论
     case unreadable                                     // 服务端给的东西这一版读不懂

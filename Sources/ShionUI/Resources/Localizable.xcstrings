@@ -3221,6 +3221,29 @@
         }
       }
     },
+    "problem.keychain_asking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS is asking whether Shion may read its pairing from your keychain. Enter your Mac login password and choose Always Allow."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キーチェーンにあるペアリング情報を読んでよいか、macOS が確認しています。この Mac のログインパスワードを入力して「常に許可」を選んでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统在问能不能从钥匙串读配对信息。填这台 Mac 的登录密码，点“始终允许”。"
+          }
+        }
+      }
+    },
     "problem.microphone_denied": {
       "extractionState": "manual",
       "localizations": {
