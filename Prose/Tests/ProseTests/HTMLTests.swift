@@ -43,6 +43,11 @@ import Testing
         #expect(Prose.address("HTTPS://example.com/東京")?.absoluteString == "HTTPS://example.com/%E6%9D%B1%E4%BA%AC")
     }
 
+    @Test func cites() {
+        let blocks = Prose.parse("48 例[^a]。[^b]", finished: true, cites: ["a", "b"])
+        #expect(Prose.html(blocks, labels: ["a": "[1]"]).hasSuffix("<p>48 例<sup>[1]</sup>。</p>"))
+    }
+
     /// 随便什么写法，标签都成对，链接里不再套链接。
     @Test func alwaysPaired() {
         for seed in 0..<3000 {

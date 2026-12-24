@@ -84,7 +84,7 @@ import Testing
 
     /// 钱和变量名不是公式。
     @Test(arguments: [
-        "价格从 $5 涨到 $10", "单价$5，运费$3，一共$8", "the $5/$10 plans", "US$/HK$ のレート", "运费$5，另收$保价费", "It costs $100 in US$ or EUR", "先看 $HOME 再看 $PATH", "先看$HOME再看$PATH", "cp $HOME/$USER/a", "只有一个 $x 没有收尾",
+        "价格从 $5 涨到 $10", "单价$5，运费$3，一共$8", "the $5/$10 plans", "US$/HK$ のレート", "运费$5，另收$保价费", "It costs $100 in US$ or EUR", "先看 $HOME 再看 $PATH", "先看$HOME再看$PATH", "先看$foo再看$bar", "cp $HOME/$USER/a", "只有一个 $x 没有收尾",
     ]) func money(text: String) {
         #expect(line(text) == [.text(text)])
     }
@@ -108,6 +108,38 @@ import Testing
         #expect(line("第一行\n第二行  \n加上 --force，输入 \"yes\"...") == [
             .text("第一行"), .lineBreak, .text("第二行"), .lineBreak, .text("加上 --force，输入 \"yes\"..."),
         ])
+    }
+
+    /// 给了出处的才是小标。没给的脚注、代码和公式里的，照原样；后面跟着括号也不会变成链接。
+    @Test func cites() {
+        func line(_ markdown: String) -> [Prose.Block] { Prose.parse(markdown, finished: true, cites: ["a", "b2"]) }
+        #expect(line("样本量定为 **48 例[^a]**。[^b2][^a](注)其余照旧[^c]") == [.paragraph([
+            .text("样本量定为 "), .strong([.text("48 例"), .cite("a")]), .text("。"), .cite("b2"), .cite("a"), .text("(注)其余照旧[^c]"),
+        ])])
+        #expect(line(#"写成 `[^a]`，\(x[^a]\)"#) == [.paragraph([.text("写成 "), .code("[^a]"), .text("，"), .math("x[^a]")])])
+        #expect(line("```\n[^a]\n```") == [.code(language: nil, "[^a]", closed: true)])
+        #expect(line("| 甲[^a] |\n|---|") == [.table(Prose.Table(columns: [.leading], header: [[.text("甲"), .cite("a")]], rows: []))])
+        #expect(tree("例[^a]") == [.paragraph([.text("例[^a]")])])
+        // 夹在两笔钱、两个变量中间的，不是公式
+        #expect(line("报价 $5[^a]，换成 US$。") == [.paragraph([.text("报价 $5"), .cite("a"), .text("，换成 US$。")])])
+        #expect(line("变量$foo[^a]和$bar[^b2]") == [.paragraph([.text("变量$foo"), .cite("a"), .text("和$bar"), .cite("b2")])])
+    }
+
+    /// 小标按读到的次序，在哪里面都算。
+    @Test func marks() {
+        let text = "# 题[^2]\n**粗[^1]** [字[^3]](https://example.com \"[^9]\") `[^9]`\n\n> - 引[^4]\n\n| 甲[^5] |\n|---|\n| ~~乙~~[^1] |\n\n    [^9]\n"
+        #expect(Prose.marks(Prose.parse(text, finished: true, cites: ["1", "2", "3", "4", "5", "9"])) == ["2", "1", "3", "4", "5", "1"])
+    }
+
+    /// 复制原文时小标换个写法，别的一个字不动。
+    @Test func relabel() {
+        let labels = ["a": "[1]", "b2": "[2]"]
+        let text = "定为 48。[^a] `[^a]` \\(x[^a]\\) \\* [^c]\r\n```\r\n[^a]\r\n```\r\n- 二[^b2]\u{10FF80}"
+        #expect(Prose.relabel(text, labels) == "定为 48。[1] `[^a]` \\(x[^a]\\) \\* [^c]\r\n```\r\n[^a]\r\n```\r\n- 二[2]\u{10FF80}")
+        // 没画成小标的都不动：缩进的代码、跨行的代码、网址和标题
+        #expect(Prose.relabel("正文[^a]\n\n    let x = dict[^b2]\n", labels) == "正文[1]\n\n    let x = dict[^b2]\n")
+        #expect(Prose.relabel("写成 `foo\n[^a] bar` 之后[^b2]", labels) == "写成 `foo\n[^a] bar` 之后[2]")
+        #expect(Prose.relabel("[文档[^a]](page_[^a].html \"说明[^b2]\")", labels) == "[文档[1]](page_[^a].html \"说明[^b2]\")")
     }
 
     /// `<br>` 是换行。行尾写了又换行的，只算一次；段尾的不留空行；代码里的原样留着。
@@ -161,6 +193,17 @@ import Testing
         let code = "text = \"\"\"\n\(indent)```json\n\(indent){}\n\(indent)```\n\"\"\""
         #expect(tree("```python\n\(code)\n```\n**注意：**看这里") == [.code(language: "python", code, closed: true), .paragraph([.strong([.text("注意：")]), .text("看这里")])])
         #expect(Prose.parse("```python\n\(code)\nd = [1, 2", finished: false) == [.code(language: "python", code + "\nd = [1, 2", closed: false)])
+    }
+
+    /// 哪一行算收尾，看它在外面那层里缩进了几格。认错了，后面的字全成了代码。
+    @Test func indentedFences() {
+        let after = "**注意：**看这里", note: [Prose.Block] = [.paragraph([.strong([.text("注意：")]), .text("看这里")])]
+        #expect(tree("  ```md\n    ```\n  **字**\n  ```\n" + after) == [.code(language: "md", "  ```\n**字**", closed: true)] + note)
+        #expect(tree("```md\n> ```\n**字**\n```\n" + after) == [.code(language: "md", "> ```\n**字**", closed: true)] + note)
+        #expect(tree("    ```\n\n" + after) == [.code(language: nil, "```", closed: true)] + note)
+        #expect(tree("> 1. 甲\n>    - 乙\n>      ```sh\n>      ls\n>      ```\n>\n> " + after) == [.quote([
+            .list(start: 1, [.init(checked: nil, blocks: [.paragraph([.text("甲")]), .list(start: nil, [.init(checked: nil, blocks: [.paragraph([.text("乙")]), .code(language: "sh", "ls", closed: true)])])])]),
+        ] + note)])
     }
 
     /// 没收尾的围栏照样是代码。
@@ -247,7 +290,7 @@ import Testing
     /// 一百万份随机的里翻出来的几种，写得很怪，也不能丢字、多字。
     @Test(arguments: [
         "[看[文档](https://example.com/a)和[注]几处](https://example.com/b)", "价格\n-:\n| 1 | 多的 |", "| a | b |\r\n|---|---|\r\n| 1 | 2 | 多的 |\r\n", "> <details>\\]\n   山田さん\n    ````\n<details>",
-        "> 引用\n> 2. ```\n> <details>田中さん", "正文\n2. ~~~\n\n[注]: 山田さん",
+        "> 引用\n> 2. ```\n> <details>田中さん", "正文\n2. ~~~\n\n[注]: 山田さん", "|---|---|\n| 组 |\n|---|\n| 甲 | 多的 |",
     ]) func oddOnes(text: String) {
         #expect(tree(text).words.letters == text.letters)
         #expect(tree(text).words.isDrawn(from: text))
