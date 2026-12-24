@@ -81,7 +81,7 @@ public struct Tools: Sendable {
     struct Choice: Codable, Equatable, Sendable { var model: String?, effort: String? }
 
     public init(keys: any Keys, shelf: Shelf, tools: Tools = Tools(), reach: @escaping @Sendable (Access) -> any Server) {
-        self.keys = keys; root = shelf; self.shelf = shelf; self.tools = tools; self.reach = reach
+        self.keys = keys; root = shelf; self.shelf = shelf.at(Self.loose); self.tools = tools; self.reach = reach
     }
 
     // MARK: 配对和连接
@@ -132,6 +132,8 @@ public struct Tools: Sendable {
         if let id = shelf.read("last", as: String.self) {
             show(id == shelf.read("new-main", as: String.self) ? newTalk(in: .main) : talk(id), in: .main)
         }
+        _ = bringLoose(to: .quick)
+        if let talk = bringLoose(to: .main) { show(talk, in: .main) }
         staying = Task { [weak self] in await self?.stay() }
     }
 
@@ -202,13 +204,30 @@ public struct Tools: Sendable {
         staying?.cancel(); staying = nil; trying?.cancel(); resting?.cancel(); connection?.close(); connection = nil
         open.values.forEach { $0.close() }
         subscribed = [:]; open = [:]; showing = [:]; unsent = []; lastQuick = nil; index = IndexFeed(); server = nil; unreadable = 0
-        talks = []; models = []; pendingActionCount = 0; serverAddress = nil
+        talks = []; models = []; pendingActionCount = 0; serverAddress = nil; choice = Choice()
+        shelf = root.at(Self.loose)
     }
 
     private func forget(_ problem: Problem?) {
         do { try keys.save(nil) } catch { trouble = Problem(.keychain) }
         stop()
         link = .unpaired(problem: problem)
+    }
+
+    /// 没配对时写的字放这里，不和哪台服务端的混在一起。服务端的文件夹名都以 http 开头，不会重。
+    private static let loose = "unpaired"
+
+    /// 没配对时写下的，带进这台的新讨论。那边的新讨论已经写着别的，就留在原处，下次没配对时还在。
+    private func bringLoose(to place: Place) -> Talk? {
+        let loose = root.at(Self.loose)
+        guard let id = loose.read("new-" + place.rawValue, as: String.self),
+              let note = loose.read("notes/" + id, as: Talk.Note.self), !note.draft.isEmpty else { return nil }
+        let talk = newTalk(in: place)
+        guard talk.draft.isEmpty else { return nil }
+        talk.draft = note.draft
+        save(talk.id)
+        keep { try loose.write(Talk.Note?.none, to: "notes/" + id); try loose.write(String?.none, to: "new-" + place.rawValue) }
+        return talk
     }
 
     /// 每台服务端自己一个文件夹，没送到的话不会跑到另一台去。写法不同的同一个地址算一台；

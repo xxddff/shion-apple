@@ -79,6 +79,7 @@ public enum LocalProblem: String, CaseIterable, Sendable {
     case connectionLost = "connection_lost"             // 连上过，断了
     // 凭据
     case unpaired, revoked
+    case notPaired = "not_paired"                     // 还没配对就想发
     // 本机
     case keychain, disk
     // 讨论

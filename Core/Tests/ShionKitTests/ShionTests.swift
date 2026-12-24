@@ -663,6 +663,37 @@ import Testing
         await until("连上") { shion.link == .online }
     }
 
+    /// 没配对时写的字：退出还在；配对后带进那台的新讨论，摆在主窗；那边写了一半的不动。写给 A 的只留在 A。
+    @Test func wordsWrittenBeforePairing() async {
+        let a = FakeServer(), b = FakeServer(), keys = MemoryKeys(nil), first = "https://a.example", other = "https://b.example"
+        func open() -> Shion { let shion = make([first: a, other: b], keys: keys); shion.start(); return shion }
+        let before = open(), loose = before.newTalk(in: .main)
+        before.show(loose, in: .main)
+        loose.draft.text = "没配对时写的"
+        #expect(loose.isNew && loose.sendProblem?.code == "not_paired")
+        loose.send()
+        #expect(loose.lines.isEmpty && loose.draft.text == "没配对时写的")
+        before.quickTalk().draft.text = "随手写的"
+        before.stop()
+
+        let shion = open()
+        #expect(shion.newTalk(in: .main).draft.text == "没配对时写的")
+        await pair(shion, first)
+        #expect(shion.shown(in: .main)?.draft.text == "没配对时写的" && shion.newTalk(in: .quick).draft.text == "随手写的")
+        #expect(shion.shown(in: .main)?.sendProblem?.code != "not_paired")
+
+        shion.shown(in: .main)?.draft.text = "只写给 A 的"
+        shion.unpair()
+        #expect(shion.newTalk(in: .main).draft.isEmpty && shion.newTalk(in: .quick).draft.isEmpty)
+        await pair(shion, other)
+        #expect(shion.newTalk(in: .main).draft.isEmpty)
+        shion.unpair(); shion.newTalk(in: .main).draft.text = "又写了一句"
+        await pair(shion, first)
+        #expect(shion.newTalk(in: .main).draft.text == "只写给 A 的", "那边写了一半的不动")
+        shion.unpair()
+        #expect(shion.newTalk(in: .main).draft.text == "又写了一句", "没带过去的还在")
+    }
+
     /// 写给 A 的话没有回音，换到 B 之后绝不能发给 B；配回 A 接着送。地址只差一点点也一样。
     @Test(arguments: ["https://shion.example/team_a", "https://shion.example/team/A", "http://shion.example/team/a", "https://shion.example:8443/team/a", "https://b.example/team/a"])
     func unsentWordsStayWithTheirServer(_ other: String) async {
