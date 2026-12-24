@@ -785,6 +785,7 @@ public struct ConversationView: View {
         .padding(.vertical, 56)
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity)
+        .shionTestAnchor("shion.talk.pendingExisting")
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("shion.talk.pendingExisting")
     }
@@ -865,19 +866,23 @@ public struct ConversationView: View {
 
     // MARK: - Floating Jump-to-Latest Pill
 
-    private func jumpToLatestButton(palette p: RebornPalette) -> some View {
-        Button {
-            isPinnedToBottom = true
-            showJumpToLatest = false
-            if let lastId = talk.lines.last?.id {
-                if reduceMotion {
+    private func performJumpToLatest() {
+        isPinnedToBottom = true
+        showJumpToLatest = false
+        if let lastId = talk.lines.last?.id {
+            if reduceMotion {
+                scrollPosition.scrollTo(id: lastId, anchor: .bottom)
+            } else {
+                withAnimation(.snappy(duration: 0.22)) {
                     scrollPosition.scrollTo(id: lastId, anchor: .bottom)
-                } else {
-                    withAnimation(.snappy(duration: 0.22)) {
-                        scrollPosition.scrollTo(id: lastId, anchor: .bottom)
-                    }
                 }
             }
+        }
+    }
+
+    private func jumpToLatestButton(palette p: RebornPalette) -> some View {
+        Button {
+            performJumpToLatest()
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.down")
@@ -892,6 +897,9 @@ public struct ConversationView: View {
             .shionFloatingGlassPill()
         }
         .buttonStyle(.plain)
+        .shionTestAnchor("shion.talk.jumpToLatest") {
+            performJumpToLatest()
+        }
         .accessibilityLabel(tr("talk.scroll.jump_to_latest"))
         .accessibilityIdentifier("shion.talk.jumpToLatest")
     }

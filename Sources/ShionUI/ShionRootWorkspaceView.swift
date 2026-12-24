@@ -220,6 +220,9 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .shionTestAnchor("shion.sidebar.newDiscussion") {
+                        startNewDiscussion()
+                    }
                     .accessibilityIdentifier("shion.sidebar.newDiscussion")
                 }
 
@@ -401,6 +404,9 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
             .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
         }
         .buttonStyle(.plain)
+        .shionTestAnchor("shion.sidebar.pairingStatus") {
+            showPairingSheet = true
+        }
         .accessibilityLabel(tr("sidebar.pairing_hint"))
         .accessibilityIdentifier("shion.sidebar.pairingStatus")
     }
@@ -473,6 +479,7 @@ public struct ShionRootWorkspaceView<MacPreferencesSection: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 16)
+                .shionTestAnchor("shion.desk.emptyWelcome")
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("shion.desk.emptyWelcome")
 
@@ -1051,6 +1058,7 @@ public struct PairingSettingsView<ExtraSection: View>: View {
             }
         }
         .tint(p.accent)
+        .shionTestAnchor("shion.pairing.done", action: onDismiss)
         .environment(\.shionLanguage, lang)
         .environment(\.locale, lang.locale)
     }

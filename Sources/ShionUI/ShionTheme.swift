@@ -569,3 +569,71 @@ public struct RebornQuietButtonStyle: ButtonStyle {
         }
     }
 }
+
+// MARK: - Lightweight AppKit Geometry & Action Anchor for Zero-TCC In-Process Window Verification
+
+#if os(macOS)
+@MainActor
+final class ShionTestAnchorNSView: NSView {
+    var anchorText: String?
+    var anchorAction: (@MainActor () -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard window != nil,
+              !isHiddenOrHasHiddenAncestor,
+              let anchorAction else {
+            return false
+        }
+        anchorAction()
+        return true
+    }
+}
+
+private struct ShionTestAnchorRepresentable: NSViewRepresentable {
+    let id: String
+    let text: String?
+    let action: (@MainActor () -> Void)?
+
+    func makeNSView(context: Context) -> ShionTestAnchorNSView {
+        let view = ShionTestAnchorNSView(frame: .zero)
+        configure(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: ShionTestAnchorNSView, context: Context) {
+        configure(nsView)
+    }
+
+    private func configure(_ view: ShionTestAnchorNSView) {
+        let itemID = NSUserInterfaceItemIdentifier(id)
+        if view.identifier != itemID {
+            view.identifier = itemID
+        }
+        view.setAccessibilityIdentifier(id)
+        view.anchorText = text
+        view.anchorAction = action
+    }
+}
+#endif
+
+extension View {
+    @ViewBuilder
+    func shionTestAnchor(
+        _ id: String,
+        text: String? = nil,
+        action: (@MainActor () -> Void)? = nil
+    ) -> some View {
+        #if os(macOS)
+        self.background(
+            ShionTestAnchorRepresentable(id: id, text: text, action: action)
+                .allowsHitTesting(false)
+        )
+        #else
+        self
+        #endif
+    }
+}

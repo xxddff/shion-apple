@@ -71,6 +71,11 @@ final class NativeWindowTests: XCTestCase {
                 let s = textField.stringValue
                 if !s.isEmpty { summary.allTexts.append(s) }
             }
+            if let anchor = view as? ShionTestAnchorNSView,
+               let anchorText = anchor.anchorText,
+               !anchorText.isEmpty {
+                summary.allTexts.append(anchorText)
+            }
             if let button = view as? NSButton {
                 let bIdentOpt: String? = button.accessibilityIdentifier()
                 let parts = [button.title, button.accessibilityLabel() ?? "", bIdentOpt ?? ""]
@@ -280,6 +285,25 @@ final class NativeWindowTests: XCTestCase {
 
             if let wrappedButton = findIdentifiedWrapperButton(in: searchRoot) {
                 wrappedButton.performClick(nil)
+                return true
+            }
+
+            func findTestAnchor(in view: NSView) -> ShionTestAnchorNSView? {
+                if let anchor = view as? ShionTestAnchorNSView,
+                   matchesAccessibilityIdentifier(anchor.identifier?.rawValue, targetID: targetID)
+                    || matchesAccessibilityIdentifier(anchor.accessibilityIdentifier(), targetID: targetID),
+                   anchor.anchorAction != nil {
+                    return anchor
+                }
+                for sub in view.subviews {
+                    if let hit = findTestAnchor(in: sub) {
+                        return hit
+                    }
+                }
+                return nil
+            }
+
+            if let anchor = findTestAnchor(in: searchRoot), anchor.accessibilityPerformPress() {
                 return true
             }
         }
@@ -1260,6 +1284,7 @@ final class NativeWindowTests: XCTestCase {
         // 1. Default effort reset: send once with "high", then open a new talk -> inherits "high" -> reset to nil -> sends effort == nil
         let firstNew = first.newTalk(in: .main)
         first.show(firstNew, in: .main)
+        firstNew.draft.model = UITestFakeServer.defaultModelID
         firstNew.effort = "high"
         firstNew.draft.text = "先用高强度发一句"
         firstNew.send()
@@ -1278,7 +1303,9 @@ final class NativeWindowTests: XCTestCase {
             await server.bodies.count == 2
         }
         let allBodies = await server.bodies
-        let secondAsk = try XCTUnwrap(try? Wire.decode(Ask.self, from: allBodies[1]))
+        XCTAssertEqual(allBodies.count, 2)
+        let secondBody = try XCTUnwrap(allBodies.dropFirst().first)
+        let secondAsk = try XCTUnwrap(try? Wire.decode(Ask.self, from: secondBody))
         XCTAssertNil(secondAsk.effort, "Sending after talk.effort = nil must omit effort on the wire")
 
         // 2. Point .main to s-existing, quit, go offline, and reopen -> !talk.isNew && talk.lines.isEmpty must render pendingExisting (never emptyWelcome)
