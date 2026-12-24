@@ -51,7 +51,7 @@ import Speech
     /// 听一句：从第 `start` 秒起，停够一秒半就收。返回下一句从第几秒听起；声音到头了就是空的。
     ///
     /// 系统自己要到最后才定，用户就一直改不了刚说的那几句。叫它中途定（`finalize(through:)`）又不行：已经收下、还没认出来的
-    /// 那一小段会不见，几种语言一起听时还会卡住。所以一句换一个，后一个从前一句说完的地方重新听起。
+    /// 那一小段会不见；几种语言一起听时，macOS 26 的识别还会崩，整个 App 跟着没。所以一句换一个，后一个从前一句说完的地方重新听起。
     private nonisolated static func sentence(in locales: [Locale], from start: Double, of microphone: Microphone, _ settling: inout Settling, _ tell: (Hearing) -> Void) async throws -> Double? {
         let voices = locales.map(Self.transcriber), (events, event) = AsyncStream.makeStream(of: Event.self)
         let analyzer = SpeechAnalyzer(modules: voices, options: .init(priority: .userInitiated, modelRetention: .lingering))
