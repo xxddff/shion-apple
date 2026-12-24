@@ -1,4 +1,5 @@
 import Foundation
+import Prose
 import SwiftUI
 import ShionKit
 #if os(macOS)
@@ -333,7 +334,7 @@ public struct ConversationLineRow: View {
                         switch block.kind {
                         case .text(let text):
                             if !text.isEmpty {
-                                EditorialMarkdownView(text, compact: compact)
+                                EditorialMarkdownView(text, finished: answered.phase != .running, compact: compact)
                             } else if answered.phase == .running {
                                 runningProsePlaceholder(palette: p, language: lang)
                             }
@@ -408,6 +409,26 @@ public struct ConversationLineRow: View {
         return result
     }
 
+    @discardableResult
+    internal static func writeAnswerToPasteboard(_ text: String, pasteboardName: String? = nil) -> Bool {
+        guard !text.isEmpty else { return false }
+        #if os(macOS)
+        let board: NSPasteboard = if let customName = pasteboardName {
+            NSPasteboard(name: NSPasteboard.Name(customName))
+        } else {
+            .general
+        }
+        let html = Prose.html(Prose.parse(text, finished: true))
+        board.clearContents()
+        let htmlOK = board.setString(html, forType: .html)
+        let textOK = board.setString(text, forType: .string)
+        let wroteOK = htmlOK && textOK
+        return wroteOK
+        #else
+        return false
+        #endif
+    }
+
     private func copyFullAnswerButton(answered: Answered, palette p: RebornPalette) -> some View {
         let answerID = answered.id
         let labelText = didCopyAnswer ? tr("talk.action.copied_answer") : tr("talk.action.copy_answer")
@@ -415,20 +436,7 @@ public struct ConversationLineRow: View {
 
         return Button {
             let text = Self.copyableAnswerText(in: answered.blocks)
-            guard !text.isEmpty else { return }
-            let wroteOK: Bool
-            #if os(macOS)
-            let board: NSPasteboard = if let customName = shionPasteboardName {
-                NSPasteboard(name: NSPasteboard.Name(customName))
-            } else {
-                .general
-            }
-            board.clearContents()
-            wroteOK = board.setString(text, forType: .string)
-            #else
-            wroteOK = false
-            #endif
-            guard wroteOK else { return }
+            guard Self.writeAnswerToPasteboard(text, pasteboardName: shionPasteboardName) else { return }
             didCopyAnswer = true
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(1600))

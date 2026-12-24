@@ -1,387 +1,244 @@
 import Foundation
-import SwiftUI
+import Prose
 import ShionKit
+import SwiftUI
+@_spi(Textual) import SwiftUIMath
 #if os(macOS)
 import AppKit
 #endif
 
-// MARK: - Structured Markdown Block Model & Streaming-Safe Parser
+// MARK: - Editorial Math Normalization & SwiftUIMath Bounds Support
 
-enum EditorialMarkdownBlock: Equatable, Sendable {
-    struct UnorderedItem: Equatable, Sendable {
-        let indentLevel: Int
-        let text: String
+internal enum EditorialMathSupport {
+    private static let textScopeCommands: Set<String> = [
+        "text",
+        "mathrm",
+        "textbf",
+        "textrm",
+        "textit",
+        "textsf",
+        "texttt"
+    ]
+
+    /// Normalizes common LaTeX macro aliases unsupported by `SwiftUIMath` 0.1.0 (`\boldsymbol` -> `\bm`,
+    /// `\dfrac` / `\tfrac` -> `\frac`) and wraps bare CJK / Kana / Hangul scalar runs outside `\text{...}`
+    /// (or `\mathrm{...}` / `\textbf{...}`) into `\text{...}` so `SwiftUIMath`'s parser preserves them.
+    static func normalizeTeX(_ raw: String) -> String {
+        guard !raw.isEmpty else { return raw }
+        let aliased = normalizeCommandAliases(in: raw)
+        return wrapBareCJKRuns(in: aliased)
     }
 
-    struct OrderedItem: Equatable, Sendable {
-        let indentLevel: Int
-        let marker: String
-        let text: String
+    static func isValidBounds(_ bounds: SwiftUIMath.Math.TypographicBounds) -> Bool {
+        bounds.width.isFinite
+            && bounds.width > 0
+            && bounds.ascent.isFinite
+            && bounds.descent.isFinite
+            && (bounds.ascent + bounds.descent) > 0
     }
 
-    case heading(level: Int, text: String)
-    case paragraph(String)
-    case codeBlock(language: String?, code: String, isClosed: Bool)
-    case blockquote([EditorialMarkdownBlock])
-    case unorderedList([UnorderedItem])
-    case orderedList([OrderedItem])
-    case thematicBreak
-}
-
-enum EditorialMarkdownParser {
-    private static let maxBlockquoteDepth = 3
-
-    static func parse(_ raw: String, depth: Int = 0) -> [EditorialMarkdownBlock] {
-        guard !raw.isEmpty else { return [] }
-        let normalized = raw
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-        let lines = normalized.components(separatedBy: "\n")
-
-        var blocks: [EditorialMarkdownBlock] = []
-        var index = 0
-
-        while index < lines.count {
-            let line = lines[index]
-
-            if isBlank(line) {
-                index += 1
-                continue
-            }
-
-            // 1. Fenced code block (``` or ~~~, including unclosed trailing fence while streaming)
-            if let fence = parseOpeningFence(line) {
-                index += 1
-                var codeLines: [String] = []
-                var closed = false
-                while index < lines.count {
-                    let candidate = lines[index]
-                    if isClosingFence(candidate, marker: fence.marker, minCount: fence.count) {
-                        closed = true
-                        index += 1
-                        break
-                    }
-                    codeLines.append(candidate)
-                    index += 1
-                }
-                blocks.append(
-                    .codeBlock(
-                        language: fence.language,
-                        code: codeLines.joined(separator: "\n"),
-                        isClosed: closed
-                    )
-                )
-                continue
-            }
-
-            // 2. Thematic break (---, ***, ___)
-            if isThematicBreak(line) {
-                blocks.append(.thematicBreak)
-                index += 1
-                continue
-            }
-
-            // 3. ATX Heading (# ... ######)
-            if let heading = parseATXHeading(line) {
-                blocks.append(.heading(level: heading.level, text: heading.text))
-                index += 1
-                continue
-            }
-
-            // 4. Blockquote (> ...)
-            if let firstQuoted = stripBlockquotePrefix(line) {
-                var quotedLines: [String] = [firstQuoted]
-                index += 1
-                while index < lines.count, let nextQuoted = stripBlockquotePrefix(lines[index]) {
-                    quotedLines.append(nextQuoted)
-                    index += 1
-                }
-                let innerSource = quotedLines.joined(separator: "\n")
-                if depth < maxBlockquoteDepth {
-                    let nested = parse(innerSource, depth: depth + 1)
-                    if !nested.isEmpty {
-                        blocks.append(.blockquote(nested))
-                    }
-                } else {
-                    let fallbackText = innerSource.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !fallbackText.isEmpty {
-                        blocks.append(.blockquote([.paragraph(fallbackText)]))
-                    }
-                }
-                continue
-            }
-
-            // 5. Unordered list (- , * , + , • )
-            if let firstBullet = parseUnorderedItem(line) {
-                var items: [EditorialMarkdownBlock.UnorderedItem] = [firstBullet]
-                index += 1
-                while index < lines.count {
-                    let candidate = lines[index]
-                    if isBlank(candidate) || startsNonListBlock(candidate) || parseOrderedItem(candidate) != nil {
-                        break
-                    }
-                    if let nextItem = parseUnorderedItem(candidate) {
-                        items.append(nextItem)
-                        index += 1
-                    } else if leadingSpaceCount(candidate) >= 2, let last = items.popLast() {
-                        let continuation = candidate.trimmingCharacters(in: .whitespaces)
-                        items.append(
-                            EditorialMarkdownBlock.UnorderedItem(
-                                indentLevel: last.indentLevel,
-                                text: last.text + "\n" + continuation
-                            )
-                        )
-                        index += 1
-                    } else {
-                        break
-                    }
-                }
-                blocks.append(.unorderedList(items))
-                continue
-            }
-
-            // 6. Ordered list (1. , 2. , 1) )
-            if let firstOrdered = parseOrderedItem(line) {
-                var items: [EditorialMarkdownBlock.OrderedItem] = [firstOrdered]
-                index += 1
-                while index < lines.count {
-                    let candidate = lines[index]
-                    if isBlank(candidate) || startsNonListBlock(candidate) || parseUnorderedItem(candidate) != nil {
-                        break
-                    }
-                    if let nextItem = parseOrderedItem(candidate) {
-                        items.append(nextItem)
-                        index += 1
-                    } else if leadingSpaceCount(candidate) >= 2, let last = items.popLast() {
-                        let continuation = candidate.trimmingCharacters(in: .whitespaces)
-                        items.append(
-                            EditorialMarkdownBlock.OrderedItem(
-                                indentLevel: last.indentLevel,
-                                marker: last.marker,
-                                text: last.text + "\n" + continuation
-                            )
-                        )
-                        index += 1
-                    } else {
-                        break
-                    }
-                }
-                blocks.append(.orderedList(items))
-                continue
-            }
-
-            // 7. Editorial prose paragraph
-            var paragraphLines: [String] = [line]
-            index += 1
-            while index < lines.count {
-                let candidate = lines[index]
-                if isBlank(candidate) || startsBlockConstruct(candidate) {
-                    break
-                }
-                paragraphLines.append(candidate)
-                index += 1
-            }
-            let joined = paragraphLines.joined(separator: "\n").trimmingCharacters(in: .newlines)
-            if !joined.allSatisfy(\.isWhitespace) {
-                blocks.append(.paragraph(joined))
-            }
-        }
-
-        return blocks
-    }
-
-    // MARK: - Line Matchers
-
-    private static func isBlank(_ line: String) -> Bool {
-        line.allSatisfy { $0 == " " || $0 == "\t" }
-    }
-
-    private static func leadingSpaceCount(_ line: String) -> Int {
-        var count = 0
-        for ch in line {
-            if ch == " " {
-                count += 1
-            } else if ch == "\t" {
-                count += 4
-            } else {
-                break
-            }
-        }
-        return count
-    }
-
-    private static func dropUpToThreeLeadingSpaces(_ line: String) -> Substring? {
-        var spaces = 0
-        var idx = line.startIndex
-        while idx < line.endIndex, line[idx] == " " {
-            spaces += 1
-            if spaces > 3 { return nil }
-            idx = line.index(after: idx)
-        }
-        return line[idx...]
-    }
-
-    private static func startsNonListBlock(_ line: String) -> Bool {
-        parseOpeningFence(line) != nil
-            || isThematicBreak(line)
-            || parseATXHeading(line) != nil
-            || stripBlockquotePrefix(line) != nil
-    }
-
-    private static func startsBlockConstruct(_ line: String) -> Bool {
-        startsNonListBlock(line)
-            || parseUnorderedItem(line) != nil
-            || parseOrderedItem(line) != nil
-    }
-
-    private static func parseOpeningFence(_ line: String) -> (marker: Character, count: Int, language: String?)? {
-        guard let trimmedLead = dropUpToThreeLeadingSpaces(line),
-              let first = trimmedLead.first,
-              first == "`" || first == "~"
-        else {
-            return nil
-        }
-        var idx = trimmedLead.startIndex
-        var count = 0
-        while idx < trimmedLead.endIndex, trimmedLead[idx] == first {
-            count += 1
-            idx = trimmedLead.index(after: idx)
-        }
-        guard count >= 3 else { return nil }
-        let remainder = trimmedLead[idx...]
-        // Backtick code fence info strings cannot contain backticks (prevents matching inline ```code```)
-        if first == "`", remainder.contains("`") {
-            return nil
-        }
-        let info = remainder.trimmingCharacters(in: .whitespacesAndNewlines)
-        let language = info.split(whereSeparator: \.isWhitespace).first.map(String.init)
-        return (first, count, (language?.isEmpty == false) ? language : nil)
-    }
-
-    private static func isClosingFence(_ line: String, marker: Character, minCount: Int) -> Bool {
-        guard let trimmedLead = dropUpToThreeLeadingSpaces(line),
-              trimmedLead.first == marker
-        else {
-            return false
-        }
-        var idx = trimmedLead.startIndex
-        var count = 0
-        while idx < trimmedLead.endIndex, trimmedLead[idx] == marker {
-            count += 1
-            idx = trimmedLead.index(after: idx)
-        }
-        guard count >= minCount else { return false }
-        return trimmedLead[idx...].allSatisfy { $0 == " " || $0 == "\t" }
-    }
-
-    private static func isThematicBreak(_ line: String) -> Bool {
-        guard let trimmedLead = dropUpToThreeLeadingSpaces(line),
-              let first = trimmedLead.first,
-              first == "-" || first == "*" || first == "_"
-        else {
-            return false
-        }
-        var count = 0
-        for ch in trimmedLead {
-            if ch == first {
-                count += 1
-            } else if ch == " " || ch == "\t" {
-                continue
-            } else {
-                return false
-            }
-        }
-        return count >= 3
-    }
-
-    private static func parseATXHeading(_ line: String) -> (level: Int, text: String)? {
-        guard let trimmedLead = dropUpToThreeLeadingSpaces(line),
-              trimmedLead.first == "#"
-        else {
-            return nil
-        }
-        var idx = trimmedLead.startIndex
-        var level = 0
-        while idx < trimmedLead.endIndex, trimmedLead[idx] == "#" {
-            level += 1
-            if level > 6 { return nil }
-            idx = trimmedLead.index(after: idx)
-        }
-        guard idx == trimmedLead.endIndex || trimmedLead[idx] == " " || trimmedLead[idx] == "\t" else {
-            return nil
-        }
-        var body = String(trimmedLead[idx...]).trimmingCharacters(in: .whitespaces)
-        // Strip optional closing ` ###` sequence when preceded by whitespace
-        if let spaceHashRange = body.range(of: #"\s+#+\s*$"#, options: .regularExpression) {
-            body.removeSubrange(spaceHashRange)
-        } else if body.allSatisfy({ $0 == "#" }) {
-            body = ""
-        }
-        return (level, body)
-    }
-
-    private static func stripBlockquotePrefix(_ line: String) -> String? {
-        guard let trimmedLead = dropUpToThreeLeadingSpaces(line),
-              trimmedLead.first == ">"
-        else {
-            return nil
-        }
-        var after = trimmedLead.dropFirst()
-        if after.first == " " || after.first == "\t" {
-            after = after.dropFirst()
-        }
-        return String(after)
-    }
-
-    private static func parseUnorderedItem(_ line: String) -> EditorialMarkdownBlock.UnorderedItem? {
-        let indentSpaces = leadingSpaceCount(line)
-        let stripped = line.drop { $0 == " " || $0 == "\t" }
-        guard let marker = stripped.first,
-              marker == "-" || marker == "*" || marker == "+" || marker == "•"
-        else {
-            return nil
-        }
-        let afterMarker = stripped.dropFirst()
-        guard let sep = afterMarker.first, sep == " " || sep == "\t" else {
-            return nil
-        }
-        let content = String(afterMarker.dropFirst()).trimmingCharacters(in: .whitespaces)
-        let indentLevel = min(3, max(0, indentSpaces / 2))
-        return EditorialMarkdownBlock.UnorderedItem(indentLevel: indentLevel, text: content)
-    }
-
-    private static func parseOrderedItem(_ line: String) -> EditorialMarkdownBlock.OrderedItem? {
-        let indentSpaces = leadingSpaceCount(line)
-        let stripped = line.drop { $0 == " " || $0 == "\t" }
-        var idx = stripped.startIndex
-        var digitCount = 0
-        while idx < stripped.endIndex, stripped[idx].isASCII, stripped[idx].isNumber {
-            digitCount += 1
-            if digitCount > 9 { return nil }
-            idx = stripped.index(after: idx)
-        }
-        guard digitCount >= 1, idx < stripped.endIndex else { return nil }
-        let delimiter = stripped[idx]
-        guard delimiter == "." || delimiter == ")" else { return nil }
-        let afterDelimiter = stripped[stripped.index(after: idx)...]
-        guard let sep = afterDelimiter.first, sep == " " || sep == "\t" else {
-            return nil
-        }
-        let marker = String(stripped[..<stripped.index(after: idx)])
-        let content = String(afterDelimiter.dropFirst()).trimmingCharacters(in: .whitespaces)
-        let indentLevel = min(3, max(0, indentSpaces / 2))
-        return EditorialMarkdownBlock.OrderedItem(
-            indentLevel: indentLevel,
-            marker: marker,
-            text: content
+    static func typographicBounds(
+        for rawTeX: String,
+        fontSize: CGFloat = 17.0,
+        style: SwiftUIMath.Math.TypesettingStyle = .display
+    ) -> SwiftUIMath.Math.TypographicBounds {
+        let normalized = normalizeTeX(rawTeX)
+        let font = SwiftUIMath.Math.Font(name: .latinModern, size: fontSize)
+        return SwiftUIMath.Math.typographicBounds(
+            for: normalized,
+            fitting: .unspecified,
+            font: font,
+            style: style
         )
     }
+
+    static func canTypeset(
+        _ rawTeX: String,
+        fontSize: CGFloat = 17.0,
+        style: SwiftUIMath.Math.TypesettingStyle = .display
+    ) -> Bool {
+        guard !rawTeX.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        return isValidBounds(typographicBounds(for: rawTeX, fontSize: fontSize, style: style))
+    }
+
+    // MARK: - Private TeX Lexing Helpers
+
+    private static func isASCIILetter(_ scalar: Unicode.Scalar) -> Bool {
+        (scalar.value >= 0x41 && scalar.value <= 0x5A)
+            || (scalar.value >= 0x61 && scalar.value <= 0x7A)
+    }
+
+    private static func normalizeCommandAliases(in source: String) -> String {
+        let scalars = Array(source.unicodeScalars)
+        var out = String.UnicodeScalarView()
+        out.reserveCapacity(scalars.count)
+
+        var i = 0
+        while i < scalars.count {
+            let current = scalars[i]
+            guard current == "\\" else {
+                out.append(current)
+                i += 1
+                continue
+            }
+
+            guard i + 1 < scalars.count else {
+                out.append(current)
+                i += 1
+                continue
+            }
+
+            let next = scalars[i + 1]
+            if isASCIILetter(next) {
+                var j = i + 1
+                var command = ""
+                while j < scalars.count, isASCIILetter(scalars[j]) {
+                    command.unicodeScalars.append(scalars[j])
+                    j += 1
+                }
+                let mapped: String
+                switch command {
+                case "boldsymbol":
+                    mapped = "bm"
+                case "dfrac", "tfrac":
+                    mapped = "frac"
+                default:
+                    mapped = command
+                }
+                out.append("\\")
+                out.append(contentsOf: mapped.unicodeScalars)
+                i = j
+            } else {
+                // Escaped single-character command (such as `\\`, `\{`, `\}`, `\,`): consume as a pair.
+                out.append(current)
+                out.append(next)
+                i += 2
+            }
+        }
+
+        return String(out)
+    }
+
+    private static func wrapBareCJKRuns(in source: String) -> String {
+        let scalars = Array(source.unicodeScalars)
+        let hasCJK = scalars.contains(where: isCJKKanaHangulScalar)
+        guard hasCJK else { return source }
+
+        var out = String.UnicodeScalarView()
+        out.reserveCapacity(scalars.count + 16)
+
+        var cjkRun = String.UnicodeScalarView()
+        var braceStack: [Bool] = []
+        var pendingTextCommand = false
+
+        func flushCJKRun() {
+            guard !cjkRun.isEmpty else { return }
+            out.append(contentsOf: "\\text{".unicodeScalars)
+            out.append(contentsOf: cjkRun)
+            out.append("}")
+            cjkRun.removeAll(keepingCapacity: true)
+        }
+
+        var i = 0
+        while i < scalars.count {
+            let scalar = scalars[i]
+            let inTextScope = (braceStack.last == true)
+
+            if pendingTextCommand, scalar != "{", scalar != " ", scalar != "\t" {
+                pendingTextCommand = false
+            }
+
+            if !inTextScope, isCJKKanaHangulScalar(scalar) {
+                cjkRun.append(scalar)
+                i += 1
+                continue
+            }
+
+            flushCJKRun()
+
+            if scalar == "\\" {
+                pendingTextCommand = false
+                guard i + 1 < scalars.count else {
+                    out.append(scalar)
+                    i += 1
+                    continue
+                }
+                let next = scalars[i + 1]
+                if isASCIILetter(next) {
+                    var j = i + 1
+                    var command = ""
+                    while j < scalars.count, isASCIILetter(scalars[j]) {
+                        command.unicodeScalars.append(scalars[j])
+                        j += 1
+                    }
+                    out.append("\\")
+                    out.append(contentsOf: command.unicodeScalars)
+                    pendingTextCommand = textScopeCommands.contains(command)
+                    i = j
+                } else {
+                    // Escaped symbol (`\\`, `\{`, `\}`): keep verbatim and do not alter brace depth.
+                    out.append(scalar)
+                    out.append(next)
+                    i += 2
+                }
+            } else if scalar == "{" {
+                braceStack.append(inTextScope || pendingTextCommand)
+                pendingTextCommand = false
+                out.append(scalar)
+                i += 1
+            } else if scalar == "}" {
+                pendingTextCommand = false
+                if !braceStack.isEmpty {
+                    _ = braceStack.removeLast()
+                }
+                out.append(scalar)
+                i += 1
+            } else {
+                out.append(scalar)
+                i += 1
+            }
+        }
+
+        flushCJKRun()
+        return String(out)
+    }
+
+    static func isCJKKanaHangulScalar(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x1100...0x11FF,   // Hangul Jamo
+             0x2E80...0x2FDF,   // CJK Radicals Supplement & Kangxi Radicals
+             0x3000...0x303F,   // CJK Symbols and Punctuation (includes 々, 、, 。, 「, 」)
+             0x3040...0x309F,   // Hiragana
+             0x30A0...0x30FF,   // Katakana
+             0x3100...0x312F,   // Bopomofo
+             0x3130...0x318F,   // Hangul Compatibility Jamo
+             0x31A0...0x31EF,   // Bopomofo Extended & CJK Strokes
+             0x31F0...0x31FF,   // Katakana Phonetic Extensions
+             0x3400...0x4DBF,   // CJK Unified Ideographs Extension A
+             0x4E00...0x9FFF,   // CJK Unified Ideographs
+             0xA960...0xA97F,   // Hangul Jamo Extended-A
+             0xAC00...0xD7AF,   // Hangul Syllables
+             0xD7B0...0xD7FF,   // Hangul Jamo Extended-B
+             0xF900...0xFAFF,   // CJK Compatibility Ideographs
+             0xFE30...0xFE4F,   // CJK Compatibility Forms
+             0xFF01...0xFF60,   // Fullwidth ASCII Punctuation & Alphanumerics
+             0xFF65...0xFF9F,   // Halfwidth Katakana
+             0x20000...0x2FA1F, // CJK Unified Ideographs Extensions B–F, I & Compatibility Supplement
+             0x30000...0x323AF: // CJK Unified Ideographs Extensions G–H
+            return true
+        default:
+            return false
+        }
+    }
 }
 
-// MARK: - Editorial Markdown & Fenced Code Renderer
+// MARK: - Editorial Markdown & Prose AST Renderer
 
 public struct EditorialMarkdownView: View {
     public let markdown: String
+    public var finished: Bool
     public var compact: Bool
 
     @Environment(\.shionLanguage) private var environmentLanguage
@@ -389,8 +246,9 @@ public struct EditorialMarkdownView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
-    public init(_ markdown: String, compact: Bool = false) {
+    public init(_ markdown: String, finished: Bool = true, compact: Bool = false) {
         self.markdown = markdown
+        self.finished = finished
         self.compact = compact
     }
 
@@ -411,29 +269,63 @@ public struct EditorialMarkdownView: View {
     public var body: some View {
         let lang = activeLanguage
         let p = palette
-        let blocks = EditorialMarkdownParser.parse(markdown)
+        let blocks = Prose.parse(markdown, finished: finished)
 
-        VStack(alignment: .leading, spacing: compact ? 10 : 13) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                EditorialMarkdownBlockView(
-                    block: block,
-                    compact: compact,
-                    language: lang,
-                    palette: p,
-                    contrast: colorSchemeContrast
-                )
-            }
-        }
+        EditorialBlockStackView(
+            blocks: blocks,
+            compact: compact,
+            language: lang,
+            palette: p,
+            contrast: colorSchemeContrast,
+            listDepth: 0
+        )
         .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(
+            \.openURL,
+            OpenURLAction { url in
+                guard let safe = Prose.address(url.absoluteString) else {
+                    return .discarded
+                }
+                return .systemAction(safe)
+            }
+        )
     }
 }
 
-private struct EditorialMarkdownBlockView: View {
-    let block: EditorialMarkdownBlock
+// MARK: - Recursive Block Stack & Individual Block Views
+
+private struct EditorialBlockStackView: View {
+    let blocks: [Prose.Block]
     let compact: Bool
     let language: ShionLanguage
     let palette: RebornPalette
     let contrast: ColorSchemeContrast
+    let listDepth: Int
+    var spacingOverride: CGFloat? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: spacingOverride ?? (compact ? 10 : 13)) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                EditorialProseBlockView(
+                    block: block,
+                    compact: compact,
+                    language: language,
+                    palette: palette,
+                    contrast: contrast,
+                    listDepth: listDepth
+                )
+            }
+        }
+    }
+}
+
+private struct EditorialProseBlockView: View {
+    let block: Prose.Block
+    let compact: Bool
+    let language: ShionLanguage
+    let palette: RebornPalette
+    let contrast: ColorSchemeContrast
+    let listDepth: Int
 
     private var bodyFontSize: CGFloat {
         compact ? 14.5 : 15.5
@@ -454,22 +346,39 @@ private struct EditorialMarkdownBlockView: View {
 
     var body: some View {
         switch block {
-        case .heading(let level, let text):
-            ShionTheme.inlineMarkdownText(text, language: language)
-                .shionEditorialSerif(size: headingSize(for: level), weight: .semibold, language: language)
-                .foregroundStyle(palette.inkPrimary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, level <= 2 ? (compact ? 2 : 4) : 1)
+        case .heading(let level, let inlines):
+            let size = headingSize(for: level)
+            EditorialInlineTextView(
+                inlines: inlines,
+                baseFontSize: size,
+                baseWeight: .semibold,
+                baseColor: palette.inkPrimary,
+                baseColorHex: palette.inkPrimaryRGB.hexValue,
+                language: language,
+                palette: palette
+            )
+            .shionEditorialSerif(size: size, weight: .semibold, language: language)
+            .foregroundStyle(palette.inkPrimary)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, level <= 2 ? (compact ? 2 : 4) : 1)
 
-        case .paragraph(let text):
-            ShionTheme.inlineMarkdownText(text, language: language)
-                .shionEditorialSerif(size: bodyFontSize, weight: .regular, language: language)
-                .foregroundStyle(palette.inkPrimary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+        case .paragraph(let inlines):
+            EditorialInlineTextView(
+                inlines: inlines,
+                baseFontSize: bodyFontSize,
+                baseWeight: .regular,
+                baseColor: palette.inkPrimary,
+                baseColorHex: palette.inkPrimaryRGB.hexValue,
+                language: language,
+                palette: palette
+            )
+            .shionEditorialSerif(size: bodyFontSize, weight: .regular, language: language)
+            .foregroundStyle(palette.inkPrimary)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
 
-        case .codeBlock(let codeLanguage, let code, _):
+        case .code(let codeLanguage, let code, _):
             EditorialCodeBlockView(
                 codeLanguage: codeLanguage,
                 code: code,
@@ -479,70 +388,56 @@ private struct EditorialMarkdownBlockView: View {
                 contrast: contrast
             )
 
-        case .blockquote(let innerBlocks):
+        case .quote(let innerBlocks):
             HStack(alignment: .top, spacing: compact ? 10 : 13) {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                     .fill(palette.accent.opacity(0.55))
                     .frame(width: 2.5)
 
-                VStack(alignment: .leading, spacing: compact ? 8 : 10) {
-                    ForEach(Array(innerBlocks.enumerated()), id: \.offset) { _, nested in
-                        EditorialMarkdownBlockView(
-                            block: nested,
-                            compact: compact,
-                            language: language,
-                            palette: palette,
-                            contrast: contrast
-                        )
-                    }
-                }
+                EditorialBlockStackView(
+                    blocks: innerBlocks,
+                    compact: compact,
+                    language: language,
+                    palette: palette,
+                    contrast: contrast,
+                    listDepth: listDepth,
+                    spacingOverride: compact ? 8 : 10
+                )
                 .opacity(0.94)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.vertical, 2)
 
-        case .unorderedList(let items):
-            VStack(alignment: .leading, spacing: compact ? 7 : 9) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Circle()
-                            .fill(palette.accent)
-                            .frame(width: 5.5, height: 5.5)
-                            .offset(y: -2)
-                            .accessibilityHidden(true)
+        case .list(let start, let items):
+            EditorialListView(
+                start: start,
+                items: items,
+                compact: compact,
+                language: language,
+                palette: palette,
+                contrast: contrast,
+                listDepth: listDepth
+            )
 
-                        ShionTheme.inlineMarkdownText(item.text, language: language)
-                            .shionEditorialSerif(size: bodyFontSize, weight: .regular, language: language)
-                            .foregroundStyle(palette.inkPrimary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.leading, 4 + CGFloat(item.indentLevel) * 16)
-                }
-            }
+        case .table(let table):
+            EditorialTableBlockView(
+                table: table,
+                compact: compact,
+                language: language,
+                palette: palette,
+                contrast: contrast
+            )
 
-        case .orderedList(let items):
-            VStack(alignment: .leading, spacing: compact ? 7 : 9) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 9) {
-                        Text(verbatim: item.marker)
-                            .font(.system(size: compact ? 13.5 : 14.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(palette.inkSecondary)
-                            .frame(minWidth: 18, alignment: .trailing)
+        case .math(let tex, let closed):
+            EditorialDisplayMathBlockView(
+                tex: tex,
+                closed: closed,
+                compact: compact,
+                palette: palette,
+                contrast: contrast
+            )
 
-                        ShionTheme.inlineMarkdownText(item.text, language: language)
-                            .shionEditorialSerif(size: bodyFontSize, weight: .regular, language: language)
-                            .foregroundStyle(palette.inkPrimary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.leading, 2 + CGFloat(item.indentLevel) * 16)
-                }
-            }
-
-        case .thematicBreak:
+        case .rule:
             Rectangle()
                 .fill(palette.hairline)
                 .frame(height: 1)
@@ -552,6 +447,777 @@ private struct EditorialMarkdownBlockView: View {
     }
 }
 
+// MARK: - Editorial List View (Ordered, Unordered, Checkboxes & Nested Blocks)
+
+private struct EditorialListView: View {
+    let start: Int?
+    let items: [Prose.Item]
+    let compact: Bool
+    let language: ShionLanguage
+    let palette: RebornPalette
+    let contrast: ColorSchemeContrast
+    let listDepth: Int
+
+    private var leadingIndent: CGFloat {
+        if listDepth > 0 {
+            return 4
+        }
+        return start == nil ? 4 : 2
+    }
+
+    private func startsWithTextBaseline(_ blocks: [Prose.Block]) -> Bool {
+        guard let first = blocks.first else { return true }
+        switch first {
+        case .paragraph, .heading:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? 7 : 9) {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                let useBaseline = startsWithTextBaseline(item.blocks)
+                HStack(
+                    alignment: useBaseline ? .firstTextBaseline : .top,
+                    spacing: start == nil ? 10 : 9
+                ) {
+                    itemMarker(index: index, checked: item.checked)
+                        .padding(.top, useBaseline ? 0 : 4)
+
+                    if item.blocks.isEmpty {
+                        Text(verbatim: " ")
+                            .shionEditorialSerif(size: compact ? 14.5 : 15.5, weight: .regular, language: language)
+                            .accessibilityHidden(true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        EditorialBlockStackView(
+                            blocks: item.blocks,
+                            compact: compact,
+                            language: language,
+                            palette: palette,
+                            contrast: contrast,
+                            listDepth: listDepth + 1,
+                            spacingOverride: compact ? 7 : 9
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+        }
+        .padding(.leading, leadingIndent)
+    }
+
+    @ViewBuilder
+    private func itemMarker(index: Int, checked: Bool?) -> some View {
+        if let start {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(verbatim: "\(start + index).")
+                    .font(.system(size: compact ? 13.5 : 14.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(palette.inkSecondary)
+                    .frame(minWidth: 18, alignment: .trailing)
+
+                if let checked {
+                    checkboxGlyph(checked: checked)
+                }
+            }
+        } else if let checked {
+            checkboxGlyph(checked: checked)
+        } else {
+            Circle()
+                .fill(palette.accent)
+                .frame(width: 5.5, height: 5.5)
+                .offset(y: -2)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func checkboxGlyph(checked: Bool) -> some View {
+        Image(systemName: checked ? "checkmark.square.fill" : "square")
+            .font(.system(size: compact ? 13.0 : 14.0, weight: .medium))
+            .foregroundStyle(checked ? palette.accent : palette.inkMuted)
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Editorial GFM Table Card View
+
+private struct EditorialTableBlockView: View {
+    let table: Prose.Table
+    let compact: Bool
+    let language: ShionLanguage
+    let palette: RebornPalette
+    let contrast: ColorSchemeContrast
+
+    private var borderWidth: CGFloat {
+        contrast == .increased ? 1.5 : 1.0
+    }
+
+    private var cellFontSize: CGFloat {
+        compact ? 13.5 : 14.0
+    }
+
+    var body: some View {
+        if !table.columns.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                tableCard
+                ScrollView(.horizontal, showsIndicators: false) {
+                    tableCard
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var tableCard: some View {
+        let colCount = table.columns.count
+        let rowCount = 1 + table.rows.count
+        let hDividerCount = max(0, rowCount - 1)
+        let vDividerCount = max(0, colCount - 1)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+
+        return EditorialTableGridLayout(
+            columns: table.columns,
+            rowCount: rowCount,
+            minColumnWidth: compact ? 56 : 68,
+            maxColumnIdealWidth: compact ? 210 : 280
+        ) {
+            Rectangle()
+                .fill(palette.codeBlock)
+                .accessibilityHidden(true)
+
+            ForEach(0..<hDividerCount, id: \.self) { _ in
+                Rectangle()
+                    .fill(palette.hairline)
+                    .accessibilityHidden(true)
+            }
+
+            ForEach(0..<vDividerCount, id: \.self) { _ in
+                Rectangle()
+                    .fill(palette.hairline)
+                    .accessibilityHidden(true)
+            }
+
+            ForEach(0..<colCount, id: \.self) { colIndex in
+                let cell = colIndex < table.header.count ? table.header[colIndex] : []
+                tableCellView(
+                    inlines: cell,
+                    alignment: table.columns[colIndex],
+                    isHeader: true
+                )
+            }
+
+            ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
+                ForEach(0..<colCount, id: \.self) { colIndex in
+                    let cell = colIndex < row.count ? row[colIndex] : []
+                    tableCellView(
+                        inlines: cell,
+                        alignment: table.columns[colIndex],
+                        isHeader: false
+                    )
+                }
+            }
+        }
+        .textSelection(.enabled)
+        .background(palette.composerCard)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(palette.hairline, lineWidth: borderWidth))
+    }
+
+    private func tableCellView(
+        inlines: Prose.Table.Cell,
+        alignment: Prose.Table.Alignment,
+        isHeader: Bool
+    ) -> some View {
+        let weight: SwiftUI.Font.Weight = isHeader ? .semibold : .regular
+        let textAlignment: SwiftUI.TextAlignment = switch alignment {
+        case .leading:
+            .leading
+        case .center:
+            .center
+        case .trailing:
+            .trailing
+        }
+
+        return EditorialInlineTextView(
+            inlines: inlines,
+            baseFontSize: cellFontSize,
+            baseWeight: weight,
+            baseColor: palette.inkPrimary,
+            baseColorHex: palette.inkPrimaryRGB.hexValue,
+            language: language,
+            palette: palette
+        )
+        .shionEditorialSerif(size: cellFontSize, weight: weight, language: language)
+        .foregroundStyle(palette.inkPrimary)
+        .multilineTextAlignment(textAlignment)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, compact ? 10 : 13)
+        .padding(.vertical, compact ? 7 : 9)
+    }
+}
+
+private struct EditorialTableGridLayout: SwiftUI.Layout {
+    let columns: [Prose.Table.Alignment]
+    let rowCount: Int
+    let minColumnWidth: CGFloat
+    let maxColumnIdealWidth: CGFloat
+
+    private var colCount: Int { columns.count }
+    private var hDividerCount: Int { max(0, rowCount - 1) }
+    private var vDividerCount: Int { max(0, colCount - 1) }
+    private var cellsOffset: Int { 1 + hDividerCount + vDividerCount }
+    private var expectedSubviewCount: Int { cellsOffset + rowCount * colCount }
+
+    private struct Metrics {
+        var colWidths: [CGFloat]
+        var rowHeights: [CGFloat]
+        var cellSizes: [[CGSize]]
+        var totalSize: CGSize
+    }
+
+    private func measure(proposal: ProposedViewSize, subviews: Subviews) -> Metrics? {
+        guard colCount > 0, rowCount > 0, subviews.count == expectedSubviewCount else {
+            return nil
+        }
+
+        var colWidths = Array(repeating: minColumnWidth, count: colCount)
+        for r in 0..<rowCount {
+            for c in 0..<colCount {
+                let subview = subviews[cellsOffset + r * colCount + c]
+                let natural = subview.sizeThatFits(.unspecified)
+                let clamped = min(maxColumnIdealWidth, max(minColumnWidth, ceil(natural.width)))
+                if clamped > colWidths[c] {
+                    colWidths[c] = clamped
+                }
+            }
+        }
+
+        let dividersWidth = CGFloat(vDividerCount)
+        if let available = proposal.width, available.isFinite {
+            let idealTotal = colWidths.reduce(0, +) + dividersWidth
+            let minTotal = CGFloat(colCount) * minColumnWidth + dividersWidth
+            if idealTotal > available, available >= minTotal {
+                let budget = available - dividersWidth
+                let expandableIdeal = colWidths.reduce(CGFloat(0)) { $0 + max(0, $1 - minColumnWidth) }
+                if expandableIdeal > 0 {
+                    let shrinkRatio = max(0, (budget - CGFloat(colCount) * minColumnWidth) / expandableIdeal)
+                    for c in 0..<colCount {
+                        let extra = max(0, colWidths[c] - minColumnWidth)
+                        colWidths[c] = floor(minColumnWidth + extra * shrinkRatio)
+                    }
+                }
+            }
+        }
+
+        var rowHeights = Array(repeating: CGFloat(0), count: rowCount)
+        var cellSizes = Array(
+            repeating: Array(repeating: CGSize.zero, count: colCount),
+            count: rowCount
+        )
+
+        for r in 0..<rowCount {
+            var maxRowH: CGFloat = 0
+            for c in 0..<colCount {
+                let subview = subviews[cellsOffset + r * colCount + c]
+                let size = subview.sizeThatFits(ProposedViewSize(width: colWidths[c], height: nil))
+                let w = min(colWidths[c], ceil(size.width))
+                let h = ceil(size.height)
+                cellSizes[r][c] = CGSize(width: w, height: h)
+                if h > maxRowH {
+                    maxRowH = h
+                }
+            }
+            rowHeights[r] = max(maxRowH, 24)
+        }
+
+        let totalWidth = colWidths.reduce(0, +) + dividersWidth
+        let totalHeight = rowHeights.reduce(0, +) + CGFloat(hDividerCount)
+
+        return Metrics(
+            colWidths: colWidths,
+            rowHeights: rowHeights,
+            cellSizes: cellSizes,
+            totalSize: CGSize(width: totalWidth, height: totalHeight)
+        )
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        measure(proposal: proposal, subviews: subviews)?.totalSize ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let metrics = measure(
+            proposal: ProposedViewSize(width: bounds.width, height: proposal.height),
+            subviews: subviews
+        ) else {
+            return
+        }
+
+        let totalW = metrics.totalSize.width
+        let totalH = metrics.totalSize.height
+
+        // 0: Header row background
+        subviews[0].place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: totalW, height: metrics.rowHeights[0])
+        )
+
+        // Compute row Y offsets & place horizontal 1pt dividers
+        var rowOffsets = Array(repeating: CGFloat(0), count: rowCount)
+        var cursorY = bounds.minY
+        for r in 0..<rowCount {
+            rowOffsets[r] = cursorY
+            cursorY += metrics.rowHeights[r]
+            if r < hDividerCount {
+                subviews[1 + r].place(
+                    at: CGPoint(x: bounds.minX, y: cursorY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: totalW, height: 1)
+                )
+                cursorY += 1
+            }
+        }
+
+        // Compute column X offsets & place vertical 1pt dividers
+        var colOffsets = Array(repeating: CGFloat(0), count: colCount)
+        var cursorX = bounds.minX
+        for c in 0..<colCount {
+            colOffsets[c] = cursorX
+            cursorX += metrics.colWidths[c]
+            if c < vDividerCount {
+                subviews[1 + hDividerCount + c].place(
+                    at: CGPoint(x: cursorX, y: bounds.minY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: 1, height: totalH)
+                )
+                cursorX += 1
+            }
+        }
+
+        // Place individual cells respecting column horizontal alignment
+        for r in 0..<rowCount {
+            for c in 0..<colCount {
+                let subview = subviews[cellsOffset + r * colCount + c]
+                let cellSize = metrics.cellSizes[r][c]
+                let colWidth = metrics.colWidths[c]
+                let cellX: CGFloat = switch columns[c] {
+                case .leading:
+                    colOffsets[c]
+                case .center:
+                    colOffsets[c] + max(0, (colWidth - cellSize.width) * 0.5)
+                case .trailing:
+                    colOffsets[c] + max(0, colWidth - cellSize.width)
+                }
+
+                subview.place(
+                    at: CGPoint(x: cellX, y: rowOffsets[r]),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: cellSize.width, height: cellSize.height)
+                )
+            }
+        }
+    }
+}
+
+// MARK: - Editorial Display Math Block View
+
+private struct EditorialDisplayMathBlockView: View {
+    let tex: String
+    let closed: Bool
+    let compact: Bool
+    let palette: RebornPalette
+    let contrast: ColorSchemeContrast
+
+    private var mathFontSize: CGFloat {
+        compact ? 15.5 : 17.0
+    }
+
+    var body: some View {
+        if closed {
+            let trimmed = tex.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalized = EditorialMathSupport.normalizeTeX(tex)
+            let font = SwiftUIMath.Math.Font(name: .latinModern, size: mathFontSize)
+            let bounds = SwiftUIMath.Math.typographicBounds(
+                for: normalized,
+                fitting: .unspecified,
+                font: font,
+                style: .display
+            )
+
+            if !trimmed.isEmpty, EditorialMathSupport.isValidBounds(bounds) {
+                let mathView = SwiftUIMath.Math(normalized)
+                    .mathTypesettingStyle(.display)
+                    .mathFont(font)
+                    .foregroundStyle(palette.inkPrimary)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 4)
+
+                ViewThatFits(in: .horizontal) {
+                    mathView
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        mathView
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(tex)
+            } else {
+                fallbackTeXCard
+            }
+        } else {
+            fallbackTeXCard
+        }
+    }
+
+    private var fallbackTeXCard: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let borderWidth: CGFloat = contrast == .increased ? 1.5 : 1.0
+
+        return ScrollView(.horizontal, showsIndicators: false) {
+            Text(verbatim: tex)
+                .font(.system(size: compact ? 12.5 : 13.0, weight: .regular, design: .monospaced))
+                .lineSpacing(3.5)
+                .foregroundStyle(palette.inkPrimary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: true, vertical: true)
+                .padding(.horizontal, compact ? 11 : 13)
+                .padding(.vertical, compact ? 8 : 10)
+                .frame(minHeight: compact ? 24 : 28, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.codeBlock, in: shape)
+        .overlay(shape.strokeBorder(palette.hairline, lineWidth: borderWidth))
+    }
+}
+
+// MARK: - Editorial Inline Prose & Inline Math Renderer
+
+#if os(macOS)
+@MainActor
+private enum EditorialInlineMathCache {
+    final class Entry {
+        let image: NSImage
+        let descent: CGFloat
+
+        init(image: NSImage, descent: CGFloat) {
+            self.image = image
+            self.descent = descent
+        }
+    }
+
+    private static let storage = NSCache<NSString, Entry>()
+
+    static func render(
+        normalizedTeX: String,
+        rawTeX: String,
+        font: SwiftUIMath.Math.Font,
+        descent: CGFloat,
+        inkColor: SwiftUI.Color,
+        inkHex: UInt32,
+        scale: CGFloat
+    ) -> Entry? {
+        let effectiveScale = max(scale, 1.0)
+        let sizeKey = Int((font.size * 100).rounded())
+        let scaleKey = Int((effectiveScale * 100).rounded())
+        let key = "\(normalizedTeX)|\(sizeKey)|\(scaleKey)|\(String(inkHex, radix: 16))" as NSString
+
+        if let cached = storage.object(forKey: key) {
+            return cached
+        }
+
+        let content = SwiftUIMath.Math(normalizedTeX)
+            .mathTypesettingStyle(.text)
+            .mathFont(font)
+            .foregroundStyle(inkColor)
+            .padding(.horizontal, 0.5)
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = effectiveScale
+
+        guard let nsImage = renderer.nsImage,
+              nsImage.size.width > 0,
+              nsImage.size.height > 0
+        else {
+            return nil
+        }
+
+        nsImage.accessibilityDescription = rawTeX
+        let entry = Entry(image: nsImage, descent: descent)
+        storage.setObject(entry, forKey: key)
+        return entry
+    }
+}
+#endif
+
+private struct EditorialInlineTextView: View {
+    let inlines: [Prose.Inline]
+    let baseFontSize: CGFloat
+    let baseWeight: SwiftUI.Font.Weight
+    let baseColor: SwiftUI.Color
+    let baseColorHex: UInt32
+    let language: ShionLanguage
+    let palette: RebornPalette
+
+    @Environment(\.displayScale) private var displayScale
+
+    private struct StyleContext {
+        var isStrong = false
+        var isEmphasis = false
+        var isStrikethrough = false
+        var linkState: LinkState = .none
+
+        enum LinkState: Equatable {
+            case none
+            case valid(URL)
+            case pendingStreaming
+        }
+    }
+
+    var body: some View {
+        buildCombinedText()
+    }
+
+    private func buildCombinedText() -> Text {
+        var segments: [Text] = []
+        var currentAttributed = AttributedString()
+
+        func flushAttributed() {
+            guard !currentAttributed.characters.isEmpty else { return }
+            segments.append(Text(currentAttributed))
+            currentAttributed = AttributedString()
+        }
+
+        func append(_ nodes: [Prose.Inline], style: StyleContext) {
+            for node in nodes {
+                switch node {
+                case .text(let string):
+                    guard !string.isEmpty else { continue }
+                    currentAttributed.append(styledRun(string, style: style, isCode: false))
+
+                case .lineBreak:
+                    currentAttributed.append(styledRun("\n", style: style, isCode: false))
+
+                case .strong(let children):
+                    var next = style
+                    next.isStrong = true
+                    append(children, style: next)
+
+                case .emphasis(let children):
+                    var next = style
+                    next.isEmphasis = true
+                    append(children, style: next)
+
+                case .strikethrough(let children):
+                    var next = style
+                    next.isStrikethrough = true
+                    append(children, style: next)
+
+                case .code(let code):
+                    guard !code.isEmpty else { continue }
+                    currentAttributed.append(styledRun(code, style: style, isCode: true))
+
+                case .link(let children, let url, _):
+                    if let rawURL = url {
+                        if let safeURL = Prose.address(rawURL) {
+                            var next = style
+                            if next.linkState == .none {
+                                next.linkState = .valid(safeURL)
+                            }
+                            if children.isEmpty {
+                                currentAttributed.append(
+                                    styledRun(safeURL.absoluteString, style: next, isCode: false)
+                                )
+                            } else {
+                                append(children, style: next)
+                            }
+                        } else {
+                            // Unsafe or relative URL (`javascript:`, `file:///`, `README.md`, `https:/rel`):
+                            // render inner text as plain non-clickable ink, matching `Prose.html`.
+                            append(children, style: style)
+                        }
+                    } else {
+                        // Streaming unclosed link (`url == nil`): style like an active link in progress, non-clickable.
+                        var next = style
+                        if next.linkState == .none {
+                            next.linkState = .pendingStreaming
+                        }
+                        append(children, style: next)
+                    }
+
+                case .image(let altChildren, let url, _):
+                    // Checklist F6: never auto-fetch external image URLs.
+                    let altText = Self.plainText(from: altChildren)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let label = altText.isEmpty
+                        ? ShionL10n.string("markdown.external_image_blocked", language: language)
+                        : ShionL10n.format("markdown.external_image_blocked_named", altText, language: language)
+
+                    switch style.linkState {
+                    case .valid, .pendingStreaming:
+                        currentAttributed.append(styledRun(label, style: style, isCode: false))
+                    case .none:
+                        if let safeImageURL = url.flatMap(Prose.address) {
+                            var linkedStyle = style
+                            linkedStyle.linkState = .valid(safeImageURL)
+                            currentAttributed.append(styledRun(label, style: linkedStyle, isCode: false))
+                        } else {
+                            currentAttributed.append(
+                                styledRun(
+                                    label,
+                                    style: style,
+                                    isCode: false,
+                                    foregroundOverride: palette.inkMuted
+                                )
+                            )
+                        }
+                    }
+
+                case .math(let tex):
+                    if let inlineMathText = renderInlineMath(tex, style: style) {
+                        flushAttributed()
+                        segments.append(inlineMathText)
+                    } else if !tex.isEmpty {
+                        currentAttributed.append(styledRun(tex, style: style, isCode: true))
+                    }
+                }
+            }
+        }
+
+        append(inlines, style: StyleContext())
+        flushAttributed()
+
+        guard var combined = segments.first else {
+            return Text(verbatim: "")
+        }
+        for segment in segments.dropFirst() {
+            combined = Text("\(combined)\(segment)")
+        }
+        return combined
+    }
+
+    private func renderInlineMath(_ tex: String, style: StyleContext) -> Text? {
+        guard !tex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        let normalized = EditorialMathSupport.normalizeTeX(tex)
+        let font = SwiftUIMath.Math.Font(name: .latinModern, size: baseFontSize)
+        let bounds = SwiftUIMath.Math.typographicBounds(
+            for: normalized,
+            fitting: .unspecified,
+            font: font,
+            style: .text
+        )
+        guard EditorialMathSupport.isValidBounds(bounds) else {
+            return nil
+        }
+
+        #if os(macOS)
+        let (inkColor, inkHex): (SwiftUI.Color, UInt32) = switch style.linkState {
+        case .valid, .pendingStreaming:
+            (palette.accent, palette.accentRGB.hexValue)
+        case .none:
+            (baseColor, baseColorHex)
+        }
+
+        guard let entry = EditorialInlineMathCache.render(
+            normalizedTeX: normalized,
+            rawTeX: tex,
+            font: font,
+            descent: bounds.descent,
+            inkColor: inkColor,
+            inkHex: inkHex,
+            scale: displayScale
+        ) else {
+            return nil
+        }
+        return Text(Image(nsImage: entry.image)).baselineOffset(-entry.descent)
+        #else
+        return nil
+        #endif
+    }
+
+    private func styledRun(
+        _ string: String,
+        style: StyleContext,
+        isCode: Bool,
+        foregroundOverride: SwiftUI.Color? = nil
+    ) -> AttributedString {
+        var attr = AttributedString(string)
+
+        if isCode {
+            let codeSize = max(11.5, (baseFontSize * 0.88).rounded(.toNearestOrAwayFromZero))
+            let codeWeight: SwiftUI.Font.Weight = (style.isStrong || baseWeight == .semibold) ? .semibold : .regular
+            var font = SwiftUI.Font.system(size: codeSize, weight: codeWeight, design: .monospaced)
+            if style.isEmphasis {
+                font = font.italic()
+            }
+            attr.font = font
+            attr.backgroundColor = palette.codeBlock
+        } else {
+            let weight: SwiftUI.Font.Weight = style.isStrong ? .bold : baseWeight
+            var font = ShionTheme.editorialSerifFont(size: baseFontSize, weight: weight, language: language)
+            if style.isEmphasis {
+                font = font.italic()
+            }
+            attr.font = font
+        }
+
+        var intents: InlinePresentationIntent = []
+        if style.isStrong { intents.insert(.stronglyEmphasized) }
+        if style.isEmphasis { intents.insert(.emphasized) }
+        if style.isStrikethrough { intents.insert(.strikethrough) }
+        if isCode { intents.insert(.code) }
+        if !intents.isEmpty {
+            attr.inlinePresentationIntent = intents
+        }
+
+        if style.isStrikethrough {
+            attr.strikethroughStyle = Text.LineStyle.single
+        }
+
+        if let foregroundOverride {
+            attr.foregroundColor = foregroundOverride
+        } else {
+            switch style.linkState {
+            case .valid(let safeURL):
+                attr.link = safeURL
+                attr.foregroundColor = palette.accent
+                attr.underlineStyle = Text.LineStyle.single
+            case .pendingStreaming:
+                attr.foregroundColor = palette.accent.opacity(0.75)
+                attr.underlineStyle = Text.LineStyle.single
+            case .none:
+                attr.foregroundColor = baseColor
+            }
+        }
+
+        return attr
+    }
+
+    private static func plainText(from inlines: [Prose.Inline]) -> String {
+        var result = ""
+        for inline in inlines {
+            switch inline {
+            case .text(let s), .code(let s), .math(let s):
+                result += s
+            case .lineBreak:
+                result += " "
+            case .strong(let inner),
+                 .emphasis(let inner),
+                 .strikethrough(let inner),
+                 .link(let inner, _, _),
+                 .image(let inner, _, _):
+                result += plainText(from: inner)
+            }
+        }
+        return result
+    }
+}
+
+// MARK: - Editorial Fenced Code Block View
+
 private struct EditorialCodeBlockView: View {
     let codeLanguage: String?
     let code: String
@@ -560,6 +1226,7 @@ private struct EditorialCodeBlockView: View {
     let palette: RebornPalette
     let contrast: ColorSchemeContrast
 
+    @Environment(\.shionPasteboardName) private var shionPasteboardName
     @State private var didCopy = false
     @State private var copyResetTask: Task<Void, Never>?
 
@@ -568,8 +1235,10 @@ private struct EditorialCodeBlockView: View {
     }
 
     private var headerTitle: String {
-        if let raw = codeLanguage?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            return raw
+        if let raw = codeLanguage?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let firstWord = raw.split(whereSeparator: \.isWhitespace).first,
+           !firstWord.isEmpty {
+            return String(firstWord)
         }
         return ShionL10n.string("markdown.code_label", language: uiLanguage)
     }
@@ -638,7 +1307,11 @@ private struct EditorialCodeBlockView: View {
 
     private func copyToPasteboard() {
         #if os(macOS)
-        let pasteboard = NSPasteboard.general
+        let pasteboard: NSPasteboard = if let customName = shionPasteboardName {
+            NSPasteboard(name: NSPasteboard.Name(customName))
+        } else {
+            .general
+        }
         pasteboard.clearContents()
         pasteboard.setString(code, forType: .string)
         #endif
