@@ -169,7 +169,7 @@ import ShionProtocol
     func unwatched() -> Bool { finishOlder(); perform(state.forgetAccepted()); return !state.outbox.isEmpty || !state.stops.isEmpty }
 
     /// 只给样例回放用：不走网络，直接当成说过了、有回音了。
-    func replay(_ ask: Outgoing) { _ = state.ask(ask); refresh() }
+    func replay(_ ask: Outgoing) { var ask = ask; ask.state = .sending; _ = state.ask(ask); refresh() }
     func replay(_ id: String, _ reply: TalkState.Reply) { _ = state.replied(id, reply); refresh() }
 
     // MARK: 照规则去做

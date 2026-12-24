@@ -245,7 +245,9 @@ public struct Tools: Sendable {
                     talk.watching(as: ask.sub)
                 case .unsubscribe, .unknown: break
                 }
-            case "receive": shion.take(try Wire.encode(step.frame ?? .null))
+            case "receive":
+                shion.take(try Wire.encode(step.frame ?? .null))
+                if shion.link == .connecting { shion.link = .online }       // 有的样例只有一段讨论，没有目录
             case "request" where step.op == "ask":
                 guard let session = step.sessionId, let body = step.body, let key = step.key else { continue }
                 let bytes = try Wire.encode(body), ask = try Wire.decode(Ask.self, from: bytes), talk = shion.talk(session)

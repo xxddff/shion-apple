@@ -576,6 +576,19 @@ import Testing
         #expect(shion.link == .unpaired() && shion.talks.isEmpty && shion.serverAddress == nil)
     }
 
+    /// 截图和预览要能摆出没被答应的样子；只有一段讨论、没有目录的样例也算连上。
+    @Test func replayShowsARefusedQuestion() throws {
+        let shion = try Shion.replay("""
+            {"step":"send","frame":{"type":"subscribe","sub":"s","scope":"session","sessionId":"S"}}
+            {"step":"receive","frame":{"type":"snapshot","sub":"s","n":0,"value":{"type":"session","summary":{"type":"summary","sessionId":"S","activeBranchId":"B","origin":"user","modelId":"m","state":"idle","unread":false,"needsAction":false,"updatedAt":"2026-12-24T08:30:00Z"},"hasOlder":false,"lines":[{"type":"input","inputId":"Q1","phase":"done","at":"2026-12-24T08:30:00Z","text":"问过的"}]}}}
+            {"step":"request","key":"a","op":"ask","sessionId":"S","body":{"branchId":"B","inputId":"Q2","modelId":"m","text":"没被答应的"}}
+            {"step":"reply","key":"a","status":422,"body":{"code":"model_unknown","params":{"modelId":"m"}}}
+            """)
+        let talk = try #require(shion.shown(in: .main))
+        #expect(shion.link == .online && texts(talk) == ["问 问过的 done", "问 没被答应的 failed"])
+        if case .asked(let asked)? = talk.lines.last?.content { #expect(asked.problem == Problem(.modelUnknown, ["modelId": "m"])) }
+    }
+
     @Test func wrongPairingCode() async {
         let shion = Shion(keys: MemoryKeys(nil), shelf: Shelf(folder: nil)) { [server] _ in server }
         shion.start()
