@@ -109,10 +109,11 @@ actor Tape {
 
     // MARK: 一轮一轮地写
 
-    /// 每 0.1 秒一轮，直到取消，或者写不进磁盘了。
+    /// 每 0.1 秒一轮，直到取消，或者写不进磁盘了。写不进的，最后一轮要让界面看到。
     func run(_ show: @Sendable (Look) -> Void) async {
-        while !Task.isCancelled, look.trouble == nil {
+        while !Task.isCancelled {
             step(at: .now); show(look)
+            if look.trouble != nil { return }
             try? await Task.sleep(for: .milliseconds(100))
         }
     }
@@ -136,6 +137,8 @@ actor Tape {
         do {
             // 平常一两轮就写完。编码器要是一直不收，十秒以后也收尾，前面写进去的都在
             for _ in 0..<2000 where written < frame(now.awake) { try write(to: frame(now.awake)); try? await Task.sleep(for: .milliseconds(5)) }
+            // 磁盘满了，它过一会儿才在后台发现。已经失败的再叫它收尾，整个 App 会被带倒
+            guard writer.status == .writing else { throw writer.error ?? RecorderProblem.unwritable }
             track.finish()
             await withCheckedContinuation { done in writer.finishWriting { done.resume() } }
             if let error = writer.error { throw error }
