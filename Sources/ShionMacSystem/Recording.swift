@@ -1,4 +1,5 @@
 import Foundation
+import ShionKit
 
 /// 录下来的一段：同一个文件夹里，<id>.m4a 是声音，<id>.json 是这份说明。
 /// 声音只有一个文件、一条时间线：左边是麦克风，右边是电脑，同一秒就是同一秒。
@@ -28,6 +29,20 @@ public struct Recording: Codable, Identifiable, Equatable, Sendable {
         // 声音已经不在的，把说明也收走；声音删不掉的，说明要留着
         do { try FileManager.default.removeItem(at: sound(in: folder)) } catch CocoaError.fileNoSuchFile {}
         try? FileManager.default.removeItem(at: folder.appending(path: id + ".json"))
+    }
+
+    /// 交给 `Talk.attach` 的那份说明，时刻都是整毫秒。
+    public var info: RecordingInfo {
+        // 磁盘满了、说明没改成的，声音在，录了哪几路却空着：两路都算上，不用的那一路是静音
+        let sources = sources.isEmpty ? Recorder.Source.allCases : sources
+        var info = RecordingInfo(startedAt: started, sources: sources.map { switch $0 { case .microphone: .microphone; case .computer: .computer } }), sleeps: [RecordingSleep] = []
+        for sleep in self.sleeps {
+            let at = max(0, Int((sleep.at * 1000).rounded())), ms = max(1, Int((sleep.seconds * 1000).rounded()))
+            // 协议要一次比一次晚。刚醒一下又睡着的，落在同一毫秒，并成一次
+            if let last = sleeps.last, at <= last.atMs { sleeps[sleeps.count - 1].ms += ms } else { sleeps.append(RecordingSleep(atMs: at, ms: ms)) }
+        }
+        if !sleeps.isEmpty { info.sleeps = sleeps }
+        return info
     }
 
     /// 文件夹里的全部，从旧到新。说明丢了或者读不懂的，声音还在就还算一段。

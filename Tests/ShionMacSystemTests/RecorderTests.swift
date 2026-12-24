@@ -297,6 +297,35 @@ private struct Device {
         #expect(await recorder.unfinished(in: left).isEmpty)
     }
 
+    /// 刚点开始、权限还没点就被强行结束：什么也没录到，不能每次打开都来问要不要找回。录到两三秒的就要留。
+    @Test func anEmptyOneIsNotOffered() async throws {
+        let tape = try await tape(), left = folder.appending(path: "left"), recorder = await Recorder()
+        try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
+        func copy() throws { for name in ["one.m4a", "one.json"] { try FileManager.default.copyItem(at: folder.appending(path: name), to: left.appending(path: name)) } }
+        await tape.step(at: at(0.1)); try copy()
+        #expect(await recorder.unfinished(in: left).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: left.path).isEmpty, "空文件没收走")
+
+        await tape.turn(.computer, on: true); try await opened(1)
+        var devices = [Recorder.Source.computer: Device()]
+        await play(tape, &devices, from: 0.1, to: 4)
+        for _ in 0..<300 {
+            await tape.step(at: at(4))
+            if let written = try? await AVURLAsset(url: folder.appending(path: "one.m4a")).load(.duration).seconds, written > 1.5 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try copy()
+        #expect(await recorder.unfinished(in: left).first?.seconds ?? 0 > 1.5)
+    }
+
+    /// 交给提问的说明：时刻是整毫秒，一次比一次晚；同一毫秒里又睡一次的并成一次。
+    @Test func whatGoesWithTheQuestion() {
+        var one = Recording(id: "one", started: Date(timeIntervalSince1970: 1_800_000_000), sources: [.computer])
+        #expect(one.info == RecordingInfo(startedAt: one.started, sources: [.computer]))
+        one.sleeps = [.init(at: 60.0004, seconds: 600.25), .init(at: 60.0003, seconds: 2), .init(at: 90, seconds: 0.0001)]; one.sources = []
+        #expect(one.info == RecordingInfo(startedAt: one.started, sources: [.microphone, .computer], sleeps: [RecordingSleep(atMs: 60_000, ms: 602_250), RecordingSleep(atMs: 90_000, ms: 1)]))
+    }
+
     /// 一时读不出多长，不能就记成 0 秒，不然以后再也找不回来。
     @Test func oneThatCannotBeReadNowIsTriedAgain() async throws {
         let tape = try await tape(.computer)
@@ -305,7 +334,7 @@ private struct Device {
         var left = await tape.finish(at: at(3))
         left.seconds = nil; try left.save(in: folder)
         let sound = left.sound(in: folder), away = folder.appending(path: "away"), recorder = await Recorder()
-        try FileManager.default.moveItem(at: sound, to: away); try Data("不是声音".utf8).write(to: sound)
+        try FileManager.default.moveItem(at: sound, to: away); try Data(String(repeating: "不是声音", count: 1000).utf8).write(to: sound)
         #expect(await recorder.unfinished(in: folder) == [left])
         try FileManager.default.removeItem(at: sound); try FileManager.default.moveItem(at: away, to: sound)
         let found = await recorder.unfinished(in: folder)

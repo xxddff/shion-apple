@@ -8,10 +8,14 @@ public typealias Model = ShionProtocol.Model
 public typealias Cite = ShionProtocol.Cite
 /// Shion 自己录的一段是怎么录的：几点开始的，录了哪几路，中途合过几次盖子。
 public typealias RecordingInfo = ShionProtocol.RecordingInfo
+public typealias RecordingSource = ShionProtocol.RecordingSource
+public typealias RecordingSleep = ShionProtocol.RecordingSleep
 /// 一份录音转出来的字，一段一段，按时间排。两路同时说话的，段落会交叠。时间都是文件里的第几毫秒，拿去放就行。
 public typealias Transcript = ShionProtocol.Transcript
+public typealias TranscriptSegment = ShionProtocol.TranscriptSegment
 /// 转写到哪一步。`failed` 才有 `problem`。
 public typealias TranscriptStatus = ShionProtocol.TranscriptStatus
+public typealias TranscriptState = ShionProtocol.TranscriptState
 
 /// 一句提问或一段回答走到哪一步。
 public enum Phase: Equatable, Sendable {

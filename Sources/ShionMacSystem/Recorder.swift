@@ -88,10 +88,12 @@ import ShionKit
     }
 
     /// 上次没停好的：App 被强行结束了，或者断电了。算好各有多长，以后就和正常停下的一样。
-    /// 这次读不出多长的，`seconds` 照旧空着，声音不动，下次再叫还会给。
+    /// 这次读不出多长的，`seconds` 照旧空着，声音不动，下次再叫还会给。刚点开始就没了的，里面什么也没有，顺手收走。
     public func unfinished(in folder: URL) async -> [Recording] {
         var found: [Recording] = []
         for var one in Recording.all(in: folder) where one.seconds == nil && one.id != recording?.id {
+            // 只有个文件头，不到一两千字节。录进去一秒就有几千
+            if let size = try? one.sound(in: folder).resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 3000 { try? one.remove(in: folder); continue }
             if let length = try? await AVURLAsset(url: one.sound(in: folder)).load(.duration), length.isNumeric { one.seconds = length.seconds; try? one.save(in: folder) }
             found.append(one)
         }
