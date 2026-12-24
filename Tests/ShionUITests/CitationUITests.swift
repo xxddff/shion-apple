@@ -490,6 +490,7 @@ final class CitationUITests: XCTestCase {
             defer: false
         )
         window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
