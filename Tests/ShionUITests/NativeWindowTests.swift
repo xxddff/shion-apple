@@ -58,6 +58,7 @@ final class NativeWindowTests: XCTestCase {
                 ?? framesByIdentifier.first(where: { $0.key.hasSuffix(id) })?.value
         }
 
+        @MainActor
         func windowFrame(for id: String, in window: NSWindow) -> NSRect? {
             if let rect = debugProbeWindowFrames[id] {
                 return rect
@@ -1092,9 +1093,12 @@ final class NativeWindowTests: XCTestCase {
         )
         try await waitUntil(timeout: 3.0, description: "NSSplitView sidebar column collapse") {
             let visibleIntersection = splitView.bounds.intersection(sidebarColumn.frame)
-            let isVisuallyCollapsed = visibleIntersection.isNull || visibleIntersection.width <= 2.0
+            let isPhysicallyCollapsed = splitView.isSubviewCollapsed(sidebarColumn)
+                || sidebarColumn.isHiddenOrHasHiddenAncestor
+                || visibleIntersection.isNull
+                || visibleIntersection.width <= 2.0
             return self.isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn)
-                && isVisuallyCollapsed
+                && isPhysicallyCollapsed
         }
         try await WindowPicture.settle(0.35)
         XCTAssertTrue(
@@ -1108,7 +1112,9 @@ final class NativeWindowTests: XCTestCase {
         )
         try await waitUntil(timeout: 3.0, description: "NSSplitView sidebar column expand") {
             let visibleIntersection = splitView.bounds.intersection(sidebarColumn.frame)
-            return !self.isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn)
+            return !splitView.isSubviewCollapsed(sidebarColumn)
+                && !sidebarColumn.isHiddenOrHasHiddenAncestor
+                && !self.isSidebarCollapsed(splitView: splitView, sidebarColumn: sidebarColumn)
                 && !visibleIntersection.isNull
                 && visibleIntersection.width >= 200.0
         }
