@@ -20,10 +20,14 @@ public struct ComposerView: View {
     @Environment(\.shionLanguage) private var environmentLanguage
     @Environment(\.shionLanguageOverride) private var languageOverride
     @Environment(\.shionOpenAttachmentAction) private var openAttachmentAction
+    @Environment(\.shionMakeDictation) private var makeDictation
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     @State private var showSendProblemHint = false
+    @State private var dictation: Dictation?
+    @State private var dismissedProblem: Problem?
+    @State private var dictationTargetTalk: Talk?
     private let attachmentStage = AttachmentStage.shared
 
     public init(
@@ -73,8 +77,70 @@ public struct ComposerView: View {
         attachmentStage.isPreparing(talk)
     }
 
+    private var isDictationForCurrentTalk: Bool {
+        dictationTargetTalk == nil || dictationTargetTalk === talk
+    }
+
+    private var activeDictationState: Dictation.State {
+        guard isDictationForCurrentTalk, let dictation else { return .off }
+        return dictation.state
+    }
+
+    private var activeRawPending: String {
+        guard isDictationForCurrentTalk, let dictation else { return "" }
+        return dictation.pending
+    }
+
+    private var pendingSuffix: String {
+        DictationSupport.pendingSuffix(for: activeRawPending, after: talk.draft.text)
+    }
+
+    private var activeDictationProblem: Problem? {
+        guard isDictationForCurrentTalk,
+              let problem = dictation?.problem,
+              problem != dismissedProblem else {
+            return nil
+        }
+        return problem
+    }
+
     private var canSendDraft: Bool {
-        !talk.draft.isEmpty && !isPreparingAttachments
+        (!talk.draft.isEmpty || !activeRawPending.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            && !isPreparingAttachments
+    }
+
+    @discardableResult
+    private func ensureDictation() -> Dictation {
+        if let dictation {
+            return dictation
+        }
+        let created = makeDictation()
+        dictation = created
+        return created
+    }
+
+    private func toggleDictation() {
+        guard !talk.removed else { return }
+        let d = ensureDictation()
+        if d.state == .off {
+            dismissedProblem = nil
+            let targetTalk = talk
+            dictationTargetTalk = targetTalk
+            d.start(in: DictationSupport.preferredLocales(for: activeLanguage)) { chunk in
+                guard !targetTalk.removed else { return }
+                targetTalk.draft.text = DictationSupport.appendSegment(chunk, to: targetTalk.draft.text)
+            }
+        } else {
+            d.stop()
+        }
+    }
+
+    private func flushAndStopDictation() {
+        guard let d = dictation, d.state != .off else { return }
+        d.stop()
+        if d.state == .finishing {
+            d.stop()
+        }
     }
 
     private var visionUnsupportedModel: Model? {
@@ -92,6 +158,7 @@ public struct ComposerView: View {
         let quietWhenEmpty = problem.code == LocalProblem.modelMissing.rawValue
             || problem.code == LocalProblem.notPaired.rawValue
         if !talk.draft.isEmpty
+            || !activeRawPending.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !quietWhenEmpty
             || showSendProblemHint {
             return problem
@@ -115,6 +182,14 @@ public struct ComposerView: View {
                 visionHintRow(for: model, palette: p, language: lang)
             }
 
+            if activeDictationState == .downloading {
+                dictationDownloadingNoticeRow(palette: p)
+            }
+
+            if let problem = activeDictationProblem {
+                dictationProblemNoticeRow(problem: problem, palette: p, language: lang)
+            }
+
             if let problem = attachmentStage.problem(for: talk) {
                 attachmentProblemNoticeRow(problem: problem, palette: p, language: lang)
             }
@@ -135,13 +210,33 @@ public struct ComposerView: View {
         .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
             attachmentStage.acceptDroppedProviders(providers, into: talk)
         }
+        .onAppear {
+            ensureDictation()
+        }
         .onChange(of: talk.id) { _, _ in
+            flushAndStopDictation()
+            dismissedProblem = dictation?.problem
+            dictationTargetTalk = talk
             showSendProblemHint = false
+        }
+        .onChange(of: talk.removed) { _, removed in
+            if removed {
+                flushAndStopDictation()
+            }
+        }
+        .onChange(of: dictation?.problem) { _, newProblem in
+            if newProblem == nil {
+                dismissedProblem = nil
+            }
         }
         .onChange(of: talk.model) { _, _ in
             if talk.sendProblem == nil {
                 showSendProblemHint = false
             }
+        }
+        .onDisappear {
+            flushAndStopDictation()
+            dictationTargetTalk = nil
         }
     }
 
@@ -149,9 +244,12 @@ public struct ComposerView: View {
 
     @ViewBuilder
     private func composerInputField(palette p: RebornPalette) -> some View {
-        let placeholder = isReplyMode
-            ? tr("desk.composer.reply_placeholder")
-            : tr("desk.composer.placeholder")
+        let isListeningEmpty = activeDictationState == .listening
+            && talk.draft.text.isEmpty
+            && activeRawPending.isEmpty
+        let placeholder = isListeningEmpty
+            ? tr("desk.dictate.listening_placeholder")
+            : (isReplyMode ? tr("desk.composer.reply_placeholder") : tr("desk.composer.placeholder"))
 
         #if os(macOS)
         MacMessageInput(
@@ -162,7 +260,15 @@ public struct ComposerView: View {
             focus: focusTrigger,
             submit: { handlePrimarySubmit() },
             onAttachURLs: { urls in attachURLs(urls) },
-            onAttachImageData: { pngData in attachImageData(pngData) }
+            onAttachImageData: { pngData in attachImageData(pngData) },
+            pendingText: pendingSuffix,
+            onEscapeIntercept: {
+                if let d = dictation, d.state != .off {
+                    d.stop()
+                    return true
+                }
+                return false
+            }
         )
         .frame(maxWidth: .infinity, minHeight: isReplyMode ? 36 : 42)
         .accessibilityIdentifier("shion.desk.composer.input")
@@ -344,6 +450,90 @@ public struct ComposerView: View {
         .accessibilityIdentifier("shion.desk.composer.visionHint")
     }
 
+    private func dictationDownloadingNoticeRow(palette p: RebornPalette) -> some View {
+        HStack(spacing: 9) {
+            ProgressView()
+                .controlSize(.small)
+
+            Text(tr("desk.dictate.downloading"))
+                .font(.system(size: 12.5, weight: .regular))
+                .foregroundStyle(p.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 6)
+
+            Button {
+                dictation?.stop()
+            } label: {
+                Text(tr("desk.dictate.cancel_download"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(p.accent)
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .shionDebugFrameProbe("shion.desk.composer.dictationCancel")
+            .help(tr("desk.dictate.cancel_download"))
+            .accessibilityLabel(tr("desk.dictate.cancel_download"))
+            .accessibilityIdentifier("shion.desk.composer.dictationCancel")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(p.userBubble, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(p.hairline, lineWidth: 1)
+        )
+        .shionDebugFrameProbe("shion.desk.composer.dictationStatus")
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shion.desk.composer.dictationStatus")
+    }
+
+    private func dictationProblemNoticeRow(
+        problem: Problem,
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        HStack(spacing: 9) {
+            Circle()
+                .fill(p.accent)
+                .frame(width: 6.5, height: 6.5)
+                .accessibilityHidden(true)
+
+            Text(problem.localizedDescription(in: lang, models: shion.models))
+                .font(.system(size: 12.5, weight: .regular))
+                .foregroundStyle(p.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 6)
+
+            Button {
+                dismissedProblem = problem
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(p.inkMuted)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .shionDebugFrameProbe("shion.desk.composer.dictationProblemDismiss")
+            .help(tr("desk.dismiss"))
+            .accessibilityLabel(tr("desk.dismiss"))
+            .accessibilityIdentifier("shion.desk.composer.dictationProblemDismiss")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(p.userBubble, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(p.hairline, lineWidth: 1)
+        )
+        .shionDebugFrameProbe("shion.desk.composer.dictationProblem")
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shion.desk.composer.dictationProblem")
+    }
+
     private func attachmentProblemNoticeRow(
         problem: Problem,
         palette p: RebornPalette,
@@ -500,6 +690,17 @@ public struct ComposerView: View {
                 language: lang,
                 allowCompression: compressibleModelPill
             )
+
+            DictationMicButton(
+                state: activeDictationState,
+                palette: p,
+                language: lang,
+                compact: false,
+                identifier: "shion.desk.composer.dictate"
+            ) {
+                toggleDictation()
+            }
+            .disabled(talk.removed)
 
             actionControls(palette: p)
         }
@@ -819,13 +1020,18 @@ public struct ComposerView: View {
         }
     }
 
+    private func submitDuringActiveTurn(steering: Bool) {
+        flushAndStopDictation()
+        guard !talk.removed, canSendDraft else { return }
+        showSendProblemHint = false
+        attachmentStage.setProblem(nil, for: talk)
+        talk.send(steering: steering)
+    }
+
     private func steerAndQueueSplitControl(palette p: RebornPalette) -> some View {
         HStack(spacing: 0) {
             Button {
-                guard canSendDraft else { return }
-                showSendProblemHint = false
-                attachmentStage.setProblem(nil, for: talk)
-                talk.send(steering: true)
+                submitDuringActiveTurn(steering: true)
             } label: {
                 Text(tr("desk.composer.steer"))
                     .font(.system(size: 12.0, weight: .semibold))
@@ -845,16 +1051,10 @@ public struct ComposerView: View {
             .accessibilityIdentifier("shion.desk.composer.steer")
             .contextMenu {
                 Button(tr("desk.composer.steer")) {
-                    guard canSendDraft else { return }
-                    showSendProblemHint = false
-                    attachmentStage.setProblem(nil, for: talk)
-                    talk.send(steering: true)
+                    submitDuringActiveTurn(steering: true)
                 }
                 Button(tr("desk.composer.queue_followup")) {
-                    guard canSendDraft else { return }
-                    showSendProblemHint = false
-                    attachmentStage.setProblem(nil, for: talk)
-                    talk.send(steering: false)
+                    submitDuringActiveTurn(steering: false)
                 }
             }
 
@@ -864,16 +1064,10 @@ public struct ComposerView: View {
 
             Menu {
                 Button(tr("desk.composer.steer")) {
-                    guard canSendDraft else { return }
-                    showSendProblemHint = false
-                    attachmentStage.setProblem(nil, for: talk)
-                    talk.send(steering: true)
+                    submitDuringActiveTurn(steering: true)
                 }
                 Button(tr("desk.composer.queue_followup")) {
-                    guard canSendDraft else { return }
-                    showSendProblemHint = false
-                    attachmentStage.setProblem(nil, for: talk)
-                    talk.send(steering: false)
+                    submitDuringActiveTurn(steering: false)
                 }
             } label: {
                 Text(verbatim: "▾")
@@ -937,6 +1131,7 @@ public struct ComposerView: View {
     // MARK: - Primary Submit Handling
 
     private func handlePrimarySubmit() {
+        flushAndStopDictation()
         guard !talk.removed, canSendDraft else { return }
         if case .unpaired = shion.link {
             showSendProblemHint = true

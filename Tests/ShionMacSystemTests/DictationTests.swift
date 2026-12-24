@@ -1,7 +1,7 @@
 import Foundation
 import ShionKit
 import Testing
-@testable import ShionMacSystem
+@_spi(Testing) @testable import ShionMacSystem
 
 /// 听写自己的规矩，识别是假的。
 @MainActor @Suite struct DictationTests {
