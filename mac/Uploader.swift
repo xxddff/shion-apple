@@ -76,7 +76,7 @@ struct UploadQueue: Sendable {
     /// 同时送四个；哪个不成只说哪个，不耽误别的。
     func run(progress: @escaping @Sendable (URL, Int, Int) -> Void, finished: @escaping @Sendable (URL, Result<String, any Error>) -> Void) async {
         let places = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        await withTaskGroup { group in
+        await withTaskGroup(of: Void.self) { group in
             for (index, place) in places.enumerated() {
                 if index >= 4 { await group.next() }
                 group.addTask {

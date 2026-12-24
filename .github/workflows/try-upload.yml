@@ -21,7 +21,9 @@ jobs:
           - name: own
             run: bash tests/own.sh cut twice changed torn forty limit100 buffered answers && bash tests/own.sh kills stall
           - name: native-more
-            run: bash tests/native-more.sh e1 e2 e3 bg2 bg3a bg3b
+            run: bash tests/native-more.sh e4 e5 fair bg4
+          - name: tus
+            run: bash tests/tus.sh cut server app twice changed same forty lost bg
     steps:
       - uses: actions/checkout@v6
         with:

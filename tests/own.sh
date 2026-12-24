@@ -13,8 +13,8 @@ cut() { title "一路断：每条连接送 0.3–4 MB 就断，20 MB"; serve 830
   start c8301 node tools/chaos.mjs 8302 8301 '{"every":[300000,4000000]}'; wait_port 8302
   build/own add build/q-cut build/20m.bin; QUIET=1 limit 50 build/own run build/q-cut http://127.0.0.1:8302/files
   echo "  断了 $(grep -c '"cut"' out/c8301.log) 次，请求 $(asked 8301) 个"; stored 8301; }
-kills() { title "300 MB：中途 kill -9 应用两次、kill -9 服务器一次（停 3 秒）"; serve 8311
-  start c8311 node tools/chaos.mjs 8312 8311 '{"rate":25000000}'; wait_port 8312
+kills() { title "300 MB，前面有反向代理：中途 kill -9 应用两次、kill -9 服务器一次（停 3 秒，代理回 502）"; serve 8311; start e8311 node tools/edge.mjs 8313 8311; wait_port 8313
+  start c8311 node tools/chaos.mjs 8312 8313 '{"rate":25000000}'; wait_port 8312
   build/own add build/q-kill build/300m.bin
   for n in 1 2; do QUIET=1 build/own run build/q-kill http://127.0.0.1:8312/files & app=$!; sleep 3; kill -9 $app; echo "  杀掉应用，服务器上有 $(stat -f %z out/own8311/*.part | awk '{printf "%.0f MB", $1/1e6}')"; done
   limit 45 build/own run build/q-kill http://127.0.0.1:8312/files & app=$!; sleep 2; kill -9 $PID_o8311; echo "  杀掉服务器"; sleep 3; start o8311b node server/own-main.ts 8311 out/own8311

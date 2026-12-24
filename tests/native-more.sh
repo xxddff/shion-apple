@@ -23,7 +23,28 @@ pieces() { title "BG3 切成 12 段、每段 2 MB，全交给后台会话就退�
   limit 20 $APP chunks "http://127.0.0.1:$port/files" "build/pieces$1" "bg3-$RANDOM$RANDOM" "$1"; sleep 12; brief "out/s$port.log" | grep -E 'request|stored' | grep -oE '^ *[0-9.]+|piece=p[a-z]+|stored' | tr '\n' ' '; echo; }
 bg3a() { pieces 1 8441; }
 bg3b() { pieces 4 8451; }
+behind() { # 端口：服务器在 $1，前面一层 HTTP 代理 $1+1（源站没了就回 502），再前面限速 $1+2
+  start "s$1" node server/draft.mjs "$1" "out/store$1"; wait_port "$1"; start "e$1" node tools/edge.mjs $(($1 + 1)) "$1"; wait_port $(($1 + 1)); start "p$1" node tools/chaos.mjs $(($1 + 2)) $(($1 + 1)) '{"rate":20000000}'; wait_port $(($1 + 2)); }
+e4() { title "E4 前面有反向代理（源站没了就回 502），前台：kill -9 服务器，5 秒后再起"; behind 8461
+  (sleep 1.5; kill -9 $PID_s8461; sleep 5; exec node server/draft.mjs 8461 out/store8461 > out/s8461b.log 2>&1) & later=$!
+  limit 30 $APP up http://127.0.0.1:8463/files build/64m.bin build/e4.resume; ls -l build/e4.resume 2>&1 | tail -1; sleep 6; brief out/s8461.log out/s8461b.log; kill -9 $later; }
+e5() { title "E5 同上，后台会话，应用已退出，6 秒后服务器再起，再看 40 秒"; behind 8471; name="e5-$RANDOM$RANDOM"
+  limit 20 $APP bg http://127.0.0.1:8473/files build/64m.bin "$name" 1 | tail -1; kill -9 $PID_s8471; sleep 6; start s8471b node server/draft.mjs 8471 out/store8471; sleep 40
+  brief out/s8471.log out/s8471b.log; ls -l out/store8471; limit 10 $APP join "$name" 5; }
+fair() { title "补齐了的那个 Hono 服务器（只留一个请求、核对内容）：断六次"; start s8481 node server/native-main.ts 8481 out/store8481; wait_port 8481
+  start p8481 node tools/chaos.mjs 8482 8481 '{"rate":20000000,"cuts":[8000000,8000000,8000000,8000000,8000000,8000000]}'; wait_port 8482
+  DIGEST=$(shasum -a 256 build/64m.bin | cut -c1-64) limit 30 $APP up http://127.0.0.1:8482/files build/64m.bin build/fair.resume | tail -1; brief out/s8481.log | grep -c PATCH | sed 's/$/ 次 PATCH/'; ls -l out/store8481
+  echo "-- 同一个文件再来一遍："; DIGEST=$(shasum -a 256 build/64m.bin | cut -c1-64) limit 30 $APP up http://127.0.0.1:8481/files build/64m.bin build/fair.resume | tail -1; ls out/store8481 | wc -l
+  echo "-- 暂停后改了文件再接着传："; cp build/24m.bin build/fairh.bin; d=$(shasum -a 256 build/fairh.bin | cut -c1-64); start p8483 node tools/chaos.mjs 8483 8481 '{"rate":10000000}'; wait_port 8483
+  DIGEST=$d limit 20 $APP hold http://127.0.0.1:8483/files build/fairh.bin build/fairh.resume 1 | tail -1; printf CHANGED | dd of=build/fairh.bin bs=1 seek=23000000 conv=notrunc 2>/dev/null
+  limit 30 $APP up http://127.0.0.1:8483/files build/fairh.bin build/fairh.resume | tail -1; }
+bg4() { title "BG4 自己那套方案：剩下的切成 2 MB 一段交给后台会话就退出，路上断三次、停一次服务器；服务器一行没改"
+  start s8491 node server/own-main.ts 8491 out/own8491; wait_port 8491; start p8491 node tools/chaos.mjs 8492 8491 '{"rate":6000000,"cuts":[3000000,5000000,2500000]}'; wait_port 8492; name="bg4-$RANDOM$RANDOM"
+  limit 20 $APP handover http://127.0.0.1:8492/files build/24m.bin 0 "$name" build/handover; echo "还有没有应用的进程：$(pgrep -f "handover" | wc -l)"; sleep 2; kill -9 $PID_s8491; sleep 2; start s8491b node server/own-main.ts 8491 out/own8491; sleep 40
+  grep -h '"answer"' out/s8491.log out/s8491b.log | grep -oE '"from":"[0-9]+"|"received":[0-9]+|"complete":[a-z]+' | paste -d' ' - - - | sed 's/"//g'; grep -c '"cut"' out/p8491.log | sed 's/^/断了 /; s/$/ 次/'
+  ls -l out/own8491; echo "原文件 $(shasum -a 256 build/24m.bin | cut -c1-64)"; limit 8 $APP join "$name" 4 | tail -3; }
 random_file build/24m.bin 24000000
+[ -d node_modules ] || npm ci --no-audit --no-fund 2>&1 | tail -1
 for part in "$@"; do (trap stop_all EXIT; $part) > "out/result-$part.txt" 2>&1 & done
 for job in $(jobs -p); do wait "$job"; done
 for part in "$@"; do cat "out/result-$part.txt"; done | grep -v 'Killed: 9'

@@ -20,10 +20,10 @@ export function files(dir: string, largest = 4 * 1024 ** 3) {
     const had = await length(part) ?? 0   // 先看 .part 再看成品：反过来的话，中间正好改了名就会从头再收一遍
     if (await length(done) !== undefined) return c.json({ received: size, complete: true })
 
-    // 对不上就不收，只告诉它现在有多少。同一个文件可以几条连接同时写：编号相同内容就相同，同一个位置写的总是同样的字节，
-    // 所以不用上锁，也不怕旧连接迟到；只是不能清空别人写过的（所以不用 'w'）。
-    if (from === had && c.req.raw.body && c.req.header('content-length') !== '0') {
-      const file = await open(part, from ? 'r+' : constants.O_CREAT | constants.O_WRONLY)
+    // 中间不能空着，所以 from 不能超过已有的；往回重叠没关系：编号相同内容就相同，同一个位置写的总是同样的字节。
+    // 所以不用上锁，几条连接同时写、旧连接迟到都不要紧；只是不能清空别人写过的（所以不用 'w'）。
+    if (from <= had && c.req.raw.body && c.req.header('content-length') !== '0') {
+      const file = await open(part, had ? 'r+' : constants.O_CREAT | constants.O_WRONLY)
       await pipeline(Readable.fromWeb(c.req.raw.body as any), file.createWriteStream({ start: from, flush: true }))
     }
     const received = await length(part) ?? 0
