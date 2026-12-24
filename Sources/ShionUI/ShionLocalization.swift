@@ -168,7 +168,11 @@ public enum ShionL10n: Sendable {
         if !stringsMapped.isEmpty { return stringsMapped }
 
         if let xcURL = Bundle.module.url(forResource: "Localizable", withExtension: "xcstrings")
-            ?? Bundle.module.url(forResource: "Localizable", withExtension: "xcstrings", subdirectory: "Resources"),
+            ?? Bundle.module.url(forResource: "Localizable", withExtension: "Resources"),
+           let parsed = parseStringCatalog(at: xcURL) {
+            return parsed
+        }
+        if let xcURL = Bundle.module.url(forResource: "Localizable", withExtension: "xcstrings", subdirectory: "Resources"),
            let parsed = parseStringCatalog(at: xcURL) {
             return parsed
         }
@@ -214,6 +218,28 @@ public enum ShionL10n: Sendable {
             partial.replacingOccurrences(of: "{\(pair.offset)}", with: pair.element.description)
         }
     }
+
+    public static func effortDisplayName(_ effort: String?, in language: ShionLanguage) -> String {
+        guard let raw = effort?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return string("talk.effort.default", language: language)
+        }
+        switch raw.lowercased() {
+        case "off", "none":
+            return string("talk.effort.off", language: language)
+        case "minimal":
+            return string("talk.effort.minimal", language: language)
+        case "low":
+            return string("talk.effort.low", language: language)
+        case "medium":
+            return string("talk.effort.medium", language: language)
+        case "high":
+            return string("talk.effort.high", language: language)
+        case "xhigh", "max":
+            return string("talk.effort.xhigh", language: language)
+        default:
+            return raw
+        }
+    }
 }
 
 // MARK: - Link & Problem Localization Helpers
@@ -229,6 +255,36 @@ extension Problem {
 }
 
 extension LinkState {
+    /// Wake & network-switch reconnect grace window (`Values.swift`: suppress offline chrome during the first ~2s).
+    public static let offlineGraceInterval: TimeInterval = 2.0
+
+    public func isWithinOfflineGrace(
+        at now: Date = .now,
+        graceInterval: TimeInterval = Self.offlineGraceInterval
+    ) -> Bool {
+        guard case .offline(let since, _) = self else { return false }
+        let elapsed = now.timeIntervalSince(since)
+        return elapsed >= -0.25 && elapsed < graceInterval
+    }
+
+    public func remainingOfflineGrace(
+        at now: Date = .now,
+        graceInterval: TimeInterval = Self.offlineGraceInterval
+    ) -> TimeInterval? {
+        guard case .offline(let since, _) = self else { return nil }
+        let remaining = graceInterval - max(0, now.timeIntervalSince(since))
+        return remaining > 0 ? remaining : nil
+    }
+
+    /// Returns `.online` while within the 2-second offline reconnect grace window so brief wake/network switches
+    /// never flash offline badges; returns `self` once the grace window has elapsed.
+    public func effectiveState(
+        at now: Date = .now,
+        graceInterval: TimeInterval = Self.offlineGraceInterval
+    ) -> LinkState {
+        isWithinOfflineGrace(at: now, graceInterval: graceInterval) ? .online : self
+    }
+
     public func shortTitle(in language: ShionLanguage) -> String {
         switch self {
         case .unpaired:

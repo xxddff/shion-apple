@@ -4,6 +4,26 @@ import XCTest
 @testable import ShionUI
 
 final class RebornLocalizationTests: XCTestCase {
+    private static let allServerProblemCodes: [String] = [
+        "account_unavailable",
+        "body_too_large",
+        "branch_changed",
+        "empty_input",
+        "generation_failed",
+        "internal_error",
+        "invalid_request",
+        "invalid_session",
+        "model_busy",
+        "native_client_only",
+        "pairing_code_invalid",
+        "provider_unavailable",
+        "request_id_conflict",
+        "retry_unavailable",
+        "session_exists",
+        "unavailable",
+        "unsupported_effort"
+    ]
+
     func testLocalizableStringCatalogValidJSONAnd100PercentParity() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -28,7 +48,7 @@ final class RebornLocalizationTests: XCTestCase {
             rootObject["strings"] as? [String: [String: Any]],
             "Localizable.xcstrings must contain a 'strings' dictionary"
         )
-        XCTAssertGreaterThanOrEqual(stringsDict.count, 45)
+        XCTAssertGreaterThanOrEqual(stringsDict.count, 80)
 
         let requiredLanguages = ["en", "zh-Hans", "ja"]
         for (key, entry) in stringsDict {
@@ -98,7 +118,7 @@ final class RebornLocalizationTests: XCTestCase {
         }
     }
 
-    func testDetectLaunchOverrideAndLocaleResolution() {
+    func testDetectLaunchOverrideForLanguageAndDeskStyle() {
         XCTAssertEqual(
             ShionLanguage.detectLaunchOverride(
                 arguments: ["/Applications/ShionReborn.app/Contents/MacOS/ShionReborn", "--shion-lang", "zh-Hans"],
@@ -137,10 +157,46 @@ final class RebornLocalizationTests: XCTestCase {
         XCTAssertEqual(ShionLanguage.system.resolved(preferredLanguages: ["zh-Hans-CN", "en-US"]), .zhHans)
         XCTAssertEqual(ShionLanguage.system.resolved(preferredLanguages: ["ja-JP", "en-US"]), .ja)
         XCTAssertEqual(ShionLanguage.system.resolved(preferredLanguages: ["fr-FR", "de-DE"]), .en)
+
+        // RebornDeskStyle launch override & parsing tests
+        XCTAssertEqual(
+            RebornDeskStyle.detectLaunchOverride(
+                arguments: ["/Applications/ShionReborn.app/Contents/MacOS/ShionReborn", "--shion-desk-style", "carded"],
+                environment: ["SHION_DESK_STYLE": "flat"]
+            ),
+            .cardedWarmGradient
+        )
+        XCTAssertEqual(
+            RebornDeskStyle.detectLaunchOverride(
+                arguments: ["/Applications/ShionReborn.app/Contents/MacOS/ShionReborn", "--shion-desk-style=flat-editorial-paper"],
+                environment: [:]
+            ),
+            .flatEditorialPaper
+        )
+        XCTAssertEqual(
+            RebornDeskStyle.detectLaunchOverride(
+                arguments: ["/Applications/ShionReborn.app/Contents/MacOS/ShionReborn"],
+                environment: ["SHION_DESK_STYLE": "carded-warm-gradient"]
+            ),
+            .cardedWarmGradient
+        )
+        XCTAssertEqual(
+            RebornDeskStyle.detectLaunchOverride(
+                arguments: ["/Applications/ShionReborn.app/Contents/MacOS/ShionReborn"],
+                environment: ["SHION_DESK_STYLE": "paper"]
+            ),
+            .flatEditorialPaper
+        )
+        XCTAssertNil(
+            RebornDeskStyle.detectLaunchOverride(
+                arguments: ["/Applications/ShionReborn.app/Contents/MacOS/ShionReborn", "--shion-desk-style", "neon"],
+                environment: [:]
+            )
+        )
     }
 
     @MainActor
-    func testLocaleManagerPersistenceAndLinkProblemTranslations() throws {
+    func testLocaleManagerPersistenceAndAllServerAndLocalProblemTranslations() throws {
         let suiteName = "org.shion.reborn.locale.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -166,22 +222,48 @@ final class RebornLocalizationTests: XCTestCase {
             .offline(since: Date(), problem: Problem(.serverFault, ["status": "502"])),
             .needsUpdate
         ]
+
+        let sampleParams: [String: String] = [
+            "status": "502",
+            "account": "研究组",
+            "modelId": "anthropic/claude-sonnet-4-6"
+        ]
+
         for lang in ShionLanguage.concreteCases {
             for link in links {
                 XCTAssertFalse(link.shortTitle(in: lang).isEmpty)
                 XCTAssertFalse(link.detailDescription(serverAddress: serverURL, in: lang).isEmpty)
             }
+
+            // Verify every LocalProblem translates cleanly without falling back to problem.generic or leaving {param}
             for local in LocalProblem.allCases {
-                let text = Problem(local, ["status": "502"]).localizedDescription(in: lang)
-                XCTAssertNotEqual(text, ShionL10n.format("problem.generic", local.rawValue, language: lang), "还没有 \(lang) 的说法")
-                XCTAssertFalse(text.contains("{"), "\(local.rawValue) 有没填上的空")
+                let text = Problem(local, sampleParams).localizedDescription(in: lang)
+                let genericFallback = ShionL10n.format("problem.generic", local.rawValue, language: lang)
+                XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                XCTAssertNotEqual(text, genericFallback, "LocalProblem '\(local.rawValue)' fell back to generic in \(lang)")
+                XCTAssertFalse(text.contains("{") || text.contains("}"), "LocalProblem '\(local.rawValue)' has unfilled placeholder in \(lang): \(text)")
             }
-            let sample = RebornPreviewTurn.editorialSample(in: lang)
-            XCTAssertFalse(sample.title.isEmpty)
-            XCTAssertFalse(sample.userPrompt.isEmpty)
-            XCTAssertFalse(sample.assistantIntro.isEmpty)
-            XCTAssertEqual(sample.assistantPoints.count, 2)
-            XCTAssertFalse(sample.assistantOutro.isEmpty)
+
+            // Verify all server Problem.code strings translate cleanly in en, zh-Hans, and ja
+            for serverCode in Self.allServerProblemCodes {
+                let text = Problem(code: serverCode, params: sampleParams).localizedDescription(in: lang)
+                let genericFallback = ShionL10n.format("problem.generic", serverCode, language: lang)
+                XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                XCTAssertNotEqual(text, genericFallback, "Server Problem '\(serverCode)' fell back to generic in \(lang)")
+                XCTAssertFalse(text.contains("{") || text.contains("}"), "Server Problem '\(serverCode)' has unfilled placeholder in \(lang): \(text)")
+            }
+
+            // Verify unknown future problem code falls back cleanly to problem.generic with zero unfilled placeholders
+            let unknown = Problem(code: "future_unknown_code", params: [:]).localizedDescription(in: lang)
+            XCTAssertEqual(unknown, ShionL10n.format("problem.generic", "future_unknown_code", language: lang))
+            XCTAssertFalse(unknown.contains("{") || unknown.contains("}"))
+
+            // Verify effort localization labels
+            for effort in [nil, "off", "minimal", "low", "medium", "high", "xhigh"] {
+                let label = ShionL10n.effortDisplayName(effort, in: lang)
+                XCTAssertFalse(label.isEmpty)
+                XCTAssertFalse(label.hasPrefix("talk.effort."))
+            }
         }
     }
 

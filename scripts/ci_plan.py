@@ -10,6 +10,19 @@ ROOT = Path(__file__).resolve().parents[1]
 FULL = {"protocol", "core", "swift", "mac", "xcode"}
 WINDOWS = r"\.(NativeWindowTests|QuickAskPanelTests|ShionUISnapshotRendererTests)/"
 
+_MODIFIERS = {
+    "public",
+    "internal",
+    "package",
+    "fileprivate",
+    "private",
+    "final",
+    "open",
+    "nonisolated",
+    "static",
+    "class",
+}
+
 
 def for_path(path):
     if path.startswith("docs/") or path in (".gitignore", "LICENSE") or ("/" not in path and path.endswith(".md")):
@@ -26,7 +39,11 @@ def for_path(path):
         return {"core", "swift", "mac"}
     if path.startswith("Apps/ShionMac/") or path in ("scripts/mac_archs.sh", "Apps/Entitlements/ShionMac.entitlements"):
         return {"mac"}
-    if path.startswith(("Tests/ShionUITests/", "Tests/ShionMacSystemTests/")) or path == "scripts/test_swift.sh":
+    if path.startswith(("Tests/ShionUITests/", "Tests/ShionMacSystemTests/")) or path in (
+        "scripts/test_swift.sh",
+        "scripts/vdisplay.m",
+        "scripts/stage_mac_display.sh",
+    ):
         return {"swift"}
     if path.startswith(("Sources/ShionUI/", "Sources/ShionMacSystem/")):
         return {"swift", "mac"}
@@ -47,37 +64,299 @@ def changed_files(base):
     return [os.fsdecode(p) for p in data.split(b"\0") if p]
 
 
+def _strip_swift_comments_and_strings(source):
+    """Replace Swift comments and string literals with spaces so structural tokens stay unambiguous."""
+    out = []
+    i = 0
+    n = len(source)
+    while i < n:
+        ch = source[i]
+        # Line comment
+        if ch == "/" and i + 1 < n and source[i + 1] == "/":
+            while i < n and source[i] != "\n":
+                i += 1
+            continue
+        # Nested block comment
+        if ch == "/" and i + 1 < n and source[i + 1] == "*":
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if source[i] == "/" and i + 1 < n and source[i + 1] == "*":
+                    depth += 1
+                    i += 2
+                elif source[i] == "*" and i + 1 < n and source[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    if source[i] == "\n":
+                        out.append("\n")
+                    i += 1
+            out.append(" ")
+            continue
+        # Raw string #"..."# or #"""..."""#
+        if ch == "#":
+            hashes = 0
+            j = i
+            while j < n and source[j] == "#":
+                hashes += 1
+                j += 1
+            if j < n and source[j] == '"':
+                triple = j + 2 < n and source[j : j + 3] == '"""'
+                closing = ('"""' if triple else '"') + ("#" * hashes)
+                i = j + (3 if triple else 1)
+                end = source.find(closing, i)
+                if end == -1:
+                    break
+                out.append("\n" * source[i:end].count("\n") + " ")
+                i = end + len(closing)
+                continue
+        # Multiline or standard string literal
+        if ch == '"':
+            if i + 2 < n and source[i : i + 3] == '"""':
+                i += 3
+                while i < n:
+                    if source[i] == "\\" and i + 1 < n:
+                        if source[i + 1] == "\n":
+                            out.append("\n")
+                        i += 2
+                        continue
+                    if source[i : i + 3] == '"""':
+                        i += 3
+                        break
+                    if source[i] == "\n":
+                        out.append("\n")
+                    i += 1
+                out.append(" ")
+                continue
+            i += 1
+            while i < n and source[i] != '"':
+                if source[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if source[i] == "\n":
+                    out.append("\n")
+                i += 1
+            if i < n:
+                i += 1
+            out.append(" ")
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _skip_balanced_parens(tokens, idx):
+    """If tokens[idx] == '(', return the index immediately after its matching ')'."""
+    if idx >= len(tokens) or tokens[idx] != "(":
+        return idx
+    depth = 0
+    while idx < len(tokens):
+        if tokens[idx] == "(":
+            depth += 1
+        elif tokens[idx] == ")":
+            depth -= 1
+            if depth == 0:
+                return idx + 1
+        idx += 1
+    return idx
+
+
+def _skip_attributes_and_modifiers(tokens, idx):
+    """Advance past @Attr / @Attr(...) and declaration modifiers before struct/enum/class/func."""
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok.startswith("@") and tok not in ("@Suite", "@Test"):
+            idx = _skip_balanced_parens(tokens, idx + 1)
+            continue
+        if tok in _MODIFIERS and not (tok == "class" and idx + 1 < len(tokens) and re.fullmatch(r"[A-Za-z_]\w*", tokens[idx + 1])):
+            idx += 1
+            continue
+        break
+    return idx
+
+
+def discover_swift_tests(root=None):
+    """Discover both XCTest (class/func test*) and Swift Testing (@Suite/@Test) suites and cases."""
+    base = root if root is not None else ROOT
+    pkg_roots = [("Core", base / "Core/Tests"), (".", base / "Tests")]
+    suites = set()   # (pkg, module, suite_path)
+    tests = []       # (pkg, module, suite_path, method, kind)
+
+    token_re = re.compile(r"@[A-Za-z_]\w*|`[A-Za-z_]\w*`|[A-Za-z_]\w*|[(){}:.]")
+
+    for pkg, test_root in pkg_roots:
+        for path in sorted(test_root.glob("Shion*Tests/*.swift")):
+            module = path.parent.name
+            cleaned = _strip_swift_comments_and_strings(path.read_text())
+            raw_tokens = token_re.findall(cleaned)
+            tokens = [t[1:-1] if (t.startswith("`") and t.endswith("`")) else t for t in raw_tokens]
+
+            brace_depth = 0
+            paren_depth = 0
+            scopes = []  # list of (kind, name, open_brace_depth)
+            pending = None
+
+            i = 0
+            n = len(tokens)
+            while i < n:
+                tok = tokens[i]
+                if tok == "(":
+                    paren_depth += 1
+                    i += 1
+                    continue
+                if tok == ")":
+                    paren_depth = max(0, paren_depth - 1)
+                    i += 1
+                    continue
+                if paren_depth == 0 and tok == "{":
+                    if pending is not None:
+                        scopes.append((pending[0], pending[1], brace_depth))
+                        pending = None
+                    brace_depth += 1
+                    i += 1
+                    continue
+                if paren_depth == 0 and tok == "}":
+                    pending = None
+                    brace_depth = max(0, brace_depth - 1)
+                    while scopes and scopes[-1][2] == brace_depth:
+                        scopes.pop()
+                    i += 1
+                    continue
+
+                if paren_depth > 0:
+                    i += 1
+                    continue
+
+                # Swift Testing @Suite
+                if tok == "@Suite":
+                    j = _skip_balanced_parens(tokens, i + 1)
+                    j = _skip_attributes_and_modifiers(tokens, j)
+                    if j + 1 < n and tokens[j] in ("struct", "enum", "class", "actor") and re.fullmatch(r"[A-Za-z_]\w*", tokens[j + 1]):
+                        suite_name = tokens[j + 1]
+                        prefix = "/".join(s[1] for s in scopes if s[0] in ("suite", "extension"))
+                        full_suite = f"{prefix}/{suite_name}" if prefix else suite_name
+                        suites.add((pkg, module, full_suite))
+                        pending = ("suite", full_suite)
+                        i = j + 2
+                        continue
+
+                # Swift Testing @Test
+                if tok == "@Test":
+                    j = _skip_balanced_parens(tokens, i + 1)
+                    j = _skip_attributes_and_modifiers(tokens, j)
+                    if j + 2 < n and tokens[j] == "func" and re.fullmatch(r"[A-Za-z_]\w*", tokens[j + 1]) and tokens[j + 2] == "(":
+                        fn_name = tokens[j + 1]
+                        enclosing = [s[1] for s in scopes if s[0] in ("suite", "extension")]
+                        suite_path = enclosing[-1] if enclosing else path.stem
+                        suites.add((pkg, module, suite_path))
+                        tests.append((pkg, module, suite_path, fn_name, "testing"))
+                        i = j + 2
+                        continue
+
+                # extension OuterSuite { ... }
+                if tok == "extension" and i + 1 < n and re.fullmatch(r"[A-Za-z_]\w*", tokens[i + 1]):
+                    parts = [tokens[i + 1]]
+                    j = i + 2
+                    while j + 1 < n and tokens[j] == "." and re.fullmatch(r"[A-Za-z_]\w*", tokens[j + 1]):
+                        parts.append(tokens[j + 1])
+                        j += 2
+                    prefix = "/".join(s[1] for s in scopes if s[0] in ("suite", "extension"))
+                    ext_path = "/".join(parts)
+                    full_ext = f"{prefix}/{ext_path}" if prefix else ext_path
+                    pending = ("extension", full_ext)
+                    i = j
+                    continue
+
+                # XCTest class Foo: XCTestCase { ... }
+                if tok == "class" and i + 1 < n and re.fullmatch(r"[A-Za-z_]\w*", tokens[i + 1]):
+                    cls_name = tokens[i + 1]
+                    j = i + 2
+                    inherits_xctest = False
+                    while j < n and tokens[j] != "{":
+                        if tokens[j] == "XCTestCase":
+                            inherits_xctest = True
+                        j += 1
+                    if inherits_xctest:
+                        suites.add((pkg, module, cls_name))
+                    pending = ("xctest", cls_name)
+                    i += 2
+                    continue
+
+                # XCTest func testBar(...) inside a class scope
+                if (
+                    tok == "func"
+                    and i + 2 < n
+                    and tokens[i + 1].startswith("test")
+                    and re.fullmatch(r"test\w*", tokens[i + 1])
+                    and tokens[i + 2] == "("
+                    and scopes
+                    and scopes[-1][0] == "xctest"
+                    and brace_depth == scopes[-1][2] + 1
+                ):
+                    cls_name = scopes[-1][1]
+                    fn_name = tokens[i + 1]
+                    suites.add((pkg, module, cls_name))
+                    tests.append((pkg, module, cls_name, fn_name, "xctest"))
+                    i += 2
+                    continue
+
+                i += 1
+
+    return sorted(suites), tests
+
+
+def _suite_selectors(module, suite_path):
+    """Return valid user-facing filter selectors mapped to regex patterns for a discovered suite."""
+    parts = suite_path.split("/")
+    joined_re = r"[./]".join(re.escape(p) for p in parts)
+    mapping = {}
+    # Module-qualified selectors
+    mod_re = r"^" + re.escape(module) + r"\." + joined_re + r"/"
+    mapping[f"{module}.{'.'.join(parts)}"] = mod_re
+    mapping[f"{module}.{'/'.join(parts)}"] = mod_re
+    # Unqualified suite selectors (full nested path and innermost @Suite name)
+    unqual_re = r"(?:^|[./])" + joined_re + r"/"
+    mapping[".".join(parts)] = unqual_re
+    mapping["/".join(parts)] = unqual_re
+    mapping[parts[-1]] = r"(?:^|[./])" + re.escape(parts[-1]) + r"/"
+    return mapping
+
+
 def swift_match(name):
-    """Match the whole XCTest class or method, with an optional module prefix."""
+    """Match a whole XCTest or Swift Testing suite/method, with an optional module prefix."""
     if not name:
         return ""
-    if not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:/test\w+)?", name, re.ASCII):
-        raise ValueError("Swift filter must be a class, testMethod or Class/testMethod.")
-    # Reject misspellings before starting macOS. SwiftPM also verifies actual matches at runtime.
-    suite, _, method = name.rpartition("/")
-    if not suite and not name.startswith("test"):
-        suite, method = name, ""
-    sources = [
-        *(ROOT / "Core/Tests").glob("Shion*Tests/*.swift"),
-        *(ROOT / "Tests").glob("Shion*Tests/*.swift"),
-    ]
+    if not re.fullmatch(r"[A-Za-z_]\w*(?:[./][A-Za-z_]\w*)*", name, re.ASCII):
+        raise ValueError("Swift filter must be a suite/class, testMethod, or Suite/testMethod.")
 
-    def matches(path):
-        source = path.read_text()
-        if "." in suite and path.parent.name != suite.split(".")[0]:
-            return False
-        return (not suite or re.search(r"\bclass\s+" + suite.split(".")[-1] + r"\b", source)) and (
-            not method or re.search(r"\bfunc\s+" + method + r"\s*\(", source)
-        )
+    suites, tests = discover_swift_tests(ROOT)
 
-    if not any(matches(path) for path in sources):
-        raise ValueError(
-            "Unknown Swift test. Use a class, testMethod or Class/testMethod from Core/Tests/Shion*Tests or Tests/Shion*Tests."
-        )
-    if name.startswith("test") and "/" not in name:
-        return "/" + name + "$"
-    prefix = "^" if "." in name else r"\."
-    return prefix + re.escape(name) + ("$" if "/" in name else "/")
+    suite_patterns = {}
+    for _, module, suite_path in suites:
+        for selector, pattern in _suite_selectors(module, suite_path).items():
+            suite_patterns.setdefault(selector, pattern)
+
+    test_patterns = {}
+    bare_methods = set()
+    for _, module, suite_path, method, _ in tests:
+        bare_methods.add(method)
+        for suite_sel, suite_pat in _suite_selectors(module, suite_path).items():
+            # Replace trailing '/' on suite pattern with '/method(?:$|\()' so both XCTest and Swift Testing match.
+            test_patterns.setdefault(
+                f"{suite_sel}/{method}",
+                suite_pat + re.escape(method) + r"(?:$|\()",
+            )
+
+    if name in suite_patterns:
+        return suite_patterns[name]
+    if name in test_patterns:
+        return test_patterns[name]
+    if "/" not in name and "." not in name and name in bare_methods:
+        return r"/" + re.escape(name) + r"(?:$|\()"
+
+    raise ValueError(
+        "Unknown Swift test. Use a suite/class, testMethod, or Suite/testMethod from Core/Tests/Shion*Tests or Tests/Shion*Tests."
+    )
 
 
 def select(event, ref, inputs, paths=()):

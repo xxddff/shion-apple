@@ -1,0 +1,790 @@
+import Foundation
+import SwiftUI
+import ShionKit
+
+// MARK: - Fine-Grained Conversation Line Row (Reusable in Main Desk & Quick Ask)
+
+public struct ConversationLineRow: View {
+    public let shion: Shion
+    public let talk: Talk
+    public let line: Line
+    public var deskStyle: RebornDeskStyle
+    public var compact: Bool
+
+    @Environment(\.shionLanguage) private var environmentLanguage
+    @Environment(\.shionLanguageOverride) private var languageOverride
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    public init(
+        shion: Shion,
+        talk: Talk,
+        line: Line,
+        deskStyle: RebornDeskStyle = .flatEditorialPaper,
+        compact: Bool = false
+    ) {
+        self.shion = shion
+        self.talk = talk
+        self.line = line
+        self.deskStyle = deskStyle
+        self.compact = compact
+    }
+
+    private var activeLanguage: ShionLanguage {
+        if let languageOverride {
+            return languageOverride.resolved()
+        }
+        if environmentLanguage != .system {
+            return environmentLanguage.resolved()
+        }
+        return ShionLocaleManager.shared.resolvedLanguage
+    }
+
+    private var palette: RebornPalette {
+        RebornPalette(colorScheme, contrast: colorSchemeContrast)
+    }
+
+    private var borderWidth: CGFloat {
+        colorSchemeContrast == .increased ? 1.5 : 1.0
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: activeLanguage)
+    }
+
+    public var body: some View {
+        let lang = activeLanguage
+        let p = palette
+
+        switch line.content {
+        case .asked(let asked):
+            askedRow(asked, palette: p, language: lang)
+        case .answered(let answered):
+            answeredRow(answered, palette: p, language: lang)
+        }
+    }
+
+    // MARK: - User Prompt Row (.asked)
+
+    private func askedRow(
+        _ asked: Asked,
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        let cornerRadius: CGFloat = compact ? 13 : 16
+        let bubbleShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
+        return VStack(alignment: .leading, spacing: compact ? 6 : 8) {
+            HStack(alignment: .top, spacing: compact ? 9 : 11) {
+                Circle()
+                    .fill(p.accent.opacity(0.18))
+                    .frame(width: compact ? 22 : 26, height: compact ? 22 : 26)
+                    .overlay(
+                        Text(verbatim: "S")
+                            .font(.system(size: compact ? 10.5 : 12, weight: .semibold))
+                            .foregroundStyle(p.accent)
+                    )
+                    .accessibilityLabel(tr("talk.you_label"))
+
+                Text(verbatim: asked.text)
+                    .font(.system(size: compact ? 14 : 15, weight: .regular))
+                    .lineSpacing(compact ? 4 : 5)
+                    .foregroundStyle(p.inkPrimary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, compact ? 12 : 16)
+            .padding(.vertical, compact ? 10 : 13)
+            .background(p.userBubble, in: bubbleShape)
+            .overlay(bubbleShape.strokeBorder(p.hairline, lineWidth: borderWidth))
+
+            if asked.phase != .done {
+                askedPhaseFooter(asked, palette: p, language: lang)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func askedPhaseFooter(
+        _ asked: Asked,
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        switch asked.phase {
+        case .sending:
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(p.inkMuted.opacity(0.65))
+                    .frame(width: 5.5, height: 5.5)
+                    .accessibilityHidden(true)
+                Text(tr("talk.phase.sending"))
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(p.inkMuted)
+            }
+            .padding(.horizontal, 6)
+
+        case .queued:
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(p.accent.opacity(0.65))
+                        .frame(width: 5.5, height: 5.5)
+                        .accessibilityHidden(true)
+                    Text(tr("talk.phase.queued"))
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(p.inkMuted)
+                }
+
+                Button {
+                    talk.stop(asked.id)
+                } label: {
+                    Text(tr("talk.action.withdraw_queued"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(p.accent)
+                }
+                .buttonStyle(.plain)
+                .disabled(talk.removed)
+                .accessibilityIdentifier("shion.talk.withdraw.\(asked.id)")
+            }
+            .padding(.horizontal, 6)
+
+        case .running:
+            let hasAnswerRow = talk.lines.contains {
+                if case .answered(let answered) = $0.content {
+                    return answered.questions.contains(asked.id)
+                }
+                return false
+            }
+            if !hasAnswerRow {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(p.accent)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    Text(tr("talk.phase.running"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(p.inkSecondary)
+                }
+                .padding(.horizontal, 6)
+            }
+
+        case .stopped:
+            Text(tr("talk.phase.stopped"))
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(p.inkMuted)
+                .padding(.horizontal, 6)
+
+        case .failed:
+            let isRefusedOutbox = !talk.lines.contains {
+                if case .answered(let answered) = $0.content {
+                    return answered.questions.contains(asked.id)
+                }
+                return false
+            }
+            let message = asked.problem?.localizedDescription(in: lang) ?? tr("talk.phase.failed")
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(p.accent)
+                        .accessibilityHidden(true)
+
+                    Text(message)
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(p.accent)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if isRefusedOutbox {
+                    HStack(spacing: 8) {
+                        Button {
+                            talk.retry(asked.id)
+                        } label: {
+                            Text(tr("talk.action.retry"))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(talk.sendProblem == nil ? p.accent : p.inkMuted)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background(p.composerCard, in: Capsule())
+                                .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(talk.sendProblem != nil || talk.removed)
+                        .accessibilityIdentifier("shion.talk.retry.\(asked.id)")
+
+                        Button {
+                            talk.takeBack(asked.id)
+                        } label: {
+                            Text(tr("talk.action.take_back"))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(p.inkSecondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background(p.composerCard, in: Capsule())
+                                .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(talk.removed)
+                        .accessibilityIdentifier("shion.talk.takeBack.\(asked.id)")
+                    }
+                }
+            }
+            .padding(.horizontal, 6)
+
+        case .done, .unknown:
+            EmptyView()
+        }
+    }
+
+    // MARK: - Assistant Editorial Reply Row (.answered)
+
+    @ViewBuilder
+    private func answeredRow(
+        _ answered: Answered,
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        let prose = answeredProseContent(answered, palette: p, language: lang)
+
+        if compact {
+            prose
+                .padding(.horizontal, 2)
+                .padding(.vertical, 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else if deskStyle == .cardedWarmGradient {
+            let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            prose
+                .padding(.horizontal, 22)
+                .padding(.vertical, 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(p.composerCard, in: cardShape)
+                .overlay(cardShape.strokeBorder(p.composerHairline, lineWidth: borderWidth))
+                .shadow(color: p.composerShadow, radius: 10, x: 0, y: 3)
+        } else {
+            prose
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func answeredProseContent(
+        _ answered: Answered,
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        let resolvedModelName = shion.models.first(where: { $0.id == answered.model })?.name ?? answered.model
+
+        return VStack(alignment: .leading, spacing: compact ? 10 : 14) {
+            HStack(spacing: 8) {
+                ShionMark(size: compact ? 17 : 20)
+
+                Text(tr("workspace.app_name"))
+                    .shionEditorialSerif(size: compact ? 13 : 14, weight: .semibold, language: lang)
+                    .foregroundStyle(p.inkSecondary)
+
+                if !resolvedModelName.isEmpty {
+                    Text(verbatim: "·")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(p.inkMuted)
+                        .accessibilityHidden(true)
+
+                    Text(verbatim: resolvedModelName)
+                        .font(.system(size: compact ? 11.5 : 12, weight: .regular))
+                        .foregroundStyle(p.inkMuted)
+                        .lineLimit(1)
+                }
+
+                if answered.phase == .running {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(p.accent)
+                            .frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
+                        Text(tr("talk.phase.running"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(p.accent)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2.5)
+                    .background(p.accent.opacity(0.12), in: Capsule())
+                } else if answered.phase == .stopped {
+                    Text(tr("talk.phase.stopped"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(p.inkMuted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(p.codeBlock, in: Capsule())
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            if answered.blocks.isEmpty && answered.phase == .running {
+                runningProsePlaceholder(palette: p, language: lang)
+            } else {
+                ForEach(answered.blocks) { block in
+                    switch block.kind {
+                    case .text(let text):
+                        if !text.isEmpty {
+                            EditorialMarkdownView(text, compact: compact)
+                        } else if answered.phase == .running {
+                            runningProsePlaceholder(palette: p, language: lang)
+                        }
+                    case .unknown(let type, let fallback):
+                        InertExtensionBlockView(type: type, fallback: fallback, compact: compact)
+                    }
+                }
+            }
+
+            if let problem = answered.problem {
+                answeredProblemCard(
+                    message: problem.localizedDescription(in: lang),
+                    palette: p
+                )
+            } else if answered.phase == .failed {
+                answeredProblemCard(
+                    message: tr("talk.phase.failed"),
+                    palette: p
+                )
+            }
+        }
+    }
+
+    private func runningProsePlaceholder(palette p: RebornPalette, language lang: ShionLanguage) -> some View {
+        Text(tr("talk.phase.running"))
+            .shionEditorialSerif(size: compact ? 14 : 15, weight: .regular, language: lang)
+            .foregroundStyle(p.inkMuted)
+    }
+
+    private func answeredProblemCard(message: String, palette p: RebornPalette) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.circle")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(p.accent)
+                .accessibilityHidden(true)
+
+            Text(message)
+                .font(.system(size: compact ? 12.5 : 13, weight: .regular))
+                .lineSpacing(3.5)
+                .foregroundStyle(p.inkPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(p.codeBlock, in: shape)
+        .overlay(shape.strokeBorder(p.accent.opacity(0.38), lineWidth: 1))
+    }
+}
+
+// MARK: - Main Conversation Log View
+
+public struct ConversationView: View {
+    public let shion: Shion
+    @Bindable public var talk: Talk
+    public var deskStyle: RebornDeskStyle
+    public var focusTrigger: Int
+    public var topBanner: AnyView?
+    public var onNewDiscussion: (@MainActor () -> Void)?
+    public var onQuickAsk: (@MainActor () -> Void)?
+    public var onRequestPairing: (@MainActor () -> Void)?
+
+    @Environment(\.shionLanguage) private var environmentLanguage
+    @Environment(\.shionLanguageOverride) private var languageOverride
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var scrollPosition = ScrollPosition(idType: String.self)
+    @State private var isLoadingOlder = false
+    @State private var isPinnedToBottom = true
+    @State private var showJumpToLatest = false
+    @State private var hasPositionedNonEmptyLines = false
+
+    private struct ScrollMetrics: Equatable {
+        var contentHeight: CGFloat
+        var distanceFromBottom: CGFloat
+    }
+
+    public init(
+        shion: Shion,
+        talk: Talk,
+        deskStyle: RebornDeskStyle = .flatEditorialPaper,
+        focusTrigger: Int = 1,
+        topBanner: AnyView? = nil,
+        onNewDiscussion: (@MainActor () -> Void)? = nil,
+        onQuickAsk: (@MainActor () -> Void)? = nil,
+        onRequestPairing: (@MainActor () -> Void)? = nil
+    ) {
+        self.shion = shion
+        self.talk = talk
+        self.deskStyle = deskStyle
+        self.focusTrigger = focusTrigger
+        self.topBanner = topBanner
+        self.onNewDiscussion = onNewDiscussion
+        self.onQuickAsk = onQuickAsk
+        self.onRequestPairing = onRequestPairing
+    }
+
+    private var activeLanguage: ShionLanguage {
+        if let languageOverride {
+            return languageOverride.resolved()
+        }
+        if environmentLanguage != .system {
+            return environmentLanguage.resolved()
+        }
+        return ShionLocaleManager.shared.resolvedLanguage
+    }
+
+    private var palette: RebornPalette {
+        RebornPalette(colorScheme, contrast: colorSchemeContrast)
+    }
+
+    private func tr(_ key: String) -> String {
+        ShionL10n.string(key, language: activeLanguage)
+    }
+
+    public var body: some View {
+        let lang = activeLanguage
+        let p = palette
+
+        ZStack {
+            paperBackground(palette: p)
+
+            if talk.removed {
+                removedDiscussionState(palette: p, language: lang)
+            } else {
+                activeConversationCanvas(palette: p, language: lang)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Paper Canvas Background
+
+    @ViewBuilder
+    private func paperBackground(palette p: RebornPalette) -> some View {
+        if deskStyle == .cardedWarmGradient && !reduceTransparency {
+            LinearGradient(
+                colors: [p.paperGradientTop, p.paperGradientBottom],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+        } else {
+            p.paper.ignoresSafeArea()
+        }
+    }
+
+    // MARK: - Removed Discussion State
+
+    private func removedDiscussionState(palette p: RebornPalette, language lang: ShionLanguage) -> some View {
+        VStack(spacing: 16) {
+            ShionMark(size: 32)
+                .opacity(0.82)
+
+            Text(tr("talk.removed.heading"))
+                .shionEditorialSerif(size: 22, weight: .medium, language: lang)
+                .foregroundStyle(p.inkPrimary)
+                .multilineTextAlignment(.center)
+
+            Text(Problem(.talkRemoved).localizedDescription(in: lang))
+                .font(.system(size: 14, weight: .regular))
+                .foregroundStyle(p.inkSecondary)
+                .multilineTextAlignment(.center)
+
+            Button {
+                onNewDiscussion?()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(tr("talk.removed.action"))
+                        .font(.system(size: 13.5, weight: .semibold))
+                }
+                .foregroundStyle(p.onAccent)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(p.accent, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 4)
+            .accessibilityIdentifier("shion.talk.removedAction")
+        }
+        .padding(32)
+        .frame(maxWidth: 460)
+    }
+
+    // MARK: - Active Scrollable Conversation Log + Floating Controls + Bottom SafeAreaBar
+
+    private func activeConversationCanvas(palette p: RebornPalette, language lang: ShionLanguage) -> some View {
+        let lineIDs = talk.lines.map(\.id)
+
+        return ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 24) {
+                paginationHeader(palette: p)
+
+                ForEach(talk.lines) { line in
+                    ConversationLineRow(
+                        shion: shion,
+                        talk: talk,
+                        line: line,
+                        deskStyle: deskStyle,
+                        compact: false
+                    )
+                    .id(line.id)
+                }
+            }
+            .scrollTargetLayout()
+            .frame(maxWidth: 680, alignment: .leading)
+            .padding(.horizontal, 32)
+            .padding(.top, 24)
+            .padding(.bottom, 18)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollPosition($scrollPosition)
+        .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
+            let maxScrollY = geometry.contentSize.height + geometry.contentInsets.bottom
+            let distance = max(0, maxScrollY - geometry.visibleRect.maxY)
+            return ScrollMetrics(
+                contentHeight: round(geometry.contentSize.height),
+                distanceFromBottom: round(distance)
+            )
+        } action: { oldMetrics, newMetrics in
+            if !isLoadingOlder,
+               isPinnedToBottom,
+               newMetrics.contentHeight > oldMetrics.contentHeight,
+               let lastId = talk.lines.last?.id {
+                showJumpToLatest = false
+                scrollPosition.scrollTo(id: lastId, anchor: .bottom)
+            } else {
+                isPinnedToBottom = newMetrics.distanceFromBottom <= 60
+                let shouldShowJump = newMetrics.distanceFromBottom > 120 && !talk.lines.isEmpty
+                if showJumpToLatest != shouldShowJump {
+                    showJumpToLatest = shouldShowJump
+                }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if topBanner != nil || talk.problem != nil {
+                VStack(spacing: 8) {
+                    if let topBanner {
+                        topBanner
+                    }
+                    if let talkProblem = talk.problem {
+                        talkProblemBanner(problem: talkProblem, palette: p, language: lang)
+                    }
+                }
+                .frame(maxWidth: 680)
+                .padding(.horizontal, 32)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if showJumpToLatest {
+                jumpToLatestButton(palette: p)
+                    .padding(.bottom, 10)
+            }
+        }
+        .safeAreaBar(edge: .bottom) {
+            HStack {
+                Spacer(minLength: 0)
+                ComposerView(
+                    shion: shion,
+                    talk: talk,
+                    isReplyMode: true,
+                    focusTrigger: focusTrigger,
+                    onQuickAsk: onQuickAsk,
+                    onRequestPairing: onRequestPairing
+                )
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 6)
+            .padding(.bottom, 16)
+        }
+        .onAppear {
+            if !talk.lines.isEmpty {
+                restoreInitialScrollPosition()
+            }
+        }
+        .onChange(of: talk.id) { _, _ in
+            isLoadingOlder = false
+            showJumpToLatest = false
+            hasPositionedNonEmptyLines = false
+            if !talk.lines.isEmpty {
+                restoreInitialScrollPosition()
+            } else {
+                isPinnedToBottom = true
+            }
+        }
+        .onChange(of: lineIDs) { oldIDs, newIDs in
+            guard !newIDs.isEmpty else {
+                showJumpToLatest = false
+                isPinnedToBottom = true
+                return
+            }
+            if !hasPositionedNonEmptyLines {
+                restoreInitialScrollPosition()
+                return
+            }
+            guard !isLoadingOlder else { return }
+            if newIDs.last != oldIDs.last, let lastId = newIDs.last {
+                let userJustAsked: Bool = {
+                    guard let lastLine = talk.lines.last else { return false }
+                    if case .asked = lastLine.content { return true }
+                    return false
+                }()
+                if isPinnedToBottom || userJustAsked {
+                    isPinnedToBottom = true
+                    showJumpToLatest = false
+                    scrollPosition.scrollTo(id: lastId, anchor: .bottom)
+                }
+            }
+        }
+        .onChange(of: scrollPosition.viewID(type: String.self)) { _, newID in
+            guard hasPositionedNonEmptyLines, !isLoadingOlder, let newID else { return }
+            if talk.reading != newID {
+                talk.reading = newID
+            }
+        }
+    }
+
+    // MARK: - Top Banners & Pagination Header
+
+    private func talkProblemBanner(
+        problem: Problem,
+        palette p: RebornPalette,
+        language lang: ShionLanguage
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(p.accent)
+                .accessibilityHidden(true)
+
+            Text(problem.localizedDescription(in: lang))
+                .font(.system(size: 12.5, weight: .regular))
+                .foregroundStyle(p.inkPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(p.composerCard, in: shape)
+        .overlay(shape.strokeBorder(p.accent.opacity(0.42), lineWidth: 1))
+        .shadow(color: p.composerShadow, radius: 8, x: 0, y: 2)
+        .accessibilityIdentifier("shion.talk.problemBanner")
+    }
+
+    @ViewBuilder
+    private func paginationHeader(palette p: RebornPalette) -> some View {
+        if talk.olderLimited {
+            HStack {
+                Spacer(minLength: 0)
+                Text(tr("talk.pagination.older_limited"))
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(p.inkMuted)
+                    .multilineTextAlignment(.center)
+                Spacer(minLength: 0)
+            }
+            .padding(.bottom, 4)
+            .accessibilityIdentifier("shion.talk.olderLimited")
+        } else if talk.hasOlder {
+            HStack {
+                Spacer(minLength: 0)
+                Button {
+                    guard !isLoadingOlder else { return }
+                    Task { @MainActor in
+                        let anchor = talk.lines.first?.id
+                        isLoadingOlder = true
+                        await talk.loadOlder()
+                        isLoadingOlder = false
+                        if let anchor {
+                            scrollPosition.scrollTo(id: anchor, anchor: .top)
+                        }
+                    }
+                } label: {
+                    Text(isLoadingOlder ? tr("talk.pagination.loading") : tr("talk.pagination.load_older"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(p.inkSecondary)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 6)
+                        .background(p.userBubble, in: Capsule())
+                        .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(isLoadingOlder)
+                .accessibilityIdentifier("shion.talk.loadOlder")
+                Spacer(minLength: 0)
+            }
+            .padding(.bottom, 4)
+        }
+    }
+
+    // MARK: - Floating Jump-to-Latest Pill
+
+    private func jumpToLatestButton(palette p: RebornPalette) -> some View {
+        Button {
+            isPinnedToBottom = true
+            showJumpToLatest = false
+            if let lastId = talk.lines.last?.id {
+                if reduceMotion {
+                    scrollPosition.scrollTo(id: lastId, anchor: .bottom)
+                } else {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        scrollPosition.scrollTo(id: lastId, anchor: .bottom)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(p.accent)
+                Text(tr("talk.scroll.jump_to_latest"))
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(p.inkPrimary)
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 7)
+            .shionFloatingGlassPill()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tr("talk.scroll.jump_to_latest"))
+        .accessibilityIdentifier("shion.talk.jumpToLatest")
+    }
+
+    // MARK: - Initial Reading Position Restoration
+
+    private func restoreInitialScrollPosition() {
+        hasPositionedNonEmptyLines = true
+        if let saved = talk.reading, talk.lines.contains(where: { $0.id == saved }) {
+            let isLast = (saved == talk.lines.last?.id)
+            isPinnedToBottom = isLast
+            if isLast {
+                showJumpToLatest = false
+                scrollPosition.scrollTo(id: saved, anchor: .bottom)
+            } else {
+                scrollPosition.scrollTo(id: saved, anchor: .center)
+            }
+        } else if let lastId = talk.lines.last?.id {
+            isPinnedToBottom = true
+            showJumpToLatest = false
+            scrollPosition.scrollTo(id: lastId, anchor: .bottom)
+        } else {
+            isPinnedToBottom = true
+            showJumpToLatest = false
+        }
+    }
+}

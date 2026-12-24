@@ -11,24 +11,31 @@ selected_pkgs="$(python3 - <<'PY'
 import os, re, sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path("scripts").resolve()))
+import ci_plan
+
 pattern = os.environ.get("SWIFT_FILTER", "")
 if not pattern:
     print("Core .")
     raise SystemExit(0)
 
-packages = [("Core", Path("Core/Tests")), (".", Path("Tests"))]
+suites, tests = ci_plan.discover_swift_tests(Path(".").resolve())
 selected = []
-for pkg, test_root in packages:
-    matched = False
-    for path in test_root.glob("Shion*Tests/*.swift"):
-        module = path.parent.name
-        source = path.read_text()
-        classes = re.findall(r"\bclass\s+(\w+)\b", source)
-        methods = re.findall(r"\bfunc\s+(test\w+)\s*\(", source)
-        if any(re.search(pattern, f"{module}.{cls}/{method}") for cls in classes for method in methods):
-            matched = True
-            break
-    if matched:
+for pkg in ("Core", "."):
+    candidates = []
+    for s_pkg, module, suite_path in suites:
+        if s_pkg == pkg:
+            candidates.append(f"{module}.{suite_path}/")
+            candidates.append(f"{module}.{suite_path.replace('/', '.')}/")
+    for t_pkg, module, suite_path, method, kind in tests:
+        if t_pkg == pkg:
+            suffix = "(_:)" if kind == "testing" else ""
+            candidates.append(f"{module}.{suite_path}/{method}{suffix}")
+            candidates.append(f"{module}.{suite_path.replace('/', '.')}/{method}{suffix}")
+            if kind == "testing":
+                candidates.append(f"{module}.{suite_path}/{method}()")
+                candidates.append(f"{module}.{suite_path.replace('/', '.')}/{method}()")
+    if any(re.search(pattern, candidate) for candidate in candidates):
         selected.append(pkg)
 
 if not selected:
@@ -59,6 +66,7 @@ pkg, log_path = sys.argv[1], sys.argv[2]
 text = Path(log_path).read_text()
 cases = (
     re.findall(r"\[\d+/\d+\] Testing (\w+\.\w+/\w+)", text)
+    + [f"{m}.{c}/{fn}" for m, c, fn in re.findall(r"Test Case '-\[(\w+)\.(\w+) (test\w+)\]' passed", text)]
     + re.findall(r"✔ Test (?!run with )(.+?) (?:with \d+ test cases? )?passed", text)
 )
 if not cases:
@@ -73,6 +81,10 @@ import os, re, sys
 from pathlib import Path
 lines = Path(sys.argv[1]).read_text()
 xctest_cases = re.findall(r"\[\d+/\d+\] Testing (\w+\.\w+/\w+)", lines)
+if not xctest_cases:
+    xctest_cases = [
+        f"{m}.{c}/{fn}" for m, c, fn in re.findall(r"Test Case '-\[(\w+)\.(\w+) (test\w+)\]' passed", lines)
+    ]
 swift_test_cases = re.findall(r"✔ Test (?!run with )(.+?) (?:with \d+ test cases? )?passed", lines)
 cases = xctest_cases + swift_test_cases
 pattern = os.environ.get("SWIFT_FILTER", "")

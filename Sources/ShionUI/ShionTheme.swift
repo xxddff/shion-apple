@@ -14,6 +14,40 @@ public enum RebornDeskStyle: String, CaseIterable, Identifiable, Sendable, Equat
     case flatEditorialPaper
 
     public var id: Self { self }
+
+    public static func parse(_ raw: String?) -> RebornDeskStyle? {
+        guard let normalized = raw?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+            !normalized.isEmpty
+        else {
+            return nil
+        }
+        switch normalized {
+        case "carded", "card", "gradient", "cardedwarmgradient", "carded-warm-gradient":
+            return .cardedWarmGradient
+        case "flat", "paper", "flateditorialpaper", "flat-editorial-paper":
+            return .flatEditorialPaper
+        default:
+            return nil
+        }
+    }
+
+    /// Detects `--shion-desk-style <flat|carded>`, `--shion-desk-style=<flat|carded>`, or `SHION_DESK_STYLE`.
+    public static func detectLaunchOverride(
+        arguments: [String] = ProcessInfo.processInfo.arguments,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> RebornDeskStyle? {
+        for idx in arguments.indices {
+            if arguments[idx] == "--shion-desk-style", idx + 1 < arguments.count, let hit = parse(arguments[idx + 1]) {
+                return hit
+            }
+            if arguments[idx].hasPrefix("--shion-desk-style="), let hit = parse(String(arguments[idx].dropFirst(19))) {
+                return hit
+            }
+        }
+        return environment["SHION_DESK_STYLE"].flatMap(parse)
+    }
 }
 
 // MARK: - Exact sRGB Color Triple & WCAG 2.1 Contrast Calculation
@@ -82,6 +116,7 @@ public struct RebornPalette: Sendable, Equatable {
     public var paperGradientBottomRGB: RebornRGB { pick(0xF6F1E7, 0x161412) }
     public var composerCardRGB: RebornRGB { pick(0xFFFDF9, 0x23201D) }
     public var userBubbleRGB: RebornRGB { pick(0xEFE9DE, 0x2A2622) }
+    public var codeBlockRGB: RebornRGB { pick(0xF4EFE5, 0x211E1B) }
     public var inkPrimaryRGB: RebornRGB { pick(0x1D1B18, 0xF3EFE8) }
     public var inkSecondaryRGB: RebornRGB {
         contrast == .increased ? pick(0x45413A, 0xC8C2B8) : pick(0x5E5950, 0xABA59B)
@@ -92,8 +127,6 @@ public struct RebornPalette: Sendable, Equatable {
     public var hairlineRGB: RebornRGB {
         contrast == .increased ? pick(0xBEB6A8, 0x575149) : pick(0xE3DDD2, 0x34302B)
     }
-    /// Used strictly for headless `ImageRenderer` split-view snapshot previews (`NSSplitView` does not rasterize offscreen).
-    public var snapshotSidebarRGB: RebornRGB { pick(0xF3EDE2, 0x141210) }
 
     /// Main reading & empty-desk linen-paper canvas (`#FBF7F0` light / `#191715` dark).
     public var paper: Color { paperRGB.color() }
@@ -108,6 +141,9 @@ public struct RebornPalette: Sendable, Equatable {
 
     /// User prompt & starter chip pill surface (`#EFE9DE` light / `#2A2622` dark).
     public var userBubble: Color { userBubbleRGB.color() }
+
+    /// Warm tinted surface for fenced code blocks & inert fallback notes (`#F4EFE5` light / `#211E1B` dark).
+    public var codeBlock: Color { codeBlockRGB.color() }
 
     /// Primary editorial ink (`#1D1B18` light / `#F3EFE8` dark, >13:1 contrast).
     public var inkPrimary: Color { inkPrimaryRGB.color() }
@@ -136,10 +172,7 @@ public struct RebornPalette: Sendable, Equatable {
     /// Subtle structural divider hairline (`#E3DDD2` light / `#34302B` dark).
     public var hairline: Color { hairlineRGB.color() }
 
-    /// Snapshot-only sidebar tint (never painted over live macOS `NavigationSplitView` sidebars).
-    public var snapshotSidebar: Color { snapshotSidebarRGB.color() }
-
-    /// Crisp opaque fallback fill for floating chrome when `shionSnapshotRendering` or `accessibilityReduceTransparency` is active.
+    /// Crisp opaque fallback fill for floating chrome when `accessibilityReduceTransparency` is active.
     public var opaqueFloatingChromeFill: Color { composerCard }
 
     /// Crisp border for opaque floating chrome fallbacks.
@@ -153,7 +186,7 @@ public struct RebornPalette: Sendable, Equatable {
     }
 }
 
-// MARK: - ShionTheme Typography & Surface Helpers
+// MARK: - ShionTheme Typography, F6 External Image Scrubbing & Surface Helpers
 
 public enum ShionTheme {
     public static func palette(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> RebornPalette {
@@ -168,7 +201,7 @@ public enum ShionTheme {
         RebornPalette(scheme).composerCard
     }
 
-    /// Exact sRGB components for `paper` (`#FBF7F0` light / `#191715` dark) used by opaque snapshot backing buffers.
+    /// Exact sRGB components for `paper` (`#FBF7F0` light / `#191715` dark).
     public static func paperRGB(for scheme: ColorScheme) -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
         let rgb = RebornPalette(scheme).paperRGB
         return (CGFloat(rgb.red), CGFloat(rgb.green), CGFloat(rgb.blue))
@@ -210,17 +243,53 @@ public enum ShionTheme {
         }
     }
 
-    public static func inlineMarkdownText(_ raw: String) -> Text {
+    /// Enforces checklist `F6`: never automatically load external image URLs embedded in Markdown prose (`![alt](url)`
+    /// or reference-style `![alt][ref]`), replacing them with an inert plain-text marker before parsing.
+    public static func scrubExternalMarkdownImages(_ raw: String, language: ShionLanguage = .zhHans) -> String {
+        guard raw.contains("![") else { return raw }
+        let inlinePattern = #"!\[([^\]]*)\]\((?:[^()\s]+|\([^\)]*\))+(?:\s+"[^"]*")?\)"#
+        let refPattern = #"!\[([^\]]*)\]\[[^\]]*\]"#
+        var current = raw
+
+        for pattern in [inlinePattern, refPattern] {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let matches = regex.matches(in: current, range: NSRange(current.startIndex..<current.endIndex, in: current)).reversed()
+            for match in matches {
+                guard let fullRange = Range(match.range, in: current) else { continue }
+                let altText: String
+                if match.numberOfRanges > 1, let altRange = Range(match.range(at: 1), in: current) {
+                    altText = String(current[altRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+                } else {
+                    altText = ""
+                }
+                let replacement = altText.isEmpty
+                    ? ShionL10n.string("markdown.external_image_blocked", language: language)
+                    : ShionL10n.format("markdown.external_image_blocked_named", altText, language: language)
+                current.replaceSubrange(fullRange, with: replacement)
+            }
+        }
+        return current
+    }
+
+    public static func inlineMarkdownAttributedString(_ raw: String, language: ShionLanguage = .zhHans) -> AttributedString {
+        let scrubbed = scrubExternalMarkdownImages(raw, language: language)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: raw, options: opts)).map(Text.init) ?? Text(raw)
+        if var parsed = try? AttributedString(markdown: scrubbed, options: opts) {
+            // Strip any residual imageURL presentation intents defensively (F6).
+            for run in parsed.runs where run.imageURL != nil {
+                parsed[run.range].imageURL = nil
+            }
+            return parsed
+        }
+        return AttributedString(scrubbed)
+    }
+
+    public static func inlineMarkdownText(_ raw: String, language: ShionLanguage = .zhHans) -> Text {
+        Text(inlineMarkdownAttributedString(raw, language: language))
     }
 }
 
 // MARK: - Environment Keys & Locale Scope
-
-private struct ShionSnapshotRenderingKey: EnvironmentKey {
-    static let defaultValue = false
-}
 
 private struct ShionLanguageKey: EnvironmentKey {
     static let defaultValue: ShionLanguage = .system
@@ -235,11 +304,6 @@ private struct ShionDeskStyleKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    public var shionSnapshotRendering: Bool {
-        get { self[ShionSnapshotRenderingKey.self] }
-        set { self[ShionSnapshotRenderingKey.self] = newValue }
-    }
-
     public var shionLanguage: ShionLanguage {
         get { self[ShionLanguageKey.self] }
         set { self[ShionLanguageKey.self] = newValue }
@@ -345,7 +409,6 @@ public struct ShionMark: View {
 
 private struct ShionFloatingGlassPillModifier: ViewModifier {
     let isActive: Bool
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -353,7 +416,7 @@ private struct ShionFloatingGlassPillModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         let p = RebornPalette(colorScheme, contrast: contrast)
-        if isSnapshot || reduceTransparency {
+        if reduceTransparency {
             content
                 .background(
                     isActive ? p.accent.opacity(0.16) : p.opaqueFloatingChromeFill,
@@ -376,7 +439,6 @@ private struct ShionFloatingGlassPillModifier: ViewModifier {
 
 private struct ShionFloatingGlassCardModifier: ViewModifier {
     let cornerRadius: CGFloat
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -385,7 +447,7 @@ private struct ShionFloatingGlassCardModifier: ViewModifier {
     func body(content: Content) -> some View {
         let p = RebornPalette(colorScheme, contrast: contrast)
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if isSnapshot || reduceTransparency {
+        if reduceTransparency {
             content
                 .background(p.opaqueFloatingChromeFill, in: shape)
                 .overlay(
@@ -400,10 +462,9 @@ private struct ShionFloatingGlassCardModifier: ViewModifier {
 }
 
 /// Groups adjacent floating Liquid Glass controls inside a single `GlassEffectContainer` in live mode
-/// (avoiding glass-on-glass stacking while honoring `shionSnapshotRendering` and `accessibilityReduceTransparency`).
+/// (avoiding glass-on-glass stacking while honoring `accessibilityReduceTransparency`).
 public struct ShionFloatingGlassGroup<Content: View>: View {
     public var spacing: CGFloat
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ViewBuilder private let content: () -> Content
 
@@ -413,7 +474,7 @@ public struct ShionFloatingGlassGroup<Content: View>: View {
     }
 
     public var body: some View {
-        if isSnapshot || reduceTransparency {
+        if reduceTransparency {
             content()
         } else {
             GlassEffectContainer(spacing: spacing) {
@@ -425,13 +486,13 @@ public struct ShionFloatingGlassGroup<Content: View>: View {
 
 extension View {
     /// Applies macOS 26+ Liquid Glass capsule chrome strictly for floating control pills,
-    /// falling back to an opaque warm linen card surface when `shionSnapshotRendering` or `accessibilityReduceTransparency` is active.
+    /// falling back to an opaque warm linen card surface when `accessibilityReduceTransparency` is active.
     public func shionFloatingGlassPill(isActive: Bool = false) -> some View {
         modifier(ShionFloatingGlassPillModifier(isActive: isActive))
     }
 
-    /// Applies macOS 26+ Liquid Glass card chrome using `ConcentricRectangle` strictly for floating chrome,
-    /// falling back to an opaque warm linen card surface when `shionSnapshotRendering` or `accessibilityReduceTransparency` is active.
+    /// Applies macOS 26+ Liquid Glass card chrome strictly for floating chrome,
+    /// falling back to an opaque warm linen card surface when `accessibilityReduceTransparency` is active.
     public func shionFloatingGlassCard(cornerRadius: CGFloat = 18) -> some View {
         modifier(ShionFloatingGlassCardModifier(cornerRadius: cornerRadius))
     }
@@ -445,7 +506,7 @@ extension View {
     }
 }
 
-// MARK: - Quiet Hover Button Style & Snapshot-Safe Scroll Area
+// MARK: - Quiet Hover Button Style
 
 public struct RebornQuietButtonStyle: ButtonStyle {
     public var selected: Bool
@@ -505,33 +566,6 @@ public struct RebornQuietButtonStyle: ButtonStyle {
                 .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .background(fill, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .onHover { isHovered = $0 }
-        }
-    }
-}
-
-/// `ImageRenderer` does not rasterize AppKit `NSScrollView` contents.
-/// Draws the same children in a clipped, top-aligned viewport during snapshot tests.
-public struct ShionScrollArea<Content: View>: View {
-    @Environment(\.shionSnapshotRendering) private var isSnapshot
-    @ViewBuilder private let content: () -> Content
-
-    public init(@ViewBuilder content: @escaping () -> Content) {
-        self.content = content
-    }
-
-    public var body: some View {
-        if isSnapshot {
-            GeometryReader { proxy in
-                content()
-                    .frame(width: proxy.size.width, alignment: .topLeading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-                    .clipped()
-            }
-        } else {
-            ScrollView {
-                content()
-            }
         }
     }
 }

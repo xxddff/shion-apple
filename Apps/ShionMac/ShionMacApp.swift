@@ -42,12 +42,15 @@ final class ShionSparkleUpdaterBridge {
 
 @main
 struct ShionMacApp: App {
+    private let deskStyle: RebornDeskStyle
+
     @State private var shion: Shion
     @State private var quickAskController: QuickAskPanelController
     @State private var globalHotKey: GlobalHotKeyController
     @State private var sparkleUpdater = ShionSparkleUpdaterBridge()
     @State private var newDiscussionTrigger = 0
     @State private var pairingOpenTrigger = 0
+    @State private var menuGraceClock: Date = .now
 
     @Environment(\.openWindow) private var openWindow
 
@@ -56,6 +59,10 @@ struct ShionMacApp: App {
         if let lang = ShionLanguage.detectLaunchOverride(arguments: info.arguments, environment: info.environment) {
             ShionLocaleManager.shared.selectedLanguage = lang
         }
+        self.deskStyle = RebornDeskStyle.detectLaunchOverride(
+            arguments: info.arguments,
+            environment: info.environment
+        ) ?? .flatEditorialPaper
 
         let rootShion = Self.sample(info.arguments) ?? Shion.onThisMac()
         rootShion.start()
@@ -82,8 +89,14 @@ struct ShionMacApp: App {
         ShionL10n.string(key, language: lang)
     }
 
+    private var effectiveMenuLink: LinkState {
+        let _ = menuGraceClock
+        return shion.link.effectiveState(at: .now)
+    }
+
     private var menuBarSymbolName: String {
-        switch shion.link {
+        let effectiveLink = effectiveMenuLink
+        switch effectiveLink {
         case .online:
             return "sparkles"
         case .connecting:
@@ -100,6 +113,7 @@ struct ShionMacApp: App {
             let opener = openWindow
             ShionRootWorkspaceView(
                 shion: shion,
+                deskStyle: deskStyle,
                 newDiscussionTrigger: newDiscussionTrigger,
                 settingsOpenTrigger: pairingOpenTrigger,
                 onQuickAsk: { quickAskController.togglePanel() }
@@ -114,6 +128,18 @@ struct ShionMacApp: App {
                 quickAskController.setOpenWorkspaceHandler {
                     opener(id: "workspace")
                     NSApp.activate(ignoringOtherApps: true)
+                }
+                quickAskController.setRequestPairingHandler {
+                    opener(id: "workspace")
+                    pairingOpenTrigger &+= 1
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+            }
+            .task(id: shion.link) {
+                menuGraceClock = .now
+                if let wait = shion.link.remainingOfflineGrace(at: .now) {
+                    try? await Task.sleep(for: .seconds(wait + 0.05))
+                    if !Task.isCancelled { menuGraceClock = .now }
                 }
             }
         }
@@ -166,7 +192,8 @@ struct ShionMacApp: App {
     @ViewBuilder
     private var macMenuBarContent: some View {
         let opener = openWindow
-        Text(ShionL10n.format("mac.menubar.status_header", shion.link.shortTitle(in: lang), language: lang))
+        let effectiveLink = effectiveMenuLink
+        Text(ShionL10n.format("mac.menubar.status_header", effectiveLink.shortTitle(in: lang), language: lang))
         if shion.pendingActionCount > 0 {
             Text(ShionL10n.format("mac.menubar.pending_actions", shion.pendingActionCount, language: lang))
         }
@@ -174,6 +201,11 @@ struct ShionMacApp: App {
         Button(tr("mac.menubar.quick_ask")) {
             quickAskController.setOpenWorkspaceHandler {
                 opener(id: "workspace")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            quickAskController.setRequestPairingHandler {
+                opener(id: "workspace")
+                pairingOpenTrigger &+= 1
                 NSApp.activate(ignoringOtherApps: true)
             }
             quickAskController.togglePanel()
@@ -193,7 +225,7 @@ struct ShionMacApp: App {
             pairingOpenTrigger &+= 1
             NSApp.activate(ignoringOtherApps: true)
         }
-        if shion.serverAddress != nil && shion.link != .online {
+        if shion.serverAddress != nil && effectiveLink != .online {
             Button(tr("mac.menubar.reconnect")) {
                 shion.reconnect()
             }
