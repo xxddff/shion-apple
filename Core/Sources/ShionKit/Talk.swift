@@ -91,12 +91,10 @@ import ShionProtocol
 
     private func ask(_ text: String, model: String, effort: String?, withoutMemory: Bool, steering: Bool) {
         guard let shion else { return }
-        let first = state.isNew && state.next == nil && !state.outbox.contains { $0.state == .sending }
-        let ask = Ask(branchId: state.branch, inputId: shion.tools.newID(), create: first ? true : nil, text: text, modelId: model,
+        let ask = Ask(branchId: state.branch, inputId: shion.tools.newID(), text: text, modelId: model,
                       effort: effort, withoutMemory: withoutMemory ? true : nil, whenBusy: steering ? .steer : nil)
-        // 只在这里编一次，重发都用这份原样的字节
         guard let body = try? Wire.encode(ask) else { return }
-        perform(state.ask(Outgoing(id: ask.inputId, text: text, body: body, at: shion.tools.now(), after: lines.last?.id)))
+        perform(state.ask(Outgoing(id: ask.inputId, text: text, body: body, at: shion.tools.now(), after: lines.last?.id ?? (state.isNew ? "" : nil))))
         shion.asked(self)
     }
 
@@ -156,7 +154,10 @@ import ShionProtocol
     func listed(on branch: String) { let effects = state.listed(on: branch); if !effects.isEmpty { perform(effects) } }
 
     /// 连上了：等着的话马上接着发。
-    func online() { lost = 0; if sending == nil || lostWaiting { sending?.cancel(); sending = nil; lostWaiting = false }; pump() }
+    func online() {
+        lost = 0; if lostWaiting { sending?.cancel(); sending = nil; lostWaiting = false }
+        perform(state.online() + [.send])
+    }
     func offline() { finishOlder() }
     /// 这次配对到此为止。
     func close() { sending?.cancel(); finishOlder() }
@@ -168,7 +169,7 @@ import ShionProtocol
     func unwatched() -> Bool { finishOlder(); perform(state.forgetAccepted()); return !state.outbox.isEmpty || !state.stops.isEmpty }
 
     /// 只给样例回放用：不走网络，直接当成说过了、有回音了。
-    func replay(_ ask: Outgoing) { _ = state.ask(ask); _ = state.sending(ask.id); refresh() }
+    func replay(_ ask: Outgoing) { _ = state.ask(ask); refresh() }
     func replay(_ id: String, _ reply: TalkState.Reply) { _ = state.replied(id, reply); refresh() }
 
     // MARK: 照规则去做
@@ -190,9 +191,12 @@ import ShionProtocol
     }
 
     private func pump() {
-        guard sending == nil, let shion, shion.isCurrent(self), shion.connected, let item = state.next else { return }
+        guard sending == nil, let shion, shion.isCurrent(self), shion.connected, state.next != nil else { return }
         sending = Task {
-            perform(state.sending(item.id))
+            guard !Task.isCancelled else { return }
+            // 真要发了才定是哪一句：刚才那句可能已经撤下了
+            guard let item = state.sendNext() else { sending = nil; return }
+            perform([.save])
             let reply = await shion.deliver(item.body, to: item.id, from: self)
             guard !Task.isCancelled, shion.isCurrent(self) else { return }
             if reply == .lost {

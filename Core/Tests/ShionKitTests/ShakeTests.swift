@@ -138,8 +138,7 @@ private struct Trial {
         up.append(SubscribeSession(sub: "s\(subs)", sessionId: "S", from: mac.feed.oldest, older: mac.feed.oldest == nil ? nil : older))
     }
     mutating func post() {
-        guard online, let item = mac.next else { return }
-        _ = mac.sending(item.id)
+        guard online, let item = mac.sendNext() else { return }
         if chance(0.12) { replies.append((item.id, .lost)) } else { posts.append((item.id, item.body)) }   // 没送到
     }
     mutating func send(_ frames: [ServerFrame]) {
@@ -187,13 +186,18 @@ private struct Trial {
         for case .answer(let l) in mac.feed.lines { for case .text(let b) in l.blocks where side.said[l.answerId]?.contains(where: { Array($0.utf16).starts(with: Array(b.text.utf16)) }) != true && !b.text.isEmpty { faults.insert("文字拼错") } }
     }
 
+    mutating func connect() {
+        online = true
+        if side.exists { perform(mac.listed(on: side.branch)) }
+        watch(); perform(mac.online() + [.send])
+    }
+
     mutating func step() {
         clock += 1
         switch pick(100) {
         case 0..<5 where clock < 200:
             asked += 1; let id = "q\(asked)", text = "第\(asked)问"
-            let first = mac.isNew && !mac.outbox.contains { [.waiting, .sending, .unsure].contains($0.state) }
-            let ask = Ask(branchId: mac.branch, inputId: id, create: first ? true : nil, text: text, modelId: "m", whenBusy: chance(0.3) ? .steer : nil)
+            let ask = Ask(branchId: mac.branch, inputId: id, text: text, modelId: "m", whenBusy: chance(0.3) ? .steer : nil)
             mine.append(id); perform(mac.ask(Outgoing(id: id, text: text, body: try! Wire.encode(ask), at: moment, after: mac.rows.last?.id))); look()
         case 5..<15: if !posts.isEmpty { receive(posts.removeFirst()) }
         case 15..<24: if !replies.isEmpty { let (id, reply) = replies.removeFirst(); perform(mac.replied(id, reply)); look() }
@@ -208,7 +212,7 @@ private struct Trial {
         case 51..<62: send(side.changes())
         case 62..<80: for _ in 0..<4 where !down.isEmpty { deliver(down.removeFirst()) }
         case 80..<85: if !up.isEmpty { let ask = up.removeFirst(); send([side.subscribe(ask)]) }
-        case 85..<87: if online { online = false; late += down; down = []; up = []; side.sub = nil } else { online = true; watch(); post() }
+        case 85..<87: if online { online = false; late += down; down = []; up = []; side.sub = nil; stops = [] } else { connect() }     // 断着，停也说不出去
         case 87..<89: if !late.isEmpty { deliver(late.remove(at: pick(late.count))) }
         case 89..<91:
             if let id = mac.stopTarget { note("点停 \(id)"); clicked.insert(id); perform(mac.stop(id)); look() }
@@ -220,7 +224,7 @@ private struct Trial {
         case 95..<97: if online, mac.feed.hasOlder { watch(older: page) }
         case 97..<98:       // 很久以前的也会再变
             if let i = side.lines.indices.filter({ if case .answer(let l) = side.lines[$0] { l.phase != .running && !l.blocks.isEmpty } else { false } }).randomElement(using: &dice) { side.answer(i) { $0.blocks = [.unknown(ExtensionBlock(type: "card.done", id: "c\(clock)", fallbackText: "已处理"))] } }
-        default: if !online { online = true; watch(); post() }
+        default: if !online { connect() }
         }
         let overdue = mac.overdue; waited = waited.filter { overdue.contains($0.key) }
         for id in overdue { waited[id, default: 0] += 1 }
@@ -231,9 +235,8 @@ private struct Trial {
         for _ in 0..<320 { step() }
         note("——收尾——")
         send(side.changes())
-        calm = true; if !online { online = true }
-        if side.exists { perform(mac.listed(on: side.branch)) }
-        watch(); post()
+        calm = true
+        connect()
         var guardrail = 0
         while guardrail < 3000 {
             guardrail += 1

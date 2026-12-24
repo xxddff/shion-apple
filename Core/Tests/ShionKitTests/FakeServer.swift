@@ -10,6 +10,7 @@ actor FakeServer: Server {
     private(set) var connects = 0, subscribes: [SubscribeSession] = []
     private var cancelled = Set<String>(), live: FakeConnection?, watching: (sub: String, session: String, n: Int)?, index: (sub: String, n: Int)?
     private(set) var stuck = 0, held = 0                 // 卡在半路的连接、扣着没回的发问
+    var dropsAsks = false                               // 发问没送到，那边也不知道
     var up = true, hangs = false, holds = false, slowReplies = false, deaf = false, losesReplies = false, answersAtOnce = true, version = 1, garbles = 0, refuses: Problem?, pageLimit = 50, revoked = false
 
     func set(_ change: @Sendable (isolated FakeServer) -> Void) { change(self) }
@@ -24,6 +25,7 @@ actor FakeServer: Server {
     func ask(_ body: Data, session: String) async throws(ServerError) -> Accepted {
         guard up else { throw .unreachable(Problem(.serverNotFound)) }
         bodies.append(body)
+        if dropsAsks { throw .unreachable(Problem(.connectionLost)) }
         if holds {
             held += 1; defer { held -= 1 }
             while holds { try? await Task.sleep(for: .milliseconds(1)) }
@@ -52,6 +54,11 @@ actor FakeServer: Server {
         if stop.target.type == .input, lines[session]?.contains(where: { $0.id == stop.target.id }) != true {
             cancelled.insert(stop.target.id)
             return StopResult(requestId: stop.requestId, target: stop.target, stopApplied: true, outcome: .cancelledBeforeStart)
+        }
+        if stop.target.type == .input, let i = lines[session]?.firstIndex(where: { $0.id == stop.target.id }), case .input(var input)? = lines[session]?[i], input.phase == .queued || input.phase == .running,
+           !lines[session]!.contains(where: { if case .answer(let a) = $0 { a.inputIds.contains(input.inputId) } else { false } }) {
+            input.phase = .stopped; lines[session]![i] = .input(input); push(session, .input(input))
+            return StopResult(requestId: stop.requestId, target: stop.target, stopApplied: true, outcome: .withdrawn)
         }
         finish(session, .stopped)
         return StopResult(requestId: stop.requestId, target: stop.target, stopApplied: true, outcome: .stopping)

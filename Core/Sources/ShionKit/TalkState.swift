@@ -12,20 +12,21 @@ struct Outgoing: Codable, Equatable, Sendable, Identifiable {
     }
     let id: String
     let text: String
-    /// 第一次编好的原样字节，重发时一字不差。
+    /// 第一次发的时候定下的原样字节，重发时一字不差。
     private(set) var body: Data
     let at: Date
-    /// 说这句话时最后一行是哪行。没发成的留在原处，不跟着往下跑。
+    /// 说这句话时最后一行是哪行。没发成的留在原处，不跟着往下跑。空字串是开头第一句；没有就是那时还没看到前面的，放在最后。
     let after: String?
     var state = State.waiting
     var stopped = false
 
     /// 发的时候选的那些，都在原样的字节里。
     var ask: Ask? { try? Wire.decode(Ask.self, from: body) }
-    /// 写的时候还不知道是哪个分支，补上。只能用在从没发过的上面。
-    mutating func fill(branch: String) {
+    /// 头一次要发了，定下字节：写的时候不知道分支的补上，要不要由它来新建讨论。发过的不能再动。
+    mutating func settle(branch: String, creates: Bool) {
         guard state == .waiting, var ask else { return }
-        ask.branchId = branch
+        if ask.branchId.isEmpty { ask.branchId = branch }
+        ask.create = creates ? true : nil
         if let body = try? Wire.encode(ask) { self.body = body }
     }
 }
@@ -75,12 +76,23 @@ struct TalkState: Sendable {
     /// 该发的下一句。一句有了回音再发下一句，不然先后会颠倒。
     var next: Outgoing? {
         guard !branch.isEmpty, !outbox.contains(where: { $0.state == .sending }) else { return nil }
+        // 第一句发过、没有回音，又点了停：讨论建没建成还不知道，后面的等停的结果
+        if !exists, outbox.contains(where: \.stopped) { return nil }
         return outbox.first { ($0.state == .waiting || $0.state == .unsure) && !$0.stopped }
     }
 
     enum Reply: Equatable, Sendable { case accepted, refused(Problem), lost }
 
-    mutating func sending(_ id: String) -> [Effect] { change(id) { $0.state = .sending } ? [.save] : [] }
+    /// 取出该发的，记成在路上。前面的可能撤下了，也可能没被答应，所以由谁来新建讨论，轮到谁发才定。
+    mutating func sendNext() -> Outgoing? {
+        guard let item = next, let i = outbox.firstIndex(where: { $0.id == item.id }) else { return nil }
+        outbox[i].settle(branch: branch, creates: !exists)
+        outbox[i].state = .sending
+        return outbox[i]
+    }
+
+    /// 连上了。点了停、还没有回音的再说一遍：没在看的、还没建成的讨论，等不到新快照来提醒。
+    func online() -> [Effect] { stops.map { .stop($0) } }
 
     /// 回音只管还要不要重发，不动画面；等那一串里出现了，才从待发里拿掉。
     mutating func replied(_ id: String, _ reply: Reply) -> [Effect] {
@@ -118,7 +130,6 @@ struct TalkState: Sendable {
     private mutating func learn(_ branch: String) -> [Effect] {
         guard self.branch.isEmpty else { return [] }
         self.branch = branch
-        for i in outbox.indices { outbox[i].fill(branch: branch) }
         return outbox.isEmpty ? [] : [.save, .send]
     }
 
@@ -242,7 +253,7 @@ struct TalkState: Sendable {
             var asked = Asked(id: item.id, text: item.text, phase: item.stopped ? .stopped : .sending, at: item.at)
             if case .refused(let problem) = item.state {
                 asked.phase = .failed; asked.problem = problem
-                if let after = item.after, let i = rows.lastIndex(where: { $0.id == after }) { rows.insert(.asked(asked), at: i + 1); continue }
+                if let i = item.after == "" ? -1 : rows.lastIndex(where: { $0.id == item.after }) { rows.insert(.asked(asked), at: i + 1); continue }
             }
             rows.append(.asked(asked))
         }
