@@ -75,6 +75,7 @@ public struct Tools: Sendable {
     private var showing: [Place: Talk] = [:]
     @ObservationIgnored private var lastQuick: (id: String, at: Date)?
     @ObservationIgnored private var unsaved: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var unsent = Set<String>()                   // 有草稿、或者有话没送到的讨论
     private(set) var choice = Choice()
 
     struct Choice: Codable, Equatable, Sendable { var model: String?, effort: String? }
@@ -125,7 +126,8 @@ public struct Tools: Sendable {
         shelf = root.at(Self.folder(for: access.address))
         choice = shelf.read("choice") ?? Choice()
         link = .connecting
-        for id in shelf.names(in: "outbox") { _ = talk(id) }
+        for id in shelf.names(in: "outbox") { _ = talk(id); unsent.insert(id) }
+        for id in shelf.names(in: "notes") where shelf.read("notes/" + id, as: Talk.Note.self)?.draft.isEmpty == false { unsent.insert(id) }
         if let id = shelf.read("last", as: String.self) {
             show(id == shelf.read("new-main", as: String.self) ? newTalk(in: .main) : talk(id), in: .main)
         }
@@ -154,6 +156,8 @@ public struct Tools: Sendable {
                 reason = error.problem
             }
             guard !Task.isCancelled else { return }
+            // 1009：有一份整的超过了服务端一次能给的
+            if reason.params["close"] == "1009" { subscribed.keys.forEach { open[$0]?.narrow() } }
             drop(reason)
             if link == .needsUpdate { return }
             if hurry { continue }
@@ -196,7 +200,7 @@ public struct Tools: Sendable {
         pairing += 1
         staying?.cancel(); staying = nil; trying?.cancel(); resting?.cancel(); connection?.close(); connection = nil
         open.values.forEach { $0.close() }
-        subscribed = [:]; open = [:]; showing = [:]; lastQuick = nil; index = IndexFeed(); server = nil; unreadable = 0
+        subscribed = [:]; open = [:]; showing = [:]; unsent = []; lastQuick = nil; index = IndexFeed(); server = nil; unreadable = 0
         talks = []; models = []; pendingActionCount = 0; serverAddress = nil
     }
 
@@ -231,7 +235,7 @@ public struct Tools: Sendable {
         let shion = Shion(keys: NoKeys(), shelf: Shelf(folder: nil)) { _ in NoServer() }
         let lines = jsonl.split(separator: "\n").prefix(steps)
         guard !lines.isEmpty else { return shion }
-        var asks: [String: (Talk, String)] = [:]
+        var asks: [String: (Talk, String)] = [:], calledOff = Set<String>()
         shion.link = .connecting; shion.serverAddress = address
         for line in lines {
             let step = try Wire.decode(Step.self, from: Data(line.utf8))
@@ -255,9 +259,18 @@ public struct Tools: Sendable {
                 if !talk.lines.contains(where: { $0.id == ask.inputId }) {
                     talk.replay(Outgoing(id: ask.inputId, text: ask.text, body: bytes, at: .now, after: talk.lines.last?.id))
                 }
+            case "request" where step.op == "stop":
+                let stop = try Wire.decode(Stop.self, from: Wire.encode(step.body ?? .null))
+                if stop.target.type == .retry { calledOff.insert(stop.target.id) }
+            case "request" where step.op == "retry":
+                guard let session = step.sessionId, let body = step.body, let key = step.key else { continue }
+                let bytes = try Wire.encode(body), retry = try Wire.decode(Retry.self, from: bytes), talk = shion.talk(session)
+                if calledOff.contains(retry.requestId) { continue }       // 停先到了，这边早就放下了
+                asks[key] = (talk, retry.requestId)
+                talk.replay(Outgoing(id: retry.requestId, text: "", body: bytes, at: .now, after: nil, again: talk.state.again))
             case "reply":
                 guard let key = step.key, let (talk, input) = asks.removeValue(forKey: key), let status = step.status else { continue }
-                talk.replay(input, status < 400 ? .accepted : .refused(try Wire.decode(Problem.self, from: Wire.encode(step.body ?? .null))))
+                talk.replay(input, status < 400 ? .accepted() : .refused(try Wire.decode(Problem.self, from: Wire.encode(step.body ?? .null))))
             default: break
             }
         }
@@ -268,6 +281,8 @@ public struct Tools: Sendable {
         func pair(code: String, deviceName: String) async throws(ServerError) -> PairResponse { throw .unreachable(Problem(.serverNotFound)) }
         func ask(_ body: Data, session: String) async throws(ServerError) -> Accepted { throw .unreachable(Problem(.serverNotFound)) }
         func stop(_ stop: Stop, session: String) async throws(ServerError) -> StopResult { throw .unreachable(Problem(.serverNotFound)) }
+        func retry(_ body: Data, session: String) async throws(ServerError) -> Accepted { throw .unreachable(Problem(.serverNotFound)) }
+        func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary { throw .unreachable(Problem(.serverNotFound)) }
         func connect() async throws(ServerError) -> any Connection { throw .unreachable(Problem(.serverNotFound)) }
     }
 
@@ -300,8 +315,7 @@ public struct Tools: Sendable {
             unreadable = 0
             guard let value = index.value else { return }
             if value.protocolVersion != 1 { link = .needsUpdate; return }
-            let heads = index.heads
-            if talks != heads { talks = heads }
+            listTalks()
             if models != value.models { models = value.models }
             if pendingActionCount != value.pendingActionCount { pendingActionCount = value.pendingActionCount }
             for session in value.sessions { open[session.sessionId]?.listed(on: session.activeBranchId) }
@@ -311,6 +325,20 @@ public struct Tools: Sendable {
                 open.values.forEach { $0.online() }
             }
         }
+    }
+
+    /// 随手问过了半天收起来，还有话没发出去的除外。
+    private func listTalks() {
+        let heads = index.heads.map { head in
+            var head = head; if unsent.contains(head.id) { head.folded = false }; return head
+        }
+        if talks != heads { talks = heads }
+    }
+    private func noteUnsent(_ talk: Talk) {
+        let has = !talk.draft.isEmpty || !talk.state.outbox.isEmpty
+        guard has != unsent.contains(talk.id) else { return }
+        if has { unsent.insert(talk.id) } else { unsent.remove(talk.id) }
+        listTalks()
     }
 
     // MARK: 订阅
@@ -329,7 +357,7 @@ public struct Tools: Sendable {
         let sub = tools.newID()
         subscribed[talk.id] = sub
         talk.watching(as: sub)
-        let from = talk.state.feed.oldest
+        let from = talk.from
         say(.subscribeSession(SubscribeSession(sub: sub, sessionId: talk.id, from: from, older: from == nil ? nil : older)))
         let overdue = talk.state.overdue
         if !overdue.isEmpty { Task { [weak talk, tools] in await tools.sleep(.seconds(3)); talk?.checkOverdue(overdue) } }
@@ -346,13 +374,13 @@ public struct Tools: Sendable {
     /// 这段讨论是不是现在这次配对的。换过服务端、重新配过，手里还拿着的旧讨论就不是了。
     func isCurrent(_ talk: Talk) -> Bool { talk.pairing == pairing }
 
-    func deliver(_ body: Data, to input: String, from talk: Talk) async -> TalkState.Reply {
+    func deliver(_ item: Outgoing, from talk: Talk) async -> TalkState.Reply {
         guard let server, isCurrent(talk) else { return .lost }
         do {
-            _ = try await server.ask(body, session: talk.id)
-            let overdue: Set = [input]
+            let accepted = if item.again == nil { try await server.ask(item.body, session: talk.id) } else { try await server.retry(item.body, session: talk.id) }
+            let overdue: Set = [item.id]
             Task { [weak talk, tools] in await tools.sleep(.seconds(3)); talk?.checkOverdue(overdue) }
-            return .accepted
+            return .accepted(run: accepted.runId)
         }
         catch .refused(_, let problem) { return .refused(problem) }
         catch .unpaired(let problem) { lostPairing(problem, of: talk); return .lost }
@@ -369,6 +397,15 @@ public struct Tools: Sendable {
     }
     private func lostPairing(_ problem: Problem, of talk: Talk) { if isCurrent(talk) { forget(problem) } }
 
+    /// 真送到了才返回 true。不答应也算：再说一遍也没用。
+    func deliver(_ read: Read, from talk: Talk) async -> Bool {
+        guard let server, isCurrent(talk) else { return false }
+        do { _ = try await server.read(read, session: talk.id); return true }
+        catch .refused { return true }
+        catch .unpaired(let problem) { lostPairing(problem, of: talk); return false }
+        catch { return false }
+    }
+
     // MARK: 讨论
 
     public func talk(_ id: String) -> Talk {
@@ -378,7 +415,7 @@ public struct Tools: Sendable {
         // 目录里有的，以目录为准；没有的，看本机记没记着它是新起的
         let summary = index.value?.sessions.first { $0.sessionId == id }, listed = summary?.activeBranchId
         let isNew = listed == nil && (waiting?.isNew ?? (note.newBranch != nil))
-        return make(TalkState(session: id, branch: listed ?? waiting?.branch ?? note.newBranch ?? "", isNew: isNew, outbox: waiting?.outbox ?? [], stops: waiting?.stops ?? []), note, summary.map(TalkHead.init))
+        return make(TalkState(session: id, branch: listed ?? waiting?.branch ?? note.newBranch ?? "", isNew: isNew, isQuick: isNew && note.quick == true, outbox: waiting?.outbox ?? [], stops: waiting?.stops ?? []), note, summary.map(TalkHead.init))
     }
 
     /// 新讨论。上次在这里写了一半、还没发的，接着用那一段。
@@ -390,7 +427,7 @@ public struct Tools: Sendable {
         }
         let id = tools.newID()
         keep { try shelf.write(id, to: "new-" + place.rawValue) }
-        return make(TalkState(session: id, branch: tools.newID(), isNew: true), Talk.Note())
+        return make(TalkState(session: id, branch: tools.newID(), isNew: true, isQuick: place == .quick), Talk.Note())
     }
 
     /// 呼出速问时停在哪一段：刚问完几分钟、还在答、或者写了一半的，还是刚才那段；不然是新的一段。
@@ -452,6 +489,7 @@ public struct Tools: Sendable {
         guard isCurrent(talk) else { return }
         let state = talk.state
         let empty = state.outbox.isEmpty && state.stops.isEmpty
+        noteUnsent(talk)
         keep { try shelf.write(empty ? nil : Waiting(branch: state.branch, isNew: state.isNew, outbox: state.outbox, stops: state.stops), to: "outbox/" + talk.id) }
     }
 
@@ -468,6 +506,7 @@ public struct Tools: Sendable {
     private func save(_ id: String) {
         unsaved.removeValue(forKey: id)?.cancel()
         guard let talk = open[id] else { return }
+        noteUnsent(talk)
         keep { try shelf.write(talk.note, to: "notes/" + id) }
     }
 

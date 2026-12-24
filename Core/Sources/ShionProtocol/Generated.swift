@@ -56,12 +56,13 @@ public struct Model: Codable, Equatable, Sendable {
 }
 
 public enum SessionSummaryOrigin: Codable, Hashable, Sendable {
-    case user, shion, unknown(String)
+    case user, quick, shion, unknown(String)
 
     public init(from decoder: any Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
         self = switch raw {
         case "user": .user
+        case "quick": .quick
         case "shion": .shion
         default: .unknown(raw)
         }
@@ -70,6 +71,7 @@ public enum SessionSummaryOrigin: Codable, Hashable, Sendable {
     public var raw: String {
         switch self {
         case .user: "user"
+        case .quick: "quick"
         case .shion: "shion"
         case .unknown(let raw): raw
         }
@@ -115,6 +117,7 @@ public struct SessionSummary: Codable, Equatable, Sendable {
     public var title: String?
     public var activeBranchId: String
     public var origin: SessionSummaryOrigin
+    public var folded: Bool?
     public var modelId: String
     public var state: SessionSummaryState
     public var activeRunId: String?
@@ -122,11 +125,12 @@ public struct SessionSummary: Codable, Equatable, Sendable {
     public var needsAction: Bool
     public var updatedAt: Date
 
-    public init(sessionId: String, title: String? = nil, activeBranchId: String, origin: SessionSummaryOrigin, modelId: String, state: SessionSummaryState, activeRunId: String? = nil, unread: Bool, needsAction: Bool, updatedAt: Date) {
+    public init(sessionId: String, title: String? = nil, activeBranchId: String, origin: SessionSummaryOrigin, folded: Bool? = nil, modelId: String, state: SessionSummaryState, activeRunId: String? = nil, unread: Bool, needsAction: Bool, updatedAt: Date) {
         self.sessionId = sessionId
         self.title = title
         self.activeBranchId = activeBranchId
         self.origin = origin
+        self.folded = folded
         self.modelId = modelId
         self.state = state
         self.activeRunId = activeRunId
@@ -149,6 +153,32 @@ public struct Bootstrap: Codable, Equatable, Sendable {
         self.models = models
         self.sessions = sessions
         self.pendingActionCount = pendingActionCount
+    }
+}
+
+public enum AskOrigin: Codable, Hashable, Sendable {
+    case user, quick, unknown(String)
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = switch raw {
+        case "user": .user
+        case "quick": .quick
+        default: .unknown(raw)
+        }
+    }
+
+    public var raw: String {
+        switch self {
+        case .user: "user"
+        case .quick: "quick"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
     }
 }
 
@@ -182,16 +212,18 @@ public struct Ask: Codable, Equatable, Sendable {
     public var branchId: String
     public var inputId: String
     public var create: Bool?
+    public var origin: AskOrigin?
     public var text: String
     public var modelId: String
     public var effort: String?
     public var withoutMemory: Bool?
     public var whenBusy: AskWhenBusy?
 
-    public init(branchId: String, inputId: String, create: Bool? = nil, text: String, modelId: String, effort: String? = nil, withoutMemory: Bool? = nil, whenBusy: AskWhenBusy? = nil) {
+    public init(branchId: String, inputId: String, create: Bool? = nil, origin: AskOrigin? = nil, text: String, modelId: String, effort: String? = nil, withoutMemory: Bool? = nil, whenBusy: AskWhenBusy? = nil) {
         self.branchId = branchId
         self.inputId = inputId
         self.create = create
+        self.origin = origin
         self.text = text
         self.modelId = modelId
         self.effort = effort
@@ -250,14 +282,39 @@ public struct Accepted: Codable, Equatable, Sendable {
     }
 }
 
+public struct Retry: Codable, Equatable, Sendable {
+    public var requestId: String
+    public var branchId: String
+    public var inputId: String
+
+    public init(requestId: String, branchId: String, inputId: String) {
+        self.requestId = requestId
+        self.branchId = branchId
+        self.inputId = inputId
+    }
+}
+
+public struct Read: Codable, Equatable, Sendable {
+    public var requestId: String
+    public var branchId: String
+    public var seenThrough: Date
+
+    public init(requestId: String, branchId: String, seenThrough: Date) {
+        self.requestId = requestId
+        self.branchId = branchId
+        self.seenThrough = seenThrough
+    }
+}
+
 public enum StopTargetType: Codable, Hashable, Sendable {
-    case input, run, unknown(String)
+    case input, run, retry, unknown(String)
 
     public init(from decoder: any Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
         self = switch raw {
         case "input": .input
         case "run": .run
+        case "retry": .retry
         default: .unknown(raw)
         }
     }
@@ -266,6 +323,7 @@ public enum StopTargetType: Codable, Hashable, Sendable {
         switch self {
         case .input: "input"
         case .run: "run"
+        case .retry: "retry"
         case .unknown(let raw): raw
         }
     }

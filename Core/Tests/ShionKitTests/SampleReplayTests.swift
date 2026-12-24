@@ -13,7 +13,7 @@ import Testing
     struct Expected: Decodable {
         var lines: [String]?, optimistic: [String]?, inert: [String]?, sessionIds: [String]?
         var texts: [String: String]?, phases: [String: String]?, inputs: [String: [String]]?, runs: [String: String]?
-        var pendingActionCount: Int?, hasOlder: Bool?, removed: Bool?, unpaired: Bool?, branchId: String?
+        var unread: Bool?, folded: Bool?, pendingActionCount: Int?, hasOlder: Bool?, removed: Bool?, unpaired: Bool?, branchId: String?
     }
 
     @Test(arguments: files) func replay(_ file: String) throws {
@@ -45,6 +45,8 @@ import Testing
             for (id, run) in want.runs ?? [:] { #expect(runs[id] == run, place) }
             if let older = want.hasOlder { #expect(talk?.hasOlder == older, place) }
             if let removed = want.removed { #expect((talk?.removed ?? true) == removed, place) }
+            if let unread = want.unread { #expect(talk?.head?.unread == unread, place) }
+            if let folded = want.folded { #expect(talk?.head?.folded == folded, place) }
             if let branch = want.branchId { #expect(talk?.state.branch == branch, place) }
             if let gone = want.unpaired { #expect((shion.link == .unpaired(problem: Problem(.revoked))) == gone, place) }
             if let count = want.pendingActionCount { #expect(shion.pendingActionCount == count, place) }

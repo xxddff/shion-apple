@@ -3,7 +3,7 @@ import ShionProtocol
 import Testing
 @testable import ShionKit
 
-/// 随机打乱：断线、迟到、漏帧、坏帧、请求和回音丢在路上、拒收、点停、插话、改口、清除、切分支、往上翻、旧内容再变。
+/// 随机打乱：断线、迟到、漏帧、坏帧、请求和回音丢在路上、拒收、点停、重答、插话、改口、清除、切分支、往上翻、旧内容再变。
 /// 每一步都查画面，最后网络恢复，逐字对一遍。种子固定，出错能重放：SHAKE_SEED=数字 swift test --filter Shake
 @Suite struct ShakeTests {
     static let rounds = ProcessInfo.processInfo.environment["SHAKE"].flatMap(Int.init) ?? 800
@@ -11,15 +11,16 @@ import Testing
 
     @Test(arguments: 0..<8) func shake(_ shard: Int) {
         if let one = Self.one { if shard == 0 { var trial = Trial(seed: one); trial.tracing = true; trial.run(); for fault in trial.faults { Issue.record("种子 \(one)：\(fault)") } }; return }
-        var bad = 0
+        var bad = 0, retried = 0
         for k in stride(from: shard, to: Self.rounds, by: 8) {
             let seed = UInt64(k) &* 7919 &+ 1
-            var trial = Trial(seed: seed); trial.run()
+            var trial = Trial(seed: seed); trial.run(); retried += trial.side.retriesAnswered
             guard !trial.faults.isEmpty else { continue }
             bad += 1
             if bad <= 3 { Issue.record("种子 \(seed)：\(trial.faults.sorted().joined(separator: "；"))") }
         }
         #expect(bad == 0)
+        #expect(retried > 5, "重答没轮到几次，等于没测")
     }
 }
 
@@ -34,6 +35,7 @@ private let page = 3, moment = Date(timeIntervalSince1970: 1_798_000_000)
 private struct Side {
     var lines: [ShionProtocol.Line] = [], branch = "B1", exists = false
     var seen: [String: Accepted] = [:], cancelled = Set<String>(), runs = 0
+    var retried: [String: String] = [:], retryRuns: [String: String] = [:], again = Set<String>(), retriesAnswered = 0
     var sub: String?, n = -1, start: String?, sent: [String: ShionProtocol.Line] = [:], reset = false
     var said: [String: [String]] = [:]
 
@@ -48,6 +50,13 @@ private struct Side {
     mutating func begin() {
         guard running == nil, let i = lines.firstIndex(where: { if case .input(let l) = $0 { l.phase == .queued } else { false } }), case .input(let l) = lines[i] else { return }
         input(l.inputId, .running); runs += 1
+        // 重答的，还在原来那一行里
+        if let run = retryRuns.removeValue(forKey: l.inputId) {
+            retriesAnswered += 1
+            if let old = lines.lastIndex(where: { if case .answer(let a) = $0 { a.inputIds.contains(l.inputId) } else { false } }) { answer(old) { $0.runId = run; $0.phase = .running; $0.blocks = [] } }
+            else { lines.append(.answer(Answer(answerId: "a\(runs)", runId: run, inputIds: [l.inputId], modelId: "m", blocks: [], phase: .running, at: moment))) }
+            return
+        }
         lines.append(.answer(Answer(answerId: "a\(runs)", runId: "r\(runs)", inputIds: [l.inputId], modelId: "m", blocks: [], phase: .running, at: moment)))
     }
     mutating func finish(_ i: Int, _ phase: AnswerPhase) {
@@ -55,11 +64,28 @@ private struct Side {
         answer(i) { $0.phase = phase }
         for id in l.inputIds { input(id, phase == .done ? .done : phase == .stopped ? .stopped : .failed) }
     }
+    /// 只有最后一句没答成、被停了的能重答；同一个请求号再来，不再答一次。
+    mutating func retry(_ ask: Retry) -> TalkState.Reply {
+        if let run = retried[ask.requestId] { return .accepted(run: run) }
+        if cancelled.contains(ask.requestId) { return .accepted() }             // 停先到了，这一次不算数，那一句不动
+        guard ask.branchId == branch, running == nil,
+              let last = lines.lastIndex(where: { if case .input = $0 { true } else { false } }), case .input(let l) = lines[last],
+              l.inputId == ask.inputId, l.phase == .failed || l.phase == .stopped else { return .refused(Problem(code: "invalid_request", params: [:])) }
+        runs += 1; let run = "r\(runs)"
+        retried[ask.requestId] = run; retryRuns[l.inputId] = run; again.insert(l.inputId); input(l.inputId, .queued)
+        return .accepted(run: run)
+    }
     /// 返回 true：没收到过这一句，记住了，以后到了也不答。
     mutating func stop(_ target: StopTarget) -> Bool {
         if target.type == .input, seen[target.id] == nil { cancelled.insert(target.id); return true }
+        if target.type == .input, again.contains(target.id) { return false }       // 按提问的编号只停头一次
+        if target.type == .retry {
+            guard let run = retried[target.id] else { cancelled.insert(target.id); return true }
+            return stop(StopTarget(type: .run, id: run))
+        }
         if target.type == .run {
-            if let i = lines.lastIndex(where: { if case .answer(let l) = $0 { l.runId == target.id && l.phase == .running } else { false } }) { finish(i, .stopped) }
+            if let id = retryRuns.first(where: { $0.value == target.id })?.key { retryRuns[id] = nil; input(id, .stopped) }
+            else if let i = lines.lastIndex(where: { if case .answer(let l) = $0 { l.runId == target.id && l.phase == .running } else { false } }) { finish(i, .stopped) }
         } else if let i = index(target.id), case .input(let l) = lines[i] {
             if l.phase == .queued { input(target.id, .stopped) }
             if l.phase == .running, let a = lines.lastIndex(where: { if case .answer(let x) = $0 { x.phase == .running && x.inputIds.contains(target.id) } else { false } }) { finish(a, .stopped) }
@@ -107,6 +133,7 @@ private struct Trial {
     var online = false, calm = false, subs = 0, asked = 0, clock = 0
     var down: [Down] = [], late: [Down] = [], up: [SubscribeSession] = []
     var posts: [(id: String, body: Data)] = [], replies: [(String, TalkState.Reply)] = [], stops: [StopTarget] = []
+    var retries = 0, retried = Set<String>()
     var mine: [String] = [], givenBack: [String] = [], clicked = Set<String>(), waited: [String: Int] = [:]
     let corpus = Array("报名表📝已填好👨‍👩‍👧‍👦初稿。Café 🇯🇵 期限は12月28日👩🏽‍🔬まで。n=48，p<0.05🙂🙃".unicodeScalars)
 
@@ -114,7 +141,9 @@ private struct Trial {
     /// 只在重放一个种子时打印经过。
     func note(_ text: @autoclosure () -> String) { if tracing { print("\(clock)\t\(text())\t待发 \(mac.outbox.map { "\($0.id) \($0.state)\($0.stopped ? " 停" : "")" })\t停 \(mac.stops.map(\.id))\t服务端 \(side.lines.map(\.id))") } }
 
-    init(seed: UInt64) { dice = Dice(s: seed) }
+    /// 一半的轮次里老是答不成，问得也少，好多试几次重答。
+    let goesWrong: Bool
+    init(seed: UInt64) { dice = Dice(s: seed); goesWrong = Bool.random(using: &dice) }
     mutating func chance(_ p: Double) -> Bool { !calm && Double.random(in: 0..<1, using: &dice) < p }
     mutating func pick(_ n: Int) -> Int { Int.random(in: 0..<n, using: &dice) }
     mutating func words() -> String { let a = pick(corpus.count - 8); var s = String.UnicodeScalarView(); s.append(contentsOf: corpus[a..<a + 1 + pick(8)]); return String(s) }
@@ -128,7 +157,7 @@ private struct Trial {
             case .send: post()
             case .stop(let target): stops.append(target)
             case .giveBack(let item): givenBack.append(item.text)
-            case .save: break
+            case .save, .hold: break
             }
         }
     }
@@ -153,10 +182,16 @@ private struct Trial {
         look()
     }
     mutating func receive(_ post: (id: String, body: Data)) {
+        if let retry = try? Wire.decode(Retry.self, from: post.body) {
+            let reply = side.retry(retry)
+            replies.append((post.id, chance(0.15) ? .lost : reply)); note("服务端收到重答 \(retry.inputId)，回 \(reply)")
+            return
+        }
         guard let ask = try? Wire.decode(Ask.self, from: post.body) else { faults.insert("请求解不开"); return }
-        var reply = TalkState.Reply.accepted
+        var reply = TalkState.Reply.accepted()
         if side.seen[ask.inputId] == nil {
             if chance(0.06) { reply = .refused(Problem(code: "model_unavailable", params: [:])) }
+            else if side.running != nil, chance(0.1) { reply = .refused(Problem(code: "model_busy", params: [:])) }
             else if !side.exists && ask.create != true { reply = .refused(Problem(code: "unavailable", params: [:])) }
             else if side.exists && ask.branchId != side.branch { reply = .refused(Problem(code: "branch_changed", params: [:])) }
             else {
@@ -194,8 +229,14 @@ private struct Trial {
 
     mutating func step() {
         clock += 1
+        if chance(0.06), let again = mac.again {
+            retries += 1; let retry = Retry(requestId: "again\(retries)", branchId: mac.branch, inputId: again.input)
+            note("点重答 \(again.input)"); retried.insert(again.input)
+            perform(mac.ask(Outgoing(id: retry.requestId, text: "", body: try! Wire.encode(retry), at: moment, after: nil, again: again))); look()
+            return
+        }
         switch pick(100) {
-        case 0..<5 where clock < 200:
+        case 0..<5 where clock < (goesWrong ? 60 : 200):
             asked += 1; let id = "q\(asked)", text = "第\(asked)问"
             let ask = Ask(branchId: mac.branch, inputId: id, text: text, modelId: "m", whenBusy: chance(0.3) ? .steer : nil)
             mine.append(id); perform(mac.ask(Outgoing(id: id, text: text, body: try! Wire.encode(ask), at: moment, after: mac.rows.last?.id))); look()
@@ -208,7 +249,7 @@ private struct Trial {
             if l.blocks.isEmpty || chance(0.05) { side.answer(i) { $0.blocks.append(.text(TextBlock(id: "\(l.answerId)-\(l.blocks.count)", text: more))) } }
             else if chance(0.05) { side.answer(i) { $0.blocks = [] } }                                            // 重来
             else { side.answer(i) { l in guard case .text(var b) = l.blocks.removeLast() else { return }; b.text = calm ? b.text + more : (more.count == 3 ? more : b.text + more); l.blocks.append(.text(b)) } }   // 偶尔改口
-        case 48..<51: if let i = side.running { side.finish(i, chance(0.85) ? .done : .failed); side.begin() }
+        case 48..<51: if let i = side.running { side.finish(i, chance(goesWrong ? 0.3 : 0.85) ? .done : .failed); side.begin() }
         case 51..<62: send(side.changes())
         case 62..<80: for _ in 0..<4 where !down.isEmpty { deliver(down.removeFirst()) }
         case 80..<85: if !up.isEmpty { let ask = up.removeFirst(); send([side.subscribe(ask)]) }
@@ -221,8 +262,8 @@ private struct Trial {
             guard side.lines.count > 2, side.running == nil else { return }
             if chance(0.6) { side.lines.remove(at: pick(side.lines.count)) } else { side.lines.removeLast(2); side.branch = "B\(clock)" }
             side.reset = true; note("清掉或切分支")
-        case 95..<97: if online, mac.feed.hasOlder { watch(older: page) }
-        case 97..<98:       // 很久以前的也会再变
+        case 95..<96: if online, mac.feed.hasOlder { watch(older: page) }
+        case 96..<98:       // 很久以前的也会再变
             if let i = side.lines.indices.filter({ if case .answer(let l) = side.lines[$0] { l.phase != .running && !l.blocks.isEmpty } else { false } }).randomElement(using: &dice) { side.answer(i) { $0.blocks = [.unknown(ExtensionBlock(type: "card.done", id: "c\(clock)", fallbackText: "已处理"))] } }
         default: if !online { connect() }
         }
@@ -262,7 +303,7 @@ private struct Trial {
         // 点过停的，服务端那边不能是答完的：要么停了、撤了，要么本来就已经结束
         let order = side.lines.compactMap { line in mine.firstIndex(of: line.id) }
         if zip(order, order.dropFirst()).contains(where: { $0 > $1 }) { faults.insert("先后颠倒") }
-        for (i, id) in mine.enumerated() where givenBack.contains("第\(i + 1)问") {
+        for (i, id) in mine.enumerated() where givenBack.contains("第\(i + 1)问") && !retried.contains(id) {
             if let at = side.index(id), case .input(let l) = side.lines[at], l.phase == .done { faults.insert("撤下的还是答了") }
         }
         if Set(givenBack).count != givenBack.count { faults.insert("同一句还了两次") }

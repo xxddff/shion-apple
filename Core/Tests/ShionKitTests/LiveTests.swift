@@ -1,0 +1,227 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import ShionProtocol
+import Testing
+@testable import ShionKit
+
+/// 连着真的服务端跑，模型是离线替身。平时跳过；给出装好依赖的 shion-reborn 才跑，要 Node 24：
+///   SHION_SERVER=目录 swift test --package-path Core --filter LiveTests
+@MainActor @Suite(.enabled(if: Live.isReady, "没给 SHION_SERVER，跳过联调"), .serialized, .timeLimit(.minutes(3))) struct LiveTests {
+    let live = Live()
+
+    func texts(_ talk: Talk) -> [String] {
+        talk.lines.map { switch $0.content {
+        case .asked(let asked): "问 \(asked.text) \(asked.phase)"
+        case .answered(let answered): "答 " + answered.blocks.map { if case .text(let text) = $0.kind { text } else { "?" } }.joined() + " \(answered.phase)"
+        } }
+    }
+    func until(_ what: Comment, seconds: Double = 15, _ met: @MainActor () async -> Bool) async {
+        for _ in 0..<Int(seconds * 100) { if await met() { return }; try? await Task.sleep(for: .milliseconds(10)) }
+        Issue.record("等不到：\(what)")
+    }
+    func count(to n: Int) -> String { (1...n).map { "\($0)📝" }.joined(separator: " ") }
+    func paired(_ mac: Live.Mac) async throws { try await mac.shion.pair(address: live.address, code: live.code, deviceName: "联调"); await until("连上") { mac.shion.link == .online } }
+
+    @Test func oneConversation() async throws {
+        try live.start(); defer { live.stop() }
+        let mac = live.mac(); try await paired(mac)
+        let shion = mac.shion, talk = shion.newTalk(in: .main)
+        #expect(shion.models.map(\.id) == ["local", "other"])
+        shion.show(talk, in: .main); talk.draft.model = "local"; talk.draft.text = "数到 40"; talk.send()
+        var seen = Set<String>()
+        await until("一段段来") { if let last = texts(talk).last { seen.insert(last) }; return texts(talk) == ["问 数到 40 done", "答 \(count(to: 40)) done"] }
+        #expect(seen.count > 5)
+
+        // 答到一半停下，再重答，还在原来那一行
+        talk.draft.text = "数到 60"; talk.send()
+        await until("答到一半") { texts(talk).last?.contains("9📝") == true }
+        let line = talk.lines.last!.id
+        talk.stop(talk.stopTarget!)
+        await until("停了") { texts(talk).last?.hasSuffix("stopped") == true && talk.retryTarget == line }
+        #expect(texts(talk).last!.contains("9📝") && talk.lines.count == 4)
+        talk.retry(line)
+        await until("重答完") { texts(talk).last == "答 \(count(to: 60)) done" }
+        #expect(talk.lines.count == 4 && talk.lines.last!.id == line)
+
+        // 答不出来的，说得出原因，也能再试
+        talk.draft.text = "答不出来"; talk.send()
+        await until("没答成") { texts(talk).last?.hasSuffix("failed") == true }
+        #expect(talk.retryTarget != nil && talk.stopTarget == nil)
+
+        // 正答着时插一句
+        talk.draft.text = "数到 80"; talk.send(); await until("开始答") { texts(talk).last?.contains("3📝") == true }
+        talk.draft.text = "顺便问一句"; talk.send(steering: true)
+        await until("两句都答了") { talk.stopTarget == nil && texts(talk).contains("问 顺便问一句 done") }
+
+        // 只有凭据的另一台，看到的一样
+        let other = live.mac(keys: mac.keys); other.shion.start(); await until("也连上") { other.shion.link == .online }
+        let same = other.shion.talk(talk.id); other.shion.show(same, in: .main)
+        await until("看到的一样") { texts(same) == texts(talk) }
+        #expect(other.shion.talks.map(\.id) == [talk.id])
+        await until("算看过了") { same.seen(); return talk.head?.unread == false && same.head?.unread == false }
+    }
+
+    @Test func pairingEnds() async throws {
+        try live.start(); defer { live.stop() }
+        let mac = live.mac()
+        await #expect(throws: ServerError.refused(status: 403, Problem(code: "pairing_code_invalid", params: [:]))) { try await mac.shion.pair(address: live.address, code: "错的", deviceName: "联调") }
+        try await paired(mac)
+        try live.revokeAll()
+        mac.shion.reconnect()
+        await until("回到没配对") { if case .unpaired = mac.shion.link { true } else { false } }
+        #expect(try mac.keys.load() == nil)
+    }
+
+    /// 一边问，一边随机断线、杀掉服务端再起、停、重答、重开 App。最后每句只答一次，两台看到的一样，没有一句还卡着。
+    @Test(arguments: Live.seeds) func storm(_ seed: UInt64) async throws {
+        var dice = Seeded(state: seed)
+        try live.start(speed: 400); defer { live.stop() }
+        var mac = live.mac(); try await paired(mac)
+        var asked: [String: [String]] = [:], returned = Set<String>(), talks: [String] = [], restarts = 0
+        for step in 0..<60 {
+            let shion = mac.shion
+            switch Int.random(in: 0..<100, using: &dice) {
+            case 0..<45:
+                let quick = Bool.random(using: &dice), talk = talks.isEmpty || Int.random(in: 0..<5, using: &dice) == 0 ? shion.newTalk(in: quick ? .quick : .main) : shion.talk(talks.randomElement(using: &dice)!)
+                shion.show(talk, in: quick ? .quick : .main)
+                if talk.model == nil { talk.draft.model = "local" }
+                let text = "第\(step)问 数到 \(Int.random(in: 1...30, using: &dice))"
+                returned.formUnion(talk.draft.text.split(separator: "\n").map(String.init))     // 撤下来还给输入框的，这里要改写掉，先记着
+                talk.draft.text = text; talk.send(steering: Int.random(in: 0..<4, using: &dice) == 0)
+                guard talk.draft.isEmpty else { Issue.record("没发出去：\(String(describing: talk.sendProblem))"); break }
+                asked[talk.id, default: []].append(text); if !talks.contains(talk.id) { talks.append(talk.id) }
+            case 45..<60: mac.cut()
+            case 60..<68: if let talk = shion.shown(in: .main), let line = talk.stopTarget { talk.stop(line) }
+            case 68..<76: if let talk = shion.shown(in: .main), let line = talk.retryTarget { talk.retry(line) }
+            case 76..<84: restarts += 1; live.kill(); try? await Task.sleep(for: .milliseconds(Int.random(in: 0...200, using: &dice))); try live.start(speed: 400)
+            case 84..<88:       // 解除配对，再配上就是一台新设备；没有回音的那几句会用原来的编号再发
+                shion.unpair()
+                let code = try live.newCode()
+                for _ in 0..<20 { do { try await shion.pair(address: live.address, code: code, deviceName: "又一台"); break } catch { try? await Task.sleep(for: .milliseconds(50)) } }
+            case 88..<92: shion.flush(); let disk = live.copy(mac.folder); mac.close(); mac = live.mac(keys: mac.keys, folder: disk); mac.shion.start()
+            default: break
+            }
+            try? await Task.sleep(for: .milliseconds(Int.random(in: 0...60, using: &dice)))
+        }
+        let shion = mac.shion
+        await until("又连上", seconds: 30) { shion.link == .online }
+        let fresh = live.mac(keys: mac.keys); fresh.shion.start(); await until("另一台连上") { fresh.shion.link == .online }
+        for id in talks {
+            let talk = shion.talk(id), same = fresh.shion.talk(id)
+            shion.show(talk, in: .main); fresh.shion.show(same, in: .main)
+            // 问过的全撤回了，服务端就没有这一段
+            let allTakenBack = asked[id]!.allSatisfy { returned.contains($0) || talk.draft.text.contains($0) }
+            func settled() -> Bool { talk.stopTarget == nil && talk.state.outbox.isEmpty && (!talk.lines.isEmpty || allTakenBack) && texts(talk) == texts(same) && !texts(talk).contains { $0.hasSuffix("running") || $0.hasSuffix("queued") || $0.hasSuffix("sending") } }
+            for _ in 0..<2000 { if settled() { break }; try? await Task.sleep(for: .milliseconds(10)) }
+            if !settled() {
+                Issue.record("""
+                    \(id.prefix(4)) 没有都有结果，或者两台不一样
+                    这台：\(texts(talk).map { String($0.prefix(60)) + "…" + $0.suffix(8) })
+                    另一台：\(texts(same).map { String($0.prefix(60)) + "…" + $0.suffix(8) })
+                    待发：\(talk.state.outbox.map { "\($0.text) \($0.state) \($0.stopped) \(String(describing: $0.again))" })；停：\(talk.state.stops)；连接：\(shion.link) \(fresh.shion.link)；没了：\(talk.removed) \(same.removed)；在等：\(talk.state.feed.waiting)
+                    """)
+            }
+            while talk.hasOlder { await talk.loadOlder() }
+            let questions = talk.lines.compactMap { if case .asked(let asked) = $0.content { asked.text } else { nil } }
+            #expect(questions.count == Set(questions).count, "同一句问了两次")
+            // 撤下来还给输入框的可以没有，其余的都在，次序也不变
+            let given = returned.union(talk.draft.text.split(separator: "\n").map(String.init))
+            #expect(questions == asked[id]!.filter { questions.contains($0) }, "次序变了")
+            #expect(asked[id]!.allSatisfy { questions.contains($0) || given.contains($0) }, "有话不见了：\(asked[id]!.filter { !questions.contains($0) && !given.contains($0) })")
+            // 答完的，内容一个字不少
+            for (one, next) in zip(talk.lines, talk.lines.dropFirst()) {
+                guard case .asked(let asked) = one.content, case .answered(let answered) = next.content, answered.phase == .done, answered.questions == [asked.id], case .text(let text)? = answered.blocks.first?.kind,
+                      let n = asked.text.firstMatch(of: /数到 (\d+)/).flatMap({ Int($0.1) }) else { continue }
+                #expect(text == count(to: n) || count(to: n).hasPrefix(text), "答的不对：\(asked.text) → \(text.prefix(60))")
+            }
+        }
+        print("种子 \(seed)：\(talks.count) 段，\(asked.values.map(\.count).reduce(0, +)) 句，服务端被杀 \(restarts) 次")
+    }
+}
+
+/// 起服务、杀服务，造客户端。
+@MainActor final class Live {
+    nonisolated static var isReady: Bool { ProcessInfo.processInfo.environment["SHION_SERVER"] != nil }
+    /// SHION_STORM=5-8 换几个种子。
+    nonisolated static var seeds: [UInt64] {
+        let range = (ProcessInfo.processInfo.environment["SHION_STORM"] ?? "1-4").split(separator: "-").compactMap { UInt64($0) }
+        return range.count == 2 ? Array(range[0]...range[1]) : range
+    }
+    private let home = FileManager.default.temporaryDirectory.appending(path: "shion-live-" + UUID().uuidString)
+    private var process: Process?, input: Pipe?
+    private(set) var port = 0, code = ""
+    var address: URL { URL(string: "http://127.0.0.1:\(port)")! }
+
+    func start(speed: Int = 60) throws {
+        let process = Process(), output = Pipe(), input = Pipe()
+        process.executableURL = TestServer.node
+        let script = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "live.mjs").path
+        process.arguments = [script, ProcessInfo.processInfo.environment["SHION_SERVER"]!, home.path, String(port), String(speed)]
+        process.standardOutput = output; process.standardInput = input
+        try process.run()
+        var said = ""
+        while !said.contains("\n") { let data = output.fileHandleForReading.availableData; if data.isEmpty { break }; said += String(decoding: data, as: UTF8.self) }
+        let words = said.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard words.count == 3, let port = Int(words[1]) else { throw CocoaError(.executableLoad) }
+        self.port = port; code = words[2]; self.process = process; self.input = input
+    }
+    /// 断电那样，什么都来不及做。
+    func kill() { if let process { Foundation.kill(process.processIdentifier, SIGKILL); process.waitUntilExit() }; process = nil }
+    func stop() { kill(); try? FileManager.default.removeItem(at: home) }
+    /// 像在服务器上那样，再要一个配对码。
+    func newCode() throws -> String {
+        let process = Process(), output = Pipe()
+        process.executableURL = TestServer.node
+        process.arguments = [ProcessInfo.processInfo.environment["SHION_SERVER"]! + "/src/cli.ts", "pair"]
+        process.environment = ProcessInfo.processInfo.environment.merging(["SHION_HOME": home.path]) { $1 }
+        process.standardOutput = output
+        try process.run()
+        return String(decoding: try output.fileHandleForReading.readToEnd() ?? Data(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    func revokeAll() throws {
+        let process = Process()
+        process.executableURL = TestServer.node
+        process.arguments = ["-e", "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.argv[1]);d.exec('DELETE FROM devices');d.close()", home.appending(path: "shion.sqlite").path]
+        try process.run(); process.waitUntilExit()
+    }
+
+    @MainActor final class Mac {
+        let shion: Shion, keys: MemoryKeys, folder: URL
+        private let connections: Connections
+        init(keys: MemoryKeys, folder: URL) {
+            let connections = Connections()
+            self.keys = keys; self.folder = folder; self.connections = connections
+            let tools = Tools(sleep: { try? await Task.sleep(for: min($0, .milliseconds(300))) })
+            shion = Shion(keys: keys, shelf: Shelf(folder: folder), tools: tools) { access in
+                HTTPServer(base: access.address, token: access.token) { request throws(ServerError) in
+                    if connections.isClosed { throw .unreachable(Problem(.connectionLost)) }
+                    let connection = Client.hasSystem && Client.whole.contains(.system) ? try await WebSocketConnection.open(request) : try await PlainConnection.open(request)
+                    connections.last = connection
+                    return connection
+                }
+            }
+        }
+        /// 网断了一下。
+        func cut() { connections.last?.close() }
+        /// App 退出：以后什么都不再做。
+        func close() { shion.stop(); connections.isClosed = true }
+    }
+    /// 退出那一刻磁盘上的样子。旧的那个之后再写什么，都和重开的无关。
+    func copy(_ folder: URL) -> URL {
+        let new = home.appending(path: "mac-" + UUID().uuidString)
+        try? FileManager.default.copyItem(at: folder, to: new)
+        return new
+    }
+    func mac(keys: MemoryKeys = MemoryKeys(nil), folder: URL? = nil) -> Mac { Mac(keys: keys, folder: folder ?? home.appending(path: "mac-" + UUID().uuidString)) }
+}
+private final class Connections: @unchecked Sendable {
+    private let lock = NSLock(); private var _last: (any Connection)?, _closed = false
+    var last: (any Connection)? { get { lock.withLock { _last } } set { lock.withLock { _last = newValue } } }
+    var isClosed: Bool { get { lock.withLock { _closed } } set { lock.withLock { _closed = newValue } } }
+}
+private struct Seeded: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 { state &+= 0x9E3779B97F4A7C15; var z = state; z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9; z = (z ^ (z >> 27)) &* 0x94D049BB133111EB; return z ^ (z >> 31) }
+}

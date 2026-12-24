@@ -7,6 +7,9 @@ public protocol Server: Sendable {
     /// 发的是第一次编好的原样字节：重发时一字不差，服务端才认得出是同一条。
     func ask(_ body: Data, session: String) async throws(ServerError) -> Accepted
     func stop(_ stop: Stop, session: String) async throws(ServerError) -> StopResult
+    /// 最后那句没答成，再答一次。和发问一样，重发时一字不差。
+    func retry(_ body: Data, session: String) async throws(ServerError) -> Accepted
+    func read(_ read: Read, session: String) async throws(ServerError) -> SessionSummary
     func connect() async throws(ServerError) -> any Connection
 }
 

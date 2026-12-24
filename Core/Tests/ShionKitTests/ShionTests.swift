@@ -315,6 +315,164 @@ import Testing
         #expect(talk.draft.text == (arrived ? "" : "甲"))
     }
 
+    /// 没答成的那句：点了马上有反应，还在原来那一行里重答。
+    @Test func retryAnswersInPlace() async {
+        await server.set { $0.answersAtOnce = false }
+        let shion = await online(), talk = shion.newTalk(in: .main)
+        shion.show(talk, in: .main); talk.draft.model = "m1"; talk.draft.text = "问一句"; talk.send()
+        await until("送到") { texts(talk) == ["问 问一句 running"] }
+        let question = talk.lines[0].id
+        await server.begin(talk.id, for: question); await server.say(talk.id, "答了一半"); await server.finish(talk.id, .failed)
+        await until("没答成") { texts(talk) == ["问 问一句 failed", "答 答了一半 failed"] }
+        #expect(talk.retryTarget == "a-" + question && talk.stopTarget == nil)
+
+        await server.set { $0.losesReplies = true }
+        talk.retry(talk.retryTarget!)
+        #expect(texts(talk) == ["问 问一句 sending", "答 答了一半 sending"] && talk.retryTarget == nil && talk.stopTarget == "a-" + question)
+        await until("重新在答") { texts(talk) == ["问 问一句 running", "答  running"] }
+        await server.set { $0.losesReplies = false }
+        await server.say(talk.id, "这次好了"); await server.finish(talk.id)
+        await until("答完") { texts(talk) == ["问 问一句 done", "答 这次好了 done"] }
+        #expect(await Set(server.retries).count == 1)
+        #expect(talk.retryTarget == nil && talk.state.outbox.isEmpty)
+    }
+
+    @Test func refusedRetrySaysWhy() async {
+        await server.seed("s", turns: 1); await server.set { $0.answersAtOnce = false }
+        let shion = await online(), talk = shion.talk("s")
+        shion.show(talk, in: .main); talk.draft.text = "再问"
+        await until("到了") { talk.lines.count == 2 }
+        #expect(talk.retryTarget == nil)
+        talk.send(); await until("送到") { texts(talk).last == "问 再问 running" }
+        await server.finish("s", .failed)
+        await until("没答成") { talk.retryTarget == talk.lines.last?.id && talk.lines.count == 3 }
+        await server.set { $0.refuses = Problem(code: "account_unavailable", params: [:]) }
+        talk.retry(talk.retryTarget!)
+        await until("说明为什么") { if case .asked(let asked)? = talk.lines.last?.content { asked.phase == .failed && asked.problem?.code == "account_unavailable" } else { false } }
+        #expect(talk.retryTarget == talk.lines.last?.id)
+        if case .asked(let asked)? = talk.lines.last?.content { #expect(!asked.unsent) }
+    }
+
+    /// 断着的时候点了重答，又改了主意：什么都不发。
+    @Test func retryCanBeCalledOff() async {
+        await server.seed("s", turns: 1); await server.set { $0.answersAtOnce = false }
+        let shion = await online(), talk = shion.talk("s")
+        shion.show(talk, in: .main); talk.draft.text = "再问"; await until("到了") { talk.lines.count == 2 }
+        talk.send(); await until("送到") { texts(talk).last == "问 再问 running" }
+        await server.finish("s", .stopped); await until("停了") { texts(talk).last == "问 再问 stopped" }
+        await server.set { $0.up = false }; await server.drop()
+        await until("断了") { if case .offline = shion.link { true } else { false } }
+        talk.retry(talk.retryTarget!)
+        #expect(texts(talk).last == "问 再问 sending")
+        talk.stop(talk.stopTarget!)
+        #expect(texts(talk).last == "问 再问 stopped" && talk.retryTarget != nil)
+        await server.set { $0.up = true }
+        await until("又连上") { shion.link == .online && !talk.state.feed.waiting }
+        #expect(await server.retries.isEmpty)
+        talk.retry(talk.retryTarget!)
+        await until("重新在答") { texts(talk).last == "问 再问 running" }
+    }
+
+    /// 刚点了重答又点停，重答还在路上：停的是这一次，它后来到了也不再答。
+    @Test(arguments: [false, true]) func stoppingARetryOnItsWay(_ arrived: Bool) async {
+        await server.seed("s", turns: 1); await server.set { $0.answersAtOnce = false }
+        let shion = await online(), talk = shion.talk("s")
+        shion.show(talk, in: .main); talk.draft.text = "再问"; await until("到了") { talk.lines.count == 2 }
+        talk.send(); await until("送到") { texts(talk).last == "问 再问 running" }
+        await server.finish("s", .failed); await until("没答成") { talk.retryTarget != nil }
+        await server.set { $0.slowReplies = !arrived; $0.losesReplies = arrived }
+        talk.retry(talk.retryTarget!)
+        await until("重答出门了") { await server.retries.count >= 1 }
+        if arrived { await until("在答") { texts(talk).last == "问 再问 running" } }
+        talk.stop(talk.stopTarget!)
+        await until("停的有回音") { talk.state.stops.isEmpty }
+        await server.set { $0.slowReplies = false; $0.losesReplies = false }
+        await until("停下来了") { texts(talk).last == (arrived ? "问 再问 stopped" : "问 再问 failed") && talk.state.outbox.isEmpty && talk.retryTarget != nil }
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(await server.started.count == (arrived ? 1 : 0))
+        #expect(texts(talk).last != "问 再问 running")
+    }
+
+    @Test func seenIsSaidOnce() async {
+        await server.seed("s", turns: 1); await server.change("s") { $0.unread = true }
+        let shion = await online(), talk = shion.talk("s")
+        shion.show(talk, in: .main)
+        #expect(talk.head?.unread == true)
+        talk.seen()             // 内容还没到，不能算看过
+        await until("到了") { talk.lines.count == 2 }
+        #expect(await server.reads.isEmpty)
+        talk.seen(); talk.seen(); talk.seen()
+        await until("算看过了") { talk.head?.unread == false && shion.talks.first?.unread == false }
+        #expect(await server.reads.count == 1)
+        await server.change("s") { $0.unread = true; $0.updatedAt += 60 }
+        await until("又有新的") { talk.head?.unread == true }
+        talk.seen()
+        await until("也算看过了") { talk.head?.unread == false }
+        #expect(await server.reads.count == 2)
+    }
+
+    @Test func quickAsksSayWhereTheyCameFrom() async {
+        let shion = await online()
+        func origins() async -> [AskOrigin?] { await server.bodies.compactMap { try? Wire.decode(Ask.self, from: $0) }.map(\.origin) }
+        for place in Shion.Place.allCases {
+            let talk = shion.newTalk(in: place)
+            shion.show(talk, in: place); talk.draft.model = "m1"
+            for text in ["第一句", "第二句"] { talk.draft.text = text; talk.send(); await until("答完") { talk.lines.count.isMultiple(of: 2) && texts(talk).last == "答 收到 done" && texts(talk).contains("问 \(text) done") } }
+        }
+        #expect(await origins() == [nil, nil, .quick, nil])
+    }
+
+    /// 随手问写了一半就退出，重开再发，还记得是随手问的。收起来的有草稿就先露出来。
+    @Test func foldedUnlessSomethingIsUnsent() async {
+        let before = await online(), draft = before.newTalk(in: .quick)
+        draft.draft.text = "写了一半"; before.flush()
+        await server.seed("s", turns: 1); await server.change("s") { $0.origin = .quick; $0.folded = true }
+        let shion = await online(), talk = shion.talk("s")
+        await until("收着") { shion.talks.map(\.folded) == [true] && shion.talks[0].origin == .quick }
+        talk.draft.text = "接着写"
+        await until("露出来") { shion.talks.map(\.folded) == [false] }
+        talk.draft.text = ""
+        await until("又收起来") { shion.talks.map(\.folded) == [true] }
+        let again = shion.newTalk(in: .quick)
+        #expect(again.id == draft.id && again.draft.text == "写了一半")
+        again.draft.model = "m1"; again.send()
+        await until("送到") { await server.bodies.count == 1 }
+        #expect(await server.bodies.first.flatMap { try? Wire.decode(Ask.self, from: $0) }?.origin == .quick)
+    }
+
+    /// 她正答着，换个模型接着问：不报错，等她答完马上发。
+    @Test func anotherModelWaitsForTheAnswer() async {
+        await server.set { $0.answersAtOnce = false }
+        let tools = Tools(sleep: { _ in try? await Task.sleep(for: .seconds(3600)) })       // 歇着就一直歇，只能靠她答完来叫醒
+        let shion = Shion(keys: keys, shelf: Shelf(folder: folder), tools: tools) { [server] _ in server }
+        shion.start(); await until("连上") { shion.link == .online }
+        let talk = shion.newTalk(in: .main)
+        shion.show(talk, in: .main); talk.draft.model = "m1"; talk.draft.text = "先问一句"; talk.send()
+        await until("送到") { texts(talk) == ["问 先问一句 running"] }
+        await server.begin(talk.id, for: talk.lines[0].id); await until("在答") { talk.lines.count == 2 }
+        talk.draft.model = "m2"; talk.draft.text = "换一个再问"; talk.send()
+        await until("先不收") { await server.bodies.count == 2 }
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(texts(talk).last == "问 换一个再问 sending")
+        await server.finish(talk.id)
+        await until("答完就发") { await server.bodies.count == 3 && texts(talk).last == "问 换一个再问 running" }
+        #expect(await Set(server.bodies).count == 2)
+    }
+
+    /// 往上翻得太多，服务端一次给不了：退回最近一页，说明翻不上去了，别一直断开重连。
+    @Test func aWindowTooLargeFallsBack() async {
+        await server.seed("s", turns: 10)
+        let shion = await online(), talk = shion.talk("s")
+        shion.show(talk, in: .main); await until("到了") { talk.lines.count == 4 }
+        await server.set { $0.windowLimit = 8 }
+        await talk.loadOlder()
+        await until("退回最近一页") { shion.link == .online && talk.lines.count == 4 && talk.olderLimited }
+        let connects = await server.connects
+        #expect(connects == 2 && talk.hasOlder)
+        await talk.loadOlder()
+        #expect(await server.connects == connects)
+    }
+
     @Test func lostReplyIsNotAskedTwice() async {
         await server.set { $0.losesReplies = true }
         let shion = await online(), talk = shion.newTalk(in: .main)
@@ -574,6 +732,8 @@ import Testing
     @Test func emptyReplayIsUnpaired() throws {
         let shion = try Shion.replay()
         #expect(shion.link == .unpaired() && shion.talks.isEmpty && shion.serverAddress == nil)
+        let reconnect = try String(contentsOf: SampleReplayTests.folder.appending(path: "02-reconnect.jsonl"), encoding: .utf8)
+        #expect(try Shion.replay(reconnect).link == .online)
     }
 
     /// 截图和预览要能摆出没被答应的样子；只有一段讨论、没有目录的样例也算连上。

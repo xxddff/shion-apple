@@ -22,6 +22,8 @@ import ShionProtocol
     public private(set) var olderLimited = false
     /// 现在点停，停的是哪一行。空着就画发送箭头。
     public private(set) var stopTarget: Line.ID?
+    /// 哪一行能再答一次：最后那句没答成，或者被停了。没有就是空的。
+    public private(set) var retryTarget: Line.ID?
     /// 整段没了：别处删了，或者没权限了。
     public private(set) var removed = false
     /// 整段打不开：服务端给的东西这一版读不懂。
@@ -38,6 +40,8 @@ import ShionProtocol
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var lost = 0
     @ObservationIgnored private var unreadable = 0
+    @ObservationIgnored private var seenThrough: Date?
+    @ObservationIgnored private var isNarrow = false
     @ObservationIgnored private var askedOlder: (from: String?, done: [CheckedContinuation<Void, Never>])?
 
     init(state: TalkState, note: Note, head: TalkHead?, shion: Shion?) {
@@ -49,11 +53,11 @@ import ShionProtocol
     /// 跟着讨论落盘的：没发出去的话，读到哪里。
     struct Note: Codable, Equatable, Sendable {
         var draft = Draft(), reading: String?
-        /// 还没说第一句的新讨论，分支号也是本机起的，要记着。
-        var newBranch: String?
+        /// 还没说第一句的新讨论，分支号也是本机起的，要记着；是不是随手问的也记着。
+        var newBranch: String?, quick: Bool?
     }
     var note: Note? {
-        let note = Note(draft: draft, reading: reading, newBranch: state.isNew ? state.branch : nil)
+        let note = Note(draft: draft, reading: reading, newBranch: state.isNew ? state.branch : nil, quick: state.isNew && state.isQuick ? true : nil)
         return note.draft == Draft() && note.reading == nil ? nil : note
     }
 
@@ -101,8 +105,14 @@ import ShionProtocol
     /// 停一行：正在答的、在排队的、还没送到的都行。
     public func stop(_ line: Line.ID) { perform(state.stop(line)) }
 
-    /// 没发成的那句，用现在选的模型再发一次。
+    /// 再来一次。没发成的那句，用现在选的模型再发；没答成、被停了的，让服务端再答一次。
     public func retry(_ line: Line.ID) {
+        if line == retryTarget, let again = state.again, let shion {
+            let retry = Retry(requestId: shion.tools.newID(), branchId: state.branch, inputId: again.input)
+            guard let body = try? Wire.encode(retry) else { return }
+            perform(state.ask(Outgoing(id: retry.requestId, text: "", body: body, at: shion.tools.now(), after: nil, again: again)))
+            return
+        }
         guard let item = refused(line), let model, sendProblem == nil else { return }
         perform(state.discard(line))
         ask(item.text, model: model, effort: effort, withoutMemory: item.ask?.withoutMemory ?? false, steering: item.ask?.whenBusy == .steer)
@@ -115,6 +125,18 @@ import ShionProtocol
     }
     private func refused(_ line: Line.ID) -> Outgoing? {
         state.outbox.first { if $0.id == line, case .refused = $0.state { true } else { false } }
+    }
+
+    /// 用户看到最后了。窗口在前面、最后一行露出来时叫，又来了新的再叫；重复叫没关系。
+    public func seen() {
+        guard let summary = state.feed.summary, summary.unread, summary.updatedAt != seenThrough, let shion, shion.isCurrent(self), shion.connected else { return }
+        let through = summary.updatedAt
+        seenThrough = through
+        let read = Read(requestId: shion.tools.newID(), branchId: state.branch, seenThrough: through)
+        Task { [weak self] in
+            guard let self, !(await shion.deliver(read, from: self)), seenThrough == through else { return }
+            seenThrough = nil       // 没送到，下次看到再说
+        }
     }
 
     /// 往上再取一截。取到了、断线了、切走了都会回来。
@@ -132,15 +154,17 @@ import ShionProtocol
     func watching(as sub: String) { state.watching(as: sub) }
 
     func take(_ frame: ServerFrame) {
-        let before = state.feed.version, effects = state.take(frame)
+        let before = state.feed.version, wasBusy = state.isBusy, effects = state.take(frame)
         if state.feed.version != before {
             unreadable = 0; problem = nil
+            if isNarrow { isNarrow = false; olderLimited = state.feed.hasOlder }
             if let asked = askedOlder, !state.feed.waiting {
                 olderLimited = state.feed.hasOlder && state.feed.oldest == asked.from
                 finishOlder()
             }
         }
         perform(effects)
+        if wasBusy, !state.isBusy { wake() }
     }
 
     /// 发给这段讨论的一帧解不开。重订一次；重订后还是解不开，就别再试了，告诉用户。
@@ -154,11 +178,14 @@ import ShionProtocol
     func listed(on branch: String) { let effects = state.listed(on: branch); if !effects.isEmpty { perform(effects) } }
 
     /// 连上了：等着的话马上接着发。
-    func online() {
-        lost = 0; if lostWaiting { sending?.cancel(); sending = nil; lostWaiting = false }
-        perform(state.online() + [.send])
-    }
+    func online() { wake(); perform(state.online()) }
+    /// 歇着等重发的，现在就发。
+    private func wake() { lost = 0; if lostWaiting { sending?.cancel(); sending = nil; lostWaiting = false }; pump() }
     func offline() { finishOlder() }
+    /// 要的这一截太大，服务端给不了：退回最近一页，也不再往上要。
+    func narrow() { isNarrow = true; finishOlder() }
+    /// 重订时从哪一行要起。
+    var from: String? { isNarrow ? nil : state.feed.oldest }
     /// 这次配对到此为止。
     func close() { sending?.cancel(); finishOlder() }
     @ObservationIgnored private var lostWaiting = false
@@ -181,6 +208,7 @@ import ShionProtocol
             case .send: pump()
             case .stop(let target): stop(target)
             case .save: shion?.saveOutbox(of: self)
+            case .hold: break
             case .giveBack(let item):
                 draft.text = draft.isEmpty ? item.text : item.text + "\n" + draft.text
                 // 当时说了不用记忆的，放回来还是不用
@@ -197,12 +225,13 @@ import ShionProtocol
             // 真要发了才定是哪一句：刚才那句可能已经撤下了
             guard let item = state.sendNext() else { sending = nil; return }
             perform([.save])
-            let reply = await shion.deliver(item.body, to: item.id, from: self)
+            let reply = await shion.deliver(item, from: self)
             guard !Task.isCancelled, shion.isCurrent(self) else { return }
-            if reply == .lost {
+            let effects = state.replied(item.id, reply)
+            if reply == .lost || effects.contains(.hold) {
                 lost += 1
-                // 先记下“没有回音”，歇一会儿再发；连上了会提前叫醒
-                perform(state.replied(item.id, .lost).filter { $0 != .send })
+                // 先记下来，歇一会儿再发；连上了、她答完了会提前叫醒
+                perform(effects.filter { $0 != .send })
                 lostWaiting = true
                 await shion.tools.sleep(Backoff.delay(after: lost))
                 guard !Task.isCancelled else { return }
@@ -210,7 +239,7 @@ import ShionProtocol
                 pump()
             } else {
                 lost = 0; sending = nil
-                perform(state.replied(item.id, reply))
+                perform(effects)
                 pump()          // 画面里先出现过的，回音不再引出什么，后面排着的要自己接上
                 shion.rest(self)
             }
@@ -246,7 +275,7 @@ import ShionProtocol
         }
         if new.map(\.id) != lines.map(\.id) { lines = new }
         if let summary = state.feed.summary { set(\.head, TalkHead(summary)) }
-        set(\.hasOlder, state.feed.hasOlder); set(\.stopTarget, state.stopTarget); set(\.removed, state.removed)
+        set(\.hasOlder, state.feed.hasOlder); set(\.stopTarget, state.stopTarget); set(\.retryTarget, state.retryTarget); set(\.removed, state.removed)
     }
     /// 没变就不碰，免得界面白画一遍。
     private func set<Value: Equatable>(_ path: ReferenceWritableKeyPath<Talk, Value>, _ value: Value) {

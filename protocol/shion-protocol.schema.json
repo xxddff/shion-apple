@@ -8,6 +8,9 @@
     { "$ref": "#/$defs/PairResponse" },
     { "$ref": "#/$defs/Ask" },
     { "$ref": "#/$defs/Accepted" },
+    { "$ref": "#/$defs/Retry" },
+    { "$ref": "#/$defs/Read" },
+    { "$ref": "#/$defs/SessionSummary" },
     { "$ref": "#/$defs/Stop" },
     { "$ref": "#/$defs/StopResult" },
     { "$ref": "#/$defs/Problem" },
@@ -87,7 +90,8 @@
         "sessionId": { "$ref": "#/$defs/Id" },
         "title": { "type": "string", "minLength": 1 },
         "activeBranchId": { "$ref": "#/$defs/Id" },
-        "origin": { "enum": ["user", "shion"] },
+        "origin": { "enum": ["user", "quick", "shion"] },
+        "folded": { "type": "boolean" },
         "modelId": { "$ref": "#/$defs/ModelId" },
         "state": { "enum": ["idle", "running", "waiting"] },
         "activeRunId": { "$ref": "#/$defs/Id" },
@@ -117,12 +121,15 @@
         "branchId": { "$ref": "#/$defs/Id" },
         "inputId": { "$ref": "#/$defs/Id" },
         "create": { "type": "boolean", "default": false },
+        "origin": { "enum": ["user", "quick"] },
         "text": { "type": "string", "minLength": 1 },
         "modelId": { "$ref": "#/$defs/ModelId" },
         "effort": { "type": "string", "minLength": 1 },
         "withoutMemory": { "type": "boolean", "default": false },
         "whenBusy": { "enum": ["followUp", "steer"], "default": "followUp" }
-      }
+      },
+      "if": { "properties": { "origin": true }, "required": ["origin"] },
+      "then": { "properties": { "create": { "const": true } }, "required": ["create"] }
     },
     "InputPhase": { "enum": ["queued", "running", "done", "stopped", "failed"] },
     "Accepted": {
@@ -138,12 +145,32 @@
         "deduplicated": { "type": "boolean" }
       }
     },
+    "Retry": {
+      "type": "object",
+      "required": ["requestId", "branchId", "inputId"],
+      "additionalProperties": false,
+      "properties": {
+        "requestId": { "$ref": "#/$defs/Id" },
+        "branchId": { "$ref": "#/$defs/Id" },
+        "inputId": { "$ref": "#/$defs/Id" }
+      }
+    },
+    "Read": {
+      "type": "object",
+      "required": ["requestId", "branchId", "seenThrough"],
+      "additionalProperties": false,
+      "properties": {
+        "requestId": { "$ref": "#/$defs/Id" },
+        "branchId": { "$ref": "#/$defs/Id" },
+        "seenThrough": { "$ref": "#/$defs/Instant" }
+      }
+    },
     "StopTarget": {
       "type": "object",
       "required": ["type", "id"],
       "additionalProperties": false,
       "properties": {
-        "type": { "enum": ["input", "run"] },
+        "type": { "enum": ["input", "run", "retry"] },
         "id": { "$ref": "#/$defs/Id" }
       }
     },
