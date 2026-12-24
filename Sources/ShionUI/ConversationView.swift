@@ -129,6 +129,45 @@ public struct ConversationLineRow: View {
         .shionDebugFrameProbe("shion.talk.asked.\(asked.id)")
     }
 
+    private enum AttachmentLayoutRun: Identifiable {
+        case audio(index: Int, file: Attached)
+        case nonAudio([(index: Int, file: Attached)])
+
+        var id: String {
+            switch self {
+            case .audio(let index, let file):
+                return "audio-\(index)-\(file.id)"
+            case .nonAudio(let items):
+                let first = items.first?.index ?? 0
+                let last = items.last?.index ?? 0
+                return "files-\(first)-\(last)"
+            }
+        }
+    }
+
+    private static func groupAttachmentRuns(_ files: [Attached]) -> [AttachmentLayoutRun] {
+        var runs: [AttachmentLayoutRun] = []
+        var currentNonAudio: [(index: Int, file: Attached)] = []
+
+        for (index, file) in files.enumerated() {
+            if RecordingTranscriptSupport.isAudioOrRecording(file) {
+                if !currentNonAudio.isEmpty {
+                    runs.append(.nonAudio(currentNonAudio))
+                    currentNonAudio.removeAll(keepingCapacity: true)
+                }
+                runs.append(.audio(index: index, file: file))
+            } else {
+                currentNonAudio.append((index: index, file: file))
+            }
+        }
+
+        if !currentNonAudio.isEmpty {
+            runs.append(.nonAudio(currentNonAudio))
+        }
+
+        return runs
+    }
+
     @ViewBuilder
     private func askedAttachmentsSection(
         _ asked: Asked,
@@ -139,13 +178,26 @@ public struct ConversationLineRow: View {
             if compact {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(asked.files.enumerated()), id: \.offset) { index, file in
-                        askedAttachmentCard(
-                            asked: asked,
-                            index: index,
-                            file: file,
-                            palette: p,
-                            language: lang
-                        )
+                        if RecordingTranscriptSupport.isAudioOrRecording(file) {
+                            AudioRecordingAttachmentCardView(
+                                shion: shion,
+                                talk: talk,
+                                asked: asked,
+                                index: index,
+                                file: file,
+                                compact: true,
+                                palette: p,
+                                language: lang
+                            )
+                        } else {
+                            askedAttachmentCard(
+                                asked: asked,
+                                index: index,
+                                file: file,
+                                palette: p,
+                                language: lang
+                            )
+                        }
                     }
                 }
             } else {
@@ -153,15 +205,34 @@ public struct ConversationLineRow: View {
                     GridItem(.flexible(minimum: 140), spacing: 8, alignment: .top),
                     GridItem(.flexible(minimum: 140), spacing: 8, alignment: .top)
                 ]
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 7) {
-                    ForEach(Array(asked.files.enumerated()), id: \.offset) { index, file in
-                        askedAttachmentCard(
-                            asked: asked,
-                            index: index,
-                            file: file,
-                            palette: p,
-                            language: lang
-                        )
+                let runs = Self.groupAttachmentRuns(asked.files)
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(runs) { run in
+                        switch run {
+                        case .audio(let index, let file):
+                            AudioRecordingAttachmentCardView(
+                                shion: shion,
+                                talk: talk,
+                                asked: asked,
+                                index: index,
+                                file: file,
+                                compact: false,
+                                palette: p,
+                                language: lang
+                            )
+                        case .nonAudio(let items):
+                            LazyVGrid(columns: columns, alignment: .leading, spacing: 7) {
+                                ForEach(items, id: \.index) { entry in
+                                    askedAttachmentCard(
+                                        asked: asked,
+                                        index: entry.index,
+                                        file: entry.file,
+                                        palette: p,
+                                        language: lang
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
