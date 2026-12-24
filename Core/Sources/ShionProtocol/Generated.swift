@@ -166,6 +166,40 @@ public struct Bootstrap: Codable, Equatable, Sendable {
     }
 }
 
+public struct AskFile: Codable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var mediaType: String
+
+    public init(id: String, name: String, mediaType: String) {
+        self.id = id
+        self.name = name
+        self.mediaType = mediaType
+    }
+}
+
+public struct InputFile: Codable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var mediaType: String
+    public var size: Int
+    public var width: Int?
+    public var height: Int?
+    public var durationMs: Int?
+    public var unread: Bool?
+
+    public init(id: String, name: String, mediaType: String, size: Int, width: Int? = nil, height: Int? = nil, durationMs: Int? = nil, unread: Bool? = nil) {
+        self.id = id
+        self.name = name
+        self.mediaType = mediaType
+        self.size = size
+        self.width = width
+        self.height = height
+        self.durationMs = durationMs
+        self.unread = unread
+    }
+}
+
 public enum AskOrigin: Codable, Hashable, Sendable {
     case user, quick, unknown(String)
 
@@ -224,17 +258,19 @@ public struct Ask: Codable, Equatable, Sendable {
     public var create: Bool?
     public var origin: AskOrigin?
     public var text: String
+    public var files: [AskFile]?
     public var modelId: String
     public var effort: String?
     public var withoutMemory: Bool?
     public var whenBusy: AskWhenBusy?
 
-    public init(branchId: String, inputId: String, create: Bool? = nil, origin: AskOrigin? = nil, text: String, modelId: String, effort: String? = nil, withoutMemory: Bool? = nil, whenBusy: AskWhenBusy? = nil) {
+    public init(branchId: String, inputId: String, create: Bool? = nil, origin: AskOrigin? = nil, text: String, files: [AskFile]? = nil, modelId: String, effort: String? = nil, withoutMemory: Bool? = nil, whenBusy: AskWhenBusy? = nil) {
         self.branchId = branchId
         self.inputId = inputId
         self.create = create
         self.origin = origin
         self.text = text
+        self.files = files
         self.modelId = modelId
         self.effort = effort
         self.withoutMemory = withoutMemory
@@ -526,13 +562,15 @@ public struct Input: Codable, Equatable, Sendable {
     public private(set) var type = "input"
     public var inputId: String
     public var text: String
+    public var files: [InputFile]?
     public var phase: InputPhase
     public var at: Date
     public var problem: Problem?
 
-    public init(inputId: String, text: String, phase: InputPhase, at: Date, problem: Problem? = nil) {
+    public init(inputId: String, text: String, files: [InputFile]? = nil, phase: InputPhase, at: Date, problem: Problem? = nil) {
         self.inputId = inputId
         self.text = text
+        self.files = files
         self.phase = phase
         self.at = at
         self.problem = problem

@@ -253,7 +253,8 @@ final class RebornLocalizationTests: XCTestCase {
             }
 
             // Verify all server Problem.code strings translate cleanly in en, zh-Hans, and ja (both with and without params)
-            for serverCode in Self.allServerProblemCodes + TakeError.Reason.allCases.map(\.rawValue) {
+            let macCodes = TakeError.Reason.allCases.map(\.rawValue) + FolderProblem.allCases.map(\.rawValue)
+            for serverCode in Self.allServerProblemCodes + macCodes {
                 let text = Problem(code: serverCode, params: sampleParams).localizedDescription(in: lang)
                 let genericFallback = ShionL10n.format("problem.generic", serverCode, language: lang)
                 XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
