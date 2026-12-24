@@ -2531,6 +2531,29 @@
         }
       }
     },
+    "problem.not_paired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair with a server first. What you wrote stays here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先にサーバーとペアリングしてください。書いた内容はここに残ります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先配对服务端才能发，写好的字会留着。"
+          }
+        }
+      }
+    },
     "problem.not_shion": {
       "extractionState": "manual",
       "localizations": {

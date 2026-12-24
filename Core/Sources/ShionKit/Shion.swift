@@ -75,13 +75,16 @@ public struct Tools: Sendable {
     private var showing: [Place: Talk] = [:]
     @ObservationIgnored private var lastQuick: (id: String, at: Date)?
     @ObservationIgnored private var unsaved: [String: Task<Void, Never>] = [:]
+    /// 没配对时写下、带进了这台的：在哪里写的，那时的编号，现在的编号。原件还没删。
+    @ObservationIgnored private var carried: [(place: Place, from: String, to: String)] = []
+    @ObservationIgnored private var rewriting: Task<Void, Never>?
     @ObservationIgnored private var unsent = Set<String>()                   // 有草稿、或者有话没送到的讨论
     private(set) var choice = Choice()
 
     struct Choice: Codable, Equatable, Sendable { var model: String?, effort: String? }
 
     public init(keys: any Keys, shelf: Shelf, tools: Tools = Tools(), reach: @escaping @Sendable (Access) -> any Server) {
-        self.keys = keys; root = shelf; self.shelf = shelf; self.tools = tools; self.reach = reach
+        self.keys = keys; root = shelf; self.shelf = shelf.at(Self.loose); self.tools = tools; self.reach = reach
     }
 
     // MARK: 配对和连接
@@ -117,7 +120,7 @@ public struct Tools: Sendable {
     }
 
     /// 退出 App 之前叫一次，把还没落盘的写完。
-    public func flush() { for id in unsaved.keys { save(id) } }
+    public func flush() { for id in unsaved.keys { save(id) }; shelf.retry(); settle() }
 
     var connected: Bool { connection != nil && link == .online }
 
@@ -132,6 +135,8 @@ public struct Tools: Sendable {
         if let id = shelf.read("last", as: String.self) {
             show(id == shelf.read("new-main", as: String.self) ? newTalk(in: .main) : talk(id), in: .main)
         }
+        _ = bringLoose(to: .quick)
+        if let talk = bringLoose(to: .main) { show(talk, in: .main) }
         staying = Task { [weak self] in await self?.stay() }
     }
 
@@ -202,13 +207,31 @@ public struct Tools: Sendable {
         staying?.cancel(); staying = nil; trying?.cancel(); resting?.cancel(); connection?.close(); connection = nil
         open.values.forEach { $0.close() }
         subscribed = [:]; open = [:]; showing = [:]; unsent = []; lastQuick = nil; index = IndexFeed(); server = nil; unreadable = 0
-        talks = []; models = []; pendingActionCount = 0; serverAddress = nil
+        talks = []; models = []; pendingActionCount = 0; serverAddress = nil; choice = Choice()
+        // 原件还没删的，从这里起又是用户正在写的那份，不能再删
+        shelf = root.at(Self.loose); carried = []
     }
 
     private func forget(_ problem: Problem?) {
         do { try keys.save(nil) } catch { trouble = Problem(.keychain) }
         stop()
         link = .unpaired(problem: problem)
+    }
+
+    /// 没配对时写的字放这里，不和哪台服务端的混在一起。服务端的文件夹名都以 http 开头，不会重。
+    private static let loose = "unpaired"
+
+    /// 没配对时写下的，带进这台的新讨论。那边的新讨论已经写着别的，就留在原处，下次没配对时还在。
+    private func bringLoose(to place: Place) -> Talk? {
+        let loose = root.at(Self.loose)
+        guard let id = loose.read("new-" + place.rawValue, as: String.self),
+              let note = loose.read("notes/" + id, as: Talk.Note.self), !note.draft.isEmpty else { return nil }
+        let talk = newTalk(in: place)
+        guard talk.draft.isEmpty else { return nil }
+        talk.draft = note.draft
+        carried.append((place, id, talk.id))
+        save(talk.id)
+        return talk
     }
 
     /// 每台服务端自己一个文件夹，没送到的话不会跑到另一台去。写法不同的同一个地址算一台；
@@ -428,7 +451,7 @@ public struct Tools: Sendable {
             rest(talk)
         }
         let id = tools.newID()
-        keep { try shelf.write(id, to: "new-" + place.rawValue) }
+        keep(id, as: "new-" + place.rawValue)
         return make(TalkState(session: id, branch: tools.newID(), isNew: true, isQuick: place == .quick), Talk.Note())
     }
 
@@ -450,7 +473,7 @@ public struct Tools: Sendable {
         if let talk { open[talk.id] = talk }
         guard before !== talk else { return }
         showing[place] = talk
-        if place == .main { keep { try shelf.write(talk?.id, to: "last") } }
+        if place == .main { keep(talk?.id, as: "last") }
         if let talk, subscribed[talk.id] == nil { subscribe(talk) }
         if let before, !watched(before) { leave(before) }
     }
@@ -479,7 +502,7 @@ public struct Tools: Sendable {
         guard isCurrent(talk) else { return }
         if showing[.quick] === talk { lastQuick = (talk.id, tools.now()) }
         for place in Place.allCases where shelf.read("new-" + place.rawValue, as: String.self) == talk.id {
-            keep { try shelf.write(String?.none, to: "new-" + place.rawValue) }
+            keep(String?.none, as: "new-" + place.rawValue)
         }
     }
 
@@ -492,7 +515,7 @@ public struct Tools: Sendable {
         let state = talk.state
         let empty = state.outbox.isEmpty && state.stops.isEmpty
         noteUnsent(talk)
-        keep { try shelf.write(empty ? nil : Waiting(branch: state.branch, isNew: state.isNew, isQuick: state.isQuick, outbox: state.outbox, stops: state.stops), to: "outbox/" + talk.id) }
+        keep(empty ? nil : Waiting(branch: state.branch, isNew: state.isNew, isQuick: state.isQuick, outbox: state.outbox, stops: state.stops), as: "outbox/" + talk.id)
     }
 
     /// 打字时不必每个字都写，停一小会儿再写。
@@ -509,18 +532,36 @@ public struct Tools: Sendable {
         unsaved.removeValue(forKey: id)?.cancel()
         guard let talk = open[id] else { return }
         noteUnsent(talk)
-        keep { try shelf.write(talk.note, to: "notes/" + id) }
+        keep(talk.note, as: "notes/" + id)
     }
 
     func chose(model: String, effort: String?) {
         let now = Choice(model: model, effort: effort)
         guard now != choice else { return }
         choice = now
-        keep { try shelf.write(now, to: "choice") }
+        keep(now, as: "choice")
     }
 
-    private func keep(_ write: () throws -> Void) {
-        do { try write(); if trouble == Problem(.disk) { trouble = nil } } catch { trouble = Problem(.disk) }
+    private func keep(_ value: (some Encodable)?, as name: String) {
+        try? shelf.write(value, to: name)
+        settle()
+    }
+    /// 没写成的，隔几秒和退出前再写；都写成了，提示才消失。
+    private func settle() {
+        // 带过来的在这边写成了，找得回来了，才删没配对时的原件
+        carried.removeAll { place, from, to in
+            guard ["notes/" + to, "outbox/" + to, "new-" + place.rawValue].allSatisfy(shelf.isWritten) else { return false }
+            for name in ["notes/" + from, "new-" + place.rawValue] { try? root.at(Self.loose).write(String?.none, to: name) }
+            return true
+        }
+        guard !shelf.isAllWritten else { if trouble == Problem(.disk) { trouble = nil }; return }
+        trouble = Problem(.disk)
+        guard rewriting == nil else { return }
+        rewriting = Task { [weak self, tools] in
+            await tools.sleep(.seconds(5))
+            guard let self else { return }
+            rewriting = nil; shelf.retry(); settle()
+        }
     }
 }
 

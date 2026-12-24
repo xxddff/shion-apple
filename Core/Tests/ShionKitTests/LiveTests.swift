@@ -14,7 +14,7 @@ import Testing
     func texts(_ talk: Talk) -> [String] {
         talk.lines.map { switch $0.content {
         case .asked(let asked): "问 \(asked.text) \(asked.phase)"
-        case .answered(let answered): "答 " + answered.blocks.map { if case .text(let text) = $0.kind { text } else { "?" } }.joined() + " \(answered.phase)"
+        case .answered(let answered): "答 " + answered.blocks.map { switch $0.kind { case .text(let text): text; case .search(let search): "〔\(search.query) \(search.state)〕"; case .unknown: "?" } }.joined() + " \(answered.phase)"
         } }
     }
     func until(_ what: Comment, seconds: Double = 15, _ met: @MainActor () async -> Bool) async {
@@ -79,7 +79,7 @@ import Testing
         var dice = Seeded(state: seed)
         try live.start(speed: 400); defer { live.stop() }
         var mac = live.mac(); try await paired(mac)
-        var asked: [String: [String]] = [:], returned = Set<String>(), talks: [String] = [], restarts = 0
+        var asked: [String: [String]] = [:], returned = Set<String>(), talks: [String] = [], restarts = 0, searches: [String: Int] = [:]
         for step in 0..<60 {
             let shion = mac.shion
             switch Int.random(in: 0..<100, using: &dice) {
@@ -87,7 +87,7 @@ import Testing
                 let quick = Bool.random(using: &dice), talk = talks.isEmpty || Int.random(in: 0..<5, using: &dice) == 0 ? shion.newTalk(in: quick ? .quick : .main) : shion.talk(talks.randomElement(using: &dice)!)
                 shion.show(talk, in: quick ? .quick : .main)
                 if talk.model == nil { talk.draft.model = "local" }
-                let text = "第\(step)问 数到 \(Int.random(in: 1...30, using: &dice))"
+                let text = "第\(step)问 \(Int.random(in: 0..<3, using: &dice) == 0 ? "先查 " : "")数到 \(Int.random(in: 1...30, using: &dice))"
                 returned.formUnion(talk.draft.text.split(separator: "\n").map(String.init))     // 撤下来还给输入框的，这里要改写掉，先记着
                 talk.draft.text = text; talk.send(steering: Int.random(in: 0..<4, using: &dice) == 0)
                 guard talk.draft.isEmpty else { Issue.record("没发出去：\(String(describing: talk.sendProblem))"); break }
@@ -113,7 +113,7 @@ import Testing
             shion.show(talk, in: .main); fresh.shion.show(same, in: .main)
             // 问过的全撤回了，服务端就没有这一段
             let allTakenBack = asked[id]!.allSatisfy { returned.contains($0) || talk.draft.text.contains($0) }
-            func settled() -> Bool { talk.stopTarget == nil && talk.state.outbox.isEmpty && (!talk.lines.isEmpty || allTakenBack) && texts(talk) == texts(same) && !texts(talk).contains { $0.hasSuffix("running") || $0.hasSuffix("queued") || $0.hasSuffix("sending") } }
+            func settled() -> Bool { talk.stopTarget == nil && talk.state.outbox.isEmpty && (!talk.lines.isEmpty || allTakenBack) && texts(talk) == texts(same) && !texts(talk).contains { $0.hasSuffix("running") || $0.hasSuffix("queued") || $0.hasSuffix("sending") || $0.contains(" running〕") } }
             for _ in 0..<2000 { if settled() { break }; try? await Task.sleep(for: .milliseconds(10)) }
             if !settled() {
                 Issue.record("""
@@ -130,14 +130,15 @@ import Testing
             let given = returned.union(talk.draft.text.split(separator: "\n").map(String.init))
             #expect(questions == asked[id]!.filter { questions.contains($0) }, "次序变了")
             #expect(asked[id]!.allSatisfy { questions.contains($0) || given.contains($0) }, "有话不见了：\(asked[id]!.filter { !questions.contains($0) && !given.contains($0) })")
+            for line in talk.lines { if case .answered(let answered) = line.content { for case .search(let search) in answered.blocks.map(\.kind) { searches["\(search.state)", default: 0] += 1 } } }
             // 答完的，内容一个字不少
             for (one, next) in zip(talk.lines, talk.lines.dropFirst()) {
-                guard case .asked(let asked) = one.content, case .answered(let answered) = next.content, answered.phase == .done, answered.questions == [asked.id], case .text(let text)? = answered.blocks.first?.kind,
+                guard case .asked(let asked) = one.content, case .answered(let answered) = next.content, answered.phase == .done, answered.questions == [asked.id], case .text(let text)? = answered.blocks.last?.kind,
                       let n = asked.text.firstMatch(of: /数到 (\d+)/).flatMap({ Int($0.1) }) else { continue }
                 #expect(text == count(to: n) || count(to: n).hasPrefix(text), "答的不对：\(asked.text) → \(text.prefix(60))")
             }
         }
-        print("种子 \(seed)：\(talks.count) 段，\(asked.values.map(\.count).reduce(0, +)) 句，服务端被杀 \(restarts) 次")
+        print("种子 \(seed)：\(talks.count) 段，\(asked.values.map(\.count).reduce(0, +)) 句，服务端被杀 \(restarts) 次，查询 \(searches.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: "、"))")
     }
 }
 

@@ -171,7 +171,11 @@ struct TalkState: Sendable {
         if let line = feed.lines.last(where: { $0.id == id }) {
             switch line {
             case .answer(var answer) where answer.phase == .running:
-                answer.phase = .stopped; frozen[id] = answer
+                answer.phase = .stopped
+                for i in answer.blocks.indices {        // 正查着的也画成没查完，别一直转
+                    if case .search(var search) = answer.blocks[i], search.data.state == .running { search.data.state = .stopped; answer.blocks[i] = .search(search) }
+                }
+                frozen[id] = answer
                 return stopping(.run, answer.runId) + [.save]
             case .input(let input) where Phase(input.phase).active:
                 // 重答的那次，按提问的编号停不到，要停回答那一行

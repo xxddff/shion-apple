@@ -209,13 +209,35 @@
         "text": { "type": "string" }
       }
     },
+    "SearchData": {
+      "type": "object",
+      "required": ["tool", "query", "state"],
+      "additionalProperties": false,
+      "properties": {
+        "tool": { "type": "string", "minLength": 1 },
+        "query": { "type": "string", "minLength": 1 },
+        "state": { "enum": ["running", "done", "failed", "stopped"] }
+      }
+    },
+    "SearchBlock": {
+      "description": "One public search, in display order. fallbackText is its plain-text query.",
+      "type": "object",
+      "required": ["type", "id", "fallbackText", "data"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "search" },
+        "id": { "$ref": "#/$defs/Id" },
+        "fallbackText": { "type": "string", "minLength": 1 },
+        "data": { "$ref": "#/$defs/SearchData" }
+      }
+    },
     "ExtensionBlock": {
       "description": "Unrecognized presentation only. The client must display fallbackText as inert text.",
       "type": "object",
       "required": ["type", "id", "fallbackText"],
       "additionalProperties": false,
       "properties": {
-        "type": { "type": "string", "minLength": 1, "not": { "const": "text" } },
+        "type": { "type": "string", "minLength": 1, "not": { "enum": ["text", "search"] } },
         "id": { "$ref": "#/$defs/Id" },
         "fallbackText": { "type": "string", "minLength": 1 },
         "data": { "type": "object", "additionalProperties": true }
@@ -224,6 +246,7 @@
     "Block": {
       "oneOf": [
         { "$ref": "#/$defs/TextBlock" },
+        { "$ref": "#/$defs/SearchBlock" },
         { "$ref": "#/$defs/ExtensionBlock" }
       ]
     },

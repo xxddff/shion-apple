@@ -87,5 +87,5 @@ extension ShionProtocol.Line {
     }
 }
 extension ShionProtocol.Block {
-    var id: String { switch self { case .text(let block): block.id; case .unknown(let block): block.id } }
+    var id: String { switch self { case .text(let block): block.id; case .search(let block): block.id; case .unknown(let block): block.id } }
 }

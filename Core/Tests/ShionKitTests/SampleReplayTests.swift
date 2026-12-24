@@ -12,7 +12,7 @@ import Testing
     struct Step: Decodable { var step: String, state: Expected? }
     struct Expected: Decodable {
         var lines: [String]?, optimistic: [String]?, inert: [String]?, sessionIds: [String]?
-        var texts: [String: String]?, phases: [String: String]?, inputs: [String: [String]]?, runs: [String: String]?
+        var texts: [String: String]?, phases: [String: String]?, inputs: [String: [String]]?, runs: [String: String]?, searches: [String: String]?, order: [String: [String]]?
         var unread: Bool?, folded: Bool?, pendingActionCount: Int?, hasOlder: Bool?, removed: Bool?, unpaired: Bool?, branchId: String?
     }
 
@@ -24,14 +24,14 @@ import Testing
             checked += 1
             let place: Comment = "\(file):\(row + 1)", shion = try Shion.replay(jsonl, steps: row), talk = shion.shown(in: .main)
             let lines = talk?.state.feed.lines ?? []
-            var texts: [String: String] = [:], phases: [String: Phase] = [:], inputs: [String: [String]] = [:], runs: [String: String] = [:], inert: [String] = []
+            var texts: [String: String] = [:], phases: [String: Phase] = [:], inputs: [String: [String]] = [:], runs: [String: String] = [:], inert: [String] = [], searches: [String: Search.State] = [:], order: [String: [String]] = [:]
             for case .answer(let answer) in lines { runs[answer.answerId] = answer.runId }
             for line in talk?.lines ?? [] {
                 switch line.content {
                 case .asked(let asked): phases[asked.id] = asked.phase
                 case .answered(let answered):
-                    phases[answered.id] = answered.phase; inputs[answered.id] = answered.questions
-                    for block in answered.blocks { switch block.kind { case .text(let text): texts[block.id] = text; case .unknown: inert.append(block.id) } }
+                    phases[answered.id] = answered.phase; inputs[answered.id] = answered.questions; order[answered.id] = answered.blocks.map(\.id)
+                    for block in answered.blocks { switch block.kind { case .text(let text): texts[block.id] = text; case .search(let search): searches[block.id] = search.state; case .unknown: inert.append(block.id) } }
                 }
             }
             if let ids = want.lines { #expect(lines.map(\.id) == ids, place) }
@@ -42,6 +42,8 @@ import Testing
             for (id, text) in want.texts ?? [:] { #expect(texts[id].map { Array($0.utf16) } == Array(text.utf16), place) }
             for (id, phase) in want.phases ?? [:] { #expect(phases[id].map { "\($0)" } == phase, place) }
             for (id, list) in want.inputs ?? [:] { #expect(inputs[id] == list, place) }
+            for (id, state) in want.searches ?? [:] { #expect(searches[id].map { "\($0)" } == state, place) }
+            for (id, ids) in want.order ?? [:] { #expect(order[id] == ids, place) }
             for (id, run) in want.runs ?? [:] { #expect(runs[id] == run, place) }
             if let older = want.hasOlder { #expect(talk?.hasOlder == older, place) }
             if let removed = want.removed { #expect((talk?.removed ?? true) == removed, place) }
@@ -90,6 +92,19 @@ import Testing
         state.watching(as: "s3"); _ = state.take(view("s3", run: "R2"))
         #expect(shown() == #"running [ShionKit.Block.Kind.text("R2")]"#)
         #expect(state.stopTarget == "A" && state.stop("A").first == .stop(StopTarget(type: .run, id: "R2")))
+    }
+
+    /// 正查着的时候点停：查过的照旧，没查完的画成没查完，不再转。
+    @Test func stoppingInTheMiddleOfASearch() {
+        var state = TalkState(session: "S1", branch: "B1", isNew: false)
+        func search(_ id: String, _ now: SearchDataState) -> ShionProtocol.Block { .search(SearchBlock(id: id, fallbackText: id, data: SearchData(tool: "t", query: id, state: now))) }
+        let answer = Answer(answerId: "A", runId: "R", inputIds: ["Q"], modelId: "m", blocks: [search("一", .done), search("二", .running)], phase: .running, at: .now)
+        let head = SessionSummary(sessionId: "S1", activeBranchId: "B1", origin: .user, modelId: "m", state: .running, unread: false, needsAction: false, updatedAt: .now)
+        state.watching(as: "s")
+        _ = state.take(.snapshot(Snapshot(sub: "s", n: 0, value: .session(SessionView(summary: head, lines: [.input(input(.running)), .answer(answer)], hasOlder: false)))))
+        _ = state.stop("A")
+        guard case .answered(let shown)? = state.rows.last else { Issue.record("没有回答"); return }
+        #expect(shown.blocks.map(\.kind) == [.search(Search(query: "一", tool: "t", state: .done)), .search(Search(query: "二", tool: "t", state: .stopped))])
     }
 
     /// 重答还没开始就点停：停得到它；停好了，马上能再点重答。

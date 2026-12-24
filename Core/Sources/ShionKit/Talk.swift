@@ -85,6 +85,7 @@ import ShionProtocol
     /// 现在发不出去的原因。空着就能发。
     public var sendProblem: Problem? {
         if removed { return Problem(.talkRemoved) }
+        if case .unpaired? = shion?.link { return Problem(.notPaired) }
         guard let model else { return Problem(.modelMissing) }
         // 目录还没取到时先不拦，发到服务端再说
         guard let models = shion?.models, !models.isEmpty else { return nil }
