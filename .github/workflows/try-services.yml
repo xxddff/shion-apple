@@ -1,0 +1,33 @@
+name: Try services
+on:
+  push:
+    branches: [claude/review-services]
+permissions:
+  contents: read
+concurrency:
+  group: try-services
+  cancel-in-progress: true
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+jobs:
+  walk:
+    name: 服务菜单
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash shots/build.sh
+        timeout-minutes: 15
+      - run: bash shots/attach.sh services
+        timeout-minutes: 8
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: services
+          path: out
+          retention-days: 7
+          compression-level: 0
