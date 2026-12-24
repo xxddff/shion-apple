@@ -43,7 +43,7 @@ actor FakeServer: Server {
         let known = lines[session]?.contains { $0.id == ask.inputId } ?? false
         if !known {
             guard heads[session] != nil || ask.create == true else { throw .refused(status: 404, Problem(code: "unavailable", params: [:])) }
-            if let missing = ask.files?.first(where: { !whole.contains($0.id) }) { throw .refused(status: 409, Problem(code: "file_missing", params: ["fileId": missing.id])) }
+            if let missing = ask.files?.flatMap({ [$0.id] + ($0.readable.map { [$0.id] } ?? []) }).first(where: { !whole.contains($0) }) { throw .refused(status: 409, Problem(code: "file_missing", params: ["fileId": missing])) }
             let given = ask.files?.map { InputFile(id: $0.id, name: $0.name, mediaType: $0.mediaType, size: files[$0.id]!.count, unread: understands ? nil : true) }
             let quiet = given != nil && ask.text.isEmpty && !understands        // 只有读不了的文件：收下就完了，不答
             heads[session] = SessionSummary(sessionId: session, title: heads[session]?.title, activeBranchId: ask.branchId, origin: .user, modelId: ask.modelId, state: .running, unread: false, needsAction: false, updatedAt: .wholeMillisecond)

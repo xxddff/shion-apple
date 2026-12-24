@@ -35,6 +35,10 @@ public struct Attached: Codable, Equatable, Sendable, Identifiable {
     public var name: String, mediaType: String, size: Int
     /// 存下了，但这一次她没读到里面写了什么。
     public var unread = false
+    /// 模型读不了原件时另转的一份，只给模型看，比如 HEIC 转的 JPEG。看的、打开的、存下来的都是原件。
+    var readable: ReadableImage?
+    /// 本机要留着的几份。
+    var kept: [String] { [hash] + (readable.map { [$0.id] } ?? []) }
 }
 
 /// 她的一段回答。中途插话之后，后半段是新的一行。

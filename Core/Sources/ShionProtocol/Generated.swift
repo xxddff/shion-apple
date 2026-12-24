@@ -166,15 +166,54 @@ public struct Bootstrap: Codable, Equatable, Sendable {
     }
 }
 
+public enum ReadableImageMediaType: Codable, Hashable, Sendable {
+    case imageJpeg, imagePng, unknown(String)
+
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = switch raw {
+        case "image/jpeg": .imageJpeg
+        case "image/png": .imagePng
+        default: .unknown(raw)
+        }
+    }
+
+    public var raw: String {
+        switch self {
+        case .imageJpeg: "image/jpeg"
+        case .imagePng: "image/png"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(raw)
+    }
+}
+
+/// A separately uploaded image for this reference only. The original remains the downloadable file.
+public struct ReadableImage: Codable, Equatable, Sendable {
+    public var id: String
+    public var mediaType: ReadableImageMediaType
+
+    public init(id: String, mediaType: ReadableImageMediaType) {
+        self.id = id
+        self.mediaType = mediaType
+    }
+}
+
 public struct AskFile: Codable, Equatable, Sendable {
     public var id: String
     public var name: String
     public var mediaType: String
+    public var readable: ReadableImage?
 
-    public init(id: String, name: String, mediaType: String) {
+    public init(id: String, name: String, mediaType: String, readable: ReadableImage? = nil) {
         self.id = id
         self.name = name
         self.mediaType = mediaType
+        self.readable = readable
     }
 }
 
